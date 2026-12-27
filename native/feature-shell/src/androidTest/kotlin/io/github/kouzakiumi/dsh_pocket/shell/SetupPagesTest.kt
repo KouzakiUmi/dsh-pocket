@@ -5,6 +5,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
+import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -62,5 +64,40 @@ class SetupPagesTest {
         compose.runOnIdle { assertTrue(events.isEmpty()) }
         click("setup-key-save")
         compose.runOnIdle { assertEquals(listOf(SetupConnection.ApiKey to "sk-12"), events) }
+    }
+
+    @Test fun clearingTheSetupKeyAndSkippingDoesNotSendTheDraft() {
+        val events = mutableListOf<Pair<SetupConnection, String?>>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                OnboardingScaffold { SetupConnect(strings, false, false) { mode, value -> events.add(mode to value) } }
+            }
+        }
+        click("setup-key-open")
+        compose.onNodeWithTag("setup-key-paste", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("setup-key").performScrollTo().performTextInput("sample")
+        compose.onNodeWithTag("setup-key-visible", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("setup-key-clear", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("setup-key-save").assertIsNotEnabled()
+        compose.onNodeWithTag("setup-key").performTextInput("unsaved")
+        click("setup-key-later")
+        compose.runOnIdle { assertEquals(listOf(SetupConnection.Skip to null), events) }
+    }
+
+    @Test fun phoneModeHasNoDefaultAndAutomaticModeDisclosesItsLimitsBeforeConfirmation() {
+        var saved: Confirmation? = null
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SetupPhoneMode(strings, dismiss = {}) { saved = it }
+            }
+        }
+        compose.onNodeWithTag("phone-mode-confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("phone-mode-ask").performClick()
+        compose.onNodeWithTag("phone-mode-auto-note").assertDoesNotExist()
+        compose.onNodeWithTag("phone-mode-auto").performClick()
+        compose.onNodeWithText(strings.phoneModeAutoUnlockNote, substring = true).assertExists()
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithTag("phone-mode-confirm").performClick()
+        compose.runOnIdle { assertEquals(Confirmation.Always, saved) }
     }
 }
