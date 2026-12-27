@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.ssh
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -46,6 +47,21 @@ internal val fixturePin = HostPin("ssh-ed25519", sshFingerprint("server".toByteA
 internal val fixturePassword = SshSecrets(password = "fixture-secret")
 
 class SshBookTest {
+    @Test fun executionSnapshotCapturesTheSecretGenerationWithoutReadingSecrets(): Unit = runBlocking {
+        val fixture = BookFixture()
+        val saved = fixtureHost.copy(pin = fixturePin)
+        fixture.book.save(null, saved, fixturePassword)
+        fixture.vault.rejectRead = "remote.ssh.ssh-test.password"
+        val snapshot = fixture.book.execProfiles().first().getValue(saved.id)
+        assertTrue(snapshot.origin.current())
+        fixture.vault.rejectRead = null
+        fixture.book.save(saved, saved, SshSecrets(password = "next"))
+        assertFalse(snapshot.origin.current())
+        assertTrue(fixture.book.execProfiles().first().getValue(saved.id).origin.current())
+        fixture.raw = "broken"
+        assertTrue(fixture.book.execProfiles().first().isEmpty())
+    }
+
     @Test fun renameKeepsTheSourceButChangingAPasswordRetiresIt(): Unit = runBlocking {
         val book = BookFixture().book
         val trusted = fixtureHost.copy(pin = fixturePin)

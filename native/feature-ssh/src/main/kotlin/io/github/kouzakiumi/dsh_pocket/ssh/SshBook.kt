@@ -13,6 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -91,6 +94,20 @@ internal class SshBook(
 
     suspend fun hosts() = transaction(Problem.HOSTS) { it.hosts }
 
+    // Read the saved endpoint and its credential generation under the same lock. An old
+    // command must not inherit credentials for a profile replaced while it was queued.
+    fun execProfiles(): Flow<Map<String, SavedExecProfile>> = changes.map {
+        try {
+            transaction(Problem.HOSTS) { snapshot ->
+                snapshot.hosts.associate { host ->
+                    host.validate()
+                    host.id to SavedExecProfile(host, origin(host))
+                }
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: SshFailure) { emptyMap() }
+    }
+
     fun origin(host: SshHost) = SshOrigin(this, generation(host.id))
 
     private suspend fun values(id: String): List<String?> = SECRET_FIELDS.map { secrets.read("$id.$it") }
@@ -147,6 +164,7 @@ internal class SshBook(
                         touched.isNotEmpty() || expected == null || next == null || !expected.sameConnection(next)
                     }
                     if (invalidates) generation(id).incrementAndGet()
+                    changes.value++
                     Unit
                 } catch (_: Exception) {
                     // A failed SharedPreferences commit can still update the in-memory map.
@@ -161,10 +179,19 @@ internal class SshBook(
     companion object {
         const val HOSTS = "remote_ssh_hosts"
         private val lock = Mutex()
+        private val changes = MutableStateFlow(0L)
         private val generations = ConcurrentHashMap<String, AtomicLong>()
         private fun generation(id: String) = generations.computeIfAbsent(id) { AtomicLong() }
     }
 }
+
+internal class SavedExecProfile(val host: SshHost, val origin: SshOrigin)
+
+/** Local status only. Never publish credentials, trust prompts or raw transport errors. */
+data class ExecHostUpdate(val count: Int, val phases: Map<String, String> = emptyMap())
+
+fun savedExecHosts(context: Context): Flow<ExecHostUpdate> =
+    SshBook(context.applicationContext).execProfiles().map { ExecHostUpdate(it.size) }
 
 /** Display-only rows. A subsequent connect must resolve the ID again in the current book. */
 data class SshBookmark(val id: String, val name: String, val address: String)
