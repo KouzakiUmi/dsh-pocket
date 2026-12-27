@@ -42,7 +42,9 @@ internal fun needsMessageReader(text: String): Boolean {
     return false
 }
 
-internal data class ReplySlice(val owner: String, val start: Int, val end: Int?, val fullReader: Boolean)
+internal data class ReplySlice(
+    val owner: String, val start: Int, val end: Int?, val fullReader: Boolean, val markdown: Boolean = false,
+)
 
 /** Plain text needn't keep thousands of lines measured in one LazyColumn item.
  * Rich replies keep their one parser, table scrollers, gallery and two-card budget.
@@ -51,11 +53,13 @@ internal data class ReplySlice(val owner: String, val start: Int, val end: Int?,
 internal fun replySlices(owner: String, text: String): List<ReplySlice> {
     if (text.length < 96 || text.length > ChatMarkdownParser.MAX_INPUT_CHARS) return emptyList()
     val fullReader = needsMessageReader(text)
-    if (!fullReader && text.any { it in "[<|>$*~_#`" }) return emptyList()
+    val richAt = if (fullReader) -1 else text.indexOfFirst { it in "[<|>$*~_#`" }
+    if (richAt in 0 until 96) return emptyList()
     val result = ArrayList<ReplySlice>()
     var start = 0
     var lines = 0
     for (i in text.indices) {
+        if (i == richAt) break
         val c = text[i]
         if (c == '\r' || c == '\n' && text.getOrNull(i - 1) != '\r') lines++
         if (i + 1 == text.length || lines < 96 && i + 1 - start < ChatMarkdownParser.MAX_CHUNK_CHARS) continue
@@ -64,8 +68,16 @@ internal fun replySlices(owner: String, text: String): List<ReplySlice> {
         start = i + 1
         lines = 0
     }
+    // A late code fence must not merge the pages above the reader. Only hand
+    // complete lines to the literal prefix so a partial line cannot acquire a new
+    // heading, list or fence. Keep all rich content in one Markdown renderer.
+    if (richAt >= 0) {
+        while (start > 0 && text[start - 1] !in "\r\n") {
+            start = result.removeAt(result.lastIndex).start
+        }
+    }
     if (result.isEmpty()) return emptyList()
-    result.add(ReplySlice(owner, start, null, fullReader))
+    result.add(ReplySlice(owner, start, null, fullReader, markdown = richAt >= 0))
     return result
 }
 

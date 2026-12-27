@@ -964,6 +964,31 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun appendingMarkdownBelowALongReplyPreservesTheSecondPageAndCodeActions() {
+        var body by mutableStateOf("line\n".repeat(125))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(AssistantChatItem("a", body, "", streaming = true)), labels(),
+                    Modifier.height(280.dp), state = timeline)
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(1, 37) }
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            body += "~~~kotlin\nval value = 1\n~~~"
+        }
+        rule.runOnIdle {
+            assertEquals(1, timeline.listState.firstVisibleItemIndex)
+            assertEquals(37, timeline.listState.firstVisibleItemScrollOffset)
+            assertFalse(timeline.pinned)
+            assertTrue(timeline.hasNewContent)
+            assertEquals(0, timeline.unreadRows)
+        }
+        rule.onNodeWithTag("markdown_code_copy").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun appendingToLongFencedCodeKeepsItsFormattedBlockAndReadingOffset() {
         var body by mutableStateOf("~~~kotlin\n" + "val setting = 1234567890\n".repeat(100))
         lateinit var timeline: ChatTimelineState

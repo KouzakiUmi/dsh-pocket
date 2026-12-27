@@ -336,10 +336,10 @@ private fun AssistantMessage(
                 ),
             ) {
                 Column {
-                    if (slice != null) {
-                        val part = remember(item.text, slice) {
-                            item.text.substring(slice.start, slice.end ?: item.text.length)
-                        }
+                    val part = if (slice == null) item.text else remember(item.text, slice) {
+                        item.text.substring(slice.start, slice.end ?: item.text.length)
+                    }
+                    if (slice != null && !slice.markdown) {
                         val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
                         androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
                             MessageSelection {
@@ -348,7 +348,7 @@ private fun AssistantMessage(
                             }
                         }
                         if (slice.end == null && slice.fullReader) LongMessageReader(item.text, labels)
-                    } else BoundedMessage(item.text, labels) {
+                    } else BoundedMessage(part, labels) {
                         val workspace = LocalChatWorkspacePictures.current
                         val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
                         androidx.compose.runtime.CompositionLocalProvider(
@@ -356,7 +356,7 @@ private fun AssistantMessage(
                         ) {
                             ChatMarkdown(
                                 labels = labels.markdown,
-                                text = item.text,
+                                text = part,
                                 modifier = Modifier.fillMaxWidth(),
                                 onLink = onLink,
                                 onImage = onImage,
