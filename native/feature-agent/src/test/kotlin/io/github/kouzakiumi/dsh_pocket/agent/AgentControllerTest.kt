@@ -112,6 +112,38 @@ class AgentControllerTest {
         assertNull(chat.timeline.goal)
     }
 
+    @Test fun inventoryActionsRequireTheListedRowAndTheSameConnectedOwner() = runBlocking {
+        replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"mcpReconnect\":true,\"mcpToggle\":true}") }
+        replies["inventory"] = { """{
+            "mcpServers":[{"name":"off","status":"disabled"},{"name":"available","toolCount":2}],
+            "skills":[{"name":"review"},{"skip":true}],"subagents":[{"name":"worker"}],
+            "instructionFiles":[{"path":"/work/CLAUDE.md","exists":true},{"path":"../../unlisted"}]
+        }""" }
+        replies["instruction-file"] = { """{"text":"old text"}""" }
+        controller.startNew("claude")
+        val activity = controller.activity
+        val inventory = checkNotNull(activity.inventory(chat))
+        val (off, active) = inventory.servers
+        assertEquals("review", inventory.skills.single().name)
+        assertEquals("worker", inventory.subagents.single().name)
+        assertTrue(!activity.server(chat, inventory, off, true))
+        assertTrue(activity.server(chat, inventory, off, false))
+        assertEquals("true", sent.last().second["enabled"]!!.jsonPrimitive.content)
+        assertTrue(activity.server(chat, inventory, active, true))
+        assertEquals(1, ops("mcp-reconnect"))
+        assertTrue(!inventory.canManage(chat.copy(backendId = "acp:test"), active, false))
+        val file = inventory.files.single()
+        assertEquals("old text", activity.instruction(chat, inventory, file))
+        assertTrue(!activity.saveInstruction(chat, inventory, AgentInstruction(file.path, true, file.scope), "fake"))
+        assertTrue(activity.saveInstruction(chat, inventory, file, "new text"))
+        controller.startNew("claude")
+        assertTrue(!activity.server(chat, inventory, active, true))
+        assertNull(activity.instruction(chat, inventory, file))
+        assertTrue(!activity.saveInstruction(chat, inventory, file, "stale"))
+        assertEquals(1, ops("mcp-reconnect"))
+        assertEquals(1, ops("instruction-file-save"))
+    }
+
     @Test fun loginIsACapabilityBoundActionAndDoesNotSubmitAPrompt() {
         replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"auth\":{\"login\":true}}") }
         controller.startNew("claude")

@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 interface AgentPalette {
     fun key(event: KeyEvent): Boolean
     fun pick(): Boolean
+    fun destination(chat: AgentChat, name: String, current: () -> Boolean)
 
     @Composable
     fun Candidates(
