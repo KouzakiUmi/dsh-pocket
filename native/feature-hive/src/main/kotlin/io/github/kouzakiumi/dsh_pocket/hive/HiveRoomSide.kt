@@ -165,13 +165,6 @@ private fun HiveMemberRow(
                 if (done + said > 0) Text(s.roomSideTasks + " " + done + " · " + s.roomSideSaid + " " + said,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (callbacks.onManageMember != null) {
-                TextButton({ close?.invoke(); callbacks.onManageMember.invoke(room, seat.id) },
-                    Modifier.testTag("hive-side-mode-" + seat.id)) {
-                    Text(mode?.let { s.hiveModeName(it) } ?: s.shellPanelModel,
-                        color = if (skipsHiveApproval(mode)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                }
-            }
             if (callbacks.onSelectRecipient != null && host.canAddress(seat, state.disabledLocally)) {
                 IconButton({
                     callbacks.onSelectRecipient.invoke(room, seat.id)
@@ -179,6 +172,25 @@ private fun HiveMemberRow(
                 }, Modifier.semantics { contentDescription = s.roomSideSayTo(seat.displayName) }
                     .testTag("hive-side-to-" + seat.id)) {
                     Text("@", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        if (place != null && (callbacks.onManageSeat != null || callbacks.onManageMember != null)) {
+            fun inspect(panel: HiveSeatPanel) {
+                close?.invoke()
+                if (callbacks.onManageSeat != null) callbacks.onManageSeat.invoke(room, seat.id, panel)
+                else callbacks.onManageMember?.invoke(room, seat.id)
+            }
+            Row(Modifier.padding(start = 28.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton({ inspect(HiveSeatPanel.Mode) }, Modifier.testTag("hive-side-mode-" + seat.id),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(s.hiveModeBadge(mode), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (skipsHiveApproval(mode)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                }
+                TextButton({ inspect(HiveSeatPanel.Model) }, Modifier.testTag("hive-side-model-" + seat.id)
+                    .semantics { contentDescription = seat.displayName + " · " + s.shellPanelModel },
+                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(s.shellPanelModel + " ⌄", maxLines = 1)
                 }
             }
         }
