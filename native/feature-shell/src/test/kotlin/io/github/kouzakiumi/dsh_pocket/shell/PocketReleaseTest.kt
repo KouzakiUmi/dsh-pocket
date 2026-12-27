@@ -2,7 +2,10 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -15,6 +18,80 @@ class PocketReleaseTest {
 
     private val offer = PocketRelease("v2.3.26+52", "2.3.26", 52, "## 中文\r\n说明\r\n### English\r\nNotes",
         UpdateAsset("dsh-pocket-2.3.26-arm64.apk", "af".repeat(32), 88))
+
+    private val installed = InstalledPocket("2.3.25", 51)
+    private fun stable() = JSONObject("""{"draft":false,"prerelease":false,"tag_name":"v2.3.26+52","assets":[
+        {"name":"dsh-pocket-2.3.26-arm64.apk","size":88,"digest":"sha256:${offer.apk.digest}",
+         "browser_download_url":"$RELEASES/download/v2.3.26%2B52/dsh-pocket-2.3.26-arm64.apk"}]}""")
+
+    @Test fun upgradedHomeWithoutWelcomeFlagChecksOnlyIfEnabledAndDue() {
+        val state = PocketUpdateStatus(loaded = true, auto = true, current = installed)
+        val keys = mutableListOf<String>()
+        assertTrue(state.automaticDue(100) { keys += it; null })
+        assertEquals(listOf("update_public_apk_${POCKET_REPO}_last_checked",
+            "update_public_apk_${POCKET_REPO}_last_attempt"), keys)
+        assertFalse(state.automaticDue(100) { 90L })
+        for (paused in listOf(state.copy(loaded = false), state.copy(auto = false), state.copy(checking = true),
+            state.copy(saving = true), state.copy(task = UpdateTask.Downloading))) {
+            assertFalse(paused.automaticDue(100) { error("Should not read timestamps") })
+        }
+    }
+
+    @Test fun networkTimeoutAndQuotaUseTheExactPublicSnapshotWithinOneDeadline(): Unit = runBlocking {
+        val failures = listOf<() -> Unit>(
+            { throw SocketTimeoutException() }, { throw IOException() },
+            { requireUpdateResponse(503, null, false) }, { requireUpdateResponse(429, null, false) },
+            { requireUpdateResponse(403, "0", false) }, { requireUpdateResponse(403, null, true) },
+        )
+        for (fail in failures) {
+            var now = 0L
+            val calls = mutableListOf<String>()
+            val found = latestPocketRelease(installed, metadata = { url, timeout ->
+                calls += url
+                if (calls.size == 1) fail()
+                assertEquals(5_000L, timeout)
+                stable()
+            }, stableLocation = { timeout ->
+                assertEquals(8_000L, timeout)
+                now += 3_000
+                "$RELEASES/tag/v2.3.26%2B52"
+            }, elapsedMillis = { now })
+            assertEquals(offer.copy(notes = ""), found?.first)
+            assertEquals(listOf("https://api.github.com/repos/$POCKET_REPO/releases/latest",
+                "$RELEASES/download/metadata-v2.3.26+52/pocket-release.json"), calls)
+        }
+    }
+
+    @Test fun rejectedMalformedAndCancelledChecksCannotConsultASecondSource(): Unit = runBlocking {
+        var redirects = 0
+        val rejected = listOf<() -> JSONObject>(
+            { requireUpdateResponse(403, "1", false); stable() },
+            { requireUpdateResponse(404, null, false); stable() },
+            { throw CancellationException() }, { JSONObject() },
+            { stable().put("draft", true) },
+            { stable().apply { getJSONArray("assets").getJSONObject(0).put("digest", "invalid") } },
+        )
+        for (read in rejected) {
+            assertTrue(runCatching {
+                latestPocketRelease(installed, { _, _ -> read() }, { redirects++; "$RELEASES/tag/v2.3.26+52" })
+            }.isFailure)
+        }
+        assertEquals(0, redirects)
+    }
+
+    @Test fun redirectOnlyConfirmsInstalledBuildAndCannotAuthorizeMismatchedOrLateAssets(): Unit = runBlocking {
+        suspend fun fallback(location: String, delay: Long = 0): Pair<PocketRelease, String?>? {
+            var time = 100L
+            return latestPocketRelease(installed, { url, _ ->
+                if (url.startsWith("https://api.github.com/")) throw SocketTimeoutException()
+                stable()
+            }, { time += delay; location }, { time })
+        }
+        assertNull(fallback("$RELEASES/tag/v2.3.25+51"))
+        assertTrue(runCatching { fallback("https://example.test/tag/v2.3.26+52") }.isFailure)
+        assertTrue(runCatching { fallback("$RELEASES/tag/v2.3.26+53") }.isFailure)
+        assertTrue(runCatching { fallback("$RELEASES/tag/v2.3.26+52", 8_001) }.isFailure)
+    }
 
     @Test fun cacheReadsFlutterManifestsWithTheSameAssetAndVersionRestrictions() {
         val date = "2026-01-01T13:00:00Z"
