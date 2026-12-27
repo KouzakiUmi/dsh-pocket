@@ -18,7 +18,8 @@ internal val pluginSurfaceRevision = mutableLongStateOf(0L)
 private const val SURFACE_KEY = "native_plugins.off"
 
 internal fun updatePluginSurface(raw: String?, host: String, pkg: String, surface: String, enabled: Boolean): String {
-    require(host.isNotBlank() && validPluginName(pkg) && (surface in extensionSurfaces || surface == "panels"))
+    require(host.isNotBlank() && validPluginName(pkg) &&
+        (surface in extensionSurfaces || surface == "panels" || surface == TURN_NOTE))
     val existing = if (raw.isNullOrBlank()) emptyMap() else Json.parseToJsonElement(raw).jsonObject
     val key = "$host|$pkg"
     val hidden = existing[key]?.jsonArray.orEmpty().toMutableSet()
@@ -108,8 +109,10 @@ internal fun PluginDetailExtensions(
                 "panels" to strings.plugslotsSurfacePanel,
                 "composer.tools" to strings.plugslotsSurfaceComposerTools,
                 "session.actions" to strings.plugslotsSurfaceSessionActions,
+                TURN_NOTE to strings.plugslotsSurfaceTurnNote,
             ).filterKeys { name ->
                 if (name == "panels") all.panels.isNotEmpty() || all.pluginPanels.isNotEmpty()
+                else if (name == TURN_NOTE) pkg in all.turnNotes
                 else all.actions.any { it.surface == name }
             }
             val owner = scope.preferenceHost

@@ -8,6 +8,25 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun turnNotesUseTheFirstReadyFeedPerEnabledPackageAndCannotActAsButtons() {
+        val declarations = json("""{"v":1,"plugins":[
+            {"pkg":"tools","contributes":{"turn.note":[{"id":"not-ready"},{"id":"note","ready":true},
+                {"id":"ignored","ready":true}]}},
+            {"pkg":"disabled","contributes":{"turn.note":[{"id":"other","ready":true}]}}
+        ]}""")
+        val all = conversationPluginsFrom(listOf(PluginBundle("tools", enabled = true, installed = true)),
+            null, declarations, "en")
+        assertEquals(mapOf("tools" to "note"), all.turnNotes)
+        assertTrue(all.actions.isEmpty())
+        val off = updatePluginSurface(null, "local:local", "tools", TURN_NOTE, false)
+        assertEquals(setOf("tools"), hiddenConversationPanels(off, "local:local", TURN_NOTE))
+        assertTrue(hiddenConversationPanels(off, "local:local", "message.actions").isEmpty())
+        val data = json("""{"2":{"text":"Read","tone":"good","action":"ignored"},"3":{"text":23}}""")
+        assertEquals("Read" to "good", pluginTurnNote(data, 2))
+        assertNull(pluginTurnNote(data, 1))
+        assertNull(pluginTurnNote(data, 3))
+    }
+
     @Test fun speechEventsRequireLocalSilenceAndCannotRestartAnInterruptedDownload() {
         val roles = PluginMediaRoles()
         assertTrue(roles.start("audio"))

@@ -18,8 +18,21 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 
 val LocalConversationExtensions = staticCompositionLocalOf<ConversationExtensions?> { null }
+
+internal fun pluginTurnNote(data: JsonElement?, turn: Int): Pair<String, String?>? {
+    val entry = (data as? JsonObject)?.get(turn.toString()) as? JsonObject ?: return null
+    val text = entry.field("text") ?: return null
+    return text to entry.field("tone")
+}
+
+private class TurnFeed(val pkg: String, val id: String) {
+    var data by mutableStateOf<JsonElement?>(null)
+    var readers = 0
+    var job: Job? = null
+}
 
 class ConversationExtensionAction internal constructor(
     private val spec: PluginActionSpec, private val runtime: PluginRuntime, private val jobs: CoroutineScope,
@@ -63,6 +76,35 @@ class ConversationExtensions internal constructor(
     val sessionActions = buttons("session.actions")
     private val strips = actions.filter { it.surface == "composer.strip" }.take(4)
     private val stripActions = strips.associateWith { ConversationExtensionAction(it, runtime, jobs) }
+    private val feeds = panes.turnNotes.entries.take(8).map { TurnFeed(it.key, it.value) }
+
+    /** All visible turns share the same per-package subscription, scoped only to this conversation. */
+    @Composable
+    fun turnNotes(turn: Int): List<Pair<String, String?>> {
+        if (feeds.isEmpty()) return emptyList()
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val notes = mutableListOf<Pair<String, String?>>()
+        for (feed in feeds) {
+            if (notes.size == 2) break
+            DisposableEffect(feed, lifecycle) {
+                if (++feed.readers == 1) feed.job = jobs.launch {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        runtime.stream.watch(feed.pkg, feed.id, pluginScope(runtime.scope.session), runtime.host::live,
+                            onData = { feed.data = it }, onStale = { ended -> if (ended) feed.data = null })
+                    }
+                }
+                onDispose {
+                    if (--feed.readers == 0) {
+                        feed.job?.cancel()
+                        feed.job = null
+                        feed.data = null
+                    }
+                }
+            }
+            pluginTurnNote(feed.data, turn)?.let { notes.add(it) }
+        }
+        return notes
+    }
 
     @Composable
     fun Strip(modifier: Modifier = Modifier) {

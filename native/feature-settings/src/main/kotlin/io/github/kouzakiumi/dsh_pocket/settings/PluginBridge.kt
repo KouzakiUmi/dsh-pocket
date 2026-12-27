@@ -6,6 +6,7 @@ internal val pluginActionName = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 internal val extensionSurfaces = listOf(
     "composer.actions", "composer.tools", "message.actions", "session.actions", "composer.strip",
 )
+internal const val TURN_NOTE = "turn.note"
 
 internal data class PluginDocument(
     val view: JsonObject,

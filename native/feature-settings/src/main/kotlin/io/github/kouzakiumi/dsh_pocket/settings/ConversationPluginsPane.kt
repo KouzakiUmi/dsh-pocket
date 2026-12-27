@@ -81,7 +81,9 @@ internal fun loadPanes(
                 if (bundles.isEmpty()) ConversationPlugins() else {
                     val hidden = withContext(Dispatchers.IO) {
                         val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
-                        (extensionSurfaces + "panels").associateWith { hiddenConversationPanels(raw, scope.preferenceHost, it) }
+                        (extensionSurfaces + "panels" + TURN_NOTE).associateWith {
+                            hiddenConversationPanels(raw, scope.preferenceHost, it)
+                        }
                     }
                     host.verify()
                     val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, host::live)
@@ -90,6 +92,7 @@ internal fun loadPanes(
                         panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
                         pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
                         actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
+                        turnNotes = all.turnNotes.filterKeys { it !in hidden.getValue(TURN_NOTE) },
                         sources = if (webAvailable) all.sources else emptyList(),
                         pages = if (webAvailable) all.pages else emptyList(),
                     )

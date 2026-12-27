@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.ui.unit.IntSize
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TokenUsage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -14,6 +18,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun turnFootnotesStayOnTheLastReplyOrAfterTheLastToolAndRequireMatchingBoundaries() {
+        val turns = sessionTurnsOf(listOf(
+            Event(Kind.Start, 2, 0, 4), Event(Kind.Reply, 3, 100, 4, 1),
+            Event(Kind.Reply, 5, 500, 4, 2, usage = TokenUsage(1100, 100), firstToken = 200),
+            Event(Kind.End, 6, 1000, 4), Event(Kind.Start, 7, 1100, 5),
+            Event(Kind.End, 10, 1500, 5), Event(Kind.Start, 11, 1600, 6),
+        ))
+        val items = listOf(
+            AssistantChatItem("old", "older page", "", seq = 1),
+            AssistantChatItem("a", "first", "", seq = 3, turn = 4),
+            UserChatItem(4, 120, "wait", emptyList(), emptyList()),
+            AssistantChatItem("b", "last", "", seq = 5, turn = 4),
+            ToolChatItem("read", "read", "{}", ToolStatus.FAILED, seq = 9, callSeq = 8),
+            AssistantChatItem("new", "unfinished", "", seq = 12, turn = 6),
+        )
+        val rows = completedTurnRows(items, turns)
+        assertEquals(setOf(5, 8), rows.keys)
+        assertEquals(4, rows.getValue(5).turn)
+        assertEquals(5, rows.getValue(8).turn)
+        assertEquals(setOf(4), completedTurnRows(items.take(3), turns).keys)
+        val s = L10n.forTag("en")
+        val variants = turns.first().footnoteVariants(s, true, "note")
+        assertTrue(variants.first().endsWith(" · note"))
+        assertTrue(variants.first().contains("1.2K tokens"))
+        assertTrue(variants.drop(1).none { "note" in it })
+        assertEquals(sessionSpanLabel(1000, s), variants.last())
+        assertTrue(turns.first().footnoteVariants(s, false, null).none { "tokens" in it })
+    }
     @Test fun referenceLabelsPreserveChineseSeparatorsEscapesAndUnfinishedFolders() {
         val raw = """Hi @[a\]b](dsh-session:ImlkIg)，@folder/file.md！@"my dir/test.md" @word"""
         assertEquals("Hi @a]b，@file.md！@test.md @word", chatMentionDisplay(raw))

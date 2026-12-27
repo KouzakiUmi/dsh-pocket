@@ -104,6 +104,7 @@ internal fun ReplyActions(
     onFork: (() -> Unit)?,
     onMenu: () -> Unit,
     regenerate: ChatReplyActions? = null,
+    footnote: ChatTurnFootnote? = null,
     extra: @Composable () -> Unit,
 ) {
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
@@ -112,7 +113,7 @@ internal fun ReplyActions(
         delay(1_400)
         copied = false
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    TurnActionLine(footnote, labels.visualStrings) {
         val label = if (copied) labels.visualStrings?.commonCopied ?: labels.markdown.copied
             else labels.visualStrings?.commonCopy ?: labels.markdown.copy
         if (label.isNotBlank()) ReplyButton(

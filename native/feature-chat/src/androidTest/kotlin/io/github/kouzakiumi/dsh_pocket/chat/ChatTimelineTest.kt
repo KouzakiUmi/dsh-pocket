@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -31,6 +32,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +43,40 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun compactFooterRetainsSpokenPluginNotesAndOpensItsOwnTurn() {
+        val s = L10n.forTag("en")
+        val rows = listOf(AssistantChatItem("footer", "answer", "", seq = 3, turn = 9))
+        val turns = sessionTurnsOf(listOf(SessionTraceEvent(Kind.Start, 2, 0, 9),
+            SessionTraceEvent(Kind.Reply, 3, 400, 9, 1), SessionTraceEvent(Kind.End, 4, 500, 9)))
+        var selected = -1
+        val footer = ChatTurnFootnotes(completedTurnRows(rows, turns), true,
+            { listOf("A note only for turn $it" to "warn") }, { selected = it })
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (selected < 0) ChatTimeline(rows, buildChatTimelineLabels(s), turnFootnotes = footer)
+            }
+        }
+        rule.onNodeWithContentDescription("A note only for turn 9", substring = true).performClick()
+        rule.runOnIdle { assertEquals(9, selected) }
+    }
+
+    @Test fun trajectoryJumpExpandsTheRequestedTurnEvenWhenNewerOnesArePresent() {
+        val s = L10n.forTag("en")
+        val events = (1..20).flatMap { turn ->
+            listOf(SessionTraceEvent(Kind.Start, turn * 4, 0, turn),
+                SessionTraceEvent(Kind.Reply, turn * 4 + 1, 10, turn, 1),
+                SessionTraceEvent(Kind.End, turn * 4 + 2, 20, turn))
+        }
+        val turns = sessionTurnsOf(events)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionTrajectory(turns, emptyList(), s, false, false, {}, {}, initialTurn = 7)
+            }
+        }
+        rule.onNodeWithTag("session-span-29").assertIsDisplayed()
+        rule.onNodeWithTag("session-span-81").assertDoesNotExist()
+    }
 
     @Test fun longHistoryKeepsOnlyVisibleRowsAndOpensTheLastChunkBeyondOneMiB() {
         val text = "a".repeat(1024 * 1025) + "final marker"

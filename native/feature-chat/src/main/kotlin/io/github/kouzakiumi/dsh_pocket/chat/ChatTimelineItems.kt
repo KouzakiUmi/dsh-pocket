@@ -83,8 +83,9 @@ internal fun ChatTimelineItem(
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     onVisualDraft: ((String) -> Unit)? = null,
+    footnote: ChatTurnFootnote? = null,
 ) {
-    Box(
+    Column(
         Modifier
             .widthIn(max = DshSpace.readingWidth)
             .fillMaxWidth()
@@ -111,6 +112,7 @@ internal fun ChatTimelineItem(
                 labels = labels,
                 onFork = onFork,
                 replyActions = replyActions,
+                footnote = footnote,
                 onVisualDraft = onVisualDraft,
                 onQuote = onQuote,
                 onLink = onLink,
@@ -135,6 +137,7 @@ internal fun ChatTimelineItem(
             )
             is NoticeChatItem -> NoticeMessage(item, itemKey, labels, onNotice)
         }
+        if (!showActions && footnote != null) labels.visualStrings?.let { TurnLabel(footnote, it) }
     }
 }
 
@@ -224,6 +227,7 @@ private fun AssistantMessage(
     itemKey: String,
     labels: ChatTimelineLabels,
     replyActions: (@Composable (AssistantChatItem) -> Unit)?,
+    footnote: ChatTurnFootnote?,
     onVisualDraft: ((String) -> Unit)?,
     onFork: ((AssistantChatItem) -> Unit)?,
     onQuote: ((String) -> Unit)?,
@@ -285,7 +289,8 @@ private fun AssistantMessage(
         if (!item.streaming && timeline.stamp == itemKey) item.time?.takeIf { it > 0 }?.let { time ->
             MessageStamp(time, item.model)
         }
-        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true }, regenerate = regenerate) {
+        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true },
+            regenerate = regenerate, footnote = footnote) {
             replyActions?.invoke(item)
         }
         VersionNavigation(item.seq?.let { actions?.byReply?.get(it) }, labels.visualStrings, "$TIMELINE_ITEM_TAG-$itemKey")

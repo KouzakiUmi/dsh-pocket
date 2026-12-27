@@ -156,6 +156,7 @@ data class ChatScreenCallbacks(
     val onPreviewKey: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
     val onExpand: ((Boolean) -> Unit)? = null,
     val onPickMention: (() -> Boolean)? = null,
+    val turnFootnotes: ChatTurnFootnotes? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -393,6 +394,7 @@ fun ChatScreen(
                         onFileAttachment = callbacks.onFileAttachment,
                         loadImage = callbacks.loadImage,
                         replyActions = callbacks.replyActions,
+                        turnFootnotes = callbacks.turnFootnotes,
                         visualOwner = visualOwner,
                         onVisualDraft = { answer ->
                             val now = currentState
