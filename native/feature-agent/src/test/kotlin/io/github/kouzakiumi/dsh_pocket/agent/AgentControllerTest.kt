@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
@@ -692,6 +693,163 @@ class AgentControllerTest {
         reply.completeExceptionally(DshTransportException("lost"))
         assertTrue(chat.answering.isEmpty())
         assertEquals(1, chat.timeline.permissions.size)
+    }
+
+    private fun askPermission(options: String = """[{"id":"yes","kind":"allow-once"},{"id":"rule","kind":"allow-always"}]"""): AgentPermissionRequest {
+        pushes.tryEmit(events(
+            """{"type":"permission.request","request":{"requestId":"r","toolName":"shell","options":$options}}""",
+            key = chat.key!!,
+        ))
+        return chat.timeline.permissions.single()
+    }
+
+    @Test fun onlyConfirmedSessionGrantsSwitchTheLiveConversationAndSettledCardsNeedNoAnswer() {
+        open()
+        val request = askPermission()
+        val shown = chat
+        val mode = CompletableDeferred<String>()
+        replies["mode"] = { mode.await() }
+        val allow = controller.actions {}.onAllowForSession!!
+        allow(shown, request, false)
+        controller.actions(current = { false }) {}.onAllowForSession!!(shown, request, true)
+        controller.actions(enabled = { false }) {}.onAllowForSession!!(shown, request, true)
+        assertEquals(0, ops("mode"))
+        allow(shown, request, true)
+        allow(shown, request, true)
+        controller.respond("r", AgentPermissionDecision.ALLOW_ALWAYS, "rule")
+        val args = sent.single { it.first == "mode" }.second
+        assertEquals("claude/s1", args["key"]?.jsonPrimitive?.content)
+        assertEquals("bypassPermissions", args["mode"]?.jsonPrimitive?.content)
+        pushes.tryEmit(events("""{"type":"permission.settled","requestId":"r","outcome":"allowed-once"}"""))
+        mode.complete("""{"mode":"bypassPermissions","synthetic":true}""")
+        assertTrue(chat.timeline.permissions.isEmpty())
+        assertTrue(chat.capabilities.syntheticBypass)
+        assertEquals(0, ops("permission"))
+        replies["mode"] = { "{}" }
+        controller.actions {}.controls.onMode(chat.safeDefaultMode, false)
+        assertEquals("default", chat.capabilities.mode)
+        assertFalse(chat.capabilities.syntheticBypass)
+    }
+
+    @Test fun anOlderHostGetsOnlyTheOriginalOnceOptionAfterTheModeAcknowledgement() {
+        open("codex")
+        val request = askPermission()
+        val mode = CompletableDeferred<String>()
+        replies["mode"] = { mode.await() }
+        controller.allowForSession(chat, request, riskAccepted = true)
+        assertEquals("full-access", sent.single { it.first == "mode" }.second["mode"]?.jsonPrimitive?.content)
+        assertEquals(0, ops("permission"))
+        mode.complete("{}")
+        val args = sent.single { it.first == "permission" }.second
+        assertEquals("codex/s1", args["key"]?.jsonPrimitive?.content)
+        assertEquals("r", args["requestId"]?.jsonPrimitive?.content)
+        val decision = args.getValue("decision").jsonObject
+        assertEquals("allow-once", decision["kind"]?.jsonPrimitive?.content)
+        assertEquals("yes", decision["optionId"]?.jsonPrimitive?.content)
+        assertEquals("auto", chat.safeDefaultMode)
+        assertEquals(setOf("r"), chat.answering)
+    }
+
+    @Test fun aChangedCardOrRetiredRouteNeverInheritsTheModeFallback() {
+        open()
+        val first = askPermission()
+        val shown = chat
+        val replacement = askPermission()
+        controller.allowForSession(shown, first, riskAccepted = true)
+        assertEquals(0, ops("mode"))
+        val mode = CompletableDeferred<String>()
+        replies["mode"] = { mode.await() }
+        controller.allowForSession(chat, replacement, riskAccepted = true)
+        val latest = askPermission()
+        mode.complete("{}")
+        assertEquals(0, ops("permission"))
+        val second = CompletableDeferred<String>()
+        replies["mode"] = { second.await() }
+        var active = true
+        controller.allowForSession(chat, latest, riskAccepted = true) { active }
+        active = false
+        second.complete("{}")
+        assertEquals(2, ops("mode"))
+        assertEquals(0, ops("permission"))
+        assertTrue(chat.answering.isEmpty())
+    }
+
+    @Test fun aFailedOrOverruledModeChangeNeverFallsBackToApproval() {
+        open()
+        val request = askPermission()
+        replies["mode"] = { throw DshRemoteException("agent-backends/failed", "denied") }
+        controller.allowForSession(chat, request, riskAccepted = true)
+        assertTrue(controller.state.value.notice is AgentNotice.Failed)
+        assertFalse(chat.configuring)
+        replies["mode"] = { """{"mode":"plan"}""" }
+        controller.allowForSession(chat, request, riskAccepted = true)
+        assertTrue(controller.state.value.notice is AgentNotice.ConfigUnconfirmed)
+        val pending = CompletableDeferred<String>()
+        replies["mode"] = { pending.await() }
+        controller.allowForSession(chat, request, riskAccepted = true)
+        pushes.tryEmit(events("""{"type":"mode.changed","mode":"default"}"""))
+        pending.complete("{}")
+        assertEquals("default", chat.capabilities.mode)
+        assertEquals(0, ops("permission"))
+        assertTrue(chat.answering.isEmpty())
+    }
+
+    @Test fun reopeningTheSameKeyDropsAFormerAttachmentsModeConfirmationAndReply() {
+        open()
+        val first = askPermission()
+        val shown = chat
+        val grant = controller.actions {}.onAllowForSession!!
+        val mode = CompletableDeferred<String>()
+        replies["mode"] = { mode.await() }
+        grant(shown, first, true)
+        open()
+        val fresh = askPermission()
+        grant(shown, first, true)
+        mode.complete("""{"mode":"bypassPermissions","synthetic":true}""")
+        assertTrue(chat.timeline.permissions.single() === fresh)
+        assertTrue(chat.answering.isEmpty())
+        assertFalse(chat.configuring)
+        assertFalse(chat.capabilities.syntheticBypass)
+        assertNull(chat.capabilities.mode)
+        assertEquals(1, ops("mode"))
+        assertEquals(0, ops("permission"))
+    }
+
+    @Test fun malformedOrAmbiguousScopesCannotBecomeGrantsAndBackendRulesKeepTheirIds() {
+        open()
+        for (bad in listOf(
+            """[{"kind":"allow-once"}]""",
+            """[{"id":"rule","kind":"allow-always"}]""",
+            """[{"id":"a","kind":"allow-once"},{"id":"b","kind":"allow-once"}]""",
+            """[{"id":"a","kind":"allow-once"},{"id":"a","kind":"allow-always"}]""",
+            """[{"id":"a","kind":"reject","label":"Allow"}]""",
+        )) {
+            val request = askPermission(bad)
+            controller.allowForSession(chat, request, riskAccepted = true)
+            controller.respond("r", AgentPermissionDecision.ALLOW_ONCE)
+        }
+        assertEquals(0, ops("mode"))
+        assertEquals(0, ops("permission"))
+        askPermission()
+        controller.respond("r", AgentPermissionDecision.ALLOW_ALWAYS, "rule")
+        val decision = sent.single { it.first == "permission" }.second.getValue("decision").jsonObject
+        assertEquals("allow-always", decision["kind"]?.jsonPrimitive?.content)
+        assertEquals("rule", decision["optionId"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun anUnknownBackendMustExplicitlyOfferARecognizedModeId() {
+        open("acp:custom")
+        val request = askPermission()
+        controller.allowForSession(chat, request, riskAccepted = true)
+        assertEquals(0, ops("mode"))
+        val restricted = chat.copy(capabilities = chat.capabilities.copy(modes = listOf(AgentOption("plan", "full-access"))))
+        assertNull(restricted.sessionGrant(request))
+        val offered = restricted.copy(capabilities = restricted.capabilities.copy(
+            modes = restricted.capabilities.modes + AgentOption("danger-full-access", "Full")))
+        assertEquals("danger-full-access", offered.sessionGrant(request)?.mode)
+        assertEquals("plan", offered.safeDefaultMode)
+        controller.allowForSession(offered, request, riskAccepted = true)
+        assertEquals(0, ops("mode"))
     }
 
     @Test fun stopNamesTheTurnThatWasSeen() {

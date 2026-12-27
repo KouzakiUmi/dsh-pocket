@@ -182,7 +182,7 @@ internal fun AgentController.actions(
     onBack: () -> Unit,
 ) = AgentScreenActions(
     loadImage = loadImage,
-    controls = this.controlActions(),
+    controls = this.controlActions(current),
     activity = this.activity,
     onBack = onBack,
     onRefresh = this::refresh,
@@ -204,10 +204,13 @@ internal fun AgentController.actions(
     onInterrupt = { turn, message, images, files ->
         interruptAndSend(turn, message, images, files) { current() && state.value.chat?.backendId?.let(enabled) == true }
     },
-    ownsRequest = this.activity::ownsRequest,
+    ownsRequest = { current() && activity.ownsRequest(it) },
     ownsComposer = { shown -> current() && activity.ownsComposer(shown) },
     onStop = this::stop,
     onRespond = this::respond,
+    onAllowForSession = { chat, request, accepted ->
+        allowForSession(chat, request, accepted) { current() && enabled(chat.backendId) }
+    },
     onAnswer = this::answerQuestion,
     onComposerAnswer = this::answerFromComposer,
     onHandoff = { shown, target, draft -> enabled(target) && continueInAgent(shown, target, draft) },

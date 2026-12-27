@@ -128,6 +128,7 @@ internal fun AgentWelcome(
     strings: L10n,
     onSuggestion: (String) -> Unit,
     onControls: () -> Unit,
+    onResetMode: () -> Unit,
 ) {
     val suggestions = remember(strings) {
         with(strings) {
@@ -160,7 +161,7 @@ internal fun AgentWelcome(
         options = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.widthIn(max = 160.dp)) {
-                    AgentControlChip(chat, strings, mode = true, onOpen = onControls)
+                    AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
                 }
                 chat.folder?.let { folder ->
                     ChatGlyph(0xe01c, size = 16, color = MaterialTheme.colorScheme.onSurfaceVariant)

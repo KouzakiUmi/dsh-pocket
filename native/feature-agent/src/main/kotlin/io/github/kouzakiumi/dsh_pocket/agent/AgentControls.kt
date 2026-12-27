@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -73,28 +77,58 @@ internal val AgentChat.hasModelPicker: Boolean
     get() = capabilities.models.isNotEmpty() || capabilities.efforts.isNotEmpty()
 
 internal val AgentChat.showsMode: Boolean
-    get() = capabilities.modes.isNotEmpty() || isBypassMode(capabilities.mode)
+    get() = capabilities.modes.isNotEmpty() || !capabilities.mode.isNullOrBlank()
 
 /** Model and mode have separate entry points. Both use the same verified readback and risk prompt. */
 @Composable
 internal fun AgentControlChip(
-    chat: AgentChat, strings: L10n, mode: Boolean, channelAvailable: Boolean = false, onOpen: () -> Unit,
+    chat: AgentChat, strings: L10n, mode: Boolean, channelAvailable: Boolean = false,
+    onReset: (() -> Unit)? = null, onOpen: () -> Unit,
 ) {
     val capabilities = chat.capabilities
     if (mode && !chat.showsMode || !mode && !chat.hasModelPicker && !channelAvailable) return
 
     fun label(options: List<AgentOption>, id: String?) = id?.let { options.firstOrNull { it.id == id }?.label ?: id }
-    val summary = if (mode) label(capabilities.modes, capabilities.mode) ?: strings.commonDefault else listOfNotNull(
+    val summary = if (mode) {
+        val id = capabilities.mode ?: chat.safeDefaultMode
+        capabilities.modes.firstOrNull { it.id == id }?.label ?: when (id) {
+            "default" -> strings.commonDefault
+            "auto" -> strings.agentModeAuto
+            "full-access", "danger-full-access", "full_access" -> strings.agentModeFullAccess
+            else -> if (isBypassMode(id)) strings.agentModeBypass else id
+        }
+    } else listOfNotNull(
         label(capabilities.models, capabilities.model),
         label(capabilities.efforts, capabilities.effort),
     ).joinToString(" · ").ifEmpty { strings.agentControlModel }
     val tag = if (mode && (chat.hasModelPicker || channelAvailable)) AgentControlTags.Mode else AgentControlTags.Open
-    val color = if (mode && isBypassMode(capabilities.mode)) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurfaceVariant
+    val connected = chat.connection == AgentConnection.Connected
+    if (mode && isBypassMode(capabilities.mode) && onReset != null) {
+        val colors = DshThemeTokens.colors
+        val foreground = colors.onWarningContainer
+        Surface(color = colors.warningContainer, shape = CircleShape) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onOpen, Modifier.weight(1f, fill = false).testTag(tag),
+                    enabled = connected, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    ChatGlyph(0xe082, size = 16, color = foreground)
+                    Text(summary, Modifier.padding(start = 4.dp), color = foreground,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onReset, Modifier.size(36.dp).testTag("agent-mode-quick-reset"),
+                    enabled = connected && !chat.configuring && !chat.sending) {
+                    Surface(color = foreground.copy(alpha = 0.14f), shape = CircleShape) {
+                        ChatGlyph(0xe002, strings.agentControlModeResetBypass, size = 17, color = foreground)
+                    }
+                }
+            }
+        }
+        return
+    }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
     TextButton(
         onClick = onOpen,
         modifier = Modifier.testTag(tag),
-        enabled = chat.connection == AgentConnection.Connected && (!mode || capabilities.modes.isNotEmpty()),
+        enabled = connected,
         contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
         if (mode) ChatGlyph(0xe083, size = 16, color = color)
@@ -116,7 +150,9 @@ internal fun ControlsDialog(
 ) {
     val capabilities = chat.capabilities
     val enabled = !chat.configuring && !chat.sending
-    var risky by remember { mutableStateOf<String?>(null) }
+    var risky by remember(chat.activity.attachment, capabilities.mode, capabilities.modes, enabled) {
+        mutableStateOf<String?>(null)
+    }
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -166,7 +202,7 @@ internal fun ControlsDialog(
                         ) { actions.onEffort(option.id) }
                     }
                 }
-                if (capabilities.modes.isNotEmpty()) {
+                if (chat.showsMode) {
                     Section(strings.agentControlMode)
                     if (capabilities.syntheticBypass && isBypassMode(capabilities.mode)) {
                         Text(strings.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
