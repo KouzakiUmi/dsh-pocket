@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -464,7 +465,26 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                                 onChanged = ::refresh)
                         }
                     }
-                    Box(Modifier.fillMaxWidth().padding(16.dp)) { PluginControl(content.second, drafts) }
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        PluginControl(content.second, drafts)
+                        val channel = panel.micro
+                        if (channel != null && (runtime.openPanel == null || runtime.openPanel == panel)) {
+                            var line by remember { mutableStateOf<String?>(null) }
+                            LaunchedEffect(lifecycle, pluginSurfaceRevision.longValue) {
+                                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                                    try {
+                                        runtime.stream.micro(panel.pkg, channel, target, runtime.host::live) {
+                                            line = it.field("text")
+                                        }
+                                    } finally { line = null }
+                                }
+                            }
+                            line?.let {
+                                Text(it, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
             }
         }

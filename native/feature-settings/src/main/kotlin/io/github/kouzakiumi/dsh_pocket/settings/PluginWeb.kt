@@ -21,6 +21,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.io.File
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.Base64
@@ -135,6 +136,42 @@ class PluginWebHost(
             val request = request("dsh-go/v1/stream", true).build()
             check(current())
             return http.newWebSocket(request, listener)
+        }
+
+        fun clip(pkg: String, source: PluginMediaEffect, file: File): String {
+            require(validPluginName(pkg) && source.type == "audio" && source.op == "play")
+            val id = checkNotNull(source.resource)
+            require(id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")) && source.lease.length in 1..256)
+            val params = buildMap {
+                put("lease", source.lease)
+                source.key?.let { put("key", it) }
+            }
+            val request = request("dsh-go/v1/media/$pkg/$id", true, params).build()
+            val client = http.newBuilder().callTimeout(35, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+            check(current())
+            return client.newCall(request).execute().use { reply ->
+                check(current() && reply.code == 200)
+                val type = checkNotNull(reply.header("Content-Type")).substringBefore(';').trim().lowercase()
+                check(type in pluginClipTypes)
+                val body = checkNotNull(reply.body)
+                check(body.contentLength() <= pluginClipBytes)
+                body.byteStream().use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var total = 0
+                        while (true) {
+                            check(current())
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            total += size
+                            check(total <= pluginClipBytes)
+                            output.write(buffer, 0, size)
+                        }
+                        check(total > 0 && current())
+                    }
+                }
+                type
+            }
         }
 
         fun invoke(body: JsonObject): JsonObject {
@@ -252,6 +289,12 @@ class PluginWebHost(
     ): JsonObject = withContext(Dispatchers.IO) {
         val body = call.body()
         Reader(local, current).invoke(body).also { check(current()) }
+    }
+
+    internal suspend fun pluginClip(
+        local: Boolean, pkg: String, source: PluginMediaEffect, file: File, current: () -> Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        Reader(local, current).clip(pkg, source, file)
     }
 
     /** The URL is derived from the owning contribution, never from a remote image URL. */

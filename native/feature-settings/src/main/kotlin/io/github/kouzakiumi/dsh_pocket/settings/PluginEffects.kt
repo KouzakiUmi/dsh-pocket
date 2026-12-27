@@ -16,13 +16,13 @@ internal fun JsonElement?.pluginEffects(): List<JsonObject> = when (this) {
     else -> emptyList()
 }
 
-internal fun JsonObject.supportsPluginRequirements(files: Boolean): Boolean = when (val requires = get("requires")) {
+internal fun JsonObject.supportsPluginRequirements(features: Set<String>): Boolean = when (val requires = get("requires")) {
     null -> true
-    is JsonArray -> requires.all { files && it == JsonPrimitive("files") }
+    is JsonArray -> requires.all { it.presetString() in features }
     else -> false
 }
 
-internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, files: Boolean = false): List<PluginActionSpec> = buildList {
+internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, features: Set<String>): List<PluginActionSpec> = buildList {
     val wants = (plugin["wants"] as? JsonArray).orEmpty().mapNotNull { it.presetString() }.toSet()
     for (surface in extensionSurfaces) {
         val strip = surface == "composer.strip"
@@ -38,7 +38,7 @@ internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, file
             else -> 12
         }
         val items = plugin.nested("contributes").rows(surface).filter {
-            it["ready"].presetFlag() != false && it.supportsPluginRequirements(files)
+            it["ready"].presetFlag() != false && it.supportsPluginRequirements(features)
         }.distinctBy { it.field("id") }.take(if (strip) 1 else 2)
         for (item in items) {
             val id = item.field("id")?.takeIf(pluginActionName::matches) ?: continue

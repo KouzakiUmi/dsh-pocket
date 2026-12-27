@@ -11,6 +11,55 @@ import org.junit.Test
 class PluginBridgeTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun mediaIsRestrictedToTheAuthenticatedClipRouteWithoutRedirectsOrUnknownTypes(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val host = PluginWebHost(server.port, "dsh-auth-test=fixture", 4321)
+            val file = java.io.File.createTempFile("test-clip", ".ogg")
+            try {
+                val effect = PluginMediaEffect("audio", "play", "player", "a&b", "read", "key")
+                suspend fun load() = host.pluginClip(false, "@acme/meter", effect, file) { true }
+                server.enqueue(MockResponse().setBody("clip").setHeader("Content-Type", "audio/ogg; charset=binary"))
+                assertEquals("audio/ogg", load())
+                assertEquals("clip", file.readText())
+                val request = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+                val url = checkNotNull(request.requestUrl)
+                assertEquals("/dsh-go/v1/media/@acme/meter/read", url.encodedPath)
+                assertEquals("a&b", url.queryParameter("lease"))
+                assertEquals("key", url.queryParameter("key"))
+                assertEquals("127.0.0.1:4321", request.getHeader("Host"))
+                assertEquals("dsh-auth-test=fixture", request.getHeader("Cookie"))
+                server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/not-a-clip"))
+                server.enqueue(MockResponse().setBody("html").setHeader("Content-Type", "text/html"))
+                server.enqueue(MockResponse().setBody("").setHeader("Content-Type", "audio/wav"))
+                repeat(3) { assertTrue(runCatching { load() }.isFailure) }
+                assertTrue(runCatching { host.pluginClip(false, "other", effect, file) { false } }.isFailure)
+                assertEquals(4, server.requestCount)
+            } finally { file.delete() }
+        }
+    }
+
+    @Test fun microCaptionRejectsReplayedEpochsOversizedLinesAndForeignFields() {
+        val channel = PluginMicroChannel("meter", "caption", pluginScope("session"))
+        assertEquals("session", channel.subscribe("m1").nested("scope").field("sessionId"))
+        fun update(rev: String, data: String) = channel.receive(json("""{"t":"micro.data","sub":"m1",
+            "rev":"$rev","data":$data}"""))
+        val first = "0000000000000000.1"
+        val next = "0000000000000000.2"
+        val newEpoch = "0000000000000001.3"
+        val line = """{"text":"Read","progress":0.5}"""
+        assertEquals("Read", update(first, line)?.field("text"))
+        assertNull(update(first, line))
+        assertNull(update(newEpoch, line))
+        assertNull(update(next, """{"progress":"0.5"}"""))
+        assertNull(update(next, """{"progress":1.1}"""))
+        assertNull(update(next, """{"text":"data","action":"read"}"""))
+        assertNull(update(next, buildJsonObject { put("text", "🎵".repeat(241)) }.toString()))
+        assertEquals(json(line), update(next, line))
+        channel.subscribe("m1")
+        assertEquals(json(line), update(newEpoch, line))
+    }
+
     @Test fun selectedBytesHonorUnknownSizesAndOwnerRevocation(): Unit = runBlocking {
         fun budget() = object : PluginFileBudget {
             override fun metadata(sizes: List<Long?>) = Unit

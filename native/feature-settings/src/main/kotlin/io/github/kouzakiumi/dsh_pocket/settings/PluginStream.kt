@@ -22,19 +22,69 @@ internal class PluginStream(
         val onData: (JsonElement) -> Unit,
         val onStale: (Boolean) -> Unit,
         val onChanged: () -> Unit,
+        val lost: () -> Unit = {},
     )
     private var sequence = 0L
     private var loop: Job? = null
     private var socket: WebSocket? = null
     private val watches = mutableMapOf<String, Watch>()
     private val connection = MutableStateFlow<String?>(null)
-    @Volatile private var fileSession: Any? = null
-    private val files = PluginWebHost.views?.pluginFileBudget != null
+    @Volatile private var epoch: Any? = null
+    var negotiated: Set<String> = emptySet()
+        private set
+    private var offered = emptySet<String>()
+
+    private class Micro(val channel: PluginMicroChannel, val current: () -> Boolean) {
+        val pending = Channel<Pair<Any, JsonObject>>(Channel.CONFLATED)
+    }
+    private val captions = mutableMapOf<String, Micro>()
 
     /** Membership in one negotiated welcome, revoked on changed or reconnect even if an id is reused. */
-    fun fileOwner(stream: String?): () -> Boolean {
-        val token = fileSession
-        return { stream != null && token != null && fileSession === token && connection.value == stream }
+    fun owner(stream: String?): () -> Boolean {
+        val token = epoch
+        return { stream != null && token != null && epoch === token && connection.value == stream }
+    }
+
+    fun fileOwner(stream: String?): () -> Boolean = if ("files" in negotiated) owner(stream) else ({ false })
+
+    /** Keep the exact welcome alive beyond the invocation. Never replay a lease on reconnect. */
+    fun hold(current: () -> Boolean, lost: () -> Unit): () -> Unit {
+        val key = add(Watch(current, null, {}, {}, {}, lost))
+        return { remove(key) }
+    }
+
+    fun event(valid: () -> Boolean, lease: String, seq: Int, kind: String, reason: String?) {
+        val frame = pluginCapabilityEvent(negotiated, lease, seq, kind, reason) ?: return
+        if (valid()) socket?.send(frame.toString())
+    }
+
+    private fun subscribe(sid: String, sub: Micro) {
+        if (!sub.current() || "micro" !in negotiated) sub.pending.close()
+        else socket?.send(sub.channel.subscribe(sid).toString())
+    }
+
+    suspend fun micro(pkg: String, id: String, scope: JsonObject, current: () -> Boolean, data: (JsonObject) -> Unit) {
+        if (!current() || captions.size >= 8 || captions.values.count { it.channel.pkg == pkg } >= 2) return
+        val sid = "m" + ++sequence
+        val sub = Micro(PluginMicroChannel(pkg, id, scope), current)
+        val release = hold(current) {}
+        captions[sid] = sub
+        try {
+            if (connection.value != null) subscribe(sid, sub)
+            var last: JsonObject? = null
+            for ((token, value) in sub.pending) {
+                if (!current()) break
+                if (token !== epoch || value == last) continue
+                last = value
+                data(value)
+                delay(100)
+            }
+        } finally {
+            if (captions.remove(sid) != null && connection.value != null && "micro" in negotiated) {
+                socket?.send(buildJsonObject { put("t", "micro.unsub"); put("sub", sid) }.toString())
+            }
+            release()
+        }
     }
     private val waiting = mutableMapOf<String, CompletableDeferred<JsonObject?>>()
     private val early = linkedMapOf<String, Pair<Long, JsonObject>>()
@@ -62,8 +112,10 @@ internal class PluginStream(
     private fun reset() {
         socket?.close(1000, null)
         socket = null
-        fileSession = null
+        epoch = null
+        negotiated = emptySet()
         connection.value = null
+        watches.values.toList().forEach { it.lost() }
         early.clear()
         val pending = waiting.values.toList()
         waiting.clear()
@@ -136,9 +188,10 @@ internal class PluginStream(
                 val owners = watches.values.toList()
                 val client = connect(listener) { driver.isActive && owners.any { it.current() } }
                 socket = client
+                offered = pluginFeatures()
                 client.send(buildJsonObject {
                     put("t", "hello"); putJsonArray("v") { add(1) }; put("locale", locale)
-                    if (files) putJsonArray("features") { add("files") }
+                    if (offered.isNotEmpty()) putJsonArray("features") { offered.sorted().forEach { add(it) } }
                 }.toString())
                 for (watch in watches.values) {
                     if (watch.current()) watch.target?.let { client.send(it.subscribe().toString()) }
@@ -150,7 +203,7 @@ internal class PluginStream(
                     }
                     val text = raw?.getOrNull() ?: break
                     val frame = withContext(Dispatchers.Default) { Json.parseToJsonElement(text) as? JsonObject } ?: continue
-                    receive(frame)
+                    receive(frame, text)
                     retry = 1000L
                 }
             } catch (cancel: CancellationException) {
@@ -166,18 +219,35 @@ internal class PluginStream(
         }
     }
 
-    private fun receive(frame: JsonObject) {
+    private fun receive(frame: JsonObject, raw: String) {
         when (frame.field("t")) {
             "welcome" -> {
                 val id = frame.field("conn")?.takeIf { frame["v"].presetNumber() == 1L }
-                fileSession = if (files && id != null && JsonPrimitive("files") in (frame["features"] as? JsonArray).orEmpty()) Any() else null
+                if (epoch != null) {
+                    epoch = null
+                    watches.values.toList().forEach { it.lost() }
+                }
+                epoch = id?.let { Any() }
+                negotiated = if (id == null) emptySet() else (frame["features"] as? JsonArray).orEmpty()
+                    .mapNotNull { it.presetString() }.intersect(offered)
                 connection.value = id
+                captions.toMap().forEach { (sid, sub) -> subscribe(sid, sub) }
+            }
+            "micro.data", "micro.end" -> {
+                val token = epoch ?: return
+                if ("micro" !in negotiated || raw.length > 4096 || raw.toByteArray().size > 4096) return
+                val sid = frame.field("sub") ?: return
+                val sub = captions[sid]?.takeIf { it.current() } ?: return
+                if (frame.field("t") == "micro.end") captions.remove(sid)?.pending?.close()
+                else sub.channel.receive(frame)?.let { sub.pending.trySend(token to it) }
             }
             "ping" -> socket?.send(buildJsonObject {
                 put("t", "pong"); frame["at"]?.let { put("at", it) }
             }.toString())
             "changed" -> {
-                if (fileSession != null) fileSession = Any()
+                if (epoch != null) epoch = Any()
+                pluginSurfaceRevision.longValue++
+                watches.values.toList().forEach { it.lost() }
                 watches.values.toList().forEach { if (it.current()) it.onChanged() }
             }
             "done", "void" -> {
