@@ -20,6 +20,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresSkillUseNew
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplayReview
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -150,6 +153,8 @@ fun SkillSettings(
     modifier: Modifier = Modifier,
     initialSessionId: String? = null,
     onUseHostSkill: ((sessionId: String, skillName: String) -> Unit)? = null,
+    onNewWithSkill: ((String) -> Unit)? = null,
+    onReviewRoute: ((String, String) -> Unit)? = null,
     localGateway: LocalSkillGateway = UnavailableLocalSkillGateway,
 ) {
     val scope = rememberCoroutineScope()
@@ -181,6 +186,7 @@ fun SkillSettings(
         onRetryHost = controller::retryHost,
         onHostQueryChange = controller::setHostQuery,
         onOpenHostDetail = controller::openHostDetail,
+        onNewWithSkill = onNewWithSkill, onReviewRoute = onReviewRoute,
         onUseHostSkill = onUseHostSkill,
         onRetryLocal = controller::loadLocalSkills,
         onLocalQueryChange = controller::setLocalQuery,
@@ -221,6 +227,8 @@ internal fun SkillSettingsContent(
     onRequestDiscardDraft: (LocalSkillDraft) -> Unit,
     onConfirmAccept: () -> Unit,
     onConfirmCancel: () -> Unit,
+    onNewWithSkill: ((String) -> Unit)? = null,
+    onReviewRoute: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val pageTitle = when (state.mode) {
@@ -332,6 +340,7 @@ internal fun SkillSettingsContent(
             SkillPageMode.HostDetail -> hostSkillDetailItems(
                 state = state,
                 strings = strings,
+                onNewWithSkill = onNewWithSkill, onReviewRoute = onReviewRoute,
                 onUseHostSkill = onUseHostSkill,
             )
             SkillPageMode.LocalDetail -> localSkillDetailItems(
@@ -570,6 +579,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
     state: SkillSettingsState,
     strings: L10n,
     onUseHostSkill: ((sessionId: String, skillName: String) -> Unit)?,
+    onNewWithSkill: ((String) -> Unit)? = null,
+    onReviewRoute: ((String, String) -> Unit)? = null,
 ) {
     val skill = state.selectedHostSkill ?: return
     item(key = "host-detail") {
@@ -623,15 +634,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
                     }
                 }
                 val sid = state.selectedSessionId
-                if (onUseHostSkill != null && !sid.isNullOrBlank()) {
-                    Button(
-                        onClick = { onUseHostSkill(sid, skill.name) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(SkillSettingsTags.UseInChat),
-                    ) {
-                        Text(strings.featuresSkillUseHere)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onNewWithSkill != null) OutlinedButton(onClick = { onNewWithSkill(skill.name) },
+                        modifier = Modifier.weight(1f).testTag("skill-use-new")) { Text(strings.featuresSkillUseNew) }
+                    if (onUseHostSkill != null && !sid.isNullOrBlank()) {
+                        Button(onClick = { onUseHostSkill(sid, skill.name) },
+                            modifier = Modifier.weight(1f).testTag(SkillSettingsTags.UseInChat)) {
+                            Text(strings.featuresSkillUseHere)
+                        }
                     }
+                }
+                if (onReviewRoute != null && !sid.isNullOrBlank() && Regex("phone-task-[a-f0-9]{32}").matches(skill.name)) {
+                    TextButton(onClick = { onReviewRoute(sid, skill.name) },
+                        modifier = Modifier.fillMaxWidth().testTag("skill-route-review")) { Text(strings.phoneSkillReplayReview) }
                 }
             }
         }

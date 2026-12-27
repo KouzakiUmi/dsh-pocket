@@ -12,7 +12,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlin.coroutines.resume
 
 /** Both skills screens go through the existing serialized runtime worker and its validated store. */
-class PocketPhoneSkills(context: Context) : PhoneSkillsHost {
+class PocketPhoneSkills(context: Context) : PhoneSkillsHost, io.github.kouzakiumi.dsh_pocket.shell.PhoneRouteHost {
+    override suspend fun inspectRoute(activity: android.app.Activity, sessionId: String, name: String) =
+        inspectPocketRoute(activity, sessionId, name)
     private val app = context.applicationContext
 
     private suspend fun call(operation: String, fields: Map<String, Any?> = emptyMap()) =

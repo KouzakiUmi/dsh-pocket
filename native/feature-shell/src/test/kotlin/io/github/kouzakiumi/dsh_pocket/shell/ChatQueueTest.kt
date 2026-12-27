@@ -18,6 +18,51 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun phoneRouteReviewBindsTheExactAppAndOnlyQueuesOnce() = runBlocking {
+        var live = true
+        var revoked = 0
+        var count = 0
+        val app = RouteTarget("App", "org.example")
+        val review = PhoneRouteReview("Summary", "revision", listOf(app), { live }, {}) {
+            count++
+            PreparedPhoneRoute("c".repeat(32), { live }) { revoked++ }
+        }
+        assertNull(review.confirm(RouteTarget(app.label, app.packageName), true) { true })
+        assertNull(review.confirm(app, false) { true })
+        assertNull(review.confirm(app, true) { false })
+        assertEquals(0, count)
+        val route = checkNotNull(review.confirm(app, true) { true })
+        assertEquals(1, count)
+        assertNull(review.confirm(app, true) { true })
+        assertTrue(route.text(L10n.forTag("zh")).contains("mcp__phone__replay"))
+        var prompts = 0
+        assertTrue(route.queue({ true }) {
+            route.discard()
+            prompts++
+        })
+        assertFalse(route.queue({ true }) { prompts++ })
+        route.discard()
+        assertEquals(1, prompts)
+        assertEquals(0, revoked)
+        val stale = PhoneRouteReview("Changed", "rev", listOf(app), { live }, {}) {
+            live = false
+            PreparedPhoneRoute("d".repeat(32), { true }) { revoked++ }
+        }
+        assertNull(stale.confirm(app, true) { true })
+        assertEquals(1, revoked)
+    }
+
+    @Test fun uncertainRouteIsRetiredWithoutSendingTwice() = runBlocking {
+        var discarded = 0
+        var calls = 0
+        val route = PreparedPhoneRoute("a".repeat(32), { true }) { discarded++ }
+        assertTrue(runCatching { route.queue({ true }) { calls++; throw java.io.IOException() } }.isFailure)
+        assertFalse(route.queue({ true }) { calls++ })
+        route.discard()
+        assertEquals(1, discarded)
+        assertEquals(1, calls)
+    }
+
     private val refusal = DshRemoteException("rejected", "model", buildJsonObject {
         put("reason", "MODEL_DOES_NOT_SUPPORT_IMAGES")
     })

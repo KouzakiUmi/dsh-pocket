@@ -20,6 +20,33 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun changingTheChosenAppRequiresConfirmingAgainAndDoesNotSend() {
+        val targets = listOf(RouteTarget("First", "test.one"), RouteTarget("Second", "test.two"))
+        var selected: String? = null
+        var prepared: PreparedPhoneRoute? = null
+        val review = PhoneRouteReview("Summary", "rev", targets, { true }, {}) { target ->
+            selected = target.packageName
+            PreparedPhoneRoute("b".repeat(32), { true }) {}
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                PhoneRouteReviewDialog(strings, { review }, { true }, {}) { prepared = it }
+            }
+        }
+        compose.onNodeWithTag("route-prepare").assertIsNotEnabled()
+        click("route-app-test.one")
+        click("route-check")
+        compose.onNodeWithTag("route-prepare").assertIsEnabled()
+        click("route-app-test.two")
+        compose.onNodeWithTag("route-prepare").assertIsNotEnabled()
+        click("route-check")
+        compose.onNodeWithTag("route-prepare").performClick()
+        compose.runOnIdle {
+            assertEquals("test.two", selected)
+            assertFalse(checkNotNull(prepared).sending)
+        }
+    }
+
     @Test fun diagnosticsRetryAndEvictedPhoneCounterCannotExportAnotherRecord() {
         val id = "ac079df0-aab0-4a9b-95f7-85628e82d333-7"
         val host = object : PhoneTraceHost {

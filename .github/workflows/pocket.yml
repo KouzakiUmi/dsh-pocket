@@ -469,6 +469,7 @@ jobs:
             --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
             --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' --tests '*VoiceCallServiceStateTest' --tests '*SpeechCaptionReaderTest' \
             --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' --tests '*NotificationActionsTest' \
+            --tests '*PhoneSkillReplay*Test' --tests '*SkillReplaySupportTest' --tests '*PhoneSkillBundleReaderTest' \
             --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 
       - name: Cold-start Pocket and check upgrade routing on a disposable Android 11 device

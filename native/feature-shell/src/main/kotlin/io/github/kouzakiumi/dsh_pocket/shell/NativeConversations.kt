@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
@@ -720,9 +721,43 @@ private fun HostDestinations(
             if (selected != null) TerminalRoute(carrier, selected.id, strings, back)
             else LaunchedEffect(Unit) { back() }
         }
-        composable<SkillSettingsPage> {
-            val selected = model.selection
+        composable<SkillSettingsPage> { entry ->
+            val selected = remember(entry) { model.selection }
+            val activity = androidx.activity.compose.LocalActivity.current
+            val service = application?.phoneSkills as? PhoneRouteHost
+            fun current() = model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry
+            fun canReview() = current() && model.managedLocal && !model.safeMode && selected?.phoneRoute?.sending != true
+            var review by remember(entry) { mutableStateOf<String?>(null) }
+            review?.let { name ->
+                if (selected != null && service != null && activity != null) key(name) {
+                    PhoneRouteReviewDialog(strings, read = { service.inspectRoute(activity, selected.id, name) },
+                        current = ::canReview, close = { review = null }, selected = { prepared ->
+                            if (canReview()) {
+                                selected.phoneRoute?.discard()
+                                selected.phoneRoute = prepared
+                                review = null
+                                back()
+                            } else prepared.discard()
+                        })
+                }
+            }
             SkillSettings(carrier, strings, back, initialSessionId = selected?.id,
+                onNewWithSkill = { name ->
+                    val blank = model.newChat
+                    if (current() && blank != null && !blank.busy &&
+                        name.isNotBlank() && name.none { it.isWhitespace() || it.isISOControl() }) {
+                        model.showNewChat(selected)
+                        if (model.selection == null && model.newChat === blank) {
+                            blank.field.setTextAndPlaceCursorAtEnd("/$name " + blank.field.text)
+                            blank.generation = null
+                            back()
+                        }
+                    }
+                },
+                onReviewRoute = if (service == null || activity == null || selected == null || !model.managedLocal ||
+                    model.safeMode) null else { sid, name ->
+                    if (canReview() && selected.id == sid && isPhoneRoute(name)) review = name
+                },
                 localGateway = if (model.managedLocal) application?.phoneSkills ?: UnavailableLocalSkillGateway
                     else UnavailableLocalSkillGateway,
                 onUseHostSkill = { sessionId, skill ->
@@ -1934,6 +1969,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     hide = LocalHostUiConfig.current.hide)
             },
             queuedPrompts = {
+                chat.phoneRoute?.let { route ->
+                    PreparedPhoneRouteCard(route, strings, actions != null && !chat.busy && manualRequests.isEmpty() && !callOpen,
+                        close = {
+                            if (chat.phoneRoute === route && !route.sending) {
+                                chat.phoneRoute = null
+                                route.discard()
+                            }
+                        }, send = { if (actions != null) model.queuePhoneRoute(chat, actions, route, strings) })
+                }
                 if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
                 ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
                     actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->

@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplayQueued
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySourceChanged
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySendUncertain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatImageModelRequired
@@ -1670,6 +1673,33 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (!current(chat, actions)) throw RetiredSessionOperation()
     }
 
+    fun queuePhoneRoute(chat: Conversation, actions: SessionActions, route: PreparedPhoneRoute, s: L10n) {
+        fun owns() = current(chat, actions) && managedLocal && !safeMode && chat.phoneRoute === route
+        if (!owns() || route.sending || chat.busy || actions.pending.value.isNotEmpty()) return
+        viewModelScope.launch {
+            var submitted = false
+            val message = try {
+                val accepted = route.queue({ owns() && actions.pending.value.isEmpty() }) {
+                    submitted = true
+                    actions.commands.prompt(route.text(s), mode = PromptMode.QUEUE,
+                        timeZone = java.util.TimeZone.getDefault().id)
+                }
+                if (accepted) s.phoneSkillReplayQueued else s.phoneSkillReplaySourceChanged
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (submitted) s.phoneSkillReplaySendUncertain else s.phoneSkillReplaySourceChanged
+            } finally {
+                if (chat.phoneRoute === route) {
+                    chat.phoneRoute = null
+                    route.discard()
+                }
+            }
+            if (current(chat, actions)) android.widget.Toast.makeText(getApplication<Application>(),
+                message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun Conversation.runOperation(actions: SessionActions, failure: String, finish: () -> Unit,
                                     work: suspend () -> Unit) {
         error = null
@@ -1896,6 +1926,7 @@ internal class Conversation private constructor(
         val at = commandResults.indexOfFirst { it.id == row.id && it.tracked == row.tracked }
         commandResults = if (at < 0) commandResults + row else commandResults.toMutableList().also { it[at] = row }
     }
+    var phoneRoute by mutableStateOf<PreparedPhoneRoute?>(null)
     var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
     var importedText: String? = null
     var restoredQuote by mutableStateOf<String?>(null)
@@ -1955,6 +1986,8 @@ internal class Conversation private constructor(
     }
 
     fun close() {
+        phoneRoute?.discard()
+        phoneRoute = null
         saveDraft()
         compaction?.foreground(false)
         compaction = null
