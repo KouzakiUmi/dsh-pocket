@@ -224,8 +224,11 @@ class ChatComposerTest {
         }
         focus()
         field().performTextInput("a")
-        field().performKeyInput { pressKey(Key.Enter) }
+        // Both physical presses target the same editor after its IME has committed "a".
+        // An active composing region is expected to consume Enter without sending.
+        press(AndroidKey.KEYCODE_ENTER)
         assertEquals(listOf("send"), userEvents())
+        assertEquals("a", text())
         field().assertIsFocused()
         // Inject the physical combination as one key event with an explicit meta state.
         // This keeps the key-down/up pair together across IME and window focus changes.
