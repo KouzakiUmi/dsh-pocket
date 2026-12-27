@@ -83,6 +83,14 @@ private class LocalSshFixture : Closeable {
             object : AbstractCommandSupport(command, null) {
                 override fun run() {
                     try {
+                        if (command == "binary fixture") {
+                            outputStream.write(inputStream.readBytes())
+                            outputStream.flush()
+                            errorStream.write(byteArrayOf(9))
+                            errorStream.flush()
+                            onExit(3)
+                            return
+                        }
                         val script = inputStream.bufferedReader().readText()
                         val tag = script.lineSequence().single { it.startsWith("TAG=DSHAPP_") }.drop(4)
                         if (!script.contains("--host 127.0.0.1 --port 0 --no-open")) error("missing loopback flags")
@@ -115,6 +123,28 @@ private class LocalSshFixture : Closeable {
 }
 
 class SshLocalFixtureTest {
+    @Test(timeout = 30_000) fun executionChannelsPreserveBinaryStdinStderrAndNonZeroExit(): Unit = runBlocking {
+        LocalSshFixture().use { fixture ->
+            val ssh = JschTransport()
+            try {
+                ssh.authenticate(fixture.host.copy(pin = fixture.pin), fixture.auth) { assertEquals(fixture.pin, it) }
+                val channel = ssh.execute("binary fixture")
+                try {
+                    val bytes = byteArrayOf(0, -1, 7)
+                    channel.write(bytes)
+                    channel.eof()
+                    val received = ByteArray(3)
+                    assertEquals(3, channel.read(false, received))
+                    assertTrue(received.contentEquals(bytes))
+                    assertEquals(1, channel.read(true, received))
+                    assertEquals(9, received.first().toInt())
+                    assertEquals(3, channel.exitCode())
+                    assertEquals(0, fixture.http.requestCount)
+                } finally { channel.close() }
+            } finally { ssh.close() }
+        }
+    }
+
     @Test fun passwordFirstTrustAttachAndRealCarrierShareOneLoopbackLogin(): Unit = runBlocking {
         LocalSshFixture().use { fixture ->
             var accepted: SshForward? = null

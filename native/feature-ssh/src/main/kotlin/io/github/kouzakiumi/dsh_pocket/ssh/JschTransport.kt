@@ -34,17 +34,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val LOOPBACK = "127.0.0.1"
 
-internal interface SshTransport {
+internal interface SshLogin {
     val connected: Boolean
     suspend fun authenticate(
         host: SshHost,
         secrets: SshSecrets,
         verify: suspend (HostPin) -> Unit,
     )
+    fun close()
+}
+
+internal interface SshTransport : SshLogin {
     suspend fun managed(host: SshHost, action: ManagedAction): DshEndpoint
     suspend fun probe(port: Int)
     fun forward(socket: Socket, port: Int, released: () -> Unit)
-    fun close()
 }
 
 private val quiet = object : Logger {
@@ -93,7 +96,7 @@ private class CheckHost(verify: suspend (HostPin) -> Unit) : HostKeyRepository {
 }
 
 /** One connection attempt. No global JSch configuration, agent identities or platform provider changes. */
-internal class JschTransport : SshTransport {
+internal class JschTransport : SshTransport, SshExecTransport {
     private val socket = Socket(Proxy.NO_PROXY)
     private var session: Session? = null
     override val connected get() = session?.isConnected == true && !socket.isClosed
@@ -188,6 +191,9 @@ internal class JschTransport : SshTransport {
             failSsh(Problem.CONNECTION)
         }
     }
+
+    override suspend fun execute(command: String): SshCommand =
+        openCommand(session ?: failSsh(Problem.CONNECTION), command)
 
     override suspend fun managed(host: SshHost, action: ManagedAction): DshEndpoint {
         val ssh = session ?: failSsh(Problem.CONNECTION)
