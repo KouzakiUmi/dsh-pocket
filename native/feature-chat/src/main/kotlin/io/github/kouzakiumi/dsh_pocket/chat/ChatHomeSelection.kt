@@ -157,20 +157,30 @@ internal class DrawerSelection(val actions: ChatDrawerActions, private val scope
         if (!live() || busy || ids.isEmpty() || hidden.isNotEmpty()) return
         val matching = rows.filter { it.sessionId in ids }
         if (matching.size != ids.size) return
+        val single = matching.singleOrNull()?.takeIf { sheet is DrawerSheet.Session }
         actions.closeSelected(ids)
         if (!live()) return
         hidden = ids
         sheet = null
         selected = null
         val count = ids.size.toLong()
-        flash(if (matching.any { it.running }) s.shellChatsStoppedArchived(count) else s.shellChatsArchived(count)) {
+        val message = if (single == null) {
+            if (matching.any { it.running }) s.shellChatsStoppedArchived(count) else s.shellChatsArchived(count)
+        } else {
+            val title = chatHomeTitle(single, s.commonUntitledChat)
+            if (single.running) s.shellChatStoppedArchived(title) else s.shellChatArchived(title)
+        }
+        val receipt = DrawerNotice(message) {
             archive?.cancel()
+            archive = null
             hidden = emptySet()
         }
+        notice = receipt
         archive = scope.launch {
             try {
                 delay(4000L)
-                if (!live()) return@launch
+                if (notice !== receipt || !live()) return@launch
+                notice = null
                 busy = true
                 var done = 0L
                 for (id in ids) {
@@ -181,8 +191,12 @@ internal class DrawerSelection(val actions: ChatDrawerActions, private val scope
                     flash(if (done == 0L) s.shellArchiveFailed else s.shellChatsArchivedPartial(done, count - done))
                 }
             } finally {
-                busy = false
-                hidden = emptySet()
+                if (archive === coroutineContext.job) {
+                    if (notice === receipt) notice = null
+                    archive = null
+                    busy = false
+                    hidden = emptySet()
+                }
             }
         }
     }

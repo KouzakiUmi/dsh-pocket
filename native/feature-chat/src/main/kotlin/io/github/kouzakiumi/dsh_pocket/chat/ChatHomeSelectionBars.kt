@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,7 +40,8 @@ internal fun DrawerSelectionTop(controller: DrawerSelection, ids: Set<String>) {
             Modifier.testTag("home-select-all").heightIn(min = 36.dp),
             enabled = !controller.busy && ids.isNotEmpty()) { Text(if (all) s.shellDeselectAll else s.shellSelectAll) }
         Text(if (selected.isEmpty()) s.shellSelectChats else s.shellSelectedCount(selected.size.toLong()),
-            Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Button({ controller.selected = null }, Modifier.testTag("home-select-done").heightIn(min = 36.dp),
             contentPadding = PaddingValues(horizontal = 16.dp), enabled = !controller.busy) { Text(s.commonDone) }
@@ -79,14 +83,15 @@ private fun RowScope.DrawerKey(icon: Int, title: String, tag: String, enabled: B
         .testTag("home-batch-$tag"), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         ChatGlyph(icon, size = 22, color = color)
-        Text(title, color = color, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Text(title, Modifier.padding(top = 2.dp), color = color, fontSize = 11.sp, lineHeight = 13.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
 @Composable
 internal fun DrawerReceipt(item: DrawerNotice, controller: DrawerSelection, modifier: Modifier) {
-    Snackbar(modifier.padding(horizontal = 12.dp).testTag("home-drawer-receipt"),
+    Snackbar(modifier.testTag("home-drawer-receipt"), shape = MaterialTheme.shapes.medium,
         action = if (item.undo == null) null else ({
             TextButton({ controller.undo(item) }, Modifier.testTag("home-undo")) {
                 Text(controller.s.shellUndo, color = MaterialTheme.colorScheme.inversePrimary)

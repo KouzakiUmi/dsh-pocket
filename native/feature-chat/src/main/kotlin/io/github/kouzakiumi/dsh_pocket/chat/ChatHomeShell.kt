@@ -71,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +81,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -382,7 +385,12 @@ fun ChatHomeShell(
                     }
                     VerticalDivider()
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) { content(openDrawer) }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    content(openDrawer)
+                    if (!persistent && !drawerVisible) selection?.notice?.let { receipt ->
+                        DrawerReceipt(receipt, selection, Modifier.align(Alignment.BottomCenter).imePadding().padding(16.dp))
+                    }
+                }
             }
         }
         BackHandler(enabled = !persistent && drawer.isOpen || selection?.selected != null) {
@@ -523,6 +531,7 @@ private fun Sidebar(
         // The identity bar stays reachable. In landscape and split screen the header
         // scrolls with the rows, so a large font can't squeeze the list to zero.
         val compact = maxHeight < 480.dp
+        var footerHeight by remember { mutableStateOf(0) }
         Column(Modifier.fillMaxSize()) {
             if (!compact) header()
             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag(ChatHomeTags.SessionList), state = list) {
@@ -586,12 +595,16 @@ private fun Sidebar(
                     }
                 }
             }
-            if (selection != null && selecting) DrawerSelectionBottom(selection, index, rows, pinnedIds)
-            else DrawerIdentityBar(labels, hostLabel, hostKind, hostStatus, onHostDetails, onSwitchHost,
-                onOpenFeatures, onOpenSettings, onSettingsSearch)
+            Box(Modifier.fillMaxWidth().onSizeChanged { footerHeight = it.height }) {
+                if (selection != null && selecting) DrawerSelectionBottom(selection, index, rows, pinnedIds)
+                else DrawerIdentityBar(labels, hostLabel, hostKind, hostStatus, onHostDetails, onSwitchHost,
+                    onOpenFeatures, onOpenSettings, onSettingsSearch)
+            }
         }
         selection?.notice?.let { item ->
-            DrawerReceipt(item, selection, Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp))
+            val bottom = with(LocalDensity.current) { footerHeight.toDp() } + 8.dp
+            DrawerReceipt(item, selection, Modifier.align(Alignment.BottomCenter)
+                .padding(start = 10.dp, end = 10.dp, bottom = bottom))
         }
     }
 }
@@ -647,14 +660,15 @@ internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = 
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val shape = DshShapeTokens.cornerShape(style.scaleRadius(16f), style = style.shapes.cornerStyle)
-    val idleFill = colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    val idleFill = if (style.pack != null) DshThemeTokens.surfaces.pill.fallbackFill
+        else colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
     Box(
-        modifier.heightIn(min = 32.dp).clip(shape).background(if (active) colors.onSurface else idleFill)
+        modifier.heightIn(min = 28.dp).clip(shape).background(if (active) colors.onSurface else idleFill)
             .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
-            .semantics { selected = active }.padding(horizontal = 12.dp, vertical = 5.dp),
+            .semantics { selected = active }.padding(horizontal = 14.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
             color = if (active) colors.surface else colors.onSurfaceVariant, maxLines = 1)
     }
 }
@@ -923,9 +937,9 @@ private fun WorkspaceChoice(
 private fun SectionTitle(title: String) {
     Text(
         title,
-        modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = DshThemeTokens.colors.textTertiary,
     )
 }
 
@@ -953,7 +967,10 @@ private fun SessionRow(
     row = row
         .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
         .testTag(ChatHomeTags.session(session.sessionId))
-        .semantics { selected = checked ?: current }
+        .semantics {
+            selected = checked ?: current
+            if (checked != null) toggleableState = ToggleableState(checked)
+        }
         .padding(horizontal = 10.dp, vertical = 8.dp)
     Row(row, verticalAlignment = Alignment.CenterVertically) {
         if (indented) Spacer(Modifier.width(30.dp))
@@ -965,7 +982,6 @@ private fun SessionRow(
             }
             Spacer(Modifier.width(10.dp))
         }
-        if (pinned) ChatGlyph(0xe046, size = 14, color = colors.onSurfaceVariant)
         Text(
             chatHomeTitle(session, labels.untitled),
             modifier = Modifier.weight(1f),
@@ -974,6 +990,10 @@ private fun SessionRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (pinned) {
+            Spacer(Modifier.width(8.dp))
+            ChatGlyph(0xe046, labels.pinned, size = 14, color = DshThemeTokens.colors.textTertiary)
+        }
         // One mark: something to confirm outranks a running turn, which outranks unread.
         if (pending != null) {
             Text(pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
