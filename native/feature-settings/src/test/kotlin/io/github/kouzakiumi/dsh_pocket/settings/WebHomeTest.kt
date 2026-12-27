@@ -121,6 +121,10 @@ class WebHomeTest {
         for (chrome in WebChrome.entries) {
             assertTrue(chrome.layout().contains("#root{position:fixed!important;inset:0!important"))
             assertTrue(chrome.layout().contains("min-height:0!important"))
+            assertTrue(chrome.layout().contains("top:0!important;bottom:0!important;left:0!important;right:0!important"))
+            assertTrue(chrome.layout().contains("data-dsh-app-modal"))
+            assertTrue(chrome.layout(86).contains(":root #root,:root body>"))
+            assertTrue(chrome.layout(86).contains("]{bottom:86px!important}"))
         }
         assertTrue(WebChrome.Drawer.layout().contains("--dsh-app-lead:108px"))
         assertTrue(WebChrome.Seat.layout().contains("--dsh-frame-leading-clearance:84px"))

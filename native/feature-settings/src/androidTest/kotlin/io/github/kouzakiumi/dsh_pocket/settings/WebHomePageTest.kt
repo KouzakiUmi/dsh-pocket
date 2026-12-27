@@ -215,6 +215,7 @@ class WebHomePageTest {
                 const layer = document.createElement("div");
                 layer.setAttribute("role","presentation");
                 layer.style.position="fixed";
+                layer.style.top="9px";
                 layer.innerHTML='<div role="dialog" aria-modal="true"></div>';
                 document.body.appendChild(layer);
                 ${WebChrome.Seat.layout()}
@@ -222,20 +223,27 @@ class WebHomePageTest {
                     layer.getBoundingClientRect().bottom, document.documentElement.hasAttribute("data-dsh-app-compact")];
                 await frame();
                 const seat=bounds();
+                const portal=document.createElement("div");
+                portal.setAttribute("data-document-portal","");
+                document.body.appendChild(portal);
+                portal.appendChild(layer);
                 ${WebChrome.Compact.layout(96)}
                 await frame();
                 const compact=bounds();
                 ${WebChrome.Drawer.layout()}
                 await frame();
                 const drawer=bounds();
+                layer.firstElementChild.setAttribute("role","menu");
+                await frame();
+                const menu=bounds();
                 // Rectangles use fractional CSS pixels at the emulator's non-integer density.
                 const at = (value,expected) => Math.abs(value-expected)<1;
                 const bottom=seat[0];
                 const ok=bottom>120 && at(seat[1],45) && at(seat[2],bottom) && !seat[3]
                     && at(compact[0],bottom-96) && at(compact[1],0) && at(compact[2],bottom-96) && compact[3]
-                    && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3];
+                    && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3] && at(menu[1],9);
                 const style=document.getElementById("dsh-app-insets");
-                document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,innerHeight,devicePixelRatio,
+                document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,menu,innerHeight,devicePixelRatio,
                     getComputedStyle(root).position,getComputedStyle(layer).position,style?.sheet?.cssRules?.length,
                     style?.textContent?.slice(0,60),document.compatMode]);
             })().catch(e=>document.title="unsafe "+e.name);
