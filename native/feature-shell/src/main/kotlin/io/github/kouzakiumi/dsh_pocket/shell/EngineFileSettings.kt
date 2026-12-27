@@ -79,6 +79,10 @@ internal fun EngineRecoveryDialog(
     s: L10n, report: EngineReport, request: EngineRecovery,
     dismiss: () -> Unit, confirm: (EngineRecovery) -> Unit,
 ) {
+    if (request is SafeRepair) {
+        SafeRepairDialog(s, request, dismiss, confirm)
+        return
+    }
     if (request is EngineRecovery.Reset) {
         var keep by remember(request) { mutableStateOf<EngineRecovery.Reset>(request) }
         AlertDialog(
@@ -121,9 +125,21 @@ internal fun EngineRecoveryDialog(
         EngineRecovery.Uninstall -> Triple(s.localEnvUninstallTitle, s.localEnvUninstallBody, s.localEnvUninstallConfirm)
         else -> return
     }
-    DshConfirmDialog(
-        title = title, message = text, confirmLabel = button, dismissLabel = s.commonCancel,
-        destructive = request != EngineRecovery.Index, onDismiss = dismiss, onConfirm = { confirm(request) },
+    AlertDialog(
+        onDismissRequest = dismiss, title = { Text(title) },
+        text = { Text(text, Modifier.verticalScroll(rememberScrollState())) },
+        dismissButton = { TextButton(onClick = dismiss) { Text(s.commonCancel) } },
+        confirmButton = {
+            val tag = when (request) {
+                EngineRecovery.Index -> "workspace-recovery-confirm"
+                EngineRecovery.Maintenance -> "root-maintenance-confirm"
+                else -> "engine-uninstall-confirm"
+            }
+            Button({ confirm(request) }, Modifier.testTag(tag),
+                colors = if (request == EngineRecovery.Index) ButtonDefaults.buttonColors() else
+                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError)) { Text(button) }
+        },
     )
 }
 

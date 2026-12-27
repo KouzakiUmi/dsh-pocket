@@ -182,6 +182,7 @@ object LastKnownGood {
         rootfs: File, lkg: ProfileSnapshot, stamp: String,
         missingConfig: String = "找不到主配置 profiles/web/package.json", // l10n:keep test default
         busyConfig: String = "插件配置正被别的程序修改，稍后再试", // l10n:keep test default
+        approved: (LkgPlan) -> Boolean = { true },
     ): LkgPlan {
         val dir = webDir(rootfs)
         val pkg = File(dir, "package.json")
@@ -190,6 +191,8 @@ object LastKnownGood {
             val source = profileSource(rootfs, "package.json") ?: throw IllegalStateException(missingConfig)
             val json = JSONObject(source.readText())
             val plan = LkgPlan.of(lkg, parse(json, dir, rootfs))
+            // No profile write until the lock-protected plan still matches what the user approved.
+            check(approved(plan)) { "The restore plan changed" }
             if (plan.bundlesChanged) {
                 val dsh = json.optJSONObject("dsh") ?: JSONObject().also { json.put("dsh", it) }
                 val profile = dsh.optJSONObject("profile") ?: JSONObject().also { dsh.put("profile", it) }
@@ -233,6 +236,7 @@ object LastKnownGood {
         rootfs: File,
         missingConfig: String = "找不到主配置 profiles/web/package.json", // l10n:keep test default
         busyConfig: String = "插件配置正被别的程序修改，稍后再试", // l10n:keep test default
+        expected: List<String>? = null,
         pid: () -> Int = { android.os.Process.myPid() },
     ): List<String> {
         val dir = webDir(rootfs)
@@ -246,6 +250,7 @@ object LastKnownGood {
             val bundles = profile.optJSONArray("bundles").strings()
             val deps = json.optJSONObject("dependencies")?.keys()?.asSequence()?.toSet() ?: emptySet()
             val disabled = thirdPartyBundles(bundles, deps)
+            check(expected == null || expected == disabled) { "The enabled plugin list changed" }
             if (disabled.isEmpty()) return@withLock emptyList()
             val disabledSet = disabled.toSet()
             val kept = bundles.filterNot { it in disabledSet }
