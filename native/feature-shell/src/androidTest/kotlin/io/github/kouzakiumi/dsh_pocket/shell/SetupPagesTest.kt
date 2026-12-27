@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonFailedTryAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
@@ -18,6 +19,30 @@ class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun diagnosticsRetryAndEvictedPhoneCounterCannotExportAnotherRecord() {
+        val id = "ac079df0-aab0-4a9b-95f7-85628e82d333-7"
+        val host = object : PhoneTraceHost {
+            var reads = 0
+            val attempts = mutableListOf<String>()
+            override suspend fun phoneTraces(): List<PhoneTraceEntry> {
+                if (++reads == 1) error("Busy")
+                return listOf(PhoneTraceEntry.from(mapOf(
+                    "trace_id" to id, "task_id" to 7L, "start_ms" to 100, "end_ms" to 500,
+                    "completed" to true, "call_count" to 2, "calls_truncated" to false, "waits_truncated" to false,
+                )))
+            }
+            override suspend fun phoneTrace(id: String): PhoneTraceReport? {
+                attempts.add(id)
+                return null
+            }
+        }
+        compose.setContent { DshTheme(darkTheme = false) { PhoneTracePage(host, strings, null) {} } }
+        click("trace-retry")
+        click("trace-copy-0")
+        compose.onNodeWithText(strings.commonFailedTryAgain).assertExists()
+        compose.runOnIdle { assertEquals(listOf(id), host.attempts) }
+    }
 
     @Test fun diagnosticsWaitsForDeliberateLaunchChangesAndGuardianCancelNeverTouchesRuntime() {
         val engine = object : EngineLaunchHost {

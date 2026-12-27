@@ -417,7 +417,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         )
                     } else if (standalone && destination in devicePages) {
                         CompositionLocalProvider(LocalSettingFocus provides page.focus) {
-                            DeviceSettingsPage(destination, strings, model, options, engine != null, ::go, ::leave)
+                            val chat = if (managed && destination == ShellPage.Diagnostics) remember(entry) {
+                                runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
+                            } else null
+                            DeviceSettingsPage(destination, strings, model, options, engine != null, ::go, ::leave,
+                                diagnosticsChat = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null)
                         }
                     }
                 }

@@ -50,7 +50,7 @@ class DeviceReport(val info: Map<String, Any?>, val logs: List<String>) {
 }
 
 @Composable
-internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: () -> Unit) {
+internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: () -> Unit, chat: ChatHostModel?) {
     val context = LocalContext.current
     val engine = (context.applicationContext as? StandaloneChatHost)?.managedEngine as? EngineLaunchHost
     val scope = rememberCoroutineScope()
@@ -61,6 +61,11 @@ internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: ()
     var result by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var showDetails by remember { mutableStateOf(false) }
+    var showTraces by remember { mutableStateOf(false) }
+    if (showTraces && device is PhoneTraceHost) {
+        PhoneTracePage(device, strings, chat) { showTraces = false }
+        return
+    }
 
     fun perform(action: suspend () -> Unit) {
         if (working) return
@@ -170,7 +175,11 @@ internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: ()
                     enabled = !working, onClick = { capturing?.cancel(); ime = null })
             }
         }
-        if (engine != null) item("launch-options") { EngineLaunchSection(engine, strings) }
+        if (engine != null) item("launch-options") {
+            EngineLaunchSection(engine, strings, onTrace = if (device is PhoneTraceHost) ({
+                if (!working && capturing == null) showTraces = true
+            }) else null, traceEnabled = !working && capturing == null)
+        }
         item {
             OutlinedTextField(query, { query = it.take(128) }, label = { Text(strings.phoneEngineLogs) },
                 singleLine = true, modifier = Modifier.fillMaxWidth().padding(16.dp))

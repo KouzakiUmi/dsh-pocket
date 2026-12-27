@@ -26,7 +26,9 @@ private fun L10n.methodLabel(mode: String?) = when (mode) {
 }
 
 @Composable
-internal fun EngineLaunchSection(host: EngineLaunchHost, strings: L10n) = key(host) {
+internal fun EngineLaunchSection(
+    host: EngineLaunchHost, strings: L10n, onTrace: (() -> Unit)? = null, traceEnabled: Boolean = true,
+) = key(host) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf<EngineLaunchOptions?>(null) }
@@ -74,6 +76,8 @@ internal fun EngineLaunchSection(host: EngineLaunchHost, strings: L10n) = key(ho
     }
 
     DshSettingsSection(title = strings.phoneDeveloperOptions) {
+        if (onTrace != null) DshSettingsRow(strings.phoneControlTitle + " · " + strings.activityTraceTitle,
+            Modifier.testTag("engine-trace"), enabled = traceEnabled && !saving, onClick = onTrace)
         if (saving || snapshot == null && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed || readFailed) DshSettingsRow(strings.commonRetry, subtitle = strings.phoneDirectChangeFailed,
             danger = true, enabled = !saving, onClick = { failed = false; readFailed = false; revision++ })
