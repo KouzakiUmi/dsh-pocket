@@ -140,6 +140,32 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun theTrayOnlyRemovesTheRequestedFileAndAttachmentOnlySendUsesTheExistingDraft() {
+        val first = HiveUpload("plan.txt", "text/plain", "one".encodeToByteArray())
+        val second = HiveUpload("review.txt", "text/plain", "two".encodeToByteArray())
+        var uploads by mutableStateOf(listOf(first, second))
+        val sent = mutableListOf<String>()
+        val state = HiveRoomScreenState(host = buildHost(), selectedRoomId = "room-1")
+        rule.setContent {
+            val binding = HiveFiles(null, uploads, { true }, { uploads = it }, { error("Unexpected download") })
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveFiles provides binding) {
+                    HiveRoomScreen(state, en, HiveRoomCallbacks(
+                        onSendMessage = { _, text -> sent.add(text); uploads = emptyList() },
+                    ))
+                }
+            }
+        }
+        rule.onNodeWithText("plan.txt").performClick()
+        rule.runOnIdle { assertEquals(listOf(first, second), uploads) }
+        rule.onNodeWithTag("hive-remove-0").performClick()
+        rule.runOnIdle { assertEquals(listOf(second), uploads) }
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).performClick()
+        rule.onNodeWithTag("hive-tray").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf(""), sent) }
+    }
+
+    @Test
     fun fourthTaskProductOpensInTheFullListAndCanRetryOrCopyItsPath() {
         val made = (1..4).map { HiveRoomMade("out/item$it.toml", 6, true) }
         val task = buildHost().rooms.getValue("room-1").view().tasks.getValue("t1").copy(
