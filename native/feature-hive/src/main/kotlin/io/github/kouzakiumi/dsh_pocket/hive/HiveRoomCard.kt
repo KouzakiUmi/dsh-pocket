@@ -55,7 +55,7 @@ internal fun HiveRoomCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(view.title.ifBlank { id }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(s.hiveAgo(view.records.last().time, now), style = MaterialTheme.typography.bodySmall)
+                Text(s.ago(view.records.last().time, now), style = MaterialTheme.typography.bodySmall)
             }
             if (view.tasks.isNotEmpty()) {
                 val done = view.tasks.values.count { it.state == HiveRoomTaskState.Done }

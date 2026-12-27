@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -84,6 +86,39 @@ class HiveRouteTest {
         assertEquals(HiveCellStatus.Busy, past.members.first().status)
         assertEquals("reply", past.activity.first().text)
         assertEquals(listOf(5L, 3L), past.listed.map { it.time })
+    }
+
+    @Test
+    fun selectedSeatReachesModelAndModeWithoutOpeningMemberMenu() {
+        val room = HiveRoomLog()
+        for (json in listOf(
+            """{"id":"open","at":[1],"time":1,"open":{"title":"Review"}}""",
+            """{"id":"seat","at":[2],"time":2,"seat":{"id":"worker","agent":"codex","node":"local"}}""",
+        )) room.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"}],
+             "sessions":[{"key":"codex/task","room":"r","seat":"worker","busy":true}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val commands = HiveMapActions({ it.canSpeak(host, emptySet()) }, { _, _ -> }, null)
+        val opened = mutableListOf<Triple<String, String, HiveSeatPanel>>()
+        var selected by mutableStateOf<String?>(null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveMapActions provides commands) {
+                    HiveHome(HiveRoomScreenState(host = host, selectedCellId = selected), en,
+                        HiveRoomCallbacks(onSelectCell = { selected = it },
+                            onManageMember = { _, _ -> error("Member menu opened") },
+                            onManageSeat = { id, seat, panel -> opened.add(Triple(id, seat, panel)) },
+                        ), rememberScrollState())
+                }
+            }
+        }
+        rule.onNodeWithTag(HiveCanvasTags.cell("0/codex")).performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-model").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-mode").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(Triple("r", "worker", HiveSeatPanel.Model), Triple("r", "worker", HiveSeatPanel.Mode)), opened)
+        }
     }
 
     @Test
