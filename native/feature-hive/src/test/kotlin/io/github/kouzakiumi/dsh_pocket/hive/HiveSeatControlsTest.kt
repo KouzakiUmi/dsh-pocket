@@ -139,6 +139,32 @@ class HiveSeatControlsTest {
     }
 
     @Test
+    fun offlineSeatKeepsRoomDeliveryWithoutGrantingManagementOrNewRoomAccess() {
+        val host = seatHost(node = "desk")
+        val view = host.rooms.getValue("r").view()
+        val seat = view.seats.getValue("s")
+        val target = HiveWorkTarget("phone", "r", task = "t", revision = "add")
+        assertTrue(host.canReceiveInRoom(seat, setOf("codex")))
+        assertTrue(target.accepts(host, setOf("codex"), "s"))
+        assertFalse(host.canAddress(seat, emptySet()))
+        assertTrue(host.candidates(emptySet()).keys.none { it.node == "desk" })
+        assertFalse(host.canReceiveInRoom(seat.copy(node = ""), emptySet()))
+        val disabled = host.copy(id = "desk", disabled = setOf("codex"))
+        val connected = host.copy(neighbours = listOf(disabled))
+        assertFalse(connected.canReceiveInRoom(seat, emptySet()))
+        assertFalse(target.accepts(connected, emptySet(), "s"))
+        assertFalse(host.copy(neighbours = listOf(disabled, disabled)).canReceiveInRoom(seat, emptySet()))
+        assertTrue(view.away(host).isEmpty())
+        val across = view.copy(seats = view.seats + ("home" to seat.copy(id = "home", node = "phone")))
+        assertEquals(listOf(seat), across.away(host))
+        assertTrue(across.away(connected).isEmpty())
+        assertFalse(across.over)
+        val done = across.copy(tasks = across.tasks.mapValues { it.value.copy(state = HiveRoomTaskState.Done) })
+        assertTrue(done.over)
+        assertFalse(done.allFinished)
+    }
+
+    @Test
     fun assignmentRequiresANonDisabledSeatAndTheSameTaskRevision() {
         val host = seatHost()
         val target = HiveWorkTarget("phone", "r", task = "t", revision = "add")

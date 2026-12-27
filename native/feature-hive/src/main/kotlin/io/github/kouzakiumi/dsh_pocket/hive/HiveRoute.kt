@@ -621,7 +621,7 @@ internal fun HiveConnected(
                     messageDraft = roomId?.let { drafts[it] }.orEmpty(),
                     sending = owner == null || roomId == null || room == null || room.records.isEmpty() ||
                         listOf("say", roomId) in pending ||
-                        recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
+                        recipient != null && room?.seats?.get(recipient)?.let { host.canReceiveInRoom(it, disabledLocally) } != true,
                     recipient = recipient,
                     inactiveAsks = asks.filterTo(mutableSetOf()) {
                         val destination = askOwners.getValue(it.nodeId)
@@ -707,7 +707,7 @@ internal fun HiveConnected(
                             val latest = client.view.value
                             val member = latest.rooms[id]?.view()?.seats?.get(seat)
                             if (member != null && member == room?.seats?.get(seat) &&
-                                latest.canAddress(member, latestDisabled)) {
+                                latest.canReceiveInRoom(member, latestDisabled)) {
                                 recipients[id] = seat
                                 activeTab = HiveRoomTab.Timeline
                             } else actionError = strings.sessionModelUnavailable
@@ -719,7 +719,7 @@ internal fun HiveConnected(
                             runAction(listOf("say", id), error) { origin ->
                                 val latest = client.current(origin)
                                 val view = checkNotNull(latest.rooms[id]).view()
-                                if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
+                                if (recipient != null) check(latest.canReceiveInRoom(view.seats.getValue(recipient), latestDisabled))
                                 check(recipients[id] == recipient && trays[id].orEmpty() == held && selectedRoomId == id)
                                 if (held.isEmpty()) client.say(id, text.trim(), recipient)
                                 else client.sendAttachments(origin, id, text.trim().ifBlank { strings.hiveFilesOnly }, recipient, held)
@@ -733,7 +733,7 @@ internal fun HiveConnected(
                     onRetry = {
                         actionError = null
                         retry++
-                        client.refresh()
+                        network?.refresh() ?: client.refresh()
                     },
                     onBack = ::goBack,
                 ),

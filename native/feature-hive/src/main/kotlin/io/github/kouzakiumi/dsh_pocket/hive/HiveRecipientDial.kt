@@ -111,7 +111,7 @@ internal val LocalHiveDial = staticCompositionLocalOf<HiveRecipientDial> { error
 @Composable
 internal fun rememberHiveDial(state: HiveRoomScreenState, view: HiveRoomView?, s: L10n, callbacks: HiveRoomCallbacks): HiveRecipientDial {
     val room = state.selectedRoomId
-    val seats = view?.seats?.values.orEmpty().filter { state.host.canAddress(it, state.disabledLocally) }
+    val seats = view?.seats?.values.orEmpty().filter { state.host.canReceiveInRoom(it, state.disabledLocally) }
     val choices = hiveDialChoices(seats, state.recipient, s.hiveEverybody, s.commonMore)
     val density = LocalDensity.current.density
     val latest by rememberUpdatedState(callbacks)

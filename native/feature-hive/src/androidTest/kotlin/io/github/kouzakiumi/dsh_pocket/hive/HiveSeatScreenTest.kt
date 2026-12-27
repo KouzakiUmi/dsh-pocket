@@ -35,6 +35,7 @@ class HiveSeatScreenTest {
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         var boardScenario = false
+        var idleNode = "phone"
         var noRoomMode = false
         var model = "first"
         var effort = "low"
@@ -64,7 +65,7 @@ class HiveSeatScreenTest {
                         "node/t/r" -> """
                             [1,{"id":"o","at":[1],"by":"you","say":"Inspect","open":{"title":"Work"}}],
                             [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"phone","name":"Member","mode":"auto"}}],
-                            [3,{"id":"d","at":[3],"seat":{"id":"d","agent":"dsh","node":"phone","name":"Idle","mode":"default"}}],
+                            [3,{"id":"d","at":[3],"seat":{"id":"d","agent":"dsh","node":"$idleNode","name":"Idle","mode":"default"}}],
                             [4,{"id":"add","at":[4],"add":{"id":"task","title":"Read"}}],
                             [5,{"id":"question","at":[5],"on":"add","change":{"state":"need","who":"s","question":"Why?"}}],
                             [6,{"id":"note","at":[6],"by":"s","say":"Note","files":[
@@ -396,6 +397,28 @@ class HiveSeatScreenTest {
         rule.runOnIdle {
             assertEquals(listOf("room-seat-mode", "room-seat-mode"), host.calls.map { it.first })
             assertTrue(host.calls.all { it.second["mode"] == JsonPrimitive("read-only") })
+        }
+    }
+
+    @Test
+    fun offlineMemberCanReceiveADirectedRoomNoteButCannotOpenALocalSession() {
+        host.idleNode = "desk"
+        show()
+        node("hive-members-key").performClick()
+        node("hive-side-seat-d").performScrollTo().assertIsNotEnabled()
+        node("hive-side-mode-d").assertDoesNotExist()
+        click("hive-side-to-d")
+        node("hive-recipient-clear").assertTextContains("Idle", substring = true)
+        node(HiveRoomTags.ComposerInput).performTextInput("when back")
+        node(HiveRoomTags.ComposerSend).assertIsEnabled().performClick()
+        node("hive-recipient-clear").assertTextContains("Idle", substring = true)
+        rule.runOnIdle {
+            val (op, args) = host.calls.single()
+            assertEquals("room-say", op)
+            assertEquals(JsonPrimitive("d"), args["to"])
+            assertEquals(JsonPrimitive("when back"), args["text"])
+            assertTrue(fresh.isEmpty())
+            assertTrue(opened.isEmpty())
         }
     }
 

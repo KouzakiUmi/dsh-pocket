@@ -174,7 +174,7 @@ internal fun HiveWorkTarget.accepts(host: HiveHostView, disabled: Set<String>, t
     val view = room?.let { host.rooms[it]?.view() } ?: return false
     if (to == null) return task == null
     val member = view.seats[to] ?: return false
-    if (!host.canAddress(member, disabled)) return false
+    if (!host.canReceiveInRoom(member, disabled)) return false
     if (task == null) return true
     val item = view.tasks[task] ?: return false
     return item.rev == revision && item.state != HiveRoomTaskState.Done && item.who != to && view.held(to) == null
@@ -211,7 +211,7 @@ internal suspend fun HiveWatchClient.applyTaskAction(
         } else {
             check(item.state == HiveRoomTaskState.Doing && item.who == to)
             check(action.text.isNotBlank() && action.text.length <= 100_000)
-            check(host.canAddress(checkNotNull(view.seats[to]), disabled))
+            check(host.canReceiveInRoom(checkNotNull(view.seats[to]), disabled))
             say(room, action.text, to)
         }
     }
@@ -254,3 +254,14 @@ internal fun HiveHostView.place(node: String): HiveHostView? =
 
 internal fun HiveHostView.canAddress(seat: HiveRoomSeat, disabled: Set<String>): Boolean =
     place(seat.node)?.allowsAgent(seat.agent, if (seat.node == id) disabled else emptySet()) == true
+
+/**
+ * Existing room records are delivered by the owning Host's log, including after reconnection.
+ * A missing device is not a disabled agent. Never use this for setup, sessions, or live controls.
+ */
+internal fun HiveHostView.canReceiveInRoom(seat: HiveRoomSeat, disabled: Set<String>): Boolean {
+    if (id.isBlank() || seat.node.isBlank() || seat.agent.isBlank() || seat.id.isBlank() ||
+        seat.id == HIVE_ROOM_YOU) return false
+    if (seat.node != id && neighbours.none { it.id == seat.node }) return true
+    return canAddress(seat, disabled)
+}

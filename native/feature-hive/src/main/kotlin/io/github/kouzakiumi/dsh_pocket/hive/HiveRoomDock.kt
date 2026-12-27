@@ -323,7 +323,8 @@ internal fun HiveWaitingRoom(
     val owners = LocalHiveAskOwners.current
     for (seat in view.seats.values) {
         val session = state.host.observedSession(roomId, seat) ?: continue
-        if ((session.waiting || session.asks.isNotEmpty()) && state.host.pendingAsks(seat.node, session, owners).isEmpty()) {
+        if ((session.waiting || session.asks.isNotEmpty()) && view.held(seat.id)?.state != HiveRoomTaskState.Need &&
+            state.host.pendingAsks(seat.node, session, owners).isEmpty()) {
             val name = seat.displayName
             val open = state.host.memberAction(roomId, seat, profiles, callbacks)
             Row(Modifier.fillMaxWidth().testTag("hive-held-" + session.key)
@@ -337,8 +338,8 @@ internal fun HiveWaitingRoom(
             }
         }
     }
-    if (!view.settled && !view.paused) {
-        val away = view.seats.values.filter { state.host.place(it.node) == null }
+    if (!view.over) {
+        val away = view.away(state.host)
         if (away.isNotEmpty()) Text(strings.roomAway(away.joinToString("、") { it.displayName }),
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
     }
