@@ -55,6 +55,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiSubmitted
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandAction
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
@@ -328,6 +329,35 @@ class ChatTimelineTest {
         surface.performTouchInput { swipeRight() }
         rule.onNodeWithText("1 / 2").assertIsDisplayed()
         rule.runOnIdle { assertFalse(dismissed) }
+    }
+
+    @Test fun standaloneImageReadAndFoldedToolThumbnailsOpenTheirOriginalAttachments() {
+        fun tool(id: String, name: String, image: String) =
+            ToolChatItem(id, name, "{}", ToolStatus.SUCCEEDED, resultParts = listOf(ImagePart(ImageAttachment(image, "image/png"))))
+        val opened = mutableListOf<String>()
+        val loaded = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val one = tool("read", "read_image", "first")
+        var rows by mutableStateOf(listOf(one))
+        val load: suspend (ImageAttachment) -> ByteArray = { loaded.add(it.attachmentId); byteArrayOf() }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(rows, buildChatTimelineLabels(L10n.forTag("en")), loadImage = load,
+                    onImageAttachment = { opened.add(it.attachmentId) })
+            }
+        }
+        rule.onNodeWithTag("attachment-thumb-0").performClick()
+        rule.runOnIdle {
+            rows = listOf(one, tool("a", "capture", "first"), tool("b", "capture", "second"),
+                tool("c", "capture", "third"), tool("d", "capture", "fourth"))
+        }
+        rule.onNodeWithTag("attachment-thumb-0").assertDoesNotExist()
+        rule.onNodeWithTag("chat-tool-image-1").performClick()
+        rule.onNodeWithTag("chat-tool-image-2").assertExists()
+        rule.onNodeWithTag("chat-tool-image-3").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(listOf("first", "second"), opened)
+            assertFalse(loaded.contains("fourth"))
+        }
     }
 
     @Test fun toolCardArrivingAfterDispatchOpensAndManualFoldsOutliveUpdates() {

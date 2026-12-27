@@ -29,7 +29,8 @@ fun rememberChatTurnLayout(frame: NativeChatFrame, foldCompletedTurns: Boolean =
 }
 
 internal sealed interface TimelineDisclosure {
-    data class Process(val tools: Int, val messages: Int, val thoughts: Int) : TimelineDisclosure
+    data class Process(val tools: Int, val messages: Int, val thoughts: Int,
+        val calls: List<ToolChatItem> = emptyList()) : TimelineDisclosure
     class Tools(val calls: List<ToolChatItem>) : TimelineDisclosure
 }
 
@@ -127,12 +128,12 @@ private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
 private fun ToolChatItem.hasVisibleCard() =
     hasMeta("dsh-go/media") ||
         name == "ask_user_question" || name == "peers" || name.startsWith("peers_") ||
-        resultParts.any { it is FilePart || it is ImagePart }
+        resultParts.any { it is FilePart }
 
 private val fileTools = setOf("write", "edit", "apply_patch", "str_replace_editor")
 private val ToolChatItem.edit: Boolean get() = status == ToolStatus.SUCCEEDED && name in fileTools
 
-private fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
+internal fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
     if (isEmpty()) return null
     val seq = item.turnPoint ?: return null
     val hit = binarySearchBy(seq) { it.startSeq }
@@ -253,7 +254,8 @@ internal fun timelineRows(
             if (hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
                 val key = header("turn:" + turn.startSeq + ":" + keys[start])
                 val processRow = rows.size
-                rows.add(TimelineRow(key, start, TimelineDisclosure.Process(tools, messages, thoughts)))
+                val calls = hide.mapNotNull { index -> (items[index] as? ToolChatItem)?.takeUnless { it in cards } }
+                rows.add(TimelineRow(key, start, TimelineDisclosure.Process(tools, messages, thoughts, calls)))
                 val outside = hide.mapNotNull { index ->
                     val item = items[index] as? ToolChatItem ?: return@mapNotNull null
                     cards[item]?.let { index to it }

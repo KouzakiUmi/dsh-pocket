@@ -479,6 +479,9 @@ private fun ToolMessage(
         else -> DshThemeTokens.colors.info
     }
     val language = labels.visualStrings
+    val images = remember(item) { item.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
+    val inlineImages = item.status == ToolStatus.SUCCEEDED && pluginCard == null && media == null &&
+        item.name in setOf("read", "read_image", "document_render")
     val heading = remember(item.name, item.arguments, language) {
         language?.let { toolHeading(item.name, it, item.arguments) }
     }
@@ -581,10 +584,7 @@ private fun ToolMessage(
                         )
                     }
                 }
-                ImageAttachments(
-                    item.resultParts.mapNotNull { (it as? ImagePart)?.attachment },
-                    labels, loadImage, onImageAttachment,
-                )
+                if (!inlineImages) ImageAttachments(images, labels, loadImage, onImageAttachment)
                 item.resultParts.filterIsInstance<FilePart>().forEach { part ->
                     FileAttachmentTile(
                         file = part.attachment,
@@ -639,6 +639,10 @@ private fun ToolMessage(
                         color = DshThemeTokens.colors.danger,
                     )
                 }
+            }
+            if (inlineImages) {
+                ImageAttachments(images, labels, loadImage, onImageAttachment)
+                if (images.isEmpty() && item.name == "read_image") ToolWorkspaceImage(item, labels)
             }
         }
     }

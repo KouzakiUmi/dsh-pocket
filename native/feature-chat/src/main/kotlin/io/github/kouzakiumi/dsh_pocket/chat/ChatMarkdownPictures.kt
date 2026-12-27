@@ -17,11 +17,13 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import kotlinx.coroutines.CancellationException
 
 fun interface ChatWorkspacePictures {
     /** Resolve a path only. The source revalidates the original reply before and after reading. */
     fun resolve(reply: AssistantChatItem, url: String): ChatPictureSource?
+    fun toolImage(item: ToolChatItem, turn: Int?): ChatPictureSource? = null
 }
 
 val LocalChatWorkspacePictures = compositionLocalOf<ChatWorkspacePictures?> { null }

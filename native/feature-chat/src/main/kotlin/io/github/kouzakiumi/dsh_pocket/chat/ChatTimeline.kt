@@ -222,7 +222,9 @@ fun ChatTimeline(
                         TimelineChanges(row.key, row.changes, labels, onFileChange)
                     } else if (summary != null) {
                         val open = row.key in expanded
-                        TimelineDisclosureRow(summary, row.key, open, labels, footers[position]) {
+                        TimelineDisclosureRow(summary, row.key, open, labels, footers[position], trailing = {
+                            ToolImageStrip(summary, labels, loadImage, onImageAttachment)
+                        }) {
                             if (!open) state.holdExpansion()
                             expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
                         }
