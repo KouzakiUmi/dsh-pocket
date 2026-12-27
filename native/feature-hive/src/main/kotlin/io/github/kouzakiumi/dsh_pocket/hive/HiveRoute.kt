@@ -124,6 +124,33 @@ private fun rememberHiveLocation(initial: String?) = HiveLocation(
 
 private data class StopTarget(val room: String, val name: String, val member: HiveMemberStop? = null)
 
+/** Match the exact prompt and seat again on the issuing watch immediately before the RPC. */
+internal suspend fun HiveWatchClient.answerDisplayedAsk(
+    owner: HiveConnection,
+    shown: HiveHostSession,
+    ask: HiveHostAsk,
+    response: HiveRoomAskAnswer?,
+    local: Boolean,
+    disabled: Set<String>,
+) {
+    val live = current(owner)
+    val session = live.sessions.single { it.key == shown.key }
+    check(session.room == shown.room && session.seat == shown.seat && session.agent == shown.agent)
+    check(session.asks.singleOrNull { it.id == ask.id } == ask)
+    val target = session.room?.let { room ->
+        checkNotNull(live.seatTarget(room, checkNotNull(session.seat))).also {
+            check(it.node == owner.hostId && it.key == session.key && it.agent == session.agent)
+        }
+    }
+    if (response == null) {
+        allowHiveAsk(owner, session, ask, target, local, disabled)
+    } else {
+        check(response.nodeId == owner.hostId && response.sessionKey == session.key && response.askId == ask.id)
+        check(response.optionId == null || ask.options.singleOrNull { it.id == response.optionId } != null)
+        answerAsk(session.key, ask.id, response.optionId, response.text)
+    }
+}
+
 /** One live watch. A refresh only reopens feeds with their cursors. It never repeats a write. */
 @Composable
 internal fun HiveConnected(
@@ -182,7 +209,7 @@ internal fun HiveConnected(
     val recipients = editor.recipients
     val trays = editor.trays
     SideEffect { editor.bind(owner) }
-    val answered = remember(client, owner) { mutableStateMapOf<Pair<String, HiveHostAsk>, Boolean>() }
+    val answered = remember(client, owner) { mutableStateMapOf<HiveAskKey, HiveConnection>() }
     val answeredTasks = remember(client, owner) { mutableStateMapOf<Pair<String, String>, String>() }
 
     // Retire dialogs, busy flags and delayed callbacks even on a same-id reconnect.
@@ -191,7 +218,7 @@ internal fun HiveConnected(
     var managing by remember(client, owner) { mutableStateOf<HiveSeatTarget?>(null) }
     var memberPanel by remember(client, owner) { mutableStateOf(HiveSeatPanel.Member) }
     var stopping by remember(client, owner) { mutableStateOf<StopTarget?>(null) }
-    val pending = remember(client, owner) { mutableStateMapOf<List<String>, Boolean>() }
+    val pending = remember(client, owner) { mutableStateMapOf<List<String>, HiveConnection>() }
 
     if (LocalHiveNetwork.current == null) {
         LaunchedEffect(client) { client.start() }
@@ -254,9 +281,27 @@ internal fun HiveConnected(
     BackHandler(enabled = roomId != null) { goBack() }
     val recipient = roomId?.let { recipients[it] }
     val room = roomId?.let { host.rooms[it]?.view() }
-    val asks = remember(host.sessions) { host.sessions.flatMap { s -> s.asks.map { s.key to it } }.toSet() }
-    LaunchedEffect(host) {
-        answered.keys.filterNot { it in asks }.forEach { answered.remove(it) }
+    // A direct peer can disappear or reconnect with the same ID while this page remains open.
+    // Keep both the displayed node and its live connection, never just the agent's local key.
+    val askOwners = buildMap<String, HiveConnection> {
+        if (owner != null) {
+            put(host.id, owner)
+            for (peer in host.neighbours) {
+                val direct = network?.direct(peer.id) ?: continue
+                if (client.directSource(peer.id) === direct.client) put(peer.id, direct.owner)
+            }
+        }
+    }
+    val asks = remember(host, askOwners) {
+        buildSet {
+            for (node in askOwners.keys) {
+                val source = host.place(node) ?: continue
+                for (session in source.sessions) for (ask in session.asks) add(HiveAskKey(node, session.key, ask))
+            }
+        }
+    }
+    LaunchedEffect(asks, askOwners) {
+        answered.keys.filterNot { it in asks && answered[it] === askOwners[it.nodeId] }.forEach { answered.remove(it) }
     }
 
     fun visitPeer(node: String, agent: String, shown: HiveHostSession?) {
@@ -322,9 +367,13 @@ internal fun HiveConnected(
         }
     }
 
-    fun runAction(id: List<String>, error: String = strings.hiveAskFailed, action: suspend (HiveConnection) -> Unit) {
+    fun runAction(
+        id: List<String>, error: String = strings.hiveAskFailed, destination: HiveConnection? = owner,
+        action: suspend (HiveConnection) -> Unit,
+    ) {
         val origin = owner ?: return
-        if (client.connection.value !== origin || pending.put(id, true) != null) return
+        if (destination == null || client.connection.value !== origin || pending[id] === destination) return
+        pending[id] = destination
         scope.launch {
             actionError = null
             try {
@@ -335,28 +384,30 @@ internal fun HiveConnected(
             } catch (_: Exception) {
                 if (client.connection.value === origin) actionError = error
             } finally {
-                pending.remove(id)
+                if (pending[id] === destination) pending.remove(id)
             }
         }
     }
 
-    fun answer(sessionKey: String, ask: HiveHostAsk, response: HiveRoomAskAnswer?) {
-        val source = host.sessions.singleOrNull { it.key == sessionKey && ask in it.asks } ?: return
-        val token = sessionKey to ask
-        if (token in answered) return
-        val target = source.room?.let { host.seatTarget(it, source.seat ?: return) }
-        if (source.room != null && (target?.key != sessionKey || (roomId != null && source.room != roomId))) return
-        runAction(listOf("ask", sessionKey, ask.id)) { origin ->
-            val latest = client.current(origin)
-            val session = latest.sessions.single { it.key == sessionKey }
-            check(session.room == source.room && session.seat == source.seat && session.agent == source.agent)
-            check(ask in session.asks && (target == null || latest.seatTarget(target.room, target.seat) == target))
-            if (response == null) {
-                client.allowHiveAsk(origin, session, ask, target, latestLocal, latestDisabled)
-            } else {
-                check(response.optionId == null || ask.options.any { it.id == response.optionId })
-                client.answerAsk(sessionKey, ask.id, response.optionId, response.text)
-                if (client.connection.value === origin) answered[token] = true
+    fun answer(node: String, sessionKey: String, askId: String, response: HiveRoomAskAnswer?) {
+        if (roomOwner == null || selectedRoomId != roomId) return
+        val destination = askOwners[node] ?: return
+        val source = host.place(node) ?: return
+        val shown = source.sessions.singleOrNull { it.key == sessionKey } ?: return
+        if (roomId != null && shown.room != roomId) return
+        val ask = shown.asks.singleOrNull { it.id == askId } ?: return
+        val token = HiveAskKey(node, sessionKey, ask)
+        if (answered[token] === destination) return
+        runAction(token.action, destination = destination) {
+            val direct = network?.let { checkNotNull(it.direct(node)) }
+            val watch = direct?.client ?: client
+            check(client.directSource(node) === watch && watch.connection.value === destination)
+            check(direct == null || direct.owner === destination && direct.current())
+            watch.answerDisplayedAsk(destination, shown, ask, response,
+                if (node == host.id) latestLocal else direct?.profile == "local.local",
+                if (node == host.id) latestDisabled else emptySet())
+            if (response != null && watch.connection.value === destination && direct?.current?.invoke() != false) {
+                answered[token] = destination
             }
         }
     }
@@ -499,7 +550,8 @@ internal fun HiveConnected(
         }),
     ) else null
     key(owner, host.id) {
-        CompositionLocalProvider(LocalHiveFiles provides files, LocalHiveMapActions provides memberActions) {
+        CompositionLocalProvider(LocalHiveFiles provides files, LocalHiveMapActions provides memberActions,
+            LocalHiveAskOwners provides askOwners) {
             HiveRoomScreen(
                 state = HiveRoomScreenState(
                     host = display,
@@ -521,7 +573,8 @@ internal fun HiveConnected(
                         recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
                     recipient = recipient,
                     inactiveAsks = asks.filterTo(mutableSetOf()) {
-                        it in answered || listOf("ask", it.first, it.second.id) in pending
+                        val destination = askOwners.getValue(it.nodeId)
+                        answered[it] === destination || pending[it.action] === destination
                     },
                     inactiveTasks = if (roomId == null || room == null) emptySet() else room.tasks.keys.filterTo(mutableSetOf()) {
                         answeredTasks[roomId to it] == room.tasks.getValue(it).rev || listOf("task", roomId, it) in pending
@@ -575,11 +628,9 @@ internal fun HiveConnected(
                         if (managing == null) actionError = strings.sessionModelUnavailable
                     }) else null,
                     onAnswerAsk = { response ->
-                        val ask = host.sessions.singleOrNull { it.key == response.sessionKey }
-                            ?.asks?.singleOrNull { it.id == response.askId }
-                        if (ask != null) answer(response.sessionKey, ask, response)
+                        answer(response.nodeId, response.sessionKey, response.askId, response)
                     },
-                    onAllowInRoom = if (owner != null) ({ key, ask -> answer(key, ask, null) }) else null,
+                    onAllowInRoom = if (roomOwner != null) ({ node, key, ask -> answer(node, key, ask.id, null) }) else null,
                     onStopMember = if (owner != null && room != null && roomId != null) ({ sessionKey ->
                         val seat = host.sessions.singleOrNull { it.key == sessionKey && it.room == roomId && it.busy }?.seat
                         val target = seat?.let { host.seatTarget(roomId, it) }

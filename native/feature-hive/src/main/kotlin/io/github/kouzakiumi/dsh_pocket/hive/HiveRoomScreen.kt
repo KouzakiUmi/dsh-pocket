@@ -84,12 +84,18 @@ enum class HiveRoomTab {
 
 /** Explicit answer emitted when the person resolves a pending [HiveHostAsk]. */
 data class HiveRoomAskAnswer(
+    val nodeId: String,
     val sessionKey: String,
     val askId: String,
     val optionId: String? = null,
     val text: String? = null,
     val deny: Boolean = false,
 )
+
+/** Session keys and request IDs are only unique within their issuing Host. */
+data class HiveAskKey(val nodeId: String, val sessionKey: String, val ask: HiveHostAsk) {
+    internal val action get() = listOf("ask", nodeId, sessionKey, ask.id)
+}
 
 /** Immutable UI state for [HiveRoomScreen]. */
 @Immutable
@@ -104,7 +110,7 @@ data class HiveRoomScreenState(
     val messageDraft: String = "",
     val sending: Boolean = false,
     val recipient: String? = null,
-    val inactiveAsks: Set<Pair<String, HiveHostAsk>> = emptySet(),
+    val inactiveAsks: Set<HiveAskKey> = emptySet(),
     val inactiveTasks: Set<String> = emptySet(),
     val answersEnabled: Boolean = true,
     val disabledLocally: Set<String> = emptySet(),
@@ -131,7 +137,7 @@ data class HiveRoomCallbacks(
     val onBack: (() -> Unit)? = null,
     val onManageMember: ((roomId: String, seatId: String) -> Unit)? = null,
     val onClearRecipient: ((roomId: String) -> Unit)? = null,
-    val onAllowInRoom: ((sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
+    val onAllowInRoom: ((nodeId: String, sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
     val onSelectRecipient: ((roomId: String, seatId: String) -> Unit)? = null,
     val onTaskAction: (suspend (HiveTaskAction) -> Unit)? = null,
     val onManageSeat: ((String, String, HiveSeatPanel) -> Unit)? = null,
@@ -218,17 +224,11 @@ fun HiveRoomScreen(
     val roomView = remember(log, log?.size, state.host.id, strings) {
         log?.view(hostId = { state.host.id })?.forDisplay(strings)
     }
-    val roomSessions = remember(state.host, effectiveRoomId) {
-        if (effectiveRoomId == null) {
-            state.host.sessions
-        } else {
-            roomView?.seats.orEmpty().keys.mapNotNull { seatId ->
-                state.host.seatTarget(effectiveRoomId, seatId)?.let { state.host.directSession(it) }
-            }
+    val owners = LocalHiveAskOwners.current
+    val pendingAsks = remember(state.host, effectiveRoomId, owners) {
+        if (effectiveRoomId == null) emptyList() else roomView?.seats.orEmpty().values.flatMap { seat ->
+            state.host.roomAsks(effectiveRoomId, seat, owners)
         }
-    }
-    val pendingAsks = remember(roomSessions) {
-        roomSessions.flatMap { session -> session.asks.map { ask -> session to ask } }
     }
 
     val colors = MaterialTheme.colorScheme

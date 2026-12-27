@@ -429,8 +429,8 @@ class HiveRoomScreenTest {
         rule.onNodeWithTag(HiveRoomTags.askSubmit("ask-1")).performScrollTo().performClick()
         assertEquals(
             listOf(
-                HiveRoomAskAnswer("dsh/1", "ask-1", optionId = "yes", deny = false),
-                HiveRoomAskAnswer("dsh/1", "ask-1", text = "Custom"),
+                HiveRoomAskAnswer("host-a", "dsh/1", "ask-1", optionId = "yes", deny = false),
+                HiveRoomAskAnswer("host-a", "dsh/1", "ask-1", text = "Custom"),
             ),
             askAnswers,
         )

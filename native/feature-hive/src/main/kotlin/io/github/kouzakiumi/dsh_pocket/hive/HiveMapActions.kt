@@ -242,8 +242,9 @@ internal fun HiveMapMemberPanel(
         Text(s.hiveModeSemantics(member.name, s.hiveModeName(mode)), style = MaterialTheme.typography.bodySmall)
     }
     if (live && session?.syntheticBypass == true) Text(s.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
-    if (live && member.device == 0 && session != null) {
-        HivePendingAsks(session.asks.map { session to it }, state, s, actions.copy(onOpenMemberChat = null), titled = false)
+    if (live && session != null) {
+        HivePendingAsks(state.host.pendingAsks(member.node, session, LocalHiveAskOwners.current), state, s,
+            actions.copy(onOpenMemberChat = null, onPeerChat = null), titled = false)
     }
     if (room != null && seat != null && view != null) {
         if (manage == null) TextButton({ actions.onSelectRoom(room) }, Modifier.testTag("hive-map-room")) {

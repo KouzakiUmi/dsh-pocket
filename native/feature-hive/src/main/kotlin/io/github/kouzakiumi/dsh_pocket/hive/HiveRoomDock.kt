@@ -320,10 +320,10 @@ internal fun HiveWaitingRoom(
     strings: L10n,
 ) {
     val profiles = LocalHiveProfiles.current
+    val owners = LocalHiveAskOwners.current
     for (seat in view.seats.values) {
         val session = state.host.observedSession(roomId, seat) ?: continue
-        val peer = seat.node != state.host.id
-        if (session.waiting && session.asks.isEmpty() || peer && session.asks.isNotEmpty()) {
+        if ((session.waiting || session.asks.isNotEmpty()) && state.host.pendingAsks(seat.node, session, owners).isEmpty()) {
             val name = seat.displayName
             val open = state.host.memberAction(roomId, seat, profiles, callbacks)
             Row(Modifier.fillMaxWidth().testTag("hive-held-" + session.key)
