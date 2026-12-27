@@ -2,7 +2,6 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -172,10 +171,33 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     fun installedThemes() = themes.installed()
 
-    fun importTheme(uri: Uri) = save {
-        require(uri.scheme == "content")
-        val stream = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
-        setThemePack(stream.use(themes::install))
+    val localThemes get() = themes
+
+    fun discardTheme(work: LocalThemeLibrary.Stage) {
+        viewModelScope.launch(Dispatchers.IO) { work.close() }
+    }
+
+    /** Keep the appearance snapshot, preference and installed files in the same transaction. */
+    suspend fun editThemes(edit: LocalThemeLibrary.(active: String?, choose: (String?) -> Boolean) -> Unit) {
+        check(getApplication<Application>() is StandaloneChatHost && writing.compareAndSet(false, true))
+        failed.value = false
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                val before = prefs.snapshot().themePackId
+                edit(themes, before) { id ->
+                    try {
+                        check(prefs.setThemePack(id))
+                        val next = snapshot(publishColor = true)
+                        check(next.pack?.id == id)
+                        load.value = Result.success(next)
+                        true
+                    } catch (error: Exception) {
+                        prefs.setThemePack(before)
+                        throw error
+                    }
+                }
+            }
+        } finally { writing.value = false }
     }
 
     fun save(write: AppearancePrefs.() -> Boolean) = persist(publishColor = true) { prefs.write() }
