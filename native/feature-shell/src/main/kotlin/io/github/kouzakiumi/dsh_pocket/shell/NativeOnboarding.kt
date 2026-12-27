@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.app.Application
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -23,6 +26,8 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class SetupStep(val wire: String) {
@@ -83,10 +88,15 @@ internal fun savedRemote(raw: String): RemoteProfile? = runCatching {
 }.getOrNull()
 
 internal class OnboardingPrefs(private val store: PrefsStore) {
+    private companion object {
+        const val KEY_SKIPPED = "onboarding_key_skipped"
+        const val ACCOUNT_COMPLETION = "onboarding_account_completion_v1"
+    }
+
     fun read() = FirstRun(
         welcomeSeen = store.boolean("onboarding_welcome_seen") == true,
         channelsSeen = store.boolean("onboarding_official_channels_seen") == true,
-        keySkipped = store.boolean("onboarding_key_skipped") == true,
+        keySkipped = store.boolean(KEY_SKIPPED) == true,
         localDeclined = store.boolean("onboarding_local_declined") == true,
         step = SetupStep.parse(store.string("onboarding_setup_step")),
     )
@@ -99,7 +109,22 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
 
     fun saveStep(step: SetupStep?) = if (step == null) store.remove("onboarding_setup_step")
         else store.putString("onboarding_setup_step", step.wire)
-    fun skipKey(value: Boolean) = store.putBoolean("onboarding_key_skipped", value)
+    fun skipKey(value: Boolean): Boolean = synchronized(Companion) {
+        (!store.contains(ACCOUNT_COMPLETION) || store.remove(ACCOUNT_COMPLETION)) && store.putBoolean(KEY_SKIPPED, value)
+    }
+
+    /** Flutter used one bit for both "later" and successful browser login. Never undo
+     * that legacy choice or an explicit skip when a local account is signed out. */
+    fun accountSetup(signedIn: Boolean): Boolean = synchronized(Companion) {
+        if (signedIn) {
+            store.boolean(KEY_SKIPPED) == true ||
+                (store.putBoolean(ACCOUNT_COMPLETION, true) && store.putBoolean(KEY_SKIPPED, true))
+        } else {
+            store.boolean(ACCOUNT_COMPLETION) != true ||
+                (store.putBoolean(KEY_SKIPPED, false) && store.remove(ACCOUNT_COMPLETION))
+        }
+    }
+
     fun resumeAccess(): AccessWalk? {
         val walk = AccessWalk.parse(store.string(AccessWalk.key)) ?: return null
         // A saved feature list alone is not proof of phone-control disclosure.
@@ -153,6 +178,21 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
 }
 
 
+private val accountSetupWrites = Mutex()
+
+/** Serialize confirmed account events across page dismissal and locale changes. */
+internal fun ShellModel.rememberCompletedAccountLogin(signedIn: Boolean) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+        accountSetupWrites.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching { check(OnboardingPrefs(FlutterSharedPrefsStore(app)).accountSetup(signedIn)) }
+                    .onFailure { android.util.Log.w("Onboarding", "Could not save account setup state") }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun BeforeLocalLogin(
     strings: L10n, model: ChatHostModel, shell: ShellModel, config: ShellConfiguration,
@@ -205,6 +245,7 @@ internal fun BeforeLocalLogin(
                                 val storage = FlutterSecureSecretStore(context)
                                 storage.write("deepseek_api_key", key)
                                 check(storage.read("deepseek_api_key") == key)
+                                check(prefs.skipKey(false))
                             }
                             else -> Unit
                         }

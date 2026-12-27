@@ -550,6 +550,11 @@ private fun HostDestinations(
                         isCurrent = { current() && model.localOrigin == origin },
                         onProviders = { if (current()) nav.navigate(ProviderSettingsPage) },
                         onCredentialsChanged = { model.credentialsChanged(carrier) },
+                        onAccountSetup = { signedIn ->
+                            if (current() && model.managedLocal && !model.safeMode && model.localOrigin == origin) {
+                                shell.rememberCompletedAccountLogin(signedIn)
+                            }
+                        },
                         onBack = back)
                 }
                 ShellPage.Permissions -> PermissionSettings(

@@ -40,6 +40,32 @@ class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
 
+    @Test fun completedLocalAccountSurvivesRelaunchWithoutOverridingAnExplicitOrLegacySkip() {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = OnboardingPrefs(store)
+        assertTrue(prefs.acknowledge(LaunchPage.Channels))
+        val engine = EngineReport("installed", null, "current", "current", false, true, false)
+        fun restart() = OnboardingPrefs(FlutterSharedPrefsStore(app)).read().initialPage(engine, false, false)
+        assertEquals(LaunchPage.Key, restart())
+        assertTrue(prefs.accountSetup(true))
+        assertTrue(store.putString("app_language", "zh"))
+        assertEquals(LaunchPage.Home, restart())
+        assertTrue(prefs.accountSetup(false))
+        assertEquals(LaunchPage.Key, restart())
+
+        assertTrue(prefs.accountSetup(true))
+        assertTrue(prefs.skipKey(true))
+        assertTrue(prefs.accountSetup(false))
+        assertEquals(LaunchPage.Home, restart())
+        assertTrue(prefs.skipKey(false))
+        assertEquals(LaunchPage.Key, restart())
+
+        assertTrue(store.putBoolean("onboarding_key_skipped", true))
+        assertTrue(prefs.accountSetup(true))
+        assertTrue(prefs.accountSetup(false))
+        assertEquals(LaunchPage.Home, restart())
+    }
+
     @Test fun flutterFirstPromptWaitsForSelectionsAcrossHostSwitchesAndRestarts(): Unit = runBlocking {
         val store = FlutterSharedPrefsStore(app)
         val pref = "new_chat_owed_setup_v1"

@@ -38,12 +38,14 @@ fun AccountSettings(
     onProviders: () -> Unit,
     onCredentialsChanged: () -> Unit,
     onBack: () -> Unit,
-) = key(PresetOwnerKey(carrier), localOrigin, strings.locale) {
+    onAccountSetup: (Boolean) -> Unit = {},
+) = key(PresetOwnerKey(carrier), localOrigin) {
     val context = LocalContext.current
     val current by rememberUpdatedState(isCurrent)
     val credentialsChanged by rememberUpdatedState(onCredentialsChanged)
+    val accountSetup by rememberUpdatedState(onAccountSetup)
     val host = remember { PresetHost(carrier) { current() } }
-    val api = remember {
+    val api = remember(strings.locale) {
         @Suppress("DEPRECATION")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
             ?.substringBefore('+').orEmpty()
@@ -69,13 +71,15 @@ fun AccountSettings(
     var message by remember { mutableStateOf<String?>(null) }
     val ready = host.live() && !busy
 
-    fun adopt(next: AccountView) {
+    fun adopt(next: AccountView, directStart: Boolean = false) {
         if (!host.live()) return
         val previous = view
         view = next
         check = null
         message = next.failure(s)
-        val initialize = next.signedIn && owned != null && (next.attempt == null || next.attempt == owned)
+        val completion = next.setupResult(owned, directStart)
+        completion?.let(accountSetup)
+        val initialize = completion == true
         if (!initialize && (next.changed || previous != null && previous.signedIn != next.signedIn)) credentialsChanged()
         if (next.signedIn || !next.active || next.attempt != owned) {
             owned = null
@@ -149,7 +153,7 @@ fun AccountSettings(
                 openOnce = false
                 adopt(api.cancel(latest))
             } else {
-                adopt(latest)
+                adopt(latest, directStart = latest === initial)
                 if (!latest.active && !latest.signedIn && latest.phase == null) message = s.stateSignInIncomplete
             }
         }
@@ -179,7 +183,7 @@ fun AccountSettings(
     }
 
     DisposableEffect(host) { onDispose { host.retire() } }
-    LifecycleResumeEffect(api) {
+    LifecycleResumeEffect(host) {
         resumed = true
         if (returning) {
             returning = false
@@ -187,7 +191,8 @@ fun AccountSettings(
         }
         onPauseOrDispose { resumed = false }
     }
-    LaunchedEffect(api) {
+    // Relocalizing the page must not create another watch or detach a pending browser attempt.
+    LaunchedEffect(host) {
         if (!api.supported) return@LaunchedEffect
         refresh()
         while (host.live() && host.allows("account/watch")) {

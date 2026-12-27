@@ -11,6 +11,25 @@ private class LocalAccountCarrier(source: PresetTestCarrier) : DshCarrier by sou
 }
 
 class AccountSettingsLogicTest {
+    @Test fun onlyTheCurrentBrowserAttemptCompletesSetupAndAnExpiredGrantClearsIt() {
+        fun state(status: String, phase: String? = null) = AccountView.parse(buildJsonObject {
+            put("status", status)
+            if (phase != null) putJsonObject("attempt") { put("id", "mine"); put("phase", phase) }
+        })
+        val done = state("credential-stored", "succeeded")
+        assertEquals(true, done.setupResult("mine"))
+        assertNull(done.setupResult(null))
+        assertNull(done.setupResult("earlier"))
+        assertNull(state("credential-stored", "failed").setupResult("mine"))
+        assertNull(state("credential-stored").setupResult(null))
+        assertEquals(true, state("credential-stored").setupResult("mine"))
+        assertEquals(true, state("credential-stored").setupResult(null, directStart = true))
+        assertNull(state("signed-out", "waiting-browser").setupResult("mine"))
+        for (phase in listOf(null, "failed", "expired", "cancelled")) {
+            assertEquals(false, state("signed-out", phase).setupResult("mine"))
+        }
+    }
+
     @Test fun snapshotsAndLinksStayOnTheManagedEngineAndOfficialPlatform() {
         val raw = """{"status":"signed-out","attempt":{"phase":"waiting-browser","id":"a",
             "authorizeUrl":"https://platform.deepseek.com/dsh/authorize?authorize_id=a-1"},

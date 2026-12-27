@@ -56,6 +56,16 @@ internal class AccountView(
 ) {
     val active get() = !signedIn && phase in setOf("initializing", "waiting-browser", "exchanging", "committing")
 
+    /** A restored watch snapshot is not evidence that this UI completed a login.
+     * Older engines drop the attempt from the credential-stored response. */
+    fun setupResult(owned: String?, directStart: Boolean = false): Boolean? = when {
+        !signedIn -> if (active) null else false
+        phase != null && phase != "succeeded" -> null
+        owned != null && (attempt == null || attempt == owned) -> true
+        directStart && owned == null && attempt == null -> true
+        else -> null
+    }
+
     companion object {
         fun parse(raw: JsonElement?): AccountView {
             val data = raw.presetObject()
