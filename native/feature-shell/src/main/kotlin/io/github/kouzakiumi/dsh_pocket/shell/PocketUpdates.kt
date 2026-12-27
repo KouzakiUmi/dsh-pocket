@@ -20,6 +20,56 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
+private const val UPDATE_KEY = "update_public_apk_$POCKET_REPO"
+private class Quota : IOException()
+
+/** The resumed home shell owns this check. Upgraded installations may never have seen a welcome page. */
+internal fun PocketUpdateStatus.automaticDue(now: Long, timestamp: (String) -> Long?): Boolean =
+    loaded && auto && !busy && !saving && !checking &&
+        updateDue(now, timestamp("${UPDATE_KEY}_last_checked"), timestamp("${UPDATE_KEY}_last_attempt"))
+
+internal fun requireUpdateResponse(status: Int, remaining: String?, retryAfter: Boolean) {
+    if (status == 429 || (status == 403 && (remaining == "0" || retryAfter))) throw Quota()
+    if (status in 500..599) throw IOException("Update service unavailable")
+    require(status == 200)
+}
+
+/** Only transport failures and quota exhaustion allow discovery. A malformed or rejected API
+ * response never authorizes a second source. The redirect and its snapshot share eight seconds. */
+internal suspend fun latestPocketRelease(
+    current: InstalledPocket,
+    metadata: suspend (String, Long) -> JSONObject,
+    stableLocation: suspend (Long) -> String,
+    elapsedMillis: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+): Pair<PocketRelease, String?>? {
+    fun parse(data: JSONObject) = PocketRelease.parse(data) to (data.opt("published_at") as? String)
+    val release = try {
+        parse(metadata("https://api.github.com/repos/$POCKET_REPO/releases/latest", 15_000))
+    } catch (failure: IOException) {
+        currentCoroutineContext().ensureActive()
+        try {
+            val deadline = elapsedMillis() + 8_000
+            val location = stableLocation(8_000).replace("%2B", "+")
+            currentCoroutineContext().ensureActive()
+            require(location.startsWith("$RELEASES/tag/"))
+            val tag = location.removePrefix("$RELEASES/tag/")
+            require(validReleaseTag(tag))
+            val remaining = deadline - elapsedMillis()
+            require(remaining > 0)
+            if (tag == "v$current") return null
+            val snapshot = metadata("$RELEASES/download/metadata-$tag/pocket-release.json", remaining)
+            currentCoroutineContext().ensureActive()
+            require(elapsedMillis() < deadline)
+            parse(snapshot).also { require(it.first.tag == tag && current.accepts(it.first)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw failure
+        }
+    }
+    return release.takeIf { current.accepts(it.first) }
+}
+
 /** Public ARM64 channel. An isolated check build can browse releases, but cannot replace Pocket. */
 internal class PocketUpdates(
     private val app: Application, private val prefs: PrefsStore, private val scope: CoroutineScope,
@@ -30,7 +80,7 @@ internal class PocketUpdates(
             .readTimeout(20, TimeUnit.SECONDS).build()
     }
     private val cache get() = File(app.cacheDir, "updates")
-    private val key = "update_public_apk_$POCKET_REPO"
+    private val key = UPDATE_KEY
     private var job: Job? = null
     @Volatile private var requested: okhttp3.Call? = null
     val canUpdate = app is StandaloneChatHost && app.packageName == "io.github.kouzakiumi.dsh_pocket" &&
@@ -92,12 +142,8 @@ internal class PocketUpdates(
     suspend fun automatic(): Boolean {
         if (!canUpdate) return false
         loading.join()
-        if (!state.value.auto || state.value.busy || state.value.checking) return false
         val due = withContext(Dispatchers.IO) {
-            runCatching {
-                prefs.boolean("onboarding_welcome_seen") == true &&
-                    updateDue(System.currentTimeMillis(), prefs.long("${key}_last_checked"), prefs.long("${key}_last_attempt"))
-            }.getOrDefault(false)
+            runCatching { state.value.automaticDue(System.currentTimeMillis(), prefs::long) }.getOrDefault(false)
         }
         if (!due || !state.value.auto || state.value.saving) return false
         val request = checkNow() ?: return false
@@ -105,10 +151,14 @@ internal class PocketUpdates(
         return job === request && !request.isCancelled && state.value.mayPrompt
     }
 
-    private suspend fun <T> fetch(url: String, redirect: Boolean = true, block: suspend (Response) -> T): T {
+    private suspend fun <T> fetch(
+        url: String, redirect: Boolean = true,
+        timeoutMillis: Long = if (url.endsWith(".apk") || url.endsWith(".dshdelta")) 900_000 else 15_000,
+        block: suspend (Response) -> T,
+    ): T {
         val client = if (redirect) http else http.newBuilder().followRedirects(false).build()
         val call = client.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build())
-        call.timeout().timeout(if (url.endsWith(".apk") || url.endsWith(".dshdelta")) 900L else 15L, TimeUnit.SECONDS)
+        call.timeout().timeout(timeoutMillis, TimeUnit.MILLISECONDS)
         requested = call
         return try {
             currentCoroutineContext().ensureActive()
@@ -123,42 +173,20 @@ internal class PocketUpdates(
         }
     }
 
-    private suspend fun metadata(url: String): JSONObject = fetch(url) { response ->
-        if (response.code == 403 || response.code == 429) throw Quota()
-        require(response.code == 200)
-        val source = checkNotNull(response.body).source()
-        require(!source.request(512 * 1024 + 1L))
-        JSONObject(source.readUtf8())
-    }
-
-    private class Quota : IOException()
-
-    private suspend fun latest(): Pair<PocketRelease, String?>? {
-        val current = installed()
-        fun parse(data: JSONObject) = PocketRelease.parse(data) to (data.opt("published_at") as? String)
-        val release = try {
-            parse(metadata("https://api.github.com/repos/$POCKET_REPO/releases/latest"))
-        } catch (limit: Quota) {
-            // A redirect identifies a stable tag, never an APK. The bound snapshot must
-            // still establish the canonical asset, checksum and version for that tag.
-            try {
-                val tag = fetch("$RELEASES/latest", redirect = false) { response ->
-                    require(response.code == 302)
-                    val location = checkNotNull(response.header("Location")).replace("%2B", "+")
-                    require(location.startsWith("$RELEASES/tag/"))
-                    location.removePrefix("$RELEASES/tag/").also { require(validReleaseTag(it)) }
-                }
-                if (tag == "v$current") return null
-                parse(metadata("$RELEASES/download/metadata-$tag/pocket-release.json"))
-                    .also { require(it.first.tag == tag) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                throw limit
-            }
+    private suspend fun metadata(url: String, timeoutMillis: Long = 15_000): JSONObject =
+        fetch(url, timeoutMillis = timeoutMillis) { response ->
+            requireUpdateResponse(response.code, response.header("X-RateLimit-Remaining"), response.header("Retry-After") != null)
+            val source = checkNotNull(response.body).source()
+            require(!source.request(512 * 1024 + 1L))
+            JSONObject(source.readUtf8())
         }
-        return release.takeIf { current.accepts(it.first) }
-    }
+
+    private suspend fun latest() = latestPocketRelease(installed(), ::metadata, stableLocation = { timeout ->
+        fetch("$RELEASES/latest", redirect = false, timeoutMillis = timeout) { response ->
+            require(response.code == 302)
+            checkNotNull(response.header("Location"))
+        }
+    })
 
     fun checkNow(): Job? {
         if (!state.value.loaded || state.value.busy || job?.isActive == true) return null
