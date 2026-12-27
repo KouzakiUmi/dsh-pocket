@@ -61,7 +61,7 @@ internal fun SettingsSearch(
             hit.id.startsWith("switch-") -> hit.id.removePrefix("switch-")
             else -> hit.id.substringAfter('/', "")
         }
-        if (row.isNotEmpty() && destination == page && page in devicePages) openSetting(page, row)
+        if (row.isNotEmpty() && destination == page && (page in devicePages || page == ShellPage.Remote)) openSetting(page, row)
         else navigate(destination)
     }
 

@@ -54,6 +54,7 @@ internal fun RemoteHostPicker(
     onAccepted: () -> Unit = {},
     addSsh: Boolean = false,
     switcher: HostSwitcher? = null,
+    focus: String? = null,
     onBack: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -134,7 +135,7 @@ internal fun RemoteHostPicker(
     val history = rememberSaveableStateHolder()
     // Keep the same directory data under utility pages so the first restored layout has the same row heights.
     if (page == null || page == Destination.BACKUP || page == Destination.DEVICES || page == Destination.CONSOLE) {
-        RemoteDirectoryPage(strings, model, attempted, ::choose, onBack, history, visible = page == null, switcher = switcher,
+        RemoteDirectoryPage(strings, model, attempted, ::choose, onBack, history, visible = page == null, switcher = switcher, focus = focus,
             openDevices = { if (active() && source != null) page = Destination.DEVICES },
             openBackup = { if (active()) page = Destination.BACKUP },
             openConsole = { if (active()) page = Destination.CONSOLE })
@@ -182,7 +183,7 @@ private const val COMPACT = "remote_compact_history"
 private fun RemoteDirectoryPage(
     s: L10n, model: ChatHostModel, attempted: Boolean,
     choose: (Destination, String?, Boolean) -> Unit, back: () -> Unit,
-    history: SaveableStateHolder, visible: Boolean, switcher: HostSwitcher?,
+    history: SaveableStateHolder, visible: Boolean, switcher: HostSwitcher?, focus: String?,
     openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -242,7 +243,22 @@ private fun RemoteDirectoryPage(
     }
     val devices = rememberDevicesAvailable(carrier) { carrier != null && model.owns(carrier) }
     RemoteDirectoryFrame(history, visible) {
-        DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
+        val list = androidx.compose.foundation.lazy.rememberLazyListState()
+        var located by androidx.compose.runtime.saveable.rememberSaveable(focus) { mutableStateOf(false) }
+        LaunchedEffect(focus, visible, loading, account.busy) {
+            if (located || focus == null || !visible || loading || account.busy) return@LaunchedEffect
+            val computersIndex = 1 + listOf(model.remoteHost, account.signedIn).count { it }
+            val offset = when (focus) {
+                "computerPairEntry" -> 0
+                "remoteAddSshHost" -> 1
+                "remoteCompactHistory", "remoteAutoConnectOnStartup" -> 2
+                "sessionBackup" -> 3
+                else -> return@LaunchedEffect
+            }
+            list.scrollToItem(computersIndex + offset)
+            located = true
+        }
+        DshSettingsScaffold(title = s.commonRemoteHost, listState = list, onNavigateBack = { if (enabled) back() },
             backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
             actions = {
                 AskGuideButton(GuideTopic.Remote, s.askAiTooltip, enabled = enabled && !writing)

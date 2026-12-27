@@ -92,9 +92,11 @@ internal fun HiveHeaderButton(model: ChatHostModel, chat: Conversation?, s: L10n
         }
     }
     if (!seen) return
-    var client by remember(carrier) { mutableStateOf<HiveWatchClient?>(null) }
-    LifecycleStartEffect(carrier) {
-        val watch = HiveWatchClient(carrier)
+    val mesh = io.github.kouzakiumi.dsh_pocket.hive.rememberHiveAcross()
+    if (!mesh.loaded) return
+    var client by remember(carrier, mesh.enabled) { mutableStateOf<HiveWatchClient?>(null) }
+    LifecycleStartEffect(carrier, mesh.enabled) {
+        val watch = HiveWatchClient(carrier, mesh.enabled)
         client = watch
         watch.start()
         onStopOrDispose {

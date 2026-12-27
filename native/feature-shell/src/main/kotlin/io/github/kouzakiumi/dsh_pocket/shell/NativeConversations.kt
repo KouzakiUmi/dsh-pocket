@@ -144,7 +144,7 @@ internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boo
 
 private data class SelectedBackend(val id: String)
 
-internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit)
+internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit, val focus: String? = null)
 
 // Host-bound settings share the active connection but must have their own route stack.
 internal fun ShellPage.menuRoute(): Any? = when {
@@ -192,7 +192,7 @@ internal fun NativeConversations(
     if (menu != null && carrier == null) {
         val page = menu.page
         when {
-            page == ShellPage.Remote -> RemoteHostPicker(strings, model, null, null, onBack = menu.back)
+            page == ShellPage.Remote -> RemoteHostPicker(strings, model, null, null, focus = menu.focus, onBack = menu.back)
             page.voiceLink != null -> VoiceSettings(strings, page.voiceLink, onBack = menu.back)
             page.phone != null -> {
                 val service = remember(menu.page) { (context as? StandaloneChatHost)?.phoneSettings() }
@@ -556,7 +556,7 @@ private fun HostDestinations(
             }
         }
         composable<RemoteHostsPage> {
-            RemoteHostPicker(strings, model, carrier, model.pairing(carrier)) {
+            RemoteHostPicker(strings, model, carrier, model.pairing(carrier), focus = menu?.focus) {
                 model.stagePairing(carrier, null)
                 back()
             }
@@ -952,6 +952,7 @@ private fun HostDestinations(
             else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { source ->
+            val mesh = io.github.kouzakiumi.dsh_pocket.hive.rememberHiveAcross()
             val initialRoom = remember(source) { source.toRoute<RoomsRoute>().room }
             LaunchedEffect(source) {
                 withContext(Dispatchers.IO) {
@@ -965,6 +966,10 @@ private fun HostDestinations(
             if (hidden == null) LinearProgressIndicator()
             else HiveRoute(
                 agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal, initialRoom = initialRoom,
+                defaultCwd = model.workspace?.workspaces?.firstOrNull {
+                    it.workspaceId == model.drawer?.workspaceId
+                }?.path ?: model.defaultCwd,
+                across = mesh.enabled, mesh = mesh,
                 onOpenMemberChat = { member ->
                     if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
                         nav.navigate(AgentRoutePage) { launchSingleTop = true }

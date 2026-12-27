@@ -832,6 +832,12 @@ class NativeChatDeviceTest {
         fun systemBack() = compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         systemBack()
         node("settings-query").assert(hasText("Remote host"))
+        node("settings-clear").performClick()
+        node("settings-query").performTextInput("Conversation backups")
+        node("result-Remote/sessionBackup").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onNodeWithTag("remote-session-backup").isDisplayed() }
+        systemBack()
+        node("settings-query").assert(hasText("Conversation backups"))
         systemBack()
         node("settings-search").assertExists()
         systemBack()

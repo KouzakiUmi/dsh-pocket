@@ -113,7 +113,7 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Conversations
 @Serializable internal object EnginePage
 @Serializable internal object SharePreview
-@Serializable internal data class ConnectedPreferences(val destination: ShellPage)
+@Serializable internal data class ConnectedPreferences(val destination: ShellPage, val focus: String? = null)
 @Serializable internal data class PreferencesPage(val destination: ShellPage, val focus: String? = null)
 
 private fun Mode.label(strings: L10n) = when (this) {
@@ -309,7 +309,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             lastWeb = options.webHome
         }
         var editor by rememberSaveable { mutableStateOf<ShellPage?>(null) }
-        fun openPage(page: ShellPage) {
+        fun openPage(page: ShellPage, focus: String? = null) {
             when {
                 page == ShellPage.ChatTextSize || page == ShellPage.Language -> editor = page
                 page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
@@ -329,7 +329,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 page.menuRoute() != null &&
                     nav.currentDestination?.hasRoute<Conversations>() != true &&
                     runCatching { nav.getBackStackEntry<Conversations>() }.isSuccess -> {
-                    nav.navigate(ConnectedPreferences(page))
+                    nav.navigate(ConnectedPreferences(page, focus))
                 }
                 else -> {
                     model.inbox.offer(ShellEntry.Page(page))
@@ -432,7 +432,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             SettingsAvailability(engine != null, model.device != null, model.launcherIcons != null, options.simple),
                             navigate = ::go,
                             openSetting = { target, focus ->
-                                if (nav.currentBackStackEntry === entry) nav.navigate(PreferencesPage(target, focus))
+                                if (nav.currentBackStackEntry === entry) {
+                                    if (target == ShellPage.Remote) openPage(target, focus)
+                                    else nav.navigate(PreferencesPage(target, focus))
+                                }
                             },
                             back = ::leave,
                         )
@@ -557,7 +560,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             onSettingsSearch = { openPage(ShellPage.Search) },
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = { openPage(ShellPage.Settings) },
-                            model = chat, menu = SettingsVisit(page, ::leave, ::showChat),
+                            model = chat, menu = SettingsVisit(page, ::leave, ::showChat, entry.toRoute<ConnectedPreferences>().focus),
                         )
                     }
                 }

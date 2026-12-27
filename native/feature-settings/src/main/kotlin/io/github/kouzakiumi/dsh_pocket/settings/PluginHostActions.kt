@@ -32,6 +32,7 @@ internal fun PluginChange.computerCommand(): String? {
     return "dsh plugin --profile web add $argument"
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Suppress("DEPRECATION")
 @Composable
 internal fun PluginCommandSheet(s: L10n, change: PluginChange, current: () -> Boolean, close: () -> Unit) {

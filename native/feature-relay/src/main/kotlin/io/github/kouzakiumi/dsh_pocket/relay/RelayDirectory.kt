@@ -45,7 +45,8 @@ fun rememberRelayDirectory(s: L10n, local: DshCarrier?, localOrigin: String?, vi
     val directory = remember(page) { RelayDirectory(page) }
     LaunchedEffect(directory) { directory.refresh() }
     DisposableEffect(page) { onDispose { page.dispose() } }
-    BackHandler(visible && (page.busy || page.prompt != null)) { page.cancel() }
+    // A background directory refresh must not consume a return to the parent menu.
+    BackHandler(visible && ((page.busy && page.operation != Operation.Load) || page.prompt != null)) { page.cancel() }
     if (visible) RelayDialogs(s, page)
     return directory
 }

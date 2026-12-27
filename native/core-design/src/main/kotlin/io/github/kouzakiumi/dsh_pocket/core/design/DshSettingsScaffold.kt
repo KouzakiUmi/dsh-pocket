@@ -72,6 +72,7 @@ fun DshSettingsScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val surfaces = DshThemeTokens.surfaces
@@ -124,6 +125,7 @@ fun DshSettingsScaffold(
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .widthIn(max = DshSpace.readingWidth)
                     .fillMaxWidth(),
