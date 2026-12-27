@@ -30,6 +30,40 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test fun permanentDeletionChecksTheBridgeAndNeverReplaysAnInconclusiveWrite(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            fun json(body: String) = MockResponse().addHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
+            val probe = """{"version":1,"supported":true}"""
+            server.enqueue(MockResponse().addHeader("Content-Type", "text/html").setBody(probe))
+            server.enqueue(json(probe))
+            server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+            server.enqueue(json("""{"deleted":true,"sessionId":"other"}"""))
+            server.enqueue(json("""{"deleted":true,"sessionId":"s"}"""))
+            val carrier = HttpWsCarrier(server.url("/mount/").toString(), "dsh-auth-demo=fixture")
+            try {
+                assertEquals(false, carrier.supportsSessionDeletion())
+                assertTrue(carrier.supportsSessionDeletion())
+                assertTrue(runCatching { carrier.deleteSessionPermanently("a\nb") }.exceptionOrNull() is IllegalArgumentException)
+                assertTrue(runCatching { carrier.deleteSessionPermanently("s") }.exceptionOrNull() is DshHttpException)
+                assertEquals(3, server.requestCount)
+                assertTrue(runCatching { carrier.deleteSessionPermanently("s") }.exceptionOrNull() is DshProtocolException)
+                carrier.deleteSessionPermanently("s")
+                repeat(2) {
+                    val request = server.takeRequest()
+                    assertEquals("GET", request.method)
+                    assertEquals("/mount/dsh-go/v1/sessions/deletion", request.path)
+                }
+                repeat(3) {
+                    val request = server.takeRequest()
+                    assertEquals("POST", request.method)
+                    assertEquals("dsh-auth-demo=fixture", request.getHeader("Cookie"))
+                    assertEquals("/mount/dsh-go/v1/sessions/delete", request.path)
+                    assertEquals("""{"sessionId":"s"}""", request.body.readUtf8())
+                }
+            } finally { carrier.close() }
+        }
+    }
+
     @Test fun botStreamPreservesMultilineEventsSkipsHeartbeatsAndRejectsRedirects(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(": ping\r\n\r\nevent: stream\ndata: {\"attemptId\":\"a\",\n" +
