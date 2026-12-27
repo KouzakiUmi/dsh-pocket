@@ -87,9 +87,37 @@ private suspend fun shareContent(
 ) {
     check(current())
     if (format.suffix == null) return shareText(context, strings, content)
+    shareArtifact(context, strings, title, format.suffix, format.mime, null, current) {
+        content.toByteArray().also { if (it.size > FILE_LIMIT && format != Output.Markdown) throw TooLarge() }
+    }
+}
+
+internal suspend fun sharePluginFile(
+    context: Context, strings: L10n, title: String, code: String, current: () -> Boolean,
+) {
+    val file = buildJsonObject {
+        put("dshgo", 1)
+        put("kind", "plugin")
+        put("name", title.limit(80))
+        put("code", code)
+    }.toString() + "\n"
+    shareContent(context, strings, title, Output.File, file, current)
+}
+
+internal suspend fun sharePluginImage(
+    context: Context, strings: L10n, title: String, caption: String, bytes: ByteArray, current: () -> Boolean,
+) {
+    check(bytes.size <= FILE_LIMIT)
+    shareArtifact(context, strings, title, "png", "image/png", caption, current) { bytes }
+}
+
+private suspend fun shareArtifact(
+    context: Context, strings: L10n, title: String, suffix: String, mime: String, caption: String?,
+    current: () -> Boolean, encode: () -> ByteArray,
+) {
+    check(current())
     val uri = withContext(Dispatchers.IO) {
-        val bytes = content.toByteArray()
-        if (bytes.size > FILE_LIMIT && format != Output.Markdown) throw TooLarge()
+        val bytes = encode()
         val folder = File(context.cacheDir, "artifacts/dsh-share-export")
         val name = title.replace(Regex("""[\p{Cc}\p{Cf}/\\:*?"<>|]"""), " ").trim(' ', '.')
             .limit(40).ifEmpty { "DSH" }
@@ -102,13 +130,14 @@ private suspend fun shareContent(
                 old.delete()
             }
         }
-        val file = File(destination, "$name.${format.suffix}")
+        val file = File(destination, "$name.$suffix")
         file.writeBytes(bytes)
         FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     }
     check(current())
-    val intent = Intent(Intent.ACTION_SEND).setType(format.mime).putExtra(Intent.EXTRA_STREAM, uri)
+    val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (caption != null) intent.putExtra(Intent.EXTRA_TEXT, caption)
     intent.clipData = ClipData.newRawUri(null, uri)
     context.startActivity(Intent.createChooser(intent, strings.commonShare))
 }
