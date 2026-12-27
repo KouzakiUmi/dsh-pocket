@@ -38,8 +38,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.delay
-import java.text.DateFormat
-import java.util.Date
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 
 @Composable
 internal fun HiveRoomFrame(
@@ -139,17 +138,20 @@ private fun HiveMemberRow(
     val host = state.host
     val bound = host.seatTarget(room, seat.id)?.let { host.directSession(it) }
     val place = host.place(seat.node)
-    val mode = bound?.mode ?: seat.mode
+    val observed = host.observedSession(room, seat)
+    val mode = observed?.mode ?: seat.mode
     val active = view.held(seat.id)
     val detail = when {
         place == null -> s.roomMemberAway
-        bound?.waiting == true || !bound?.asks.isNullOrEmpty() -> s.hiveWaitsForYou
+        observed?.waiting == true || !observed?.asks.isNullOrEmpty() -> s.hiveWaitsForYou
         active != null -> active.title
-        bound?.busy == true -> bound.doing?.title ?: s.hiveBusy
+        observed?.busy == true -> observed.doing?.title ?: s.hiveBusy
         else -> place.name.ifBlank { place.id }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            ChatAgentMark(seat.agent, seat.label, 24)
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).testTag("hive-side-seat-" + seat.id)
                 .clickable(enabled = callbacks.onManageMember != null || bound != null && callbacks.onOpenMemberChat != null) {
                     close?.invoke()
@@ -158,6 +160,10 @@ private fun HiveMemberRow(
                 }.padding(vertical = 8.dp)) {
                 Text(seat.displayName, style = MaterialTheme.typography.titleSmall)
                 Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                val done = view.tasks.values.count { it.who == seat.id && it.state == HiveRoomTaskState.Done }
+                val said = view.records.count { it.by == seat.id && it.say != null }
+                if (done + said > 0) Text(s.roomSideTasks + " " + done + " · " + s.roomSideSaid + " " + said,
+                    style = MaterialTheme.typography.labelSmall)
             }
             if (callbacks.onManageMember != null) {
                 TextButton({ close?.invoke(); callbacks.onManageMember.invoke(room, seat.id) },
@@ -200,11 +206,11 @@ private fun HiveRoomSide(
     val clipboard = LocalClipboardManager.current
     var copied by remember(room) { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var limit by remember(room) { mutableIntStateOf(24) }
+    var all by remember(room) { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { delay(15_000L); now = System.currentTimeMillis() } }
     LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
     val first = view.records.firstOrNull()?.time ?: now
-    val lines = remember(view, state.host, room) { view.lines(state.host, room) }
+    val bursts = remember(view) { view.roomHistory().chronicle() }
     val made = view.tasks.values.filter { it.state == HiveRoomTaskState.Done && (it.made.isNotEmpty() || !it.result.isNullOrBlank()) }
     val files = view.records.filter { it.files.isNotEmpty() }
     val end = if (view.settled || view.paused) view.records.lastOrNull()?.time ?: now else now
@@ -223,7 +229,7 @@ private fun HiveRoomSide(
                 val tasks = view.tasks
                 val done = tasks.values.count { it.state == HiveRoomTaskState.Done }
                 val figures = listOf(s.roomSideTasks to (if (tasks.isEmpty()) "–" else "$done/" + tasks.size),
-                    s.roomSideSaid to lines.count { it.event == null }.toString(), s.roomSideTime to span)
+                    s.roomSideSaid to view.records.count { it.say != null }.toString(), s.roomSideTime to span)
                 Row(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
                     figures.forEach { (label, value) ->
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -232,6 +238,8 @@ private fun HiveRoomSide(
                         }
                     }
                 }
+                HiveDigest(room, view, state.host, s, now)
+                Spacer(Modifier.height(12.dp))
                 Text(s.roomMembersTitle, style = MaterialTheme.typography.titleSmall)
             }
             items(view.seats.values.toList(), key = { "seat/" + it.id }) {
@@ -239,9 +247,13 @@ private fun HiveRoomSide(
             }
             if (made.isNotEmpty()) item { Text(s.roomMade, style = MaterialTheme.typography.titleSmall) }
             items(made, key = { "made/" + it.id }) { task ->
-                Text(task.title, style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    view.seats[task.who]?.let { ChatAgentMark(it.agent, it.label, 18) }
+                    Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text(s.ago(task.time, now), style = MaterialTheme.typography.labelSmall)
+                }
                 task.result?.let { Text(hiveHeadline(it), maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                task.made.forEach { HiveDocumentChip(HiveDocument.Made(task.id, task.rev, it), s) }
+                HiveMadeChips(task, s)
             }
             if (files.isNotEmpty()) item { Text(s.roomSideFiles, style = MaterialTheme.typography.titleSmall) }
             items(files, key = { "file/" + it.id }) { record ->
@@ -260,15 +272,15 @@ private fun HiveRoomSide(
                     Text(s.roomStopAll, color = MaterialTheme.colorScheme.error)
                 }
             }
-            if (lines.isNotEmpty()) item { Text(s.roomChronicleTitle, style = MaterialTheme.typography.titleSmall) }
-            if (lines.size > limit) item {
-                TextButton({ limit += 24 }) { Text(s.roomChronicleMore((lines.size - limit).toLong())) }
+            if (bursts.isNotEmpty()) item { Text(s.roomChronicleTitle, style = MaterialTheme.typography.titleSmall) }
+            val shown = if (all) bursts.size else minOf(8, bursts.size)
+            items(shown, key = { "history/" + bursts[it].last().id }) { index ->
+                ChronicleEntry(bursts[index], if (index + 1 < shown) bursts[index + 1] else null, view, s, now)
             }
-            items(lines.takeLast(limit)) { line ->
-                val name = if (line.sender == HIVE_ROOM_YOU) s.hiveYou else view.seats[line.sender]?.displayName ?: line.sender
-                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(line.time)) + " · " + name,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(hiveHeadline(line.text), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            if (bursts.size > shown) item {
+                TextButton({ all = true }, Modifier.testTag("hive-chronicle-more")) {
+                    Text(s.roomChronicleMore((bursts.size - shown).toLong()))
+                }
             }
         }
     }
