@@ -193,6 +193,8 @@ class AgentController(
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
+    /** The route may correlate its own text with a subsequent authoritative user.message. */
+    internal var onAcceptedText: ((key: String, requestId: String, text: String) -> Unit)? = null
     val activity = AgentActivityController(operations, scope, mutable) { item ->
         submit(item.text, emptyList(), retry = item)
     }
@@ -576,12 +578,19 @@ class AgentController(
                     if (text.isNotBlank()) add(text.trim() + "\n")
                     paths.forEach { add("Attached file: $it") }
                 }.joinToString("\n")
-                val receipt = operations.submit(key, message, newId(), placement, pictures)
+                val requestId = newId()
+                val listener = onAcceptedText
+                val receipt = operations.submit(key, message, requestId, placement, pictures)
                 if (!currentSubmission()) return@launch
                 if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
                     if (retry != null) rememberRetry(retry)
-                    else updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
+                    else {
+                        updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
+                        if (text.isNotBlank() && listener != null && listener === onAcceptedText && attached()) {
+                            listener(key, requestId, text)
+                        }
+                    }
                 } else {
                     notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }

@@ -369,6 +369,30 @@ class AgentControllerTest {
         assertEquals(2, chat.acceptedCount)
     }
 
+    @Test fun onlyAnAcceptedLocalPromptReturnsItsWireIdAndUserTextToTheCurrentRoute() {
+        open()
+        val delivered = mutableListOf<Triple<String, String, String>>()
+        controller.onAcceptedText = { key, id, text -> delivered.add(Triple(key, id, text)) }
+        replies["submit"] = { """{"accepted":false}""" }
+        controller.send("rejected")
+        replies["submit"] = { """{"accepted":true,"dropped":true}""" }
+        controller.send("dropped")
+        assertTrue(delivered.isEmpty())
+        replies["put-file"] = { """{"path":"/private/upload.txt"}""" }
+        replies["submit"] = { """{"accepted":true}""" }
+        val file = ChatFileDraft("i", "note.txt", byteArrayOf(1, 2))
+        controller.sendAttachments(null, false, "visible", emptyList(), listOf(file))
+        val input = sent.last { it.first == "submit" }.second.getValue("input").jsonObject
+        val id = input.getValue("clientMessageId").jsonPrimitive.content
+        assertEquals(listOf(Triple("claude/s1", id, "visible")), delivered)
+        val deferred = CompletableDeferred<String>()
+        replies["submit"] = { deferred.await() }
+        controller.send("old")
+        controller.onAcceptedText = { _, _, _ -> error("changed route") }
+        deferred.complete("""{"accepted":true}""")
+        assertEquals(1, delivered.size)
+    }
+
     @Test fun aFailedUploadOrChangedVisitNeverSubmitsOrAcknowledgesTheDraft() {
         open()
         val file = ChatFileDraft("i", "notes.txt", byteArrayOf(1, 2))

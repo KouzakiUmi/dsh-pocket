@@ -1,0 +1,97 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+
+internal val LocalHivePrivateLog = compositionLocalOf<HivePrivateLog?> { null }
+
+/**
+ * One in-memory log per login. This is a projection of the already-open conversation.
+ * It never opens a subscription, writes a room record or serializes a draft.
+ */
+class HivePrivateLog {
+    private data class Destination(val host: String, val room: String, val seat: String, val key: String)
+    private data class Entry(val target: Destination, val line: HiveLine)
+    private val rooms = mutableStateMapOf<Pair<String, String>, List<Entry>>()
+    private val pending = linkedMapOf<String, String>()
+    private var target: Destination? = null
+    private var waiting: String? = null
+
+    internal fun enter(host: HiveHostView, member: HiveHostSession) {
+        leave()
+        val room = member.room ?: return
+        val seat = member.seat ?: return
+        val binding = host.seatTarget(room, seat) ?: return
+        if (binding.agent != member.agent || binding.key != member.key || binding.node != host.id) return
+        target = Destination(host.id, room, seat, member.key)
+    }
+
+    /** Called by the local submit path. A receipt alone does not authorize displaying the text. */
+    fun sent(key: String, requestId: String, text: String) {
+        if (key != target?.key || requestId.isBlank() || text.isBlank()) return
+        pending.putIfAbsent(requestId, text)
+        if (pending.size > 200) pending.remove(pending.keys.first())
+    }
+
+    fun update(key: String, items: List<ChatItem>, running: Boolean, queued: Boolean) {
+        val visit = target ?: return
+        if (visit.key != key || pending.isEmpty() && waiting == null) return
+        var lastUser = -1
+        for ((index, row) in items.withIndex()) {
+            if (row !is UserChatItem) continue
+            lastUser = index
+            val request = row.requestId ?: continue
+            val localText = pending.remove(request) ?: continue
+            if (row.sourceKind != "user" || row.text.isBlank()) continue
+            val id = "private:" + visit.key + ":" + request
+            add(visit, HiveLine(id, row.time, HIVE_ROOM_YOU, localText, listOf(visit.seat), privateChat = true))
+            waiting = request
+        }
+        val request = waiting ?: return
+        if (lastUser < 0) return
+        val prompt = items[lastUser] as UserChatItem
+        if (prompt.sourceKind != "user" || prompt.requestId != request) {
+            waiting = null
+            return
+        }
+        if (running || queued) return
+        val reply = items.subList(lastUser + 1, items.size).filterIsInstance<AssistantChatItem>().lastOrNull()
+            ?: return
+        if (reply.streaming || reply.interrupted || reply.text.isBlank()) return
+        val id = "private:" + visit.key + ":" + request + ":reply"
+        add(visit, HiveLine(id, reply.time ?: System.currentTimeMillis(), visit.seat, reply.text,
+            listOf(HIVE_ROOM_YOU), privateChat = true))
+        waiting = null
+    }
+
+    private fun add(visit: Destination, line: HiveLine) {
+        val room = visit.host to visit.room
+        val earlier = rooms[room].orEmpty().filterNot { it.line.id == line.id }
+        rooms[room] = (earlier + Entry(visit, line)).takeLast(200)
+    }
+
+    internal fun lines(host: HiveHostView, room: String, view: HiveRoomView): List<HiveLine> {
+        val created = view.records.firstOrNull()?.time ?: return emptyList()
+        return rooms[host.id to room].orEmpty().mapNotNull { (source, line) ->
+            val seat = view.seats[source.seat] ?: return@mapNotNull null
+            if (seat.node != host.id || !source.key.startsWith(seat.agent + "/") || line.time < created) return@mapNotNull null
+            val current = host.seatTarget(room, source.seat)?.key
+            if (current != null && current != source.key) return@mapNotNull null
+            line
+        }
+    }
+
+    fun leave() {
+        target = null
+        pending.clear()
+        waiting = null
+    }
+
+    fun clear() {
+        leave()
+        rooms.clear()
+    }
+}

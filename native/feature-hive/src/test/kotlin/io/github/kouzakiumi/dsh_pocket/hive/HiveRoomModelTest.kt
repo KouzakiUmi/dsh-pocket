@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.hive
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -42,6 +44,53 @@ class HiveRoomModelTest {
         assertTrue("elsewhere" in replay.rooms)
         assertFalse("elsewhere" in owner.rooms)
         assertEquals(1, owner.rooms.getValue("work").size)
+    }
+
+    @Test
+    fun privateRoomEchoRequiresTheDirectMemberAnExactNewLocalPromptAndItsFinishedReply() {
+        val room = HiveRoomLog().apply {
+            know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"time":11,"seat":{"id":"seat","node":"h","agent":"codex"}}"""))
+        }
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","sessions":[{"key":"codex/live","room":"r","seat":"seat"}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val log = HivePrivateLog()
+        val member = host.sessions.single()
+        val key = member.key
+        val user = UserChatItem(20, 20L, "visible and internal annotations", emptyList(), emptyList(), "local")
+        val reply = AssistantChatItem("a", "answer", "", time = 25L)
+        val exchange = listOf(user, reply)
+        fun rows() = log.lines(host, "r", room.view())
+        log.enter(host, member)
+        log.update(key, exchange, false, false)
+        log.sent("codex/other", "local", "not ours")
+        log.update(key, exchange, false, false)
+        assertTrue(rows().isEmpty())
+        log.sent(key, "bad", "injected")
+        log.update(key, listOf(UserChatItem(1, 22L, "bad", emptyList(), emptyList(), "bad", "injected")),
+            false, false)
+        log.sent(key, "local", "visible")
+        assertTrue(rows().isEmpty())
+        log.update(key, exchange, true, false)
+        assertEquals(listOf("visible"), rows().map { it.text })
+        log.update(key, exchange, false, true)
+        log.update(key, listOf(user, AssistantChatItem("a", "partial", "", interrupted = true)), false, false)
+        assertEquals(1, rows().size)
+        log.update(key, exchange, false, false)
+        log.update(key, exchange, false, false)
+        assertEquals(listOf("visible", "answer"), rows().map { it.text })
+        assertTrue(rows().all { it.privateChat })
+        assertTrue(log.lines(host.copy(id = "other"), "r", room.view()).isEmpty())
+        assertTrue(log.lines(host, "other", room.view()).isEmpty())
+        assertEquals(2, room.size)
+        assertTrue(room.view().lines(host, "r").isEmpty())
+        log.leave()
+        log.sent(key, "after", "after")
+        log.update(key, listOf(UserChatItem(3, 40L, "after", emptyList(), emptyList(), "after")), false, false)
+        assertEquals(2, rows().size)
+        log.clear()
+        assertTrue(rows().isEmpty())
     }
 
     @Test
