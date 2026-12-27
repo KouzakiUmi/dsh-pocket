@@ -424,6 +424,16 @@ class ChatTimelineModelTest {
         assertEquals("question\nsecond", withoutAppNotes("<dsh-note>call</dsh-note>\nquestion\n<dsh-note>cut</dsh-note>second"))
         assertEquals("literal <dsh-note>", withoutAppNotes("literal <dsh-note>"))
     }
+    @Test fun fluidFollowingUsesFrameTimeAndAlwaysFinishesTheLastPixel() {
+        assertEquals(0, chatFollowStep(0, 16_000_000L))
+        assertEquals(1, chatFollowStep(1, 8_000_000L))
+        assertEquals(63, chatFollowStep(100, 70_000_000L))
+        val first = chatFollowStep(100, 35_000_000L)
+        val second = chatFollowStep(100 - first, 35_000_000L)
+        assertEquals(63, first + second)
+        assertEquals(100, chatFollowStep(100, 800_000_000L))
+    }
+
     @Test fun upwardMovementRequiresTheSameRowsAndViewport() {
         val position = TimelinePosition(first = 5, offset = 60, count = 40, viewport = IntSize(320, 580))
         assertFalse(position.movedUpFrom(null))

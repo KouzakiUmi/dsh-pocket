@@ -9,6 +9,8 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProv
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -1154,6 +1156,81 @@ class ChatTimelineTest {
         rule.runOnIdle {
             assertEquals(0, timeline.unreadRows)
             assertFalse(timeline.hasNewContent)
+        }
+    }
+
+    @Test fun draggingHistoryDismissesTheKeyboardOnceButPullingPastTheEdgeDoesNot() {
+        val rows = (1..80).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+        var hidden = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() = Unit
+            override fun hide() { hidden++ }
+        }
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    ChatTimeline(rows, labels(), Modifier.height(320.dp), state = timeline)
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        list.performScrollToIndex(40)
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            assertEquals(0, hidden)
+        }
+        list.performTouchInput { swipeDown() }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.firstVisibleItemIndex < 40)
+            assertEquals(1, hidden)
+        }
+        list.performScrollToIndex(0)
+        list.performTouchInput { swipeDown() }
+        rule.runOnIdle {
+            assertEquals(0, timeline.listState.firstVisibleItemIndex)
+            assertEquals(0, timeline.listState.firstVisibleItemScrollOffset)
+            assertEquals(1, hidden)
+        }
+    }
+
+    @Test fun streamingWaitsForEveryFingerAndResumesAfterTheLastRelease() {
+        var text by mutableStateOf("line\n".repeat(18))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(motion = ChatMotion(fluid = true))) {
+                    timeline = rememberChatTimelineState()
+                    ChatTimeline(listOf(AssistantChatItem("a", text, "", streaming = true)), labels(),
+                        Modifier.height(280.dp), state = timeline)
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        val offset = rule.runOnIdle { timeline.listState.firstVisibleItemScrollOffset }
+        val before = rule.runOnIdle { timeline.userScrollGeneration }
+        list.performTouchInput {
+            down(0, center)
+            down(1, center.copy(x = center.x + 20f))
+            up(0)
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.touching)
+            assertTrue(timeline.userScrollGeneration > before)
+            text += "another\n"
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.canScrollForward)
+            assertEquals(offset, timeline.listState.firstVisibleItemScrollOffset)
+            text += "last\n"
+        }
+        rule.runOnIdle { assertEquals(offset, timeline.listState.firstVisibleItemScrollOffset) }
+        list.performTouchInput { up(1) }
+        rule.runOnIdle {
+            assertFalse(timeline.touching)
+            assertFalse(timeline.listState.canScrollForward)
+            assertTrue(timeline.pinned)
         }
     }
 

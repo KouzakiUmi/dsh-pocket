@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
@@ -45,6 +46,7 @@ class ChatTimelineState internal constructor(
     }
 
     internal var touching by mutableStateOf(false)
+    private var dragging = false
     internal var stamp by mutableStateOf<String?>(null)
         private set
     private var expandingFrom: LazyListLayoutInfo? = null
@@ -133,6 +135,21 @@ class ChatTimelineState internal constructor(
         stamp = key.takeUnless { it == stamp }
     }
 
+    internal fun beginTouch() {
+        // Invalidate a pending send acknowledgement or follow even before touch slop.
+        userScrollGeneration++
+        touching = true
+        dragging = false
+    }
+
+    /** Only dismiss the keyboard once per drag, even when reading older messages. */
+    internal fun onListDrag(): Boolean {
+        onUserScroll()
+        if (!touching || dragging) return false
+        dragging = true
+        return true
+    }
+
     /** Called when a user drag moves the list; never for programmatic scrolling. */
     fun onUserScroll() {
         userScrollGeneration++
@@ -159,7 +176,7 @@ class ChatTimelineState internal constructor(
      * or Markdown finishes layout. A new gap below the viewport is not a scroll gesture.
      * A child job isolates MutatorMutex cancellation when a reader takes over mid-follow.
      */
-    internal suspend fun followLayouts(density: Float = 1f) = coroutineScope {
+    internal suspend fun followLayouts(density: Float = 1f, fluid: Boolean = false) = coroutineScope {
         var previous: TimelinePosition? = null
         snapshotFlow { Triple(listState.layoutInfo, listState.isScrollInProgress, touching) }
             .collect { (layout, scrolling, fingerDown) ->
@@ -179,7 +196,7 @@ class ChatTimelineState internal constructor(
                 val current = position()
                 if (expandingFrom != null && expandingFrom !== layout) {
                     expandingFrom = null
-                    refreshPinned()
+                    if (gap > 24f * density) pinned = false
                     showJump = !pinned && gap > 160f * density
                 } else if (settleUserScroll) {
                     settleUserScroll = false
@@ -192,15 +209,44 @@ class ChatTimelineState internal constructor(
                 }
                 // Only a gesture or an explicit jump can resume following. A transient
                 // shrink (folded reasoning, images, keyboard) can fit the entire tail.
-                if (pinned && listState.canScrollForward) {
+                if (pinned && expandingFrom == null && listState.canScrollForward) {
                     val generation = userScrollGeneration
+                    val glide = fluid && previous?.viewport == current.viewport && gap <= 240f * density
                     launch {
-                        if (generation == userScrollGeneration && pinned && !touching && !listState.isScrollInProgress)
-                            scrollToBottom()
+                        if (!canFollow(generation)) return@launch
+                        if (glide) glideToTail(generation, density) else scrollToBottom()
                     }.join()
                 }
                 previous = position()
             }
+    }
+
+    private fun canFollow(generation: Long): Boolean = generation == userScrollGeneration &&
+        pinned && !touching && expandingFrom == null && !listState.isScrollInProgress
+
+    /** Re-read the actual gap each frame. More text may arrive mid-glide. Never hold
+     * the list's scroll mutex across frames, so a finger can take over immediately. */
+    private suspend fun glideToTail(generation: Long, density: Float) {
+        var last = position()
+        var frame = withFrameNanos { it }
+        while (canFollow(generation) && listState.canScrollForward) {
+            val now = withFrameNanos { it }
+            if (!canFollow(generation) || !listState.canScrollForward) return
+            val current = position()
+            if (current.movedUpFrom(last)) {
+                // A direct accessibility jump does not always dispatch nested scroll.
+                onUserScroll()
+                return
+            }
+            val gap = listState.layoutInfo.trailingGap()
+            if (current.viewport != last.viewport || gap > 240f * density || gap <= .5f * density) {
+                scrollToBottom()
+                return
+            }
+            if (listState.scrollBy(chatFollowStep(gap, now - frame).toFloat()) <= 0f) return
+            frame = now
+            last = position()
+        }
     }
 
     /** Only seek when the tail is offscreen. A growing last line needs just the new gap. */

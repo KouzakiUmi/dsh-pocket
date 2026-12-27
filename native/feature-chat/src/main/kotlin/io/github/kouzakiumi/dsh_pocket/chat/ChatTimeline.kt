@@ -190,14 +190,15 @@ fun ChatTimeline(
     }
 
     val density = LocalDensity.current.density
-    LaunchedEffect(state, density) { state.followLayouts(density) }
+    val fluid = currentChatMotion().fluid
+    LaunchedEffect(state, density, fluid) { state.followLayouts(density, fluid) }
     val keyboard = LocalSoftwareKeyboardController.current
     val gestures = remember(state, keyboard) {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                    if (state.touching && state.pinned) keyboard?.hide()
-                    state.onUserScroll()
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // Unconsumed overscroll isn't a drag through the transcript.
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f && state.onListDrag()) {
+                    keyboard?.hide()
                 }
                 return Offset.Zero
             }
@@ -214,7 +215,7 @@ fun ChatTimeline(
                 .pointerInput(state) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        state.touching = true
+                        state.beginTouch()
                         try {
                             while (awaitPointerEvent().changes.any { it.pressed }) Unit
                         } finally {
@@ -223,6 +224,8 @@ fun ChatTimeline(
                     }
                 },
             state = state.listState,
+            // The stretch effect moves painted messages even at a clamped scroll offset.
+            overscrollEffect = null,
             contentPadding = contentPadding,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
