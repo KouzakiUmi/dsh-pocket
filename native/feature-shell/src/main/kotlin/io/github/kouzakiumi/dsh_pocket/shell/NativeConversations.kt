@@ -478,6 +478,10 @@ private fun HostDestinations(
                 val member = model.memberChat(carrier)
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
                     palette = palette,
+                    current = ::current,
+                    local = model.managedLocal,
+                    onLoginTerminal = { command, valid -> terminal.open("", valid, command) },
+                    onChannels = { if (current()) nav.navigate(ChannelSettingsPage) },
                     checklist = { rows, running ->
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },

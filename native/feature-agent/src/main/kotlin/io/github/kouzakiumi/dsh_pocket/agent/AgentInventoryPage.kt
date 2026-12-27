@@ -123,6 +123,9 @@ internal fun AgentInventoryPage(
             }) {
             if (part == InventoryPart.Settings) item {
                 DshSettingsSection(title = s.agentSettingsTitle) {
+                    if (backend != null && actions.onSignIn != null) DshSettingsRow(s.agentSettingsSignIn,
+                        subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
+                        leading = { ChatGlyph(0xe0b9) }, onClick = { if (active()) actions.onSignIn.invoke(backend) })
                     if (backend != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) {
                         DshSettingsRow(s.agentSettingsChannels, subtitle = chat.channelName ?: s.channelOfficial,
                             onClick = { destination("channel") })
