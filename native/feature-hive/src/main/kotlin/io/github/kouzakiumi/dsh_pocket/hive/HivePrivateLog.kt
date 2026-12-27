@@ -13,8 +13,15 @@ internal val LocalHivePrivateLog = compositionLocalOf<HivePrivateLog?> { null }
  * It never opens a subscription, writes a room record or serializes a draft.
  */
 class HivePrivateLog {
-    private data class Destination(val host: String, val room: String, val seat: String, val key: String)
-    private data class Fresh(val host: String, val room: String, val seat: String, val agent: String, val existing: Set<String>)
+    private data class Destination(
+        val host: String, val room: String, val seat: String, val key: String, val opening: HiveRoomRecord?,
+        val fresh: Boolean = false,
+    )
+    private data class Fresh(
+        val host: String, val room: String, val seat: String, val agent: String, val existing: Set<String>,
+        val opening: HiveRoomRecord?,
+    )
+    private fun HiveHostView.opening(room: String) = rooms[room]?.all?.firstOrNull { "open" in it.json }
     private data class Entry(val target: Destination, val line: HiveLine)
     private val rooms = mutableStateMapOf<Pair<String, String>, List<Entry>>()
     private val pending = linkedMapOf<String, String>()
@@ -58,7 +65,7 @@ class HivePrivateLog {
         val seat = member.seat ?: return
         val binding = host.seatTarget(room, seat) ?: return
         if (binding.agent != member.agent || binding.key != member.key || binding.node != host.id) return
-        target = Destination(host.id, room, seat, member.key)
+        target = Destination(host.id, room, seat, member.key, host.opening(room))
         accepting = true
     }
 
@@ -68,14 +75,14 @@ class HivePrivateLog {
         val room = move.room ?: return
         val seat = move.seat ?: return
         if (!move.canStart(host)) return
-        fresh = Fresh(host.id, room, seat, move.agent, host.sessions.mapTo(mutableSetOf()) { it.key })
+        fresh = Fresh(host.id, room, seat, move.agent, host.sessions.mapTo(mutableSetOf()) { it.key }, host.opening(room))
     }
 
     fun bindFresh(key: String): Boolean {
         val visit = fresh ?: return false
         fresh = null
         if (!key.startsWith(visit.agent + "/") || key.substringAfter('/').isBlank() || key in visit.existing) return false
-        target = Destination(visit.host, visit.room, visit.seat, key)
+        target = Destination(visit.host, visit.room, visit.seat, key, visit.opening, fresh = true)
         accepting = true
         return true
     }
@@ -124,14 +131,27 @@ class HivePrivateLog {
         rooms[room] = (earlier + Entry(visit, line)).takeLast(200)
     }
 
-    internal fun lines(host: HiveHostView, room: String, view: HiveRoomView): List<HiveLine> {
+    internal fun lines(
+        host: HiveHostView, room: String, view: HiveRoomView, direct: Set<String> = emptySet(),
+    ): List<HiveLine> {
         val created = view.records.firstOrNull()?.time ?: return emptyList()
-        return rooms[host.id to room].orEmpty().mapNotNull { (source, line) ->
-            val seat = view.seats[source.seat] ?: return@mapNotNull null
-            if (seat.node != host.id || !source.key.startsWith(seat.agent + "/") || line.time < created) return@mapNotNull null
-            val current = host.seatTarget(room, source.seat)?.key
-            if (current != null && current != source.key) return@mapNotNull null
-            line
+        val opening = view.records.firstOrNull { "open" in it.json }
+        // A different direct reader can now own the room. A mesh advertisement cannot attest to
+        // the original seat, even when its host, agent and session key all look the same.
+        return (direct + host.id).flatMap { node ->
+            val owner = host.place(node) ?: return@flatMap emptyList()
+            val entries = rooms[node to room] ?: return@flatMap emptyList()
+            if (node != host.id && (opening == null || owner.opening(room) != opening)) return@flatMap emptyList()
+            entries.mapNotNull { (source, line) ->
+                val seat = view.seats[source.seat] ?: return@mapNotNull null
+                if (source.opening != opening || seat.node != node || !source.key.startsWith(seat.agent + "/") ||
+                    line.time < created) return@mapNotNull null
+                val target = owner.seatTarget(room, source.seat) ?: return@mapNotNull null
+                if (target.node != node || target.agent != seat.agent) return@mapNotNull null
+                // A new private chat is separate from the work session the Host starts on wake.
+                if (!source.fresh && target.key != null && target.key != source.key) return@mapNotNull null
+                line
+            }
         }
     }
 
