@@ -231,8 +231,10 @@ class ChatHomeShellTest {
         row("a").assertIsNotDisplayed()
         openDrawer()
         row("a").assertIsDisplayed().assertIsSelected()
+        compose.runOnIdle { assertEquals(true, state.overlayVisible) }
         row("b").performClick()
         row("b").assertIsNotDisplayed()
+        compose.runOnIdle { assertEquals(false, state.overlayVisible) }
         assertEquals(listOf("open:b"), recorded())
     }
 
@@ -390,6 +392,7 @@ class ChatHomeShellTest {
         tag("count").assertTextEquals("1")
         compose.runOnIdle { assertEquals(true, state.sidebarPersistent) }
         openDrawer()
+        compose.runOnIdle { assertEquals(false, state.overlayVisible) }
         row("b").performClick()
         row("b").assertIsDisplayed()
         compose.runOnIdle { width = 400 }

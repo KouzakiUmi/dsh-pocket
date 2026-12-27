@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionReadRecord
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatConnectionTest {
+    @Test fun readingMarksWaitForReceiptAndNeverClearNewRemoteReminders() {
+        val first = Any()
+        val second = Any()
+        val manual = SessionReadRecord("s", 3, 3, true)
+        val incoming = manual.copy(completedTurn = 4)
+        val entry = ReadingVisit()
+        entry.observe(manual)
+        assertNull(entry.take(first, manual, 2))
+        assertEquals(true, entry.take(first, manual, 3))
+        assertNull(entry.take(first, manual, 3))
+        assertNull(entry.take(second, manual, 3))
+        val open = ReadingVisit()
+        open.observe(null)
+        open.observe(manual)
+        assertNull(open.take(first, manual, 3))
+        assertEquals(false, open.take(first, incoming, 4))
+        assertNull(open.take(first, incoming, 4))
+        assertEquals(false, open.take(second, incoming, 4))
+    }
+
     @Test fun executionChannelRequiresTheOriginalLiveManagedProcess(): Unit = runBlocking {
         var live = true
         val run = ManagedEngineRun("http://127.0.0.1:3080/", "engine") { live }

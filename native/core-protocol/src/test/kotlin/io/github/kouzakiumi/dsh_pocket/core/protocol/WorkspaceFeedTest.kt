@@ -31,6 +31,67 @@ private const val TEST_TIMEOUT_MS = 2_000L
 
 class WorkspaceFeedTest {
     @Test(timeout = 30_000)
+    fun ownerReadingFollowsOnlyMetadataAndRetiresTheGrantBeforeProcessingRevocation(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        var current = true
+        val states = Channel<SessionReadingBoard?>(Channel.UNLIMITED)
+        val job = launch { sessionReadingBoards(carrier) { current }.collect { states.send(it) } }
+        try {
+            val link = carrier.awaitLink()
+            val access = link.awaitOpen()
+            assertEquals("remoteAccess/follow", access.endpoint)
+            val denied = json("""{"type":"baseline","owner":false}""")
+            val grant = json("""{"type":"baseline","owner":true}""")
+            link.item(access.streamId, denied)
+            assertEquals(null, states.receive())
+            assertEquals(1, link.opens.size)
+            link.item(access.streamId, grant)
+            assertEquals(null, states.receive())
+            val read = link.opens.last()
+            assertEquals("sessionStatus/follow", read.endpoint)
+            assertEquals(json("""{"args":{}}"""), read.payload)
+            val baseline = json("""{"type":"baseline","items":[
+                {"sessionId":"s","readTurn":1,"completedTurn":2,"manualUnread":false},
+                {"sessionId":"b","readTurn":3,"completedTurn":3,"manualUnread":true}]}""")
+            link.item(read.streamId, baseline)
+            val first = checkNotNull(states.receive())
+            assertEquals(setOf("s", "b"), first.unreadIds)
+            val row = first.records.getValue("s")
+            first.acknowledge(row, false)
+            assertEquals("sessionStatus/mark" to
+                json("""{"sessionId":"s","action":{"type":"acknowledge","throughTurn":2}}"""), carrier.lastCall)
+            link.item(read.streamId, json("""{"type":"changed","state":
+                {"sessionId":"s","readTurn":2,"completedTurn":2,"manualUnread":false}}"""))
+            val next = checkNotNull(states.receive())
+            assertEquals(setOf("b"), next.unreadIds)
+            first.acknowledge(row, false)
+            current = false
+            next.acknowledge(next.records.getValue("b"), true)
+            current = true
+            assertEquals(1, carrier.calls)
+            next.acknowledge(next.records.getValue("b"), true)
+            assertEquals("sessionStatus/mark" to
+                json("""{"sessionId":"b","action":{"type":"read","throughTurn":3}}"""), carrier.lastCall)
+            link.item(access.streamId, denied)
+            next.acknowledge(next.records.getValue("b"), true)
+            assertEquals(null, states.receive())
+            assertEquals(listOf(read.streamId), link.cancelled)
+            link.item(access.streamId, grant)
+            assertEquals(null, states.receive())
+            link.item(read.streamId, baseline)
+            link.item(link.opens.last().streamId, baseline)
+            val fresh = checkNotNull(states.receive())
+            link.lose(DshCarrierLostException("offline"))
+            fresh.acknowledge(fresh.records.getValue("s"), false)
+            assertEquals(null, states.receive())
+            assertEquals(2, carrier.calls)
+            assertEquals(1, carrier.links.size)
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun malformedAccessReplacementRevokesTheOldBaselineAndLeavesRetryToTheUser(): Unit = runBlocking {
         val carrier = FakeCarrier()
         var resets = 0
@@ -382,6 +443,7 @@ class WorkspaceFeedTest {
         override val kind: String = "fake"
         val links = mutableListOf<FakeLink>()
         var calls = 0
+        var lastCall: Pair<String, JsonObject>? = null
         var openAttempts = 0
         var closeCalls = 0
         var transportFailuresBeforeSuccess = 0
@@ -390,6 +452,7 @@ class WorkspaceFeedTest {
 
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             calls++
+            lastCall = endpoint to args
             return DshRpcResult.Ok(null)
         }
 

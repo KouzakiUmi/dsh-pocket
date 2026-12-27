@@ -114,6 +114,13 @@ class SessionArtifactLog internal constructor(
     // The file view never needs to walk token streams. Cache each timestamp as details first need it.
     private val marker by lazy(LazyThreadSafetyMode.PUBLICATION) { event.traceInput() }
 
+    /** A new start proves receipt of earlier turns, but not completion of the current one. */
+    val receivedThrough: Int = maxOf(previous?.receivedThrough ?: 0, when (event) {
+        is TurnEndedEvent -> event.turn
+        is TurnStartedEvent -> event.turn - 1
+        else -> 0
+    })
+
     /** A reply may have a version selector even when the turn later failed. Omit unclosed turns.
      * Avoid constructing timing data or expanding streams to decide which actions to offer. */
     fun replyPoints(): SessionReplyPoints {

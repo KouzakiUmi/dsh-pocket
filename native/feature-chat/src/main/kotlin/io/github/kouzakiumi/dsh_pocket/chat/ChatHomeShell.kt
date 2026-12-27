@@ -1,6 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,6 +128,10 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
 
     /** True while the list stands beside the chat, so a menu button has nothing to open. */
     var sidebarPersistent: Boolean by mutableStateOf(false)
+        internal set
+
+    /** A compact list can cover the chat while it is still receiving events. */
+    var overlayVisible: Boolean by mutableStateOf(false)
         internal set
 
     companion object {
@@ -337,7 +347,6 @@ fun ChatHomeShell(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value, detailOpen)
         val drawerWidth = min(SidebarWidth, (maxWidth - 56.dp).coerceAtLeast(1.dp))
-        SideEffect { state.sidebarPersistent = persistent }
         val density = LocalDensity.current
         val closedOffset = -with(density) { drawerWidth.roundToPx().toFloat() }
         // Show rows on the first drag frame. targetValue can stay Closed until the
@@ -347,6 +356,10 @@ fun ChatHomeShell(
                 drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open ||
                     drawer.currentOffset > closedOffset
             }
+        }
+        SideEffect {
+            state.sidebarPersistent = persistent
+            state.overlayVisible = !persistent && drawerVisible
         }
         var previousLayout by remember { mutableStateOf(persistent to density.density) }
         LaunchedEffect(persistent, density.density) {
@@ -999,7 +1012,14 @@ private fun SessionRow(
             Text(pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
                 color = DshThemeTokens.colors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (session.running || unread) {
+            val pulse = if (session.running && LocalChatPreferences.current.animations) {
+                rememberInfiniteTransition(label = "running").animateFloat(
+                    initialValue = 1f, targetValue = .35f,
+                    animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "running-dot",
+                )
+            } else null
             Box(Modifier.padding(start = 10.dp).size(7.dp)
+                .graphicsLayer { alpha = pulse?.value ?: 1f }
                 .background(if (session.running) colors.primary else colors.onSurfaceVariant, CircleShape)
                 .semantics { contentDescription = if (session.running) labels.running else labels.unread })
         }
