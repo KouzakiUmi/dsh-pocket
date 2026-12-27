@@ -386,6 +386,19 @@ class AgentControllerTest {
         assertEquals(0, chat.acceptedCount)
     }
 
+    @Test fun onlySuccessfulRosterReadsAdvanceDetectionForTheHost() {
+        assertEquals(0, controller.state.value.detection)
+        replies["list"] = { """{"backends":[{"id":"codex","installed":true}]}""" }
+        controller.refresh()
+        val detected = controller.state.value.detection
+        assertTrue(detected > 0)
+        replies["list"] = { throw DshRemoteException("agent-backends/failed", "offline") }
+        controller.refresh()
+        assertTrue(controller.state.value.listFailed)
+        assertEquals(detected, controller.state.value.detection)
+        assertEquals("codex", controller.state.value.backends.single().id)
+    }
+
     @Test fun handoffChecksTheLiveVisitAndEligibilityAndNeverSubmitsThePreview() = runBlocking {
         replies["list"] = {
             """{"backends":[

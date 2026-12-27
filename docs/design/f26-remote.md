@@ -12,10 +12,19 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 
 回归用例为 `feature-agent` 的 `AgentCustomTest` 和 `AgentCustomPageTest`。前者检查主机参数和过期请求，后者通过 Compose 操作重试、预填、编辑、保存、取消和确认删除，并切换模拟主机验证旧页面失效。
 
+## 终端
+
+| 原版页面与操作 | 状态 | 原生路径与证据 |
+| --- | --- | --- |
+| `terminal_page.dart` 的目录、接管提示、沙箱级别、胶囊标签与加号 | 修复，待验证 | `TerminalScreen` 与 `TerminalTabMenu` 取选中进程或环境的工作目录，按实际 `origin/control/sandboxMode` 显示 Agent 状态。点加号使用当前主机已校验的首选 Shell。 |
+| 点更多或长按未选中的标签，重命名、选 Shell、结束进程 | 修复，待验证 | 旧版 `terminal_state.dart` 和 `terminal_api.dart` 的重命名在原生端没有调用。现按主机与会话分别调用 `hostTerminal/rename` 和 `terminal/rename`，只在确认成功后更新目标标签，保留原生结束确认。Shell 选择复用原有安装列表、失败重试、缓存和保存。 |
+| 键盘、粘贴、切回应用 | 已有输入与粘贴审阅，补回操作菜单和前台恢复，待验证 | 仅当前可写标签显示键盘与粘贴，沿用 `TerminalWorkspace` 对多行粘贴的审核及连接代次隔离。回前台只重连断开的可见标签，其他标签继续保留，不补发输入。其他客户端新建或关闭标签的实时同步尚未验证。 |
+
+回归用例补在 `TerminalControllerTest` 与 `TerminalScreenTest`，包括长按后台标签重命名、选中状态、加号和 Shell 分流、重命名拒绝及断线后无输入重放。
+
 ## 其他页面
 
 | 路径 | 状态 |
 | --- | --- |
 | Agent 设置、登录、凭据、运行中和历史会话 | 未查完，需继续核对各入口及动作执行条件 |
 | 远程主机、配对、SSH、DSH Remote 登录与中继 | 未查完，需继续核对选择、保存、登录、切换和错误恢复 |
-| 终端标签和 Shell 选择、键盘、粘贴 | 未查完，需继续核对长按和切换后的目标 |

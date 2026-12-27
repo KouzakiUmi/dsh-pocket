@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -120,6 +121,7 @@ fun AgentRoute(
     onBackendChannels: ((String) -> Unit)? = null,
     channelPicker: AgentChannelPicker? = null,
     busySteer: Boolean = false,
+    onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -132,6 +134,11 @@ fun AgentRoute(
         }
         LaunchedEffect(controller) {
             model.entry.enter(controller, initialSessionKey, onInitialSessionHandled)
+        }
+        LaunchedEffect(controller, state.detection) {
+            val latest = controller.state.value
+            if (latest.detection != 0 && latest.detection == state.detection && !latest.loading &&
+                !latest.listFailed && current()) onDetected?.invoke(latest.backends)
         }
         BackHandler {
             when {

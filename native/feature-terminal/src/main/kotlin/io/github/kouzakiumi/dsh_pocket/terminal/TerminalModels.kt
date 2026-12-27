@@ -65,6 +65,7 @@ data class TerminalInfo(
     val control: String? = null,
     val agentReleased: Boolean? = null,
     val cwd: String? = null,
+    val sandboxMode: String? = null,
 ) {
     /** The first input takes such a terminal away from its Agent, for good. */
     val agentControlled: Boolean get() = origin == "agent" && control == "agent" && agentReleased != true
@@ -88,6 +89,7 @@ data class TerminalInfo(
                 },
                 exitCode = map.int("exitCode"),
                 origin = map.text("origin"),
+                sandboxMode = map.text("sandboxMode"),
                 control = map.text("control"),
                 agentReleased = map.flag("agentReleased"),
                 cwd = map.text("cwd"),

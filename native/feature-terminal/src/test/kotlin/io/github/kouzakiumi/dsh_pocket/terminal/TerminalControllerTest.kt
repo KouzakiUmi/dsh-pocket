@@ -34,6 +34,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
     var availableShells = """[{"name":"bash","path":"/bin/bash"}]"""
     var delayedShells: CompletableDeferred<String>? = null
     var shellFailure = false
+    var renameFailure = false
     var createError: DshRemoteException? = null
     var hostCapability: DshRpcResult = DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
     val links = mutableListOf<Link>()
@@ -82,6 +83,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
         if (endpoint == "hostTerminal/capabilities") return hostCapability
         if (endpoint.endsWith("/write")) suspendWrite?.await()
         if (endpoint.endsWith("/create")) createError?.let { return DshRpcResult.Error(it) }
+        if (endpoint.endsWith("/rename") && renameFailure) return DshRpcResult.Error(DshRemoteException("rejected", "private"))
         val reply = when {
             endpoint == "terminal/shells" -> {
                 check(!shellFailure)
@@ -307,6 +309,51 @@ class TerminalControllerTest {
         attach()
         assertEquals(TerminalPhase.LIVE, tab.phase)
         assertTrue(link !== old && link.sent.isEmpty())
+    }
+
+    @Test fun renameKeepsTheSelectedTabAndOnlyUpdatesAfterHostAcknowledgement() = runBlocking {
+        start { listed = """[{"id":"t1","title":"bash"},{"id":"t2","title":"work"}]""" }
+        assertFalse(controller.rename("t2", "  "))
+        assertFalse(controller.rename("gone", "x"))
+        assertTrue(controller.rename("t2", "  build  "))
+        assertEquals("t1", tab.id)
+        assertEquals("build", controller.state.value.tabs.last().title)
+        assertEquals(buildJsonObject { put("agentId", "session"); put("id", "t2"); put("title", "build") },
+            calls("terminal/rename").single().second)
+        carrier.renameFailure = true
+        assertFalse(controller.rename("t2", "next"))
+        assertEquals("build", controller.state.value.tabs.last().title)
+        assertEquals("a".repeat(119), terminalTitle("a".repeat(119) + "🧭"))
+        controller.shutdown()
+        assertFalse(controller.rename("t2", "stale"))
+        assertEquals(2, calls("terminal/rename").size)
+    }
+
+    @Test fun hostRenameCannotBorrowASessionIdentityOrFollowAReplacedLogin() = runBlocking {
+        carrier = FakeCarrier().apply { listed = """[{"id":"t1","cwd":"/work"}]""" }
+        var current = true
+        openAgent(agentTerminal(carrier, "/work", current = { current }) { error("not a DSH session") })
+        assertTrue(controller.rename("t1", "one"))
+        current = false
+        assertFalse(controller.rename("t1", "two"))
+        assertEquals(buildJsonObject { put("id", "t1"); put("title", "one") },
+            calls("hostTerminal/rename").single().second)
+        assertTrue(calls("terminal/rename").isEmpty())
+    }
+
+    @Test fun returningToForegroundReattachesADroppedTerminalWithoutReplayingInput() {
+        start()
+        attach()
+        controller.input("work\r")
+        val old = link
+        old.onLost(DshCarrierLostException("gone"), null)
+        controller.resume()
+        attach()
+        controller.resume()
+        assertEquals(TerminalPhase.LIVE, tab.phase)
+        assertEquals(1, link.opened.count { it.second == "terminal/attach" })
+        assertTrue(link !== old && link.sent.isEmpty())
+        assertTrue(calls("terminal/create").isEmpty())
     }
 
     @Test fun closingEndsTheTerminalOnTheHost() {

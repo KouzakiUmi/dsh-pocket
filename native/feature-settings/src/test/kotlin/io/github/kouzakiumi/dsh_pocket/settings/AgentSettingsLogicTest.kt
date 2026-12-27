@@ -58,9 +58,11 @@ class AgentSettingsLogicTest {
         host.listError = DshTransportException("offline")
         val controller = controller()
         assertEquals(AgentSettingsPhase.Failed, controller.state.value.phase)
+        assertEquals(0, controller.state.value.detection)
         host.listError = null
         controller.load()
         assertEquals(AgentSettingsPhase.Ready, controller.state.value.phase)
+        assertTrue(controller.state.value.detection > 0)
         assertNull(controller.state.value.loadError)
     }
 

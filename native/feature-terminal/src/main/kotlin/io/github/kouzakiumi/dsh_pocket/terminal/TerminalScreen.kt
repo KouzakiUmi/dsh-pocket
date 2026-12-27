@@ -1,6 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.terminal
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,6 +59,7 @@ data class TerminalScreenActions(
     val onKey: (TerminalKey) -> Unit = {},
     val onResize: (columns: Int, rows: Int) -> Unit = { _, _ -> },
     val onFontSize: (Double) -> Unit = {},
+    val onRename: suspend (String, String) -> Boolean = { _, _ -> false },
 )
 
 object TerminalTags {
@@ -79,6 +85,7 @@ object TerminalTags {
 }
 
 /** The stateless terminal page. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TerminalScreen(
     state: TerminalUiState,
@@ -87,23 +94,34 @@ fun TerminalScreen(
     modifier: Modifier = Modifier,
 ) {
     var closing by remember { mutableStateOf<TerminalTab?>(null) }
+    var menu by remember { mutableStateOf<TerminalTab?>(null) }
+    var editing by remember { mutableStateOf<TerminalTab?>(null) }
+    var input by remember(state.generation, state.selected) { mutableStateOf<TabInput?>(null) }
     Column(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding(),
     ) {
-        Header(state, strings, actions) { closing = state.current }
+        Header(state, strings, actions, onMore = { menu = state.current }, onClose = { closing = state.current })
         if (state.tabs.isNotEmpty()) {
-            LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.tabs, key = { it.id }) { tab ->
-                    FilterChip(
-                        selected = tab.id == state.selected,
-                        onClick = { actions.onSelect(tab.id) },
-                        label = { Text(tab.title.ifEmpty { strings.botsTerminal }, maxLines = 1) },
-                        modifier = Modifier.testTag(TerminalTags.tab(tab.id)),
-                    )
+                    val active = tab.id == state.selected
+                    val scheme = MaterialTheme.colorScheme
+                    Surface(shape = CircleShape,
+                        color = if (active) scheme.onSurface else scheme.surfaceContainerHigh,
+                        contentColor = if (active) scheme.surface else scheme.onSurfaceVariant) {
+                        Text(tab.title.ifEmpty { strings.botsTerminal },
+                            Modifier.testTag(TerminalTags.tab(tab.id)).semantics { selected = active }
+                                .combinedClickable(onClick = { actions.onSelect(tab.id) },
+                                onLongClickLabel = strings.commonMore, onLongClick = { menu = tab })
+                                .padding(horizontal = 14.dp, vertical = 8.dp).widthIn(max = 140.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
+                item { AddTerminalButton(strings) { actions.onCreate(null) } }
             }
         }
         HorizontalDivider()
@@ -123,12 +141,21 @@ fun TerminalScreen(
             else -> {
                 Status(tab, strings, actions)
                 key(tab.id, state.generation, tab.writable) {
-                    TerminalWorkspace(state, tab, strings, actions)
+                    TerminalWorkspace(state, tab, strings, actions, input) { input = null }
                 }
             }
         }
     }
-    closing?.let { tab ->
+    menu?.let { target ->
+        val tab = state.tabs.singleOrNull { it.id == target.id }
+        if (tab != null) TerminalTabMenu(tab, state, strings, actions,
+            input = { paste -> input = TabInput(tab.id, state.generation, paste) },
+            rename = { editing = tab }, close = { closing = tab }, dismiss = { menu = null })
+    }
+    editing?.let { tab ->
+        if (state.tabs.any { it.id == tab.id }) RenameTerminal(tab, strings, actions.onRename) { editing = null }
+    }
+    closing?.takeIf { candidate -> state.tabs.any { it.id == candidate.id } }?.let { tab ->
         AlertDialog(
             onDismissRequest = { closing = null },
             title = { Text(strings.botsTerminalCloseNamed(tab.title.ifEmpty { strings.botsTerminal })) },
@@ -145,59 +172,26 @@ fun TerminalScreen(
 }
 
 @Composable
-private fun Header(state: TerminalUiState, strings: L10n, actions: TerminalScreenActions, onClose: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun Header(
+    state: TerminalUiState, strings: L10n, actions: TerminalScreenActions, onMore: () -> Unit, onClose: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(actions.onBack, Modifier.testTag(TerminalTags.Back)) { Text(strings.commonBack) }
-        Text(
-            strings.botsTerminal,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (!state.unsupported && !state.loading) {
-            Box {
-                TextButton(
-                    {
-                        menu = true
-                        actions.onLoadShells()
-                    },
-                    Modifier.testTag(TerminalTags.New),
-                ) { Text(strings.botsTerminalNew) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    when {
-                        state.loadingShells -> CircularProgressIndicator(Modifier.padding(16.dp))
-                        state.shellsFailed -> DropdownMenuItem(
-                            text = { Text(strings.botsTerminalShellFailed + " · " + strings.commonRetry) },
-                            onClick = actions.onLoadShells,
-                        )
-                        state.shells.isEmpty() -> DropdownMenuItem(
-                            text = { Text(strings.botsTerminalDefaultShell) },
-                            onClick = { menu = false; actions.onCreate(null) },
-                        )
-                        else -> {
-                            for (shell in state.shells) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(shell.name)
-                                            Text(shell.path, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    },
-                                    onClick = { menu = false; actions.onCreate(shell.path) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        Column(Modifier.weight(1f)) {
+            Text(strings.botsTerminal, style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val subtitle = terminalDescription(state, strings)
+            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (state.current != null) {
+            TextButton(onMore, Modifier.testTag("terminal-more")) { Text(strings.commonMore) }
             TextButton(onClose, Modifier.testTag(TerminalTags.Close)) { Text(strings.commonClose) }
+        } else if (!state.unsupported && !state.loading) {
+            AddTerminalButton(strings) { actions.onCreate(null) }
         }
     }
 }

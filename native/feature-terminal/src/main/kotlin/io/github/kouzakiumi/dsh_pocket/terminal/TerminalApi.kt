@@ -91,6 +91,14 @@ class TerminalApi(private val carrier: DshCarrier, private val current: () -> Bo
         return TerminalInfo.fromJson(value) ?: TerminalInfo(id, "", cols = cols, rows = rows)
     }
 
+    suspend fun rename(owner: String, id: String, title: String) {
+        require(title.isNotBlank() && title.length <= 120)
+        call(operation(owner, "rename"), args(owner) {
+            put("id", id)
+            put("title", title)
+        })
+    }
+
     /** Ends the process tree and frees the slot; repeating it succeeds. */
     suspend fun close(owner: String, id: String) {
         call(operation(owner, "close"), args(owner) { put("id", id) })
