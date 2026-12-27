@@ -102,6 +102,19 @@ class ShellInboxTest {
         )) assertNull(uri, ShellPage.parse(uri))
     }
 
+    @Test fun agentOnlyDesktopAcceptsAgentSettingsAndChannelLinksWithoutOpeningDshPages() {
+        fun destination(link: String): Any? {
+            val inbox = ShellInbox()
+            inbox.openPage(link)
+            return inbox.current?.entry?.agentOnlyRoute()
+        }
+        assertSame(AgentSettingsPage, destination("dshgo://open/agents"))
+        assertSame(ChannelSettingsPage, destination("dshgo://open/agent-channels"))
+        assertNull(destination("dshgo://open/models"))
+        assertNull(destination("dshgo://open/agents?login=1"))
+        assertNull(ShellEntry.Compose().agentOnlyRoute())
+    }
+
     @Test fun externalRemoteLinksCannotSupplyASettingsCallerOrSearchTarget() {
         val inbox = ShellInbox()
         inbox.openPage("dshgo://open/remote")
