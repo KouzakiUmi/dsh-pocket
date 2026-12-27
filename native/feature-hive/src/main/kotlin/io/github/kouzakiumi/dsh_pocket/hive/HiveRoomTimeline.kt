@@ -181,8 +181,9 @@ private val HiveLine.identity get() = when {
 
 @Composable
 internal fun HiveRoomTimelineContent(
-    roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, onManage: ((String, String) -> Unit)?,
+    roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks,
 ) {
+    val profiles = LocalHiveProfiles.current
     val local = if (roomView == null) null else LocalHivePrivateLog.current?.lines(host, roomId, roomView)
     val history = remember(roomView) { roomView?.roomHistory()?.listed().orEmpty() }
     val timeline = remember(host, roomId, roomView) {
@@ -237,10 +238,11 @@ internal fun HiveRoomTimelineContent(
                             listOfNotNull(name(line.sender), peer?.let { host.place(it.node)?.name }?.takeIf { it.isNotBlank() },
                                 strings.ago(line.time, now)).joinToString(" · ")
                         }
-                        val action = if (peer == null || onManage == null) Modifier else Modifier
+                        val open = peer?.let { host.memberAction(roomId, it, profiles, callbacks) }
+                        val action = if (peer == null || open == null) Modifier else Modifier
                             .testTag("hive-line-member-" + line.id)
                             .semantics { contentDescription = strings.hiveOpenChatOf(peer.displayName) }
-                            .clickable { onManage(roomId, peer.id) }
+                            .clickable(onClick = open)
                         Row(action.padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (peer != null) ChatAgentMark(peer.agent, peer.label, if (special) 18 else 22)
