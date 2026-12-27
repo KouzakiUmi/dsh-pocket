@@ -31,6 +31,7 @@ internal fun PluginInventoryPage(
     var selected by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<InventoryComponent?>(null) }
+    var voice by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
     val live by rememberUpdatedState(current)
     LaunchedEffect(revision) {
@@ -48,7 +49,12 @@ internal fun PluginInventoryPage(
     }
     val config = editing
     val data = inventory
-    if (config != null) {
+    val voiceEntry = voice
+    if (voiceEntry != null) {
+        VoiceScribeSettings(carrier, voiceEntry, s,
+            current = { live() && voice == voiceEntry && data === inventory },
+            onBack = { voice = null; revision++ })
+    } else if (config != null) {
         val close = { editing = null; revision += 1 }
         val page = enginePage(config)
         if (page in enginePages) {
@@ -145,6 +151,9 @@ internal fun PluginInventoryPage(
                     if (row.enabledIn.isNotEmpty()) DshSettingsRow(s.pluginsProvidedByPreset,
                         subtitle = row.enabledIn.joinToString(s.pluginsListSeparator))
                     row.metadataError?.let { DshSettingsRow(s.pluginsPackageInfoError(it)) }
+                    if (row.module == "dsh-voice-scribe") {
+                        DshSettingsRow(s.voiceScribeTitle, onClick = { if (live()) { details = null; voice = row.entryId } })
+                    }
                     if (data?.configuration?.any { it.entryId == row.rowId && (it.configurable || enginePage(it.entryId) in enginePages) } == true) {
                         DshSettingsRow(s.commonSettings, onClick = { if (live()) { details = null; editing = row.rowId } })
                     }
