@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.webkit.*
@@ -61,6 +62,8 @@ interface PluginWebViews {
     val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
     val pluginMedia: PluginMediaHost? get() = null
 }
+
+internal const val WEB_MOUNTED = "Boolean(document.querySelector('#root > *'))"
 
 internal class PluginPage(
     val html: ByteArray, val opener: String, val browserCookie: String,
@@ -449,15 +452,36 @@ class PluginWebHost(
             private var opened = false
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                if (island != null) {
-                    if (view is PluginOverlayView) view.regions = emptyList()
-                    load++
-                    onReady(false)
-                }
+                if (!current()) return
+                if (view is PluginOverlayView) view.regions = emptyList()
+                load++
+                home?.started()
+                onReady(false)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (!current() || !matches(url)) return fail()
+                if (page.module == null || island != null) finish(view)
+                else checkMount(view, load, retry = true)
+            }
+
+            // An HTTP 200 and onPageFinished can still mean a blank WebView after
+            // an unsupported JavaScript feature or a failed module evaluation.
+            // These pinned clients synchronously mount their boot UI under #root.
+            private fun checkMount(view: WebView, generation: Int, retry: Boolean) {
+                if (!current() || generation != load) return
+                view.evaluateJavascript(WEB_MOUNTED) { result ->
+                    if (!current() || generation != load) return@evaluateJavascript
+                    when {
+                        result == "true" -> finish(view)
+                        retry -> view.postDelayed({ checkMount(view, generation, retry = false) }, 1_000)
+                        else -> fail()
+                    }
+                }
+            }
+
+            private fun finish(view: WebView) {
+                if (island == null) onReady(true)
                 val open = when {
                     island != null -> island.script(++load, theme())
                     destination != null && !opened -> "window.__dshAppOpen(" + destination + ");"
@@ -565,7 +589,9 @@ internal fun PluginWebFrame(
     Column(Modifier.fillMaxSize()) {
         key(host, name, session, cordis, sidebar, island, place, landing, retry) {
             var failed by remember { mutableStateOf(false) }
-            var visible by remember { mutableStateOf(island == null) }
+            var unavailable by remember { mutableStateOf(false) }
+            var loaded by remember { mutableStateOf(false) }
+            val visible = island == null || loaded
             var ready by remember { mutableStateOf<WebView?>(null) }
             var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
             var multiple by remember { mutableStateOf(false) }
@@ -579,57 +605,74 @@ internal fun PluginWebFrame(
             val many = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { deliver(it) }
             LaunchedEffect(failed) {
                 if (failed) return@LaunchedEffect
-                val profile = "pocket-plugin-" + UUID.randomUUID()
-                val live = java.util.concurrent.atomic.AtomicBoolean(true)
-                var cookies: CookieManager? = null
-                try {
-                    check(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-                    home?.prepare(context)
-                    val page = host.prepare(context, local, { live.get() && owner() }, island)
-                    val view = if (overlay) PluginOverlayView(context) else WebView(context)
-                    ready = view
-                    WebViewCompat.setProfile(view, profile)
-                    val isolated = WebViewCompat.getProfile(view).cookieManager
-                    cookies = isolated
-                    if (name == null && island == null) view.webChromeClient = object : WebChromeClient() {
-                        override fun onShowFileChooser(
-                            webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
-                        ): Boolean {
-                            if (!owner() || !live.get() || pending != null || webView !== view ||
-                                params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
-                                callback.onReceiveValue(null)
+                // IO preparation and file chooser callbacks may suspend. Keep the
+                // entire profile lifetime, including destruction, on Android's UI looper.
+                withContext(Dispatchers.Main.immediate) {
+                    val profile = "pocket-plugin-" + UUID.randomUUID()
+                    val live = java.util.concurrent.atomic.AtomicBoolean(true)
+                    var cookies: CookieManager? = null
+                    try {
+                        unavailable = !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+                            (home != null || island != null) &&
+                            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                        check(!unavailable)
+                        home?.prepare(context)
+                        val page = host.prepare(context, local, { live.get() && owner() }, island)
+                        check(owner())
+                        val view = if (overlay) PluginOverlayView(context) else WebView(context)
+                        ready = view
+                        WebViewCompat.setProfile(view, profile)
+                        val isolated = WebViewCompat.getProfile(view).cookieManager
+                        cookies = isolated
+                        view.isSaveEnabled = false
+                        view.isSaveFromParentEnabled = false
+                        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                        if (name == null && island == null) view.webChromeClient = object : WebChromeClient() {
+                            override fun onShowFileChooser(
+                                webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
+                            ): Boolean {
+                                if (!owner() || !live.get() || pending != null || webView !== view ||
+                                    params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
+                                    callback.onReceiveValue(null)
+                                    return true
+                                }
+                                pending = callback
+                                multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                val types = views.acceptedTypes(params.acceptTypes.toList()).toTypedArray()
+                                try {
+                                    if (multiple) many.launch(types) else single.launch(types)
+                                } catch (_: Exception) { deliver(emptyList()) }
                                 return true
                             }
-                            pending = callback
-                            multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-                            val types = views.acceptedTypes(params.acceptTypes.toList()).toTypedArray()
-                            try {
-                                if (multiple) many.launch(types) else single.launch(types)
-                            } catch (_: Exception) { deliver(emptyList()) }
-                            return true
                         }
-                    }
-                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing, home,
-                        { live.get() && owner() && !failed }, { theme }, { visible = it }) { failed = true }
-                    awaitCancellation()
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    live.set(false)
-                    deliver(emptyList())
-                    // Never clear the default profile if isolation was unavailable or setup failed.
-                    runCatching { cookies?.removeAllCookies(null) }
-                    ready?.let { view ->
-                        home?.detach(view)
-                        runCatching { views.destroy(view) }
-                        runCatching { ProfileStore.getInstance().deleteProfile(profile) }
-                        ready = null
+                        host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing, home,
+                            { live.get() && owner() && !failed }, { theme }, { loaded = it }) { failed = true }
+                        awaitCancellation()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        live.set(false)
+                        deliver(emptyList())
+                        // Never clear the default profile if isolation was unavailable or setup failed.
+                        runCatching { cookies?.removeAllCookies(null) }
+                        ready?.let { view ->
+                            home?.detach(view)
+                            runCatching { views.destroy(view) }
+                            runCatching { ProfileStore.getInstance().deleteProfile(profile) }
+                            ready = null
+                        }
                     }
                 }
             }
             val view = ready
+            if (island == null && view != null && !loaded && !failed) {
+                LaunchedEffect(view) {
+                    delay(30_000)
+                    if (!loaded && owner()) failed = true
+                }
+            }
             if (island != null) {
                 LaunchedEffect(visible, failed) {
                     if (!visible && !failed) {
@@ -646,11 +689,9 @@ internal fun PluginWebFrame(
             }
             when {
                 failed && onIslandFailure != null -> Unit
-                failed -> {
-                    Text(if (name == null && island == null) strings.webPageNotOpened else strings.pluginsIslandFailed)
-                    Button(onClick = { retry++ }) { Text(strings.commonRetry) }
-                }
+                failed -> PluginWebError(strings, unavailable, name != null || island != null) { retry++ }
                 view == null && overlay -> Unit
+                view == null && home != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
                 else -> Box(Modifier.fillMaxSize()) {
                     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
@@ -659,8 +700,20 @@ internal fun PluginWebFrame(
                         views.setTextZoom(it, zoom)
                     }
                     if (!visible && !overlay) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
+                    if (island == null && !loaded) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun PluginWebError(strings: L10n, unavailable: Boolean, plugin: Boolean, retry: () -> Unit) {
+    // Leave the floating home and drawer controls clear of the retry action.
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+        Text(if (plugin) strings.pluginsIslandFailed else strings.webPageNotOpened)
+        if (unavailable) Text("${strings.commonUpdate} Android System WebView")
+        Button(onClick = retry) { Text(strings.commonRetry) }
     }
 }
