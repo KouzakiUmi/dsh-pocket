@@ -26,6 +26,7 @@ class HiveSeatScreenTest {
     private val strings = L10n.of(L10nLocale.En)
     private val host = Host()
     private val opened = mutableListOf<String>()
+    private val fresh = mutableListOf<String>()
 
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
@@ -100,7 +101,8 @@ class HiveSeatScreenTest {
         val client = HiveWatchClient(host, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         rule.setContent {
             DshTheme(darkTheme = false) {
-                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) }, initialRoom = initialRoom)
+                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) }, initialRoom = initialRoom,
+                    onNewMemberChat = { fresh.add(it) })
             }
         }
         rule.waitForIdle()
@@ -119,6 +121,19 @@ class HiveSeatScreenTest {
     private fun sheet(tag: String): SemanticsNodeInteraction {
         node("hive-member-sheet").performScrollToNode(hasTestTag(tag))
         return node(tag)
+    }
+
+    @Test
+    fun dormantMemberOnMapCanOpenANewConversationWithoutOpeningAnotherMembersSession() {
+        show(enter = false)
+        node(HiveCanvasTags.cell("0/dsh")).performScrollTo().assertIsDisplayed().performClick()
+        node("hive-map-chat").assertDoesNotExist()
+        node("hive-map-new-chat").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("dsh"), fresh)
+            assertTrue(opened.isEmpty())
+            assertTrue(host.calls.isEmpty())
+        }
     }
 
     @Test

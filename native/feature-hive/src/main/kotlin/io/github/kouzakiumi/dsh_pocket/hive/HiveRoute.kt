@@ -38,6 +38,7 @@ fun HiveRoute(
     across: Boolean = true,
     mesh: HiveAcrossState = rememberHiveAcross(),
     privateLog: HivePrivateLog? = null,
+    onNewMemberChat: ((String) -> Unit)? = null,
 ) {
     if (!mesh.loaded) {
         HiveRoomScreen(HiveRoomScreenState(loading = true), strings, HiveRoomCallbacks(onBack = onBack), modifier)
@@ -47,7 +48,8 @@ fun HiveRoute(
     val client = remember(HiveCarrierKey(carrier), joined) { HiveWatchClient(carrier, joined) }
     CompositionLocalProvider(LocalHiveAcross provides mesh, LocalHivePrivateLog provides privateLog) {
         key(client) {
-            HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom, defaultCwd)
+            HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost,
+                initialRoom, defaultCwd, onNewMemberChat)
         }
     }
 }
@@ -66,6 +68,7 @@ internal fun HiveConnected(
     isLocalHost: Boolean = false,
     initialRoom: String? = null,
     defaultCwd: String? = null,
+    onNewMemberChat: ((String) -> Unit)? = null,
 ) {
     // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
@@ -223,7 +226,7 @@ internal fun HiveConnected(
         }
 
         managing?.let { target ->
-            if (host.seatTarget(target.room, target.seat) != target || target.room != roomId) {
+            if (host.seatTarget(target.room, target.seat) != target || roomId != null && target.room != roomId) {
                 LaunchedEffect(target) {
                     if (managing == target) {
                         managing = null
@@ -242,6 +245,8 @@ internal fun HiveConnected(
                 HiveSeatSheet(
                     member, host, disabledLocally, strings, onDismiss = { managing = null },
                     onSayTo = { withSeat {
+                        selectedRoomId = target.room
+                        selectedCellId = null
                         recipients[target.room] = target.seat
                         activeTab = HiveRoomTab.Timeline
                     } },
@@ -299,8 +304,24 @@ internal fun HiveConnected(
             client.download(roomOwner, uploads, document)
         })
     } else null
+    val memberActions = if (owner != null && roomId == null) HiveMapActions(
+        canSend = { member -> member.canSpeak(host, disabledLocally) },
+        send = { member, text ->
+            check(selectedRoomId == null && selectedCellId == member.id)
+            client.speakTo(owner, member, text, defaultCwd, latestDisabled, latestLocal)
+        },
+        newChat = if (onNewMemberChat == null) null else ({ member ->
+            val latest = client.view.value
+            if (selectedRoomId == null && owner === client.connection.value && member.node == latest.id &&
+                member.device == 0 && member.session == null && latest.roomCandidates(latestDisabled).any { it.id == member.agent }
+            ) {
+                privateLog?.leave()
+                onNewMemberChat(member.agent)
+            } else actionError = strings.sessionModelUnavailable
+        }),
+    ) else null
     key(owner, host.id) {
-        CompositionLocalProvider(LocalHiveFiles provides files) {
+        CompositionLocalProvider(LocalHiveFiles provides files, LocalHiveMapActions provides memberActions) {
             HiveRoomScreen(
                 state = HiveRoomScreenState(
                     host = display,

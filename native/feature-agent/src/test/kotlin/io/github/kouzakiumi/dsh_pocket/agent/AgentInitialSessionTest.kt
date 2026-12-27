@@ -48,6 +48,15 @@ class AgentInitialSessionTest {
 
     @After fun close() = scope.cancel()
 
+    @Test fun newMemberEntryNeverBorrowsTheBackendsExistingChatOrLoadsHistory() {
+        list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
+        attached = """{"key":"codex/new","backendId":"codex","sessionId":"new","instanceId":"new"}"""
+        val selected = controller()
+        entry.enter(selected, null, AgentEntryTarget("codex") { true }) {}
+        assertEquals("codex/new", selected.state.value.chat?.key)
+        assertEquals(listOf("open"), calls.map { it.first }.filterNot { it == "list" })
+    }
+
     @Test fun settingsChoiceChecksFreshDetectionAndNeverSubmitsText() {
         val detected = """{"backends":[{"id":"codex","installed":true}]}"""
         val target = AgentEntryTarget("codex") { true }
