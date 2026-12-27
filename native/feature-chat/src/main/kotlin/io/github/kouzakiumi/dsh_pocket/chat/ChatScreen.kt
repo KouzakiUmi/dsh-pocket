@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopAgents
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewScheduleTitle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -433,7 +436,7 @@ fun ChatScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
                             .testTag(ChatScreenTags.RequestsContainer),
-                        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(if (LocalHostUiConfig.current.density == "compact") 4.dp else DshSpace.sm),
                     ) {
                         for (request in state.pendingRequests) {
                             key(request) {
@@ -596,13 +599,35 @@ fun ChatTopBar(
                     }
                 }
             }
-            headerActions?.invoke()
-            if (modelPicker != null && (wide || compactModel)) {
-                Box(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f)) { modelPicker() }
+            val custom = LocalHostUiConfig.current.headerActions
+            val fire = LocalHostUiAction.current
+            if (custom == null || fire == null) {
+                headerActions?.invoke()
+                if (modelPicker != null && (wide || compactModel)) {
+                    Box(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f)) { modelPicker() }
+                }
+                if (onHive != null) roundKey("open-hive", 0xe09c, strings.hiveTitle, onHive)
+                if (onCall != null) roundKey("chat-call", 0xe0e9, strings.speechCallTile, onCall)
+                if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
+            } else if (custom.isNotEmpty()) {
+                Row(Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.60f)
+                    .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (item in custom) when (item.builtin) {
+                        "model" -> if (modelPicker != null) Box(Modifier.widthIn(max = 164.dp)) { modelPicker() }
+                        "newChat" -> if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
+                        "detail" -> if (onTitle != null) roundKey("header-detail", 0xe04c, strings.chatViewChatDetails, onTitle)
+                        "schedule" -> roundKey("header-schedule", 0xe0df, strings.viewScheduleTitle) {
+                            fire(HostUiAction("open", page = "schedules"))
+                        }
+                        "agents" -> roundKey("header-agents", 0xe0c9, strings.desktopAgents) {
+                            fire(HostUiAction("open", page = "agents"))
+                        }
+                        else -> if (item.action != null) roundKey("header-" + item.id, hostUiIcon(item.icon) ?: 0xe09e,
+                            item.label) { fire(item.action) }
+                    }
+                }
             }
-            if (onHive != null) roundKey("open-hive", 0xe09c, strings.hiveTitle, onHive)
-            if (onCall != null) roundKey("chat-call", 0xe0e9, strings.speechCallTile, onCall)
-            if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
         }
     }
 }

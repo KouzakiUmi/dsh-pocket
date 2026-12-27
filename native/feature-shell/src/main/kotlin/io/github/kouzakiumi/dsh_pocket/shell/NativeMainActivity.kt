@@ -119,6 +119,7 @@ private fun Mode.label(strings: L10n) = when (this) {
 // A preview may survive recreation, but must never overwrite Pocket's settings.
 internal class ShellModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     val inbox = ShellInbox()
+    val hostUi = HostUiPreferences(app, viewModelScope)
 
     fun receive(source: Intent) {
         val app = getApplication<Application>()
@@ -232,7 +233,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
         }
         return
     }
-    val mode = overrideMode?.let { Mode.parse(it) } ?: settings.themeMode
+    val ui = model.hostUi.active
+    val mode = (overrideMode ?: ui.themeMode)?.let { Mode.parse(it) } ?: settings.themeMode
     val options = config.options
     LaunchedEffect(model.device, options.alerts.liveEnabled) {
         model.device?.liveEnabled(options.alerts.liveEnabled)
@@ -242,7 +244,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     DshTheme(
         darkTheme = dark,
         blurEnabled = options.blur,
-        accent = config.accent,
+        accent = ui.accent?.let { hostAccent(it) } ?: config.accent,
         themePack = pack,
         fontConfig = FontConfig(
             UiFontChoice.fromPref(settings.uiFont.wireValue),
@@ -284,7 +286,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
             }
         }
-        Box {
+        HostUiBox(ui) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
                 exitTransition = { if (options.animations) fadeOut() else ExitTransition.None },

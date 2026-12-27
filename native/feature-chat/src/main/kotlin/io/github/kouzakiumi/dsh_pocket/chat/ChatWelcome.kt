@@ -46,7 +46,7 @@ internal fun greetingAt(hour: Int, strings: L10n): String = when (hour) {
     else -> strings.viewGreetingNight
 }
 
-data class ChatSuggestion(val icon: Int, val color: Color, val title: String, val detail: String, val prompt: String)
+data class ChatSuggestion(val icon: Int, val color: Color, val title: String, val detail: String, val prompt: String, val action: HostUiAction? = null)
 
 @Composable
 fun ChatWelcome(
@@ -56,7 +56,7 @@ fun ChatWelcome(
     modifier: Modifier = Modifier,
     options: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val suggestions = remember(strings) {
+    val defaults = remember(strings) {
         with(strings) {
             listOf(
                 ChatSuggestion(0xe01c, Color(0xff139e90), viewSuggestWorkspace, viewSuggestWorkspaceHint, viewSuggestWorkspacePrompt),
@@ -66,13 +66,19 @@ fun ChatWelcome(
             )
         }
     }
+    val config = LocalHostUiConfig.current
+    val suggestions = config.suggestions?.mapIndexed { index, item ->
+        val original = defaults[index % defaults.size]
+        ChatSuggestion(hostUiIcon(item.icon) ?: original.icon, original.color, item.label,
+            item.subtitle.orEmpty(), "", item.action)
+    } ?: defaults
     val tips = remember(strings) { with(strings) {
         listOf(viewTipQuickPanel, viewTipTitleDetails, viewTipSwitchHost, viewTipPasteImage, viewTipSlash)
     } }
     ChatWelcomeContent(ready, onSuggestion, suggestions, tips, greetingAt(LocalTime.now().hour, strings),
         if (ready) strings.viewEmptySubtitle else strings.viewEmptyConnecting,
         hero = {
-            AsyncImage(model = "file:///android_asset/pocket/activity_1.png", contentDescription = null,
+            if (!config.hides("whaleTail")) AsyncImage(model = "file:///android_asset/pocket/activity_1.png", contentDescription = null,
                 modifier = Modifier.size(90.dp, 72.dp))
         }, modifier = modifier, options = options)
 }
@@ -89,6 +95,7 @@ fun ChatWelcomeContent(
     modifier: Modifier = Modifier,
     options: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val fire = LocalHostUiAction.current
     val palette = MaterialTheme.colorScheme
     var tip by remember(tips) { mutableIntStateOf(0) }
     BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = Alignment.Center) {
@@ -116,7 +123,9 @@ fun ChatWelcomeContent(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
                             row.forEachIndexed { columnIndex, item ->
                                 Surface(
-                                    onClick = { onSuggestion(item.prompt) },
+                                    onClick = {
+                                        if (item.action != null) fire?.invoke(item.action) else onSuggestion(item.prompt)
+                                    },
                                     modifier = Modifier.weight(1f).fillMaxHeight().testTag("chat-suggest-" + (rowIndex * columns + columnIndex)),
                                     shape = RoundedCornerShape(18.dp),
                                     color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
@@ -130,7 +139,7 @@ fun ChatWelcomeContent(
                                         Column(Modifier.weight(1f).padding(start = 8.dp)) {
                                             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.labelLarge)
-                                            Text(item.detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            if (item.detail.isNotEmpty()) Text(item.detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                                 color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }

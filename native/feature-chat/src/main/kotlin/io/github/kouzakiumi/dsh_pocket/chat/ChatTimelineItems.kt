@@ -247,7 +247,7 @@ private fun AssistantMessage(
             regenerate = regenerate, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (item.reasoning.isNotBlank()) {
+        if (item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
             ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
                 timeline, onLink, onImage)
         } else if (!hasText && item.streaming) {

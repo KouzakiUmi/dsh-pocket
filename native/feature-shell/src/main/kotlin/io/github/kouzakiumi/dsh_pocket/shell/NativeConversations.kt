@@ -147,6 +147,7 @@ internal fun NativeConversations(
     LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
     val localContext = LocalContext.current
+    ObserveHostUi(shell.hostUi, model, strings)
     val context = localContext.applicationContext
     val activityLifecycle = remember(localContext) {
         localContext.findComponentActivity()?.lifecycle
@@ -897,6 +898,7 @@ private fun ChatListContent(
                 "skills" -> navigate(SkillSettingsPage)
                 "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
                 "schedules" -> navigate(ScheduleSettingsPage)
+                "agents" -> navigate(AgentRoutePage)
                 "plugins" -> navigate(PluginSettingsPage())
                 "hive" -> navigate(RoomsRoute())
                 "cot-translation" -> navigate(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle"))
@@ -1599,7 +1601,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
             voice = dictation,
             onOpenDetails = openDetails, headerActions = headerActions,
-            turnFootnotes = rememberChatTurnFootnotes(frame,
+            turnFootnotes = if (LocalHostUiConfig.current.hides("turnFooter")) null
+            else rememberChatTurnFootnotes(frame, showTokens = !LocalHostUiConfig.current.hides("tokenCount"),
                 notes = { turn -> io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions.current
                     ?.turnNotes(turn).orEmpty() },
                 onOpen = { turn -> onTrajectory(turn) }),
@@ -1613,7 +1616,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
                     host, frame, strings, onOpenTrajectory = { onTrajectory(null) }, reducedMotion = reducedMotion,
                     current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
-                    stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal)
+                    stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal,
+                    hide = LocalHostUiConfig.current.hide)
             },
             queuedPrompts = {
                 if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)

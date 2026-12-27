@@ -138,6 +138,17 @@ internal fun NewChatPage(
                 TextButton({ draft.generation = null }, enabled = enabled) { Text(strings.mediaModeExit) }
             }
         }
+        val fire = LocalHostUiAction.current
+        val buttons = LocalHostUiConfig.current.quickActions.orEmpty().filter { it.action?.type != "command" }
+        if (fire != null && buttons.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp)) {
+                items(buttons.size) { index ->
+                    val item = buttons[index]
+                    SuggestionChip(onClick = { item.action?.let(fire) }, enabled = enabled, label = { Text(item.label) })
+                }
+            }
+        }
         ChatComposer(draft.field, ChatComposerLabels.from(strings), onSend = {
             if (current() && enabled && !candidates.pick()) {
                 voice.cancel()

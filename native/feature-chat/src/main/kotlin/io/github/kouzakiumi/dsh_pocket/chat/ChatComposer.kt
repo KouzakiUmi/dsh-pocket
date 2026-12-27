@@ -364,6 +364,7 @@ fun ChatComposer(
             (fullscreen || event.isShiftPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter)) &&
                 draft.composition?.collapsed != false && handleKey(event)
         }
+        .hostShortcuts { fullscreen || draft.composition?.collapsed == false }
         .onPreviewKeyEvent(::handleKey)
         .focusRequester(requester)
     if (onReceiveImages != null && !controls.readOnly) {

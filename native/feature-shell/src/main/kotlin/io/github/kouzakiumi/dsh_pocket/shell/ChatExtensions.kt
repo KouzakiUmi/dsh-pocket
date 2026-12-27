@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,25 +58,67 @@ internal fun WithChatExtensions(
             if (live()) action.invoke(message = text, messageId = id)
         }
     }
-    CompositionLocalProvider(LocalConversationExtensions provides extensions, LocalChatMessageActions provides messages) {
+    val context = LocalContext.current
+    var pendingLink by remember(host, chat) { mutableStateOf<android.net.Uri?>(null) }
+    val invoke: (HostUiAction) -> Unit = { action ->
+        if (live()) when (action.type) {
+            "send" -> action.text?.let { text ->
+                reveal()
+                if (chat != null) editor.insert(chat, text)
+                else model.newChat?.takeUnless { it.busy }?.field?.edit {
+                    val start = selection.min
+                    replace(start, selection.max, text)
+                    placeCursorBeforeCharAt(start + text.length)
+                }
+            }
+            "command" -> if (chat == null) model.error = strings.plugslotsNeedsChat
+                else model.extensionCommand(chat, action.line, strings.chatCommandFailed)
+            "open" -> action.page?.let { reveal(); openPage(it) }
+            "link" -> pendingLink = action.url?.let(android.net.Uri::parse)
+                ?.takeIf { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+        }
+    }
+    pendingLink?.let { uri ->
+        io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog(
+            title = strings.viewAppOpenLink(uri.host.orEmpty()), message = uri.toString(),
+            confirmLabel = strings.commonOpen, dismissLabel = strings.commonCancel,
+            onDismiss = { pendingLink = null },
+            onConfirm = {
+                if (live() && pendingLink == uri) runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                }.onFailure { model.error = strings.webBrowserUnavailable }
+                pendingLink = null
+            })
+    }
+    CompositionLocalProvider(LocalHostUiAction provides invoke, LocalConversationExtensions provides extensions,
+        LocalChatMessageActions provides messages) {
         content(editor)
     }
 }
 
 @Composable
 internal fun ComposerExtensions(chat: Conversation, strings: L10n, plugins: () -> Unit) {
-    val extensions = LocalConversationExtensions.current ?: return
-    extensions.Strip()
-    val actions = extensions.composerActions
-    if (actions.isEmpty()) return
+    val extensions = LocalConversationExtensions.current
+    extensions?.Strip()
+    val ui = LocalHostUiConfig.current
+    val invoke = LocalHostUiAction.current
+    val custom = ui.quickActions.orEmpty()
+    val actions = extensions?.composerActions.orEmpty()
+    if (actions.isEmpty() && custom.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (item in custom) {
+            val action = item.action ?: continue
+            SuggestionChip(onClick = { invoke?.invoke(action) }, enabled = invoke != null && !chat.busy,
+                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+        }
         for (action in actions) key(action.key) {
             SuggestionChip(onClick = { action.invoke(draft = chat.draft) },
                 enabled = !action.busy, modifier = Modifier.testTag(action.key),
                 label = { Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
         }
-        SuggestionChip(onClick = plugins, label = { Text(strings.hubPlugins) })
+        if (!ui.hides("pluginCapsule") && actions.isNotEmpty()) SuggestionChip(onClick = plugins, label = { Text(strings.hubPlugins) })
     }
 }
 

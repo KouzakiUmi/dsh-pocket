@@ -29,10 +29,10 @@ SUITES = {
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
         "feature-relay": ("WorkspaceBackupTest", "RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
-        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
+        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest", "HostUiConfigTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
-            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
+            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest", "HostUiSourceTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "NativeSettingsSearchIndexTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest", "PocketReleaseTest",
         ),

@@ -216,6 +216,7 @@ internal fun DeviceSettingsPage(
                         model, "${strings.hubSettingsVisualRepliesHint} · ${strings.hubSettingsRestartRequired}")
                 }
                 QuickPanelSettings(model.quickPanel, strings)
+                HostUiStatus(model.hostUi, strings)
             }
             ShellPage.Notifications -> item {
                 val a = options.alerts

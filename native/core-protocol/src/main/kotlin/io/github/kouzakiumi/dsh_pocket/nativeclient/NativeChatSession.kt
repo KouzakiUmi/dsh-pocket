@@ -11,12 +11,13 @@ import kotlinx.coroutines.flow.asStateFlow
 /** A single mux generation owns these edges. Its live updates win over a late session/list. */
 class HostWork internal constructor(
     private val connected: Boolean = true,
+    val userHome: String? = null,
     private val updates: Map<String, Boolean> = emptyMap(),
 ) {
     internal fun accept(event: HostEvent?): HostWork {
         val (id, running) = when (event) {
             null -> return HostWork(false)
-            is HostReadyEvent -> return HostWork()
+            is HostReadyEvent -> return HostWork(userHome = event.home.takeIf { it.isNotBlank() })
             is SessionStatusEvent -> event.sessionId to event.running
             is UnknownHostEvent -> {
                 if (event.event != "api-session/removed") return this
@@ -26,7 +27,7 @@ class HostWork internal constructor(
             else -> return this
         }
         if (!connected || id.isEmpty() || updates[id] == running) return this
-        return HostWork(true, updates + (id to running))
+        return HostWork(true, userHome, updates + (id to running))
     }
 
     fun hasWork(snapshot: List<SessionSummary>, selected: String): Boolean = connected && (
