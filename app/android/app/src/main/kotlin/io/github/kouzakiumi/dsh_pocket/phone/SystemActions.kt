@@ -38,6 +38,9 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
     @Volatile private var registered = false
 
     val visible: Boolean get() = resumed.get() > 0
+    // Diagnostics track our conversation activity, never a permission prompt or an external viewer.
+    private val mainForeground = kotlinx.coroutines.flow.MutableStateFlow<Any?>(null)
+    val diagnosticForeground: kotlinx.coroutines.flow.StateFlow<Any?> get() = mainForeground
     fun isResumed(activity: Activity): Boolean = synchronized(resumedActivities) { activity in resumedActivities }
 
     fun register(app: Application) {
@@ -48,10 +51,14 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityResumed(activity: Activity) {
         synchronized(resumedActivities) { if (resumedActivities.add(activity)) resumed.incrementAndGet() }
+        if (activity is io.github.kouzakiumi.dsh_pocket.MainActivity) mainForeground.value = Any()
     }
 
     override fun onActivityPaused(activity: Activity) {
         synchronized(resumedActivities) { if (resumedActivities.remove(activity)) resumed.decrementAndGet() }
+        if (activity is io.github.kouzakiumi.dsh_pocket.MainActivity &&
+            resumedActivities.none { it is io.github.kouzakiumi.dsh_pocket.MainActivity }
+        ) mainForeground.value = null
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

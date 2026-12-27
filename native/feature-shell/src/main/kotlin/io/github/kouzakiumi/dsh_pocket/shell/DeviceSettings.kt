@@ -125,7 +125,7 @@ internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Notifications -> "${s.searchKwNotifications},${s.pluginsQuestions},${s.commonWaitingApproval}"
     ShellPage.SystemAccess -> s.searchKwSystemAccess
     ShellPage.Privacy -> s.searchKwPrivacy
-    ShellPage.Diagnostics -> "${s.searchKwDiagnostics},${s.phoneEngineLogs},${s.systemImeTitle},${s.phoneDiagnosticsExport}"
+    ShellPage.Diagnostics -> "${s.searchKwDiagnostics},${s.phoneEngineLogs},${s.systemImeTitle},${s.phoneDiagnosticsExport},${s.automaticDiagnosticsTitle}"
     ShellPage.Community -> "${s.searchKwCommunity},${s.catalogCommunitySummary}"
     ShellPage.Forum -> s.catalogForumSummary
     ShellPage.SharedLinks -> "${s.searchKwSharedLinks},${s.stateShareCode}"
@@ -214,7 +214,7 @@ internal fun DeviceSettingsPage(
         return
     }
     if (page == ShellPage.Diagnostics && device != null) {
-        DiagnosticsPage(device, strings, back, settingsChat)
+        DiagnosticsPage(device, strings, back, settingsChat, returnHome)
         return
     }
     fun launch(intent: Intent) {

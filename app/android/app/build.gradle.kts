@@ -225,6 +225,7 @@ android {
         versionCode = providers.gradleProperty("pocketVersionCode").orNull?.toInt()
             ?: if (nativeCheck) hostVersion.last().toInt() else buildMinuteVersionCode()
         versionName = providers.gradleProperty("pocketVersionName").orNull ?: hostVersion.first()
+        buildConfigField("String", "DIAGNOSTIC_APP_VERSION", "\"${hostVersion.joinToString("+")}\"")
         buildConfigField("boolean", "ROOT_RELEASE", (rootRelease || nativeCheck).toString())
         buildConfigField("String", "ENGINE_AUTH_ASSETS", "\"engine/auth\"")
     }

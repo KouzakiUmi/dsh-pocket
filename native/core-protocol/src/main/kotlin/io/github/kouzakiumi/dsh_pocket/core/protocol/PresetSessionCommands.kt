@@ -6,12 +6,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Reuse the session command codecs without manufacturing a live chat subscription.
- * The settings page owns the generation and may only submit these two exact calls. */
-private fun DshCarrier.presetCommands(sessionId: String, current: () -> Boolean) =
+ * Cancellation is separately scoped to the original dedicated report session. */
+private fun DshCarrier.presetCommands(sessionId: String, current: () -> Boolean, cancelOnly: Boolean = false) =
     SessionCommands(sessionId, SessionRpc { endpoint, args ->
         currentCoroutineContext().ensureActive()
         if (!current()) throw DshClosedException()
-        if (endpoint !in setOf("commands/execute", "session/prompt") || !allowsEndpoint(endpoint)) {
+        val allowed = if (cancelOnly) endpoint == "session/cancel" else endpoint in setOf("commands/execute", "session/prompt")
+        if (!allowed || !allowsEndpoint(endpoint)) {
             throw DshCarrierRefusedException("METHOD_NOT_ALLOWED", "Preset action unavailable")
         }
         val response = call(endpoint, args)
@@ -21,10 +22,10 @@ private fun DshCarrier.presetCommands(sessionId: String, current: () -> Boolean)
             is DshRpcResult.Error -> throw response.error
             is DshRpcResult.Ok -> response.value.also { value ->
                 val reply = value as? JsonObject
-                if (endpoint == "session/prompt" && (value == JsonPrimitive(false) ||
+                if ((endpoint == "session/prompt" || cancelOnly) && (value == JsonPrimitive(false) ||
                         (reply != null && (("accepted" in reply && reply["accepted"] != JsonPrimitive(true)) ||
                             ("sessionId" in reply && reply["sessionId"] != JsonPrimitive(sessionId)))))) {
-                    throw DshProtocolException("Creator prompt was not confirmed")
+                    throw DshProtocolException(if (cancelOnly) "Cancellation was not confirmed" else "Creator prompt was not confirmed")
                 }
             }
         }
@@ -50,4 +51,13 @@ suspend fun DshCarrier.promptPresetCreator(
     current: () -> Boolean,
 ) {
     presetCommands(sessionId, current).prompt(request, timeZone = timeZone)
+}
+
+/** No session defaults, attachments or client time zone are added to diagnostic evidence. */
+suspend fun DshCarrier.promptDiagnostic(sessionId: String, facts: String, current: () -> Boolean) {
+    presetCommands(sessionId, current).prompt(facts)
+}
+
+suspend fun DshCarrier.cancelDiagnostic(sessionId: String) {
+    presetCommands(sessionId, { true }, cancelOnly = true).cancel()
 }

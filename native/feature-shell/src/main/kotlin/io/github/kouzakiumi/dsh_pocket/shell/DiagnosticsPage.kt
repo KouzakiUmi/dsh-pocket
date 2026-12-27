@@ -50,7 +50,9 @@ class DeviceReport(val info: Map<String, Any?>, val logs: List<String>) {
 }
 
 @Composable
-internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: () -> Unit, chat: ChatHostModel?) {
+internal fun DiagnosticsPage(
+    device: DeviceSettingsHost, strings: L10n, back: () -> Unit, chat: ChatHostModel?, returnHome: () -> Unit = back,
+) {
     val context = LocalContext.current
     val engine = (context.applicationContext as? StandaloneChatHost)?.managedEngine as? EngineLaunchHost
     val scope = rememberCoroutineScope()
@@ -134,6 +136,14 @@ internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: ()
                                     strings.diagnosticsForAiDone else strings.diagnosticsForAiFailed
                             }
                         })
+                }
+            }
+        }
+        if (chat != null && chat.automaticDiagnostics != null) item {
+            AutomaticDiagnosticRows(strings, chat.automaticDiagnostics, chat::diagnosticLogin) { carrier, id ->
+                if (chat.diagnosticLogin() === carrier) {
+                    chat.requestSession(carrier, id)
+                    returnHome()
                 }
             }
         }
