@@ -4,13 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -21,7 +17,15 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderEntry
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderSetup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import kotlin.time.Duration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -89,6 +93,7 @@ class ChatModelSheetTest {
         rule.onNodeWithTag("chat-model-add").performClick()
         empty = empty.copy(failures = catalog.failures)
         rule.onNodeWithTag("chat-model-key").assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.ProviderFailure).assertIsDisplayed()
         rule.onNodeWithTag("chat-model-manage").performClick()
         rule.runOnIdle {
             assertEquals(1, reads)
@@ -128,6 +133,7 @@ class ChatModelSheetTest {
     @Test
     fun searchFilterSelectionEffortAndActionRetryWorkEndToEnd() {
         val selected = mutableListOf<ModelSelection>()
+        var reselected = 0
         var retrySelectCalls = 0
         val current = ModelSelection("deepseek-official", "deepseek-flash", "medium")
         var state by mutableStateOf(
@@ -144,17 +150,35 @@ class ChatModelSheetTest {
                     onQueryChange = { q -> state = state.copy(query = q) },
                     onRetryLoad = {},
                     onSelect = { selected.add(it) },
+                    onReselect = { reselected++ },
                     onRetrySelect = { retrySelectCalls += 1 },
                     onDismissActionError = { state = state.copy(actionError = null, pendingRetry = null) },
                 )
             }
         }
 
-        rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash")).assertIsDisplayed()
-        rule.onNodeWithTag(ChatModelSheetTags.modelRow("openai-compat", "gpt-5-mini")).assertIsDisplayed()
-        rule.onNodeWithTag(ChatModelSheetTags.ProviderFailure).assertIsDisplayed()
+        val flash = rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash"))
+        val mini = rule.onNodeWithTag(ChatModelSheetTags.modelRow("openai-compat", "gpt-5-mini"))
+        flash.assertIsDisplayed().assertIsSelected().performClick()
+        mini.assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.ProviderFailure).assertDoesNotExist()
+        assertEquals(1, reselected)
+        assertEquals(emptyList<ModelSelection>(), selected)
 
-        // Tap effort chip -> emits exact selection with effort.
+        // Search only the browsed channel. Neither filtering nor a stale card can switch models.
+        val oldAction = checkNotNull(flash.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.onNodeWithTag(ChatModelSheetTags.Search).performTextInput("mini")
+        flash.assertDoesNotExist()
+        mini.assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.Empty).assertIsDisplayed()
+        rule.onNodeWithTag(ChatModelSheetTags.Channel).performClick()
+        rule.onNodeWithTag(ChatModelSheetTags.channelItem("openai-compat")).performClick()
+        mini.assertIsDisplayed()
+        rule.runOnIdle { oldAction() }
+        assertEquals(1, reselected)
+        assertEquals(emptyList<ModelSelection>(), selected)
+
+        // An effort gesture still edits the active model, even if its card is hidden.
         rule.onNodeWithTag(
             ChatModelSheetTags.effortChip("deepseek-official", "deepseek-flash", "high"),
         ).performClick()
@@ -163,13 +187,10 @@ class ChatModelSheetTest {
             selected,
         )
 
-        // Filter search narrows results, clearing restores them.
-        rule.onNodeWithTag(ChatModelSheetTags.Search).performTextInput("mini")
-        rule.waitForIdle()
-        rule.onNodeWithTag(ChatModelSheetTags.modelRow("openai-compat", "gpt-5-mini")).assertIsDisplayed()
-        rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash")).assertDoesNotExist()
         rule.onNodeWithTag(ChatModelSheetTags.SearchClear).performClick()
-        rule.waitForIdle()
+        flash.assertDoesNotExist()
+        mini.performClick()
+        assertEquals(ModelSelection("openai-compat", "gpt-5-mini"), selected.last())
 
         // Selecting state disables effort chips to prevent double submits.
         state = state.copy(
@@ -179,6 +200,9 @@ class ChatModelSheetTest {
         rule.onNodeWithTag(
             ChatModelSheetTags.effortChip("deepseek-official", "deepseek-flash", "low"),
         ).assertIsNotEnabled()
+        rule.onNodeWithTag(ChatModelSheetTags.effortChip("deepseek-official", "deepseek-flash", "high"))
+            .assertIsSelected()
+        mini.assertIsNotEnabled()
 
         // Default-save failure warning and action error retry banner render explicitly.
         state = state.copy(
@@ -192,5 +216,70 @@ class ChatModelSheetTest {
         rule.onNodeWithTag(ChatModelSheetTags.ActionError).assertIsDisplayed()
         rule.onNodeWithTag(ChatModelSheetTags.ActionRetry).performClick()
         assertEquals(1, retrySelectCalls)
+    }
+
+    @Test fun refreshingCatalogRemainsVisibleButRefusesSelectionAndRetry() {
+        val current = checkNotNull(catalog.defaultSelection)
+        var readOnly by mutableStateOf(false)
+        var writes = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatModelSheetContent(ChatModelSheetState(phase = ChatModelPhase.Ready(catalog, current),
+                    actionError = "Switch failed", pendingRetry = current), en, {}, {}, { writes++ }, { writes++ }, {},
+                    readOnly = readOnly)
+            }
+        }
+        val chip = rule.onNodeWithTag(ChatModelSheetTags.effortChip(current.provider, current.model, "high"))
+        val action = checkNotNull(chip.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        readOnly = true
+        chip.assertIsNotEnabled()
+        rule.onNodeWithTag(ChatModelSheetTags.ActionRetry).assertIsNotEnabled()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow(current.provider, current.model)).assertIsNotEnabled()
+        rule.runOnIdle { action() }
+        assertEquals(0, writes)
+        readOnly = false
+        chip.assertIsEnabled()
+    }
+
+    private fun directory() = SessionDirectory.from(object : DshCarrier {
+        override val kind = "fixture"
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No stream")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            assertEquals("models/catalog", endpoint)
+            return DshRpcResult.Ok(Json.parseToJsonElement("""{
+                "groups":[{"id":"p","models":[{"id":"chat","reasoning":{"efforts":[{"id":"low"},{"id":"high"}]}},
+                                               {"id":"other"}]}]
+            }"""))
+        }
+    })
+
+    @Test fun newChatReselectClosesWithoutWritingAndSingleChannelIsImplicit() {
+        val directory = directory()
+        var closed = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                NewChatModelSheet(directory, ModelSelection("p", "chat", "low"), en, { closed++ }, autoDismiss = true) {
+                    error("Reselection must not save")
+                }
+            }
+        }
+        rule.onNodeWithTag(ChatModelSheetTags.Channel).assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow("p", "chat")).performClick()
+        rule.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test fun reducedMotionAppliesEffortBeforeDismissing() {
+        val directory = directory()
+        val events = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                    NewChatModelSheet(directory, ModelSelection("p", "chat", "low"), en,
+                        { events.add("close") }, autoDismiss = true) { events.add(checkNotNull(it.reasoningEffort)) }
+                }
+            }
+        }
+        rule.onNodeWithTag(ChatModelSheetTags.effortChip("p", "chat", "high")).performClick()
+        rule.runOnIdle { assertEquals(listOf("high", "close"), events) }
     }
 }

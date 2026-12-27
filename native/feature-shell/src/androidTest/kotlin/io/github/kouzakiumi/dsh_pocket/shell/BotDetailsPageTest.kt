@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheetTags
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import androidx.compose.runtime.mutableStateOf
@@ -22,9 +23,43 @@ class BotDetailsPageTest {
         override val kind = "fixture"
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            if (endpoint == "models/catalog") return DshRpcResult.Ok(Json.parseToJsonElement(
+                """{"groups":[{"id":"p","models":[{"id":"other"}]}]}"""))
             writes.add(args)
             return DshRpcResult.Ok(buildJsonObject { put("ok", true) })
         }
+    }
+
+    @Test fun modelPickerWaitsForTheBotWriteAndShowsAnErrorInsideTheOpenSheet() {
+        val client = BotClient(host) { true }
+        val directory = SessionDirectory.from(host)
+        val profile = BotProfile(state.addressFor("a", false)!!, state)
+        val writable = mutableStateOf(true)
+        val problem = mutableStateOf<String?>(null)
+        var pending: (suspend (JsonObject) -> Unit)? = null
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                BotDetails(client, directory, L10n.forTag("en"), profile, buildJsonObject { put("memory", false) },
+                    0, writable.value, true, perform = { pending = it; writable.value = false; problem.value = null },
+                    current = { true }, refresh = {}, open = {}, created = {}, deleted = {}, record = {},
+                    saveError = problem.value)
+            }
+        }
+        compose.onNodeWithTag("bot-model").performScrollTo().performClick()
+        val choice = compose.onNodeWithTag(ChatModelSheetTags.modelRow("p", "other"))
+        choice.performClick().assertIsNotEnabled()
+        compose.runOnIdle {
+            checkNotNull(pending)
+            assertTrue(writes.isEmpty())
+            problem.value = "Save failed"
+            writable.value = true
+        }
+        compose.onNodeWithTag(ChatModelSheetTags.ActionError).assertIsDisplayed()
+        choice.assertIsEnabled().performClick().assertIsNotEnabled()
+        compose.runOnIdle { runBlocking { checkNotNull(pending)(state) } }
+        compose.onNodeWithTag(ChatModelSheetTags.Sheet).assertDoesNotExist()
+        assertEquals(Json.parseToJsonElement(
+            """{"endpoint":"update-bot","payload":{"id":"a","model":"p/other","effort":""}}"""), writes.single())
     }
 
     private fun show(readOnly: Boolean) {
