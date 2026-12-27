@@ -38,7 +38,7 @@ internal class PocketUpdates(
     val state = MutableStateFlow(PocketUpdateStatus())
     private val host by lazy { if (canUpdate) (app as? PocketUpdateHost)?.pocketUpdateInstaller else null }
     @Volatile private var attempt = 0L
-    private var waitingForSession = false
+    private var permissionOffer: PocketRelease? = null
 
     @Suppress("DEPRECATION")
     private fun installed(): InstalledPocket {
@@ -338,8 +338,12 @@ internal class PocketUpdates(
     }
 
     fun requestPermission(context: Context) {
-        if (!canUpdate || state.value.task != UpdateTask.Permission || state.value.busy) return
+        val before = state.value
+        if (!canUpdate || before.task != UpdateTask.Permission || before.route != UpdateRoute.System ||
+            before.busy || before.ready == null || permissionOffer != null) return
+        permissionOffer = before.offer ?: return
         if (!runCatching { installer.openInstallPermission(context) }.getOrDefault(false)) {
+            permissionOffer = null
             state.update { it.failed(UpdateIssue.Settings) }
         }
     }
@@ -410,18 +414,19 @@ internal class PocketUpdates(
     suspend fun resumed(activity: Activity) {
         loading.join()
         val now = state.value
+        val requested = permissionOffer
+        permissionOffer = null
         when {
             now.receipt.unresolved -> reconcile()
-            now.task == UpdateTask.Permission && now.route == UpdateRoute.System && now.offer != null -> {
+            now.canContinuePermission(requested) && requested != null -> {
                 if (runCatching { installer.canRequestInstalls() }.getOrDefault(false))
-                    install(activity, now.offer, "")
+                    install(activity, requested, "")
             }
-            waitingForSession -> {
+            now.task == UpdateTask.Installing && now.route == UpdateRoute.System -> {
                 val owner = attempt
                 delay(3000)
-                if (waitingForSession && owner == attempt && state.value.task == UpdateTask.Installing) {
+                if (owner == attempt && state.value.task == UpdateTask.Installing) {
                     ++attempt
-                    waitingForSession = false
                     state.update { it.failed(UpdateIssue.Unconfirmed) }
                 }
             }
@@ -503,12 +508,11 @@ internal class PocketUpdates(
                 val active = model.get()
                 if (target == null || target.isFinishing || target.isDestroyed || active == null ||
                     owner != active.attempt || !active.scope.isActive || active.state.value.task != UpdateTask.Installing) false
-                else runCatching { target.startActivity(intent); active.waitingForSession = true; true }.getOrDefault(false)
+                else runCatching { target.startActivity(intent); true }.getOrDefault(false)
             }, onResult = { result ->
                 model.get()?.let { active ->
                     active.scope.launch {
                         if (owner == active.attempt && active.state.value.task == UpdateTask.Installing) {
-                            active.waitingForSession = false
                             active.state.update { it.installResult(result["status"] as? String ?: "failure") }
                         }
                     }

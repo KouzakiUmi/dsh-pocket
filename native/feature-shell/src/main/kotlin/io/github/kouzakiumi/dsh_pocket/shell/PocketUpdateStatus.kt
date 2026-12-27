@@ -88,6 +88,9 @@ internal data class PocketUpdateStatus(
 
     fun cancelled() = copy(task = UpdateTask.Idle, ready = null, received = 0, total = null, issue = null)
 
+    fun canContinuePermission(requested: PocketRelease?) = requested != null && offer === requested &&
+        ready != null && task == UpdateTask.Permission && route == UpdateRoute.System && !busy && !checking
+
     fun checked(next: PocketRelease?, date: String?): PocketUpdateStatus {
         val same = next != null && offer?.tag == next.tag && offer.apk == next.apk
         return copy(checking = false, checked = true, checkFailed = false, rateLimited = false, offer = next,
