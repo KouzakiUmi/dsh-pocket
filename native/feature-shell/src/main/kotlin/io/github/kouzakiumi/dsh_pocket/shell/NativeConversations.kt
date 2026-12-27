@@ -369,6 +369,7 @@ private fun HostDestinations(
     var preview by remember(carrier) { mutableStateOf<ChatFilePreview?>(null) }
     val back: () -> Unit = { nav.popBackStack() }
     val active by nav.currentBackStackEntryAsState()
+    LaunchedEffect(carrier, active) { model.refreshKnownAgents(carrier) }
     val delivery = inbox.current?.takeIf { it.routed }
     if (delivery != null && active != null && active?.destination?.hasRoute<ChatListRoute>() == false) {
         // Do not silently discard an open editor when another app brings the task forward.
@@ -523,6 +524,7 @@ private fun HostDestinations(
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
+                    onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
                     palette = palette, busySteer = busySteer,
                     current = ::current,
                     local = model.managedLocal,
@@ -1933,6 +1935,22 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val timer = rememberChatTimer(chat, model.chatView?.hostId, strings)
     fun ownsReply(reply: AssistantChatItem) = stillCurrent() && !reply.streaming &&
         chat.session.state.value.items.any { it === reply }
+    val known = model.knownAgents
+    val reviewers = remember(known) { secondLookAgents("dsh", known) }
+    var review by remember(chat, actions, reviewers, front, callOpen, frame.running, frame.inbox.isEmpty(), requests.isEmpty()) {
+        mutableStateOf<AssistantChatItem?>(null)
+    }
+    val secondLook = if (reviewers.isEmpty() || !front || !writable() || requests.isNotEmpty()) null
+        else ChatSecondLook { reply -> if (writable() && ownsReply(reply)) review = reply }
+    val target = review
+    if (secondLook != null && target != null && actions != null && ownsReply(target)) {
+        SecondLookSheet(reviewers, strings, { review = null }) { prompt ->
+            if (review === target && writable() && ownsReply(target)) {
+                review = null
+                model.reviewReply(chat, actions, target, reviewers, prompt, strings)
+            }
+        }
+    }
     val cards = remember(chat, actions) {
         if (actions == null || !host.allowsEndpoint("session/projections")) null
         else HostActionCards(host, chat.id, model.relayHost) { stillCurrent() && chat.owns(actions) }
@@ -1985,7 +2003,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
             labels = ChatMarkdownLabels.fromL10n(strings))
     }
-    CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards,
+    CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards, LocalChatSecondLook provides secondLook,
         LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
         LocalVisualTimerAlarm provides timer, LocalChatWorkspacePictures provides pictures) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,

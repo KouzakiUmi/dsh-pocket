@@ -59,6 +59,8 @@ import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost : io.github.kouzakiumi.dsh_pocket.settings.LegacyDownloadHost {
@@ -134,6 +136,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
+        var detected by mutableStateOf<List<AgentBackendInfo>?>(null)
+        var disabled by mutableStateOf<Set<String>?>(null)
+        var detectionRevision = 0L
         var commandList: Pair<String, List<ComposerCommand>>? = null
         val initialPermissions = mutableStateMapOf<String, Set<String>>()
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
@@ -174,6 +179,53 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val voiceModel get() = host?.voiceModel
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
+    private val knownAgentIo = Mutex()
+    val knownAgents: List<AgentBackendInfo> get() {
+        val owner = host ?: return emptyList()
+        val disabled = owner.disabled ?: return emptyList()
+        return owner.detected.orEmpty().filterNot { it.id in disabled }
+    }
+
+    suspend fun refreshKnownAgents(carrier: DshCarrier) {
+        val source = host?.takeIf { owns(carrier) } ?: return
+        val profile = source.view.hostId
+        if (profile == null) {
+            source.disabled = emptySet()
+            return
+        }
+        val readCache = source.detected == null
+        val (stored, disabled) = knownAgentIo.withLock {
+            withContext(Dispatchers.IO) {
+                val rows = if (!readCache) null else decodeKnownAgents(runCatching {
+                    prefs.string(knownAgentKey(profile))
+                }.getOrNull())
+                val availability = io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability(
+                    prefs, profile.substringBefore(':'), profile.substringAfter(':'))
+                rows to availability.disabledBackends()
+            }
+        }
+        if (host === source && owns(carrier)) {
+            if (source.detected == null) source.detected = stored
+            source.disabled = disabled
+        }
+    }
+
+    fun rememberAgents(carrier: DshCarrier, agentHost: DshCarrier, rows: List<AgentBackendInfo>) {
+        val source = host?.takeIf { owns(carrier) && agentCarrier === agentHost } ?: return
+        val agents = detectedAgents(rows)
+        source.detected = agents
+        val revision = ++source.detectionRevision
+        val profile = source.view.hostId ?: return
+        viewModelScope.launch {
+            knownAgentIo.withLock {
+                if (host === source && owns(carrier) && source.detectionRevision == revision) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { prefs.putString(knownAgentKey(profile), encodeKnownAgents(agents)) }
+                    }
+                }
+            }
+        }
+    }
     val agentOnly get() = host?.connection?.hasDsh == false
     val managedLocal get() = host?.run?.current() == true
     var execHostCount by mutableIntStateOf(0)
@@ -1461,6 +1513,31 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 TurnRecovery.RepeatText -> actions.commands.prompt(checkNotNull(action.prompt))
                 TurnRecovery.Continue -> actions.commands.prompt(strings.commonContinue)
                 else -> Unit
+            }
+        }
+    }
+
+    fun reviewReply(chat: Conversation, actions: SessionActions, reply: AssistantChatItem,
+                    agents: List<SecondLookAgent>, prompt: String, strings: L10n) {
+        fun valid(): Boolean {
+            if (!current(chat, actions) || chat.stopping || chat.regenerating || actions.pending.value.isNotEmpty() ||
+                agents.isEmpty() || agents != secondLookAgents("dsh", knownAgents)) return false
+            val frame = chat.session.state.value
+            if (frame.phase != NativeChatFrame.Phase.READY || frame.items.none { it === reply }) return false
+            val last = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.branchable.orEmpty(),
+                frame.running, frame.inbox.isNotEmpty()) ?: return false
+            return last.replySeq == reply.seq
+        }
+        if (!valid() || chat.busy) return
+        // An explicit review is sent independently of any unsent text, quote, generation mode or files.
+        updateQueue(chat, actions, strings.stateSendFailed) {
+            check(valid())
+            try {
+                actions.commands.prompt(prompt, timeZone = java.util.TimeZone.getDefault().id)
+                if (current(chat, actions)) chat.acceptedPrompts.tryEmit(Unit)
+            } catch (failure: Exception) {
+                if (!uncertainDelivery(failure, false)) throw failure
+                if (current(chat, actions)) error = strings.chatTimelineReceiptUnknown
             }
         }
     }
