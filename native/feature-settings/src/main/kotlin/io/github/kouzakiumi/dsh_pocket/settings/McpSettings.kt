@@ -34,8 +34,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.activity.compose.BackHandler
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsServers
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsStateConnecting
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsStateFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpEnableFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNotEditable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -147,7 +151,7 @@ object McpSettingsTags {
  *
  * - Masks sensitive fields (Bearer token, secret headers/env) with [PasswordVisualTransformation].
  * - Requires explicit risk confirmation before saving local-command (`stdio`) servers or deleting.
- * - Never persists secrets or connects to real external MCP endpoints.
+ * - Never persists secrets. Probes and restarts are explicit requests to the current host.
  */
 @Composable
 fun McpSettings(
@@ -170,8 +174,14 @@ private fun McpSettingsPage(
         McpSettingsController(CarrierMcpSettingsGateway(carrier) { active() }, scope)
     }
     val state by controller.state.collectAsState()
+    val runtime = remember(carrier, scope) {
+        McpRuntime(carrier, scope, { controller.state.value.acceptsRuntime(it) }) { active() }
+    }
 
-    LaunchedEffect(controller) { controller.load() }
+    LaunchedEffect(controller) {
+        controller.load()
+        runtime.load()
+    }
     DisposableEffect(controller) { onDispose { controller.cancel() } }
     BackHandler(enabled = state.page is McpPageMode.Edit) { controller.navigateBack() }
 
@@ -179,7 +189,10 @@ private fun McpSettingsPage(
         state = state,
         strings = strings,
         onBack = { if (!controller.navigateBack()) onBack() },
-        onRefresh = controller::load,
+        onRefresh = {
+            controller.load()
+            runtime.load()
+        },
         onStartAdd = controller::startAdd,
         onStartEdit = controller::startEdit,
         onToggle = controller::toggleServer,
@@ -189,7 +202,9 @@ private fun McpSettingsPage(
         onSave = controller::saveDraft,
         onDismissBanner = controller::dismissBanner,
         modifier = modifier,
+        runtime = runtime,
     )
+    runtime.result?.let { McpProbeSheet(it, strings, runtime::dismiss) }
 }
 
 @Composable
@@ -207,6 +222,7 @@ internal fun McpSettingsContent(
     onSave: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    runtime: McpRuntime? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -214,7 +230,7 @@ internal fun McpSettingsContent(
     var pendingRiskConfirm by remember(state.page, state.draft) { mutableStateOf(false) }
 
     val title = when (state.page) {
-        McpPageMode.List -> "MCP"
+        McpPageMode.List -> strings.connectorsTitle
         is McpPageMode.Edit -> if (state.page.editingId == null) strings.mcpAddTitle else (state.page.editingName ?: strings.commonEdit)
     }
 
@@ -224,10 +240,10 @@ internal fun McpSettingsContent(
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         actions = {
-            if (state.page == McpPageMode.List && state.capabilities.canListCustom) {
+            if (state.page == McpPageMode.List && (state.capabilities.canListCustom || runtime?.rows?.isNotEmpty() == true)) {
                 TextButton(
                     onClick = onRefresh,
-                    enabled = !state.loading && state.busyIds.isEmpty(),
+                    enabled = !state.loading && state.busyIds.isEmpty() && runtime?.busy.isNullOrEmpty(),
                     modifier = Modifier.testTag(McpSettingsTags.Refresh),
                 ) { Text(strings.pluginsRefresh) }
                 if (state.available && state.capabilities.canSave && (state.revision != null || state.canEnable)) {
@@ -283,9 +299,19 @@ internal fun McpSettingsContent(
             }
         }
 
+        if (runtime?.failed == true) {
+            item(key = "runtime-retry") {
+                DshSettingsSection {
+                    DshSettingsRow(strings.commonRetry, subtitle = strings.connectorsFailed, onClick = runtime::load)
+                }
+            }
+        }
         when (val page = state.page) {
             McpPageMode.List -> {
-                if (!state.available) {
+                val customNames = state.servers.mapTo(mutableSetOf()) { it.name }
+                val others = runtime?.rows?.values.orEmpty().filterNot { it.name in customNames }
+                val empty = others.isEmpty() && state.servers.isEmpty()
+                if (!state.available && empty && runtime?.loading != true && runtime?.failed != true) {
                     item(key = "unsupported") {
                         Box(
                             modifier = Modifier
@@ -297,7 +323,7 @@ internal fun McpSettingsContent(
                             Text(strings.mcpUnsupported, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
-                } else if (state.loading && state.servers.isEmpty()) {
+                } else if ((state.loading || runtime?.loading == true) && empty) {
                     item(key = "loading") {
                         Row(
                             modifier = Modifier
@@ -311,7 +337,7 @@ internal fun McpSettingsContent(
                             Text(strings.stateLoading, modifier = Modifier.padding(start = DshSpace.sm))
                         }
                     }
-                } else if (state.servers.isEmpty()) {
+                } else if (empty && runtime?.failed != true && state.available && state.error == null) {
                     item(key = "empty") {
                         Box(
                             modifier = Modifier
@@ -322,13 +348,14 @@ internal fun McpSettingsContent(
                             Text(strings.mcpAddTitle, color = colors.onSurfaceVariant)
                         }
                     }
-                } else {
+                } else if (!empty) {
                     item(key = "servers") {
-                        DshSettingsSection {
+                        DshSettingsSection(title = strings.connectorsServers) {
                             state.servers.forEachIndexed { index, server ->
                                 if (index > 0) DshSettingsDivider()
                                 McpServerRow(
                                     server = server,
+                                    running = runtime?.rows?.get(server.name),
                                     busy = server.id in state.busyIds,
                                     canToggle = state.capabilities.canToggle && !state.loading && state.busyIds.isEmpty(),
                                     canEdit = state.capabilities.canSave && server.raw != null && !state.loading && state.busyIds.isEmpty(),
@@ -339,6 +366,10 @@ internal fun McpSettingsContent(
                                     onDelete = { pendingDelete = server },
                                 )
                             }
+                            if (runtime != null) others.forEachIndexed { index, server ->
+                                if (index > 0 || state.servers.isNotEmpty()) DshSettingsDivider()
+                                McpRuntimeRow(runtime, server, strings)
+                            }
                         }
                     }
                 }
@@ -347,6 +378,7 @@ internal fun McpSettingsContent(
             is McpPageMode.Edit -> {
                 val draft = state.draft
                 val isEditing = page.editingId != null
+                val managed = page.editingName?.let { runtime?.rows?.get(it) }
                 if (state.problems.isNotEmpty()) {
                     item(key = "problems") {
                         Surface(
@@ -513,6 +545,9 @@ internal fun McpSettingsContent(
                             )
                         }
 
+                        if (runtime != null && managed != null && state.servers.any { it.id == page.editingId && it.enabled }) {
+                            McpEditorActions(runtime, managed, strings, state.acceptsRuntime(managed.name))
+                        }
                         Button(
                             onClick = {
                                 if (onValidate()) {
@@ -523,7 +558,7 @@ internal fun McpSettingsContent(
                                     }
                                 }
                             },
-                            enabled = !state.saving,
+                            enabled = !state.saving && runtime?.busy.isNullOrEmpty(),
                             modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.Save),
                         ) {
                             Text(strings.commonSave)
@@ -580,6 +615,7 @@ internal fun McpSettingsContent(
 @Composable
 private fun McpServerRow(
     server: CustomMcpServer,
+    running: McpManagedServer?,
     busy: Boolean,
     canToggle: Boolean,
     canEdit: Boolean,
@@ -605,22 +641,24 @@ private fun McpServerRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = when {
-                    server.error != null -> strings.mcpNotEditable
-                    server.raw == null -> strings.mcpUnrecognized
-                    server.inherited -> strings.mcpInheritedNote
+                val status = when {
+                    server.state == "failed" || server.error != null -> strings.connectorsStateFailed
                     !server.enabled -> strings.mcpOff
-                    else -> null
+                    running != null -> running.description(strings)
+                    else -> strings.connectorsStateConnecting
                 }
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (server.error != null) colors.error else colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                val subtitle = when {
+                    server.raw == null -> "$status · ${strings.mcpUnrecognized}"
+                    server.inherited -> "$status · ${strings.mcpInheritedNote}"
+                    else -> status
                 }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (server.error != null || running?.state == "failed") colors.error else colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)

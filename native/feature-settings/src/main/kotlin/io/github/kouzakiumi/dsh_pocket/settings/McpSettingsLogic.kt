@@ -253,6 +253,8 @@ data class McpManagedServer(
     val lastError: String? = null,
     val toolCount: Int? = null,
 ) {
+    override fun toString() = "McpManagedServer(configured=$configured, state=$state, toolCount=$toolCount)"
+
     companion object {
         fun fromJson(json: JsonElement?): McpManagedServer? {
             val map = json as? JsonObject ?: return null
@@ -457,6 +459,14 @@ data class McpSettingsState(
     val savedNotice: Boolean = false,
     val canEnable: Boolean = false,
 ) {
+    /** Probe and restart target the saved configuration, never an unsaved form. */
+    internal fun acceptsRuntime(name: String): Boolean {
+        if (saving || conflict || busyIds.isNotEmpty()) return false
+        val edit = page as? McpPageMode.Edit ?: return servers.none { it.name == name }
+        val saved = servers.singleOrNull { it.id == edit.editingId && it.name == name } ?: return false
+        return saved.enabled && saved.editableDraft == draft
+    }
+
     override fun toString(): String =
         "McpSettingsState(page=$page, available=$available, servers=${servers.size}, problems=${problems.size})"
 }

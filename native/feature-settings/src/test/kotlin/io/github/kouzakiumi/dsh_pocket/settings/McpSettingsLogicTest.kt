@@ -18,8 +18,11 @@ import org.junit.Test
 
 class McpSettingsLogicTest {
 
-    private class Watch(private val snapshot: JsonObject? = null, private val error: JsonObject? = null) :
-        DshCarrier, DshMuxLink {
+    private class Watch(
+        private val snapshot: JsonElement? = null, private val error: JsonObject? = null,
+        private val expected: String = "connectors/watchServers",
+        private val op: ((String, JsonObject) -> DshRpcResult)? = null,
+    ) : DshCarrier, DshMuxLink {
         override val kind = "remote-relay"
         private lateinit var frame: DshMuxFrameHandler
         private var stream = ""
@@ -27,17 +30,20 @@ class McpSettingsLogicTest {
         var released = false
         val opened = CompletableDeferred<Unit>()
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
-            error("watch endpoints must never use unary RPC")
+            op?.invoke(endpoint, args) ?: error("watch endpoints must never use unary RPC")
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = this
         override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame }
         override fun open(streamId: String, endpoint: String, payload: JsonObject) {
-            assertEquals("connectors/watchServers", endpoint)
+            assertEquals(expected, endpoint)
             assertEquals(Json.parseToJsonElement("""{"args":{}}"""), payload)
             stream = streamId
             opened.complete(Unit)
             frame(buildJsonObject { put("streamId", "another"); put("type", "end") })
-            snapshot?.let { frame(buildJsonObject { put("streamId", stream); put("type", "item"); put("value", it) }) }
+            snapshot?.let(::emit)
             error?.let { frame(buildJsonObject { put("streamId", stream); put("type", "error"); put("error", it) }) }
+        }
+        fun emit(row: JsonElement) {
+            frame(buildJsonObject { put("streamId", stream); put("type", "item"); put("value", row) })
         }
         override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
         override fun endUplink(streamId: String) = error("no uplink")
@@ -70,6 +76,70 @@ class McpSettingsLogicTest {
             .exceptionOrNull() is DshProtocolException)
     }
 
+    @Test(timeout = 10_000) fun managerConsumesFullSnapshotsAndGuardsExplicitActions(): Unit = runBlocking {
+        val calls = mutableListOf<String>()
+        val snapshot = Json.parseToJsonElement(
+            """[{"name":"mail","configured":true,"status":{"state":"connected","toolCount":2,"lastError":"SECRET"}}]"""
+        )
+        val watch = Watch(snapshot, expected = "mcpManager/watch") { method, args ->
+            calls.add(method)
+            assertEquals(Json.parseToJsonElement("""{"name":"mail"}"""), args)
+            DshRpcResult.Ok(Json.parseToJsonElement(
+                """{"ok":true,"durationMs":4.2,"closeConfirmed":true,"serverInfo":{"name":"Mail"},"toolNames":["read"],"truncated":false}"""
+            ))
+        }
+        val supervisor = SupervisorJob(coroutineContext.job)
+        var current = true
+        val runtime = McpRuntime(watch, CoroutineScope(coroutineContext + supervisor)) { current }
+        try {
+            runtime.load()
+            watch.opened.await()
+            yield()
+            val row = runtime.rows.getValue("mail")
+            assertEquals(2, row.toolCount)
+            assertFalse(row.toString().contains("SECRET"))
+            assertTrue(calls.isEmpty())
+            runtime.act(row, true)
+            runtime.act(row, true)
+            yield()
+            assertEquals("Mail", runtime.result?.info)
+            assertEquals(listOf("read"), runtime.result?.tools)
+            assertEquals(4L, runtime.result?.duration)
+            runtime.dismiss()
+            runtime.act(row, false)
+            yield()
+            watch.emit(JsonArray(emptyList()))
+            yield()
+            assertTrue(runtime.rows.isEmpty())
+            watch.emit(snapshot)
+            yield()
+            runtime.act(row, false)
+            current = false
+            runtime.act(runtime.rows.getValue("mail"), true)
+            yield()
+            assertEquals(listOf("mcpManager/probe", "mcpManager/restart"), calls)
+            assertEquals(null, runtime.result)
+        } finally {
+            supervisor.cancel()
+            supervisor.join()
+        }
+        assertTrue(watch.released && watch.cancelled)
+    }
+
+    @Test fun malformedProbeNeverLooksLikeACompletedConnection() {
+        val invalid = Json.parseToJsonElement(
+            """{"ok":true,"durationMs":4.2,"closeConfirmed":true,"toolNames":[1],"truncated":false}"""
+        )
+        assertTrue(runCatching { McpProbe.parse("mail", invalid) }.exceptionOrNull() is DshProtocolException)
+        val badCleanup = Json.parseToJsonElement(
+            """{"ok":true,"durationMs":4.2,"closeConfirmed":true,"cleanupError":"SECRET","toolNames":[],"truncated":false}"""
+        )
+        val result = McpProbe.parse("mail", badCleanup)
+        assertTrue(result.ok)
+        assertFalse(result.closed)
+        assertFalse(result.toString().contains("SECRET"))
+    }
+
     @Test(timeout = 10_000) fun anEditorCannotOverwriteChangesEvenWhenTheListRefreshed(): Unit = runBlocking {
         val old = CustomMcpServer("i", "work", false, "on",
             Json.parseToJsonElement("""{"transport":"stdio","command":"one"}""").jsonObject)
@@ -79,7 +149,10 @@ class McpSettingsLogicTest {
         controller.load()
         yield()
         controller.startEdit(old)
+        assertTrue(controller.state.value.acceptsRuntime("work"))
+        assertFalse(controller.state.value.acceptsRuntime("other"))
         controller.updateDraft { it.copy(command = "edited") }
+        assertFalse(controller.state.value.acceptsRuntime("work"))
         rows = CustomMcpServerList(true, "r2", listOf(old.copy(raw =
             Json.parseToJsonElement("""{"transport":"stdio","command":"new"}""").jsonObject)))
         controller.saveDraft()

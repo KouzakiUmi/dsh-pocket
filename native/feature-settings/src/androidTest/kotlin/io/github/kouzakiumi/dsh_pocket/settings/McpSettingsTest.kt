@@ -6,10 +6,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsProbe
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsProbeOk
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsRestart
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
@@ -17,6 +21,9 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import kotlin.time.Duration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -54,6 +61,47 @@ class McpSettingsTest {
         }
         rule.onNodeWithTag(McpSettingsTags.Root).assertIsDisplayed()
         rule.onNodeWithTag(McpSettingsTags.Unsupported).assertIsDisplayed()
+    }
+
+    @Test
+    fun managerCanBeUsedWithoutTheConnectorsEditorAndHonorsHostPermissions() {
+        val calls = mutableListOf<String>()
+        val carrier = object : DshCarrier, DshMuxLink {
+            override val kind = "remote-relay"
+            private lateinit var frame: DshMuxFrameHandler
+            override fun allowsEndpoint(endpoint: String) = endpoint in setOf("mcpManager/watch", "mcpManager/probe")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls.add(endpoint)
+                return DshRpcResult.Ok(Json.parseToJsonElement(
+                    """{"ok":true,"durationMs":5,"closeConfirmed":true,"toolNames":["send"],"truncated":false}"""
+                ))
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = this
+            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame }
+            override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+                frame(buildJsonObject {
+                    put("streamId", streamId)
+                    put("type", "item")
+                    put("value", Json.parseToJsonElement(
+                        """[{"name":"mail","configured":true,"status":{"state":"connected","toolCount":1}}]"""
+                    ))
+                })
+            }
+            override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
+            override fun endUplink(streamId: String) = error("no uplink")
+            override fun cancel(streamId: String) = Unit
+            override suspend fun close(code: Int, reason: String) = Unit
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) { McpSettings(carrier, en, onBack = {}) }
+        }
+        rule.onNodeWithTag(McpSettingsTags.Add).assertDoesNotExist()
+        rule.onNodeWithTag("mcp-actions-mail").performClick()
+        rule.onNodeWithText(en.connectorsRestart).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(0, calls.size) }
+        rule.onNodeWithText(en.connectorsProbe).performClick()
+        rule.onNodeWithText(en.connectorsProbeOk(5L)).assertIsDisplayed()
+        rule.runOnIdle { assertEquals(listOf("mcpManager/probe"), calls) }
     }
 
     @Test
