@@ -457,13 +457,21 @@ internal fun PluginWeb(
     AuthenticatedWeb(host, views, name, null, local, strings, current, onClose)
 }
 
+/** One login-scoped launcher. Remote Web always opens the root without a session or panel target. */
+val LocalRelayWeb = staticCompositionLocalOf<(@Composable (() -> Boolean, (() -> Unit)?) -> Unit)?> { null }
+
 @Composable
 fun SessionWeb(
     host: PluginWebHost?, session: String?, local: Boolean, relay: Boolean, strings: L10n,
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
 ) {
+    val remote = LocalRelayWeb.current
+    if (relay && remote != null) {
+        remote(current, onClose)
+        return
+    }
     val platform = PluginWebHost.views
-    if (host == null || platform == null) {
+    if (relay || host == null || platform == null) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(if (relay) strings.webRelayUnavailable else strings.webHostUnavailable)
