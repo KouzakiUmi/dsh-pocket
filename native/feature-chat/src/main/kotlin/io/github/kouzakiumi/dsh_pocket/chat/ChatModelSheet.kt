@@ -290,6 +290,7 @@ internal fun ChatModelSheetContent(
     onEffort: (ModelSelection) -> Unit = onSelect,
     interruptClose: () -> Unit = {},
     readOnly: Boolean = false,
+    useCatalogDefault: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -390,7 +391,8 @@ internal fun ChatModelSheetContent(
                 }
                 ModelPickerBody(
                     groups = groups,
-                    current = phase.currentSelection ?: phase.catalog.defaultSelection,
+                    // A Bot with no model must still be able to save the host default explicitly.
+                    current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf { useCatalogDefault },
                     selecting = state.selecting,
                     query = state.query,
                     strings = strings,

@@ -24,7 +24,7 @@ class BotDetailsPageTest {
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             if (endpoint == "models/catalog") return DshRpcResult.Ok(Json.parseToJsonElement(
-                """{"groups":[{"id":"p","models":[{"id":"other"}]}]}"""))
+                """{"default":{"provider":"p","model":"other"},"groups":[{"id":"p","models":[{"id":"other"}]}]}"""))
             writes.add(args)
             return DshRpcResult.Ok(buildJsonObject { put("ok", true) })
         }
@@ -47,7 +47,7 @@ class BotDetailsPageTest {
         }
         compose.onNodeWithTag("bot-model").performScrollTo().performClick()
         val choice = compose.onNodeWithTag(ChatModelSheetTags.modelRow("p", "other"))
-        choice.performClick().assertIsNotEnabled()
+        choice.assertIsNotSelected().performClick().assertIsNotEnabled()
         compose.runOnIdle {
             checkNotNull(pending)
             assertTrue(writes.isEmpty())
