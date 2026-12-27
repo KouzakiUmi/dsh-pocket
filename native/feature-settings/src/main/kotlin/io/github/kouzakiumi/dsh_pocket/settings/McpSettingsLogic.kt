@@ -454,7 +454,7 @@ internal class CarrierMcpSettingsGateway(
     }
 
     companion object {
-        private const val CONNECTORS = "@deepseek-ai/dsh-client-ui-connectors"
+        const val CONNECTORS = "@deepseek-ai/dsh-client-ui-connectors"
         const val EP_WATCH_SERVERS = "connectors/watchServers"
         const val EP_SAVE_SERVER = "connectors/saveServer"
         const val EP_REMOVE_SERVER = "connectors/removeServer"

@@ -88,7 +88,7 @@ fun marketPluginLinkName(link: String): String? {
 }
 
 private val semver = Regex("""(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9.-]+))?(?:\+([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?""")
-private fun isMarketVersion(version: String): Boolean {
+internal fun isMarketVersion(version: String): Boolean {
     val match = semver.matchEntire(version.takeIf { it.length <= 256 } ?: return false) ?: return false
     return match.groups[4]?.value?.split('.')?.all {
         it.isNotEmpty() && !(it.length > 1 && it.first() == '0' && it.all(Char::isDigit))
