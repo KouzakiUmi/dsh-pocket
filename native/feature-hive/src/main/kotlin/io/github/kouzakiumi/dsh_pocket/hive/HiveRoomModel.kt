@@ -458,6 +458,12 @@ data class HiveHostAsk(
     val free: Boolean,
 )
 
+// Batch permission answers must never promote a generic "allow" to a persistent grant.
+internal val HiveHostAsk.allowOnce: HiveAskOption?
+    get() = options.firstOrNull {
+        kind == "permission" && it.id.isNotBlank() && it.kind in setOf("allow-once", "allow_once")
+    }
+
 data class HiveHostDoing(
     val name: String,
     val args: JsonObject,
