@@ -84,6 +84,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val workOnly = (app as? StandaloneChatHost)?.workOnly == true
     private var stopObserving: (() -> Unit)? = null
     private val prefs = FlutterSharedPrefsStore(app)
+    private fun countTurn() {
+        val day = java.time.LocalDate.now()
+        viewModelScope.launch { prefs.recordTurn(day) }
+    }
     private val bindings = SessionBindings()
     private val notifications = ShellNotificationAdapter()
     private var sessionAlerts: ShellSessionAlerts? = null
@@ -1360,6 +1364,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
+                countTurn()
                 chat.accept(draft.text, prompt = true)
                 return@runOperation
             }
@@ -1453,6 +1458,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             checkCurrent(chat, actions)
             chat.retry = null
             if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
+            countTurn()
             chat.accept(submission.text, prompt = true)
             if (asFiles) error = strings.stateChatTextOnlyModel
             else if (stopped == ChatStopResult.Refused) error = strings.stateChatStopSteered
@@ -1549,6 +1555,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 val sent = ledger.submit(chat.id, seq) { request ->
                     actions.commands.prompt(prompt, requestId = request, timeZone = java.util.TimeZone.getDefault().id)
                 }
+                if (sent) countTurn()
                 if (sent && current(chat, actions)) chat.acceptedPrompts.tryEmit(Unit)
             } catch (failure: Exception) {
                 if (failure !is DshProtocolException && !uncertainDelivery(failure, false)) throw failure

@@ -468,7 +468,7 @@ private fun HostDestinations(
                     wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                 )) {
                     ChatListContent(
-                        updates = shell.updates, botAlerts = botAlerts,
+                        visits = shell.visits, updates = shell.updates, botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
                         reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
@@ -1041,7 +1041,7 @@ private fun BackgroundNoticeRow(
 
 @Composable
 private fun ChatListContent(
-    updates: PocketUpdates, botAlerts: BotAlerts?,
+    visits: VisitJournal, updates: PocketUpdates, botAlerts: BotAlerts?,
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     simple: Boolean, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
@@ -1180,7 +1180,13 @@ private fun ChatListContent(
                     ?: run { model.error = strings.remoteUnavailable }
             }
         }
-        val labels = remember(strings) { ChatHomeLabels.from(strings) }
+        var calendar by remember { mutableStateOf(false) }
+        if (calendar) VisitCalendar(visits, strings, reducedMotion) { calendar = false }
+        val visited = visits.value?.displayed?.size ?: 0
+        val labels = remember(strings, visited) {
+            val base = ChatHomeLabels.from(strings)
+            if (visited == 0) base else base.copy(brand = strings.visitTopLine(visited.toLong()))
+        }
         val delivery = inbox.current?.takeIf {
             it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true
         }
@@ -1273,6 +1279,7 @@ private fun ChatListContent(
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
             onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute()) },
+            onCalendar = { calendar = true }, todayPending = visits.value?.lit == false,
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
             onHostDetails = if (model.managedLocal) onEngine else null,
             onOpenFeatures = ::showFeatures, onAddWorkspace = addWorkspace, detailOpen = details != null,

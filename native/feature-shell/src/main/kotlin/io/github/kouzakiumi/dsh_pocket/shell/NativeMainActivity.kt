@@ -135,6 +135,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val device = (app as? StandaloneChatHost)?.deviceSettings
     val launcherIcons = (app as? StandaloneChatHost)?.launcherIcons
     private val store = FlutterSharedPrefsStore(app)
+    val visits = VisitJournal(store)
     val quickPanel = QuickPanelPreferences(store, viewModelScope)
     val updates = PocketUpdates(app, store, viewModelScope)
     private val prefs = AppearancePrefs(store)
@@ -244,6 +245,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
 @Composable
 private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
+    RecordVisits(model.visits)
     val result by model.configuration.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
     val config = result?.getOrNull()

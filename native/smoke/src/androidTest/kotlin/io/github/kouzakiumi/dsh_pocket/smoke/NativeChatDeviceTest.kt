@@ -793,9 +793,20 @@ class NativeChatDeviceTest {
         node("chat-more").performClick()
     }
 
+    @Test fun topLineOpensVisitCalendarAndReturnsToTheSameDrawerWithoutPrompting() = withMainChat(1) {
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-calendar").performClick()
+        node("visit-calendar").assertExists()
+        node("visit-heatmap").assertExists()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("visit-calendar") }
+        node("home-session-main").assertIsSelected()
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun androidCatalogueKeepsItsPlaceOnReturnAndExplicitEditorActionsPopIt() = withMainChat(1) {
         node("composer-field").performTextInput("before opening features")
-        node("open-session-list").performClick()
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-features").performClick()
         node("feature-conversation").assertIsEnabled()
         node("feature-session-detail").performScrollTo().performClick()

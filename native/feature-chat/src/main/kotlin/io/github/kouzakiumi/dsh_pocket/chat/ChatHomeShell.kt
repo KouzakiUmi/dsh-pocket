@@ -210,6 +210,8 @@ fun ChatHomeShell(
     onSwitchHost: (() -> Unit)? = null,
     onOpenLibrary: (() -> Unit)? = null,
     onOpenAgents: (() -> Unit)? = null,
+    onCalendar: (() -> Unit)? = null,
+    todayPending: Boolean = false,
     onHostDetails: (() -> Unit)? = null,
     hostKind: String = "local",
     hostStatus: String? = null,
@@ -333,6 +335,7 @@ fun ChatHomeShell(
             onSwitchHost = leave(onSwitchHost),
             onOpenLibrary = leave(onOpenLibrary),
             onOpenAgents = leave(onOpenAgents),
+            onCalendar = onCalendar, todayPending = todayPending,
             onHostDetails = leave(onHostDetails),
             hostKind = hostKind,
             hostStatus = hostStatus,
@@ -443,6 +446,7 @@ private fun Sidebar(
     onSwitchHost: (() -> Unit)?,
     onOpenLibrary: (() -> Unit)?,
     onOpenAgents: (() -> Unit)?,
+    onCalendar: (() -> Unit)?, todayPending: Boolean,
     onHostDetails: (() -> Unit)?,
     hostKind: String,
     hostStatus: String?,
@@ -478,7 +482,7 @@ private fun Sidebar(
     }
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
-        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents)
+        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents, onCalendar, todayPending)
         recovery?.invoke()
         if (onOpenLibrary != null) {
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
@@ -640,7 +644,8 @@ private fun Modifier.drawerPill(height: Float): Modifier {
 }
 
 @Composable
-private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit, onOpenAgents: (() -> Unit)?) {
+private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit, onOpenAgents: (() -> Unit)?,
+                        onCalendar: (() -> Unit)?, todayPending: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
         val style = MaterialTheme.typography.labelLarge
         val measurer = rememberTextMeasurer()
@@ -648,13 +653,17 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
         val compact = with(LocalDensity.current) { width.toDp() } + 51.dp + (if (onOpenAgents == null) 0.dp else 44.dp) > maxWidth
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+                Modifier.weight(1f).padding(end = 8.dp).semantics { heading() }
+                    .then(if (onCalendar == null) Modifier else Modifier.testTag("home-calendar")
+                        .clickable(role = Role.Button, onClick = onCalendar).heightIn(min = 40.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AsyncImage("file:///android_asset/pocket/umi.png", null, Modifier.size(23.dp))
-                Text(labels.brand, Modifier.padding(start = 6.dp),
+                Text(labels.brand, Modifier.weight(1f, fill = false).padding(start = 6.dp),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 18.sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (todayPending) Box(Modifier.padding(start = 4.dp).size(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape))
             }
             val skin = DshThemeTokens.style
             if (onOpenAgents != null) {
