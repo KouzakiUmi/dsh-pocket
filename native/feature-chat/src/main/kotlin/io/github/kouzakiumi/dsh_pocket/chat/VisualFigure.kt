@@ -47,6 +47,7 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
             when (part) {
                 is ReplyPart.Chart -> ReplyChart(part, s)
                 is ReplyPlot -> PlotFigure(part, s)
+                is ReplyGraph -> DetailFigure(part, s)
                 is ReplyPart.Table -> FigureTable(part, s)
                 else -> Unit
             }
@@ -67,10 +68,11 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
                     FigureHeader(node, heading, s) { opened = null }
                     when (node) {
                         is ReplyPart.Table -> FigureTable(node, s, full = true)
-                        is ReplyPlot -> BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                        is ReplyPlot, is ReplyGraph -> BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
                             val height = maxOf(180.dp, maxHeight * .66f)
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                PlotFigure(node, s, fullHeight = height)
+                                if (node is ReplyPlot) PlotFigure(node, s, fullHeight = height)
+                                if (node is ReplyGraph) DetailFigure(node, s, fullHeight = height)
                             }
                         }
                         is ReplyPart.Chart -> BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -134,6 +136,7 @@ private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> 
                     is ReplyPart.Table -> FigureTable(node, s, capture = true)
                     is ReplyPart.Chart -> ReplyChart(node, s, capture = true)
                     is ReplyPlot -> PlotFigure(node, s, capture = true)
+                    is ReplyGraph -> DetailFigure(node, s, capture = true)
                     else -> Unit
                 }
                 Text(appName, style = MaterialTheme.typography.labelSmall)

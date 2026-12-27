@@ -58,6 +58,7 @@ private fun VisualReply.summary(s: L10n): String {
             }).joinToString(" "))
             is ReplyPart.Table -> node.columns.joinToString("/")
             is ReplyPlot -> node.summary(s)
+            is ReplyGraph -> node.summary(s)
             is ReplyPart.Chart -> {
                 val format = NumberFormat.getNumberInstance(Locale.US)
                 val suffix = if (node.unit.isEmpty()) "" else " " + node.unit

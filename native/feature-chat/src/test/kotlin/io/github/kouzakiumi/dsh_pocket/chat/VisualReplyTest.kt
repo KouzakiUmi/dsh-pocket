@@ -50,6 +50,69 @@ class VisualReplyTest {
         assertNull(part("""{"type":"slider","label":"A","step":0}"""))
     }
 
+    private fun graph(content: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", content))!!.body as ReplyGraph
+
+    @Test fun gaugeBandsAndHeatmapRowsRespectTheOriginalProfileAndItemLimits() {
+        val gauge = graph("""{"type":"chart","kind":"meter","value":175,"target":180,
+            "ranges":[{"to":190,"color":"red"},{"to":120,"tone":"good"},{"to":120,"tone":"bad"}]}""")
+        val dial = gauge.chart as DetailChart.Gauge
+        assertEquals(200.0, dial.axis.high, 0.0)
+        assertEquals(listOf(120.0 to "good", 190.0 to "bad"), dial.bands)
+        assertFalse(gauge.expands())
+        val rows = List(9) { List(53) { it }.joinToString(",", "[", "]") }.joinToString(",")
+        val table = graph("""{"type":"chart","kind":"heatmap","data":[$rows]}""")
+        val heat = table.chart as DetailChart.Heat
+        assertTrue(table.expands())
+        assertTrue(table.clipped)
+        assertEquals(7 * 53, heat.count)
+        assertEquals(heat.count - 1, heat.indexAt(1f, 1f))
+        assertEquals(0, heat.indexAt(-1f, -1f))
+        assertNull(pluginVisual(Json.parseToJsonElement("""{"type":"chart","kind":"gauge","value":10}""").jsonObject))
+    }
+
+    @Test fun ganttSwapsReversedDatesIncludesTheEndDayAndKeepsTinyDurationsVisible() {
+        val graph = graph("""{"type":"chart","kind":"gantt","today":"2026/12/15","tasks":[
+            {"name":"A","start":"2026年12月16日","end":"2026-12-14","done":"35%"},
+            {"label":"B","from":"2026-12-15T12:30","days":0.000001},
+            {"name":"C","start":"2026-12-16T24:00"},
+            {"start":"2026-02-30"},{"start":"2026-12-01T24:01"}]}""")
+        val tasks = (graph.chart as DetailChart.Gantt).tasks
+        assertEquals(3, tasks.size)
+        assertEquals("2026-12-14", chartDateLabel(tasks[0].from))
+        assertEquals(3 * 86400L, tasks[0].to - tasks[0].from)
+        assertEquals(.35, tasks[0].progress!!, .0001)
+        assertEquals(60L, tasks[1].to - tasks[1].from)
+        assertTrue(tasks[2].milestone)
+        assertEquals("2026-12-17", chartDateLabel(tasks[2].from))
+    }
+
+    @Test fun waterfallKeepsRunningTotalsAndBoxPlotsComputeInterpolatedQuartilesAndOutliers() {
+        val waterfall = graph("""{"type":"chart","kind":"waterfall","steps":[["A",10],["B",-2],
+            {"name":"End","total":true}]}""").chart as DetailChart.Steps
+        assertEquals(8.0, waterfall.items.last().end, 0.0)
+        assertTrue(waterfall.items.last().total)
+        val funnel = graph("""{"type":"chart","kind":"funnel","categories":["A","B"],"values":[100,-2]}""")
+        assertEquals(0.0, (funnel.chart as DetailChart.Steps).items.last().value!!, 0.0)
+        val box = graph("""{"type":"chart","kind":"boxplot","horizontal":true,"values":[0,1,2,3,100]}""")
+        val row = (box.chart as DetailChart.Boxes).items.single()
+        assertEquals(listOf(0.0, 1.0, 2.0, 3.0, 3.0), row.five)
+        assertEquals(listOf(100.0), row.outliers)
+    }
+
+    @Test fun candlesKeepTheMostRecent250AndIncludeTheBodiesInTheirWicks() {
+        val rows = List(260) { """["$it",10,11,13,14,20]""" }.joinToString(",")
+        val g = graph("""{"type":"chart","kind":"kline","rise":"green","candles":[$rows]}""")
+        val series = g.chart as DetailChart.Candles
+        assertFalse(series.riseRed)
+        assertTrue(g.clipped)
+        assertEquals(250, series.count)
+        assertEquals("10", series.items.first().label)
+        assertEquals(14.0, series.items.first().high, 0.0)
+        assertEquals(10.0, series.items.first().low, 0.0)
+        assertEquals("+40%", series.change(0))
+        assertTrue("Volume 20" in g.readout(0, L10n.forTag("en")))
+    }
+
     @Test fun boundedFormulaUsesTheOriginalPrecedenceDataLimitsAndLazyConditionals() {
         val data = Json.parseToJsonElement("""{"qty":"4","items":[{"price":5}],"ready":true}""")
         fun evaluate(text: String) = VisualFormula.compile(text, data)?.at(3.0)

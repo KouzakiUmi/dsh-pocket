@@ -143,7 +143,7 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
                 }
             }
         }
-        is ReplyPart.Chart, is ReplyPart.Table, is ReplyPlot -> VisualFigure(part, title, s)
+        is ReplyPart.Chart, is ReplyPart.Table, is ReplyPlot, is ReplyGraph -> VisualFigure(part, title, s)
         is ReplyPart.Timer -> ReplyTimer(part, title, s)
         is ReplyPart.Checklist -> ReplyChecklist(part, s)
         is ReplyPart.Options -> ReplyChoices(part, s, draft)

@@ -197,6 +197,21 @@ class ChatMarkdownTest {
         rule.runOnIdle { assertEquals(listOf(true, false), actions) }
     }
 
+    @Test fun selectingAHeatmapCellReadsItsOriginalRowColumnAndValue() {
+        val s = L10n.forTag("en")
+        val raw = """{"type":"chart","kind":"heatmap","x":["Mon","Tue","Wed"],"y":["A","B","C"],
+            "values":[[1,2,3],[4,5,6],[7,8,9]]}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s) }
+        }
+        rule.onNodeWithTag("dsh-ui-chart").performTouchInput { click() }
+        rule.onNodeWithText("B · Tue   5").assertExists()
+        rule.onNodeWithContentDescription(s.viewFullOpen).performClick()
+        rule.onNodeWithTag("dsh-ui-fullscreen").assertIsDisplayed()
+        rule.onNodeWithContentDescription(s.commonClose).performClick()
+        rule.onNodeWithText("B · Tue   5").assertExists()
+    }
+
     @Test fun fullscreenTableKeepsItsOriginalValuesWhileTheInlinePluginRefreshes() {
         val strings = L10n.forTag("en")
         val value = mutableStateOf("old")
