@@ -197,6 +197,47 @@ class McpSettingsLogicTest {
         assertTrue(runCatching { valid.results(valid.defaults, wrong) }.exceptionOrNull() is DshProtocolException)
     }
 
+    @Test fun advancedCustomUpdatesOnlyEditedLeavesAndChecksTheInheritedReconnectWindow() {
+        val s = L10n.of(L10nLocale.En)
+        val detail = PluginConfigEntryDetail.fromJson(Json.parseToJsonElement(
+            """{"v":1,"entryId":"docs","revision":"r","schema":{},"writable":true,
+                "value":{"toolLoading":"eager","startupTimeoutMs":30000,"oauth":{},"reconnect":{"initialDelayMs":800,"maxDelayMs":1000}},
+                "base":{"reconnect":{"maxDelayMs":500}}}"""
+        ))!!
+        val initial = McpHostDraft.from(McpHostServer("docs", detail.value, false))
+        assertTrue(initial.advancedOps(detail, s).isEmpty())
+        val draft = initial.copy(onDemand = true).text("startupTimeoutMs", "").text("requestTimeoutMs", "5")
+        val operations = draft.advancedOps(detail, s)
+        assertEquals(Json.parseToJsonElement(
+            """[{"op":"set","path":["toolLoading"],"value":"on-demand"},{"op":"unset","path":["startupTimeoutMs"]},
+                {"op":"set","path":["oauth","requestTimeoutMs"],"value":5000}]"""
+        ), JsonArray(operations.map { it.toJson() }))
+        assertTrue(runCatching { draft.text("maxDelayMs", "").advancedOps(detail, s) }.exceptionOrNull() is McpHostProblem)
+        assertTrue(runCatching { draft.advancedOps(detail.copy(writable = false), s) }.exceptionOrNull() is McpHostProblem)
+        assertTrue(runCatching { draft.text("toolCallTimeoutMs", "0.0001").advancedOps(detail, s) }.isFailure)
+    }
+
+    @Test(timeout = 10_000) fun advancedUpdatesRebaseOnlyAnUnchangedBasicForm(): Unit = runBlocking {
+        fun row(url: String, seconds: Int) = CustomMcpServer("i", "docs", false, "on", Json.parseToJsonElement(
+            """{"transport":"streamable-http","url":"https://$url","startupTimeoutMs":${seconds * 1000}}"""
+        ).jsonObject)
+        val original = row("a.example", 1)
+        var rows = CustomMcpServerList(true, "1", listOf(original))
+        val controller = McpSettingsController(FakeGateway(onList = { rows }), this)
+        controller.load()
+        yield()
+        controller.startEdit(original)
+        val advanced = row("a.example", 2)
+        rows = CustomMcpServerList(true, "2", listOf(advanced))
+        controller.refreshAdvanced(original)
+        assertEquals("2", controller.state.value.revision)
+        rows = CustomMcpServerList(true, "3", listOf(row("another.example", 3)))
+        controller.refreshAdvanced(advanced)
+        assertEquals("2", controller.state.value.revision)
+        assertEquals("https://a.example", controller.state.value.draft.url)
+        controller.cancel()
+    }
+
     @Test fun hostEntriesKeepUneditedArgumentsAndOptionsAndValidateTimeouts() {
         val strings = L10n.of(L10nLocale.En)
         val raw = Json.parseToJsonElement(

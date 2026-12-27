@@ -108,6 +108,49 @@ internal data class McpHostDraft(
     operator fun get(field: String) = fields[field].orEmpty()
     fun text(field: String, value: String) = copy(fields = fields + (field to value))
 
+    private fun number(field: String, s: L10n): JsonPrimitive? {
+        val text = this[field].trim()
+        if (text.isEmpty()) return null
+        if (field == "maxAttempts") return JsonPrimitive(text.toLongOrNull()?.takeIf { it in 1L..9_007_199_254_740_991L }
+            ?: throw McpHostProblem(s.mcpWholeNumber))
+        val ms = (text.toDoubleOrNull() ?: throw McpHostProblem(s.mcpPositiveSeconds)) * 1000
+        if (!ms.isFinite() || ms > Int.MAX_VALUE) throw McpHostProblem(s.mcpSecondsTooLong)
+        if (ms.roundToLong() < 1) throw McpHostProblem(s.mcpPositiveSeconds)
+        return JsonPrimitive(ms.roundToLong())
+    }
+
+    /** The bridge accepts just these leaf paths on running custom rows. An unset inherits the lower layer. */
+    fun advancedOps(detail: PluginConfigEntryDetail, s: L10n): List<PluginConfigOp> {
+        val original = from(McpHostServer(detail.entryId, detail.value, false))
+        val ops = mutableListOf<PluginConfigOp>()
+        val retry = detail.value.sub("reconnect").toMutableMap()
+        fun edit(path: List<String>, value: JsonPrimitive?) {
+            if (!detail.writable || detail.secretPaths.any { path.take(it.size) == it }) throw McpHostProblem(s.mcpAdvancedReadOnly)
+            ops.add(if (value == null) PluginConfigOp.Unset(path) else PluginConfigOp.SetValue(path, value))
+        }
+        if (onDemand != original.onDemand) edit(listOf("toolLoading"), JsonPrimitive(if (onDemand) "on-demand" else "eager"))
+        if (reconnect != original.reconnect) edit(listOf("reconnect", "enabled"), JsonPrimitive(reconnect))
+        for (field in timeouts + oauthTimeouts + reconnectTimes + "maxAttempts") {
+            if (this[field] == original[field] || field in oauthTimeouts && !original.oauth) continue
+            val value = number(field, s)
+            val path = when (field) {
+                in timeouts -> listOf(field)
+                in oauthTimeouts -> listOf("oauth", field)
+                else -> {
+                    val effective = value ?: detail.base?.sub("reconnect")?.get(field)
+                    if (effective == null) retry.remove(field) else retry[field] = effective
+                    listOf("reconnect", field)
+                }
+            }
+            edit(path, value)
+        }
+        if (ops.any { it.path.first() == "reconnect" } &&
+            (retry["initialDelayMs"].presetNumber() ?: 500) > (retry["maxDelayMs"].presetNumber() ?: 30000)) {
+            throw McpHostProblem(s.mcpReconnectOrder)
+        }
+        return ops
+    }
+
     fun build(existing: McpHostServer?, names: Collection<String>, s: L10n): JsonObject {
         fun problem(text: String): Nothing = throw McpHostProblem(text)
         val key = name.trim()
@@ -121,12 +164,8 @@ internal data class McpHostDraft(
             if (value.isEmpty()) remove(field) else put(field, JsonPrimitive(value))
         }
         fun MutableMap<String, JsonElement>.duration(field: String) {
-            val text = this@McpHostDraft[field].trim()
-            if (text.isEmpty()) { remove(field); return }
-            val ms = (text.toDoubleOrNull() ?: problem(s.mcpPositiveSeconds)) * 1000
-            if (!ms.isFinite() || ms > Int.MAX_VALUE) problem(s.mcpSecondsTooLong)
-            if (ms.roundToLong() < 1) problem(s.mcpPositiveSeconds)
-            put(field, JsonPrimitive(ms.roundToLong()))
+            val value = number(field, s)
+            if (value != null) put(field, value) else remove(field)
         }
         fun pairs(field: String, separator: String): JsonObject {
             val text = this[field]
@@ -180,9 +219,7 @@ internal data class McpHostDraft(
         val retry = entry.sub("reconnect").toMutableMap()
         retry["enabled"] = JsonPrimitive(reconnect)
         reconnectTimes.forEach { retry.duration(it) }
-        val count = this["maxAttempts"].trim()
-        if (count.isEmpty()) retry.remove("maxAttempts")
-        else retry["maxAttempts"] = JsonPrimitive(count.toLongOrNull()?.takeIf { it > 0 } ?: problem(s.mcpWholeNumber))
+        retry.duration("maxAttempts")
         if ((retry["initialDelayMs"].presetNumber() ?: 500) > (retry["maxDelayMs"].presetNumber() ?: 30000))
             problem(s.mcpReconnectOrder)
         map["reconnect"] = JsonObject(retry)
