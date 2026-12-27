@@ -25,6 +25,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kouzakiumi.dsh_pocket.computer.ComputerSettings
+import io.github.kouzakiumi.dsh_pocket.computer.ComputerBookmark
+import io.github.kouzakiumi.dsh_pocket.computer.computerBookmarks
 import io.github.kouzakiumi.dsh_pocket.computer.agentCarrier
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -62,7 +64,7 @@ internal fun RemoteHostPicker(
     var page by remember(source, offer) { mutableStateOf(if (source == null || addSsh) initial else null) }
     var confirm by remember(source, offer) { mutableStateOf(if (source == null || addSsh) null else initial) }
     var initialId by remember(source, offer) { mutableStateOf(previous?.id.takeIf { source == null && offer == null && !reopenRelay }) }
-    var editSsh by remember(source) { mutableStateOf(addSsh) }
+    var editingHost by remember(source, offer) { mutableStateOf(addSsh) }
     var attempted by remember(source) { mutableStateOf(false) }
     if (source != null) LifecycleStartEffect(model, source) {
         onStopOrDispose { model.cancelSwitch(source) }
@@ -87,12 +89,12 @@ internal fun RemoteHostPicker(
             return
         }
         initialId = id
-        editSsh = edit
+        editingHost = edit
         if (source == null || edit) page = target else confirm = target
     }
     fun leavePage() {
         initialId = null
-        editSsh = false
+        editingHost = false
         if (addSsh || offer != null) onBack() else page = null
     }
     BackHandler {
@@ -133,7 +135,7 @@ internal fun RemoteHostPicker(
             openConsole = { if (active()) page = Destination.CONSOLE })
     }
     when (page) {
-        Destination.SSH -> SshSettings(strings, ::leavePage, initialId, editSsh) { tunnel ->
+        Destination.SSH -> SshSettings(strings, ::leavePage, initialId, editingHost) { tunnel ->
             takeLogin(Destination.SSH, tunnel.current()) {
                 ChatConnection.forwarded(
                     RemoteProfile("ssh", tunnel.id, tunnel.workingDirectory),
@@ -141,8 +143,8 @@ internal fun RemoteHostPicker(
                 )
             }
         }
-        Destination.COMPUTER -> ComputerSettings(strings, offer?.link, ::leavePage, initialId) { tunnel ->
-            takeLogin(Destination.COMPUTER, tunnel.current()) {
+        Destination.COMPUTER -> ComputerSettings(strings, offer?.link, ::leavePage, initialId, editingHost) { tunnel ->
+            takeLogin(Destination.COMPUTER, !editingHost && tunnel.current()) {
                 ChatConnection.forwarded(
                     RemoteProfile("computer", tunnel.id), tunnel.localPort, tunnel.remotePort,
                     tunnel.cookie, tunnel.lost, tunnel::current, tunnel::close, hasDsh = tunnel.hasDsh,
@@ -184,6 +186,7 @@ private fun RemoteDirectoryPage(
     var request by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var hosts by remember { mutableStateOf<List<SshBookmark>?>(null) }
+    var computers by remember { mutableStateOf<List<ComputerBookmark>?>(null) }
     val localOrigin = model.localOrigin
     val account = rememberRelayDirectory(s, model.carrier.takeIf { localOrigin != null }, localOrigin, visible)
     var auto by remember { mutableStateOf(true) }
@@ -208,6 +211,9 @@ private fun RemoteDirectoryPage(
         try { hosts = sshBookmarks(context) }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { hosts = null }
+        try { computers = computerBookmarks(context) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { computers = null }
         if (request > 0) account.refresh()
         loading = false
     }
@@ -245,13 +251,18 @@ private fun RemoteDirectoryPage(
             if (model.remoteHost) item {
                 val ssh = hosts?.firstOrNull { active?.kind == "ssh" && it.id == active.id }
                 val label = ssh?.name ?: account.hosts.firstOrNull { active?.kind == "relay" && it.id == active.id }?.name
+                    ?: computers?.firstOrNull { active?.kind == "computer" && it.id == active.id }?.name
                     ?: when (active?.kind) {
                         "relay" -> s.remotePathRelay
                         "ssh" -> "SSH"
                         else -> s.remotePairComputer
                     }
                 DshSettingsSection {
-                    DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
+                    if (active?.kind == "relay" && carrier != null) {
+                        RelayConnectionRow(carrier, s, label, enabled,
+                            current = { model.owns(carrier) && model.remoteProfile?.id == active.id },
+                            leading = { ChatGlyph(0xe079) }, switchToPhone = { choose(Destination.LOCAL, null, false) })
+                    } else DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
                         subtitle = ssh?.let { s.remoteConnectedSsh(it.address) } ?: s.remoteConnected,
                         leading = { ChatGlyph(if (ssh == null) 0xe079 else 0xe04d) },
                         value = s.remoteSwitchToPhone, enabled = enabled, onClick = { choose(Destination.LOCAL, null, false) })
@@ -275,12 +286,9 @@ private fun RemoteDirectoryPage(
                     }
                 }
             }
-            item {
-                DshSettingsSection {
-                    DshSettingsRow(s.computerSectionTitle, Modifier.testTag("remote-computer"),
-                        subtitle = s.computerSectionFooter, enabled = enabled,
-                        onClick = { choose(Destination.COMPUTER, null, false) })
-                }
+            item("computers") {
+                RemoteComputerRows(s, computers, loading, enabled, active?.id.takeIf { active?.kind == "computer" },
+                    reload = { request++ }, select = { id, edit -> choose(Destination.COMPUTER, id, edit) })
             }
             item {
                 DshSettingsSection(title = s.remoteSshHosts, footer = s.remoteSshRequirements) {
@@ -317,6 +325,29 @@ private fun RemoteDirectoryPage(
             }
             item("more") { RemoteDirectoryMore(s, enabled, devices, openBackup, openDevices, openConsole) }
         }
+    }
+}
+
+@Composable
+internal fun RemoteComputerRows(
+    s: L10n, saved: List<ComputerBookmark>?, loading: Boolean, enabled: Boolean, active: String?,
+    reload: () -> Unit, select: (String?, Boolean) -> Unit,
+) {
+    DshSettingsSection(title = s.computerSectionTitle, footer = s.computerSectionFooter) {
+        if (saved == null && !loading) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
+            enabled = enabled, onClick = reload)
+        for (computer in saved.orEmpty()) {
+            DshSettingsRow(computer.name, Modifier.testTag("remote-computer-" + computer.id),
+                subtitle = computer.address, leading = { ChatGlyph(0xe079) },
+                value = s.remoteConnected.takeIf { computer.id == active }, enabled = enabled && !loading,
+                onClick = { select(computer.id, false) },
+                trailing = {
+                    TextButton({ select(computer.id, true) }, Modifier.testTag("remote-computer-edit-" + computer.id),
+                        enabled = enabled && !loading) { Text(s.commonEdit) }
+                })
+        }
+        DshSettingsRow(s.computerPairEntry, Modifier.testTag("remote-computer"), enabled = enabled,
+            onClick = { select(null, false) })
     }
 }
 

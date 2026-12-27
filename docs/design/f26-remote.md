@@ -48,6 +48,11 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 | 原版页面与操作 | 状态 | 原生路径与证据 |
 | --- | --- | --- |
 | `remote_screen.dart` 从「更多」打开对话备份，顶部返回 | 修复，待验证 | 模拟器复现返回后回到登录区。原生切换子页会销毁整个目录，现为目录单独保存列表位置。在对话备份、设备和控制台期间保留原目录数据，隐藏登录弹窗和返回处理。`RemoteHostsTest` 从滚动列表进入真实 `WorkspaceBackupPage`，点左上角返回，不再滚动即可看到备份行。 |
+| `network_details_sheet.dart` 连接路径、耗时、延迟、IP 版本和协议 | 修复，待验证 | DSH Remote 已连接卡片可点入详情，切回手机单独保留。按 `packages/dsh_remote/lib/src/transport/peer_connection.dart` 只取当前 ICE 候选对，剔除歧义、失效、异常读数，仅保留路径类别、IP 版本、协议、时间与回退类型。刷新只读取当前 WebRTC 连接的本机统计，不发探测包。纯中继和未返回 RTT 的连接按原版显示未测量。 |
+| `_ComputersSection` 已配对电脑列表、编辑与连接 | 修复，待验证 | `RemoteComputerRows` 显示已保存的名称、首个地址、当前状态和单独编辑入口，清单不带配对令牌。选择电脑仍从主机切换确认进入，仅编辑时不能连接或开始配对。复用 `ComputerPanel` 的重命名、地址修改和删除确认。 |
+| `remote_pairing_page.dart` 扫码、从图片读取、粘贴链接 | 已有，待验证 | `ComputerPanel` 和 `ComputerOffer` 校验后先展示授权提示，用户取消或缺少相机时不发起连接。新增 `ComputerSettingsTest` 和 `RemoteHostsTest` 检查编辑、连接与配对分流。 |
+
+网络详情回归位于 `RelayCarrierTest` 和 `RelaySettingsTest`。仍需在真实局域网、直连、TURN 和中继链路中核对数据及断线恢复。
 
 ## 其他页面
 

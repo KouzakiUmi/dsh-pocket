@@ -34,6 +34,7 @@ internal suspend fun connectRelay(
     preferred: List<String>,
     createPeer: ((ByteArray) -> Unit, () -> Unit) -> DataPeer,
 ): RelaySession {
+    val start = System.nanoTime()
     val generation = account.changes.value
     val current = { account.current && generation == account.changes.value }
     val (phone, fresh) = account.approve(displayed)
@@ -56,7 +57,8 @@ internal suspend fun connectRelay(
             account.api.origin, host.id, host.name, identityFingerprint(host.key).chunked(4).joinToString(" "),
             phone.device.id,
         )
-        val carrier = RelayCarrier(rpc, capabilities, fresh.version, current, peer)
+        val network = transport.diagnostics((System.nanoTime() - start) / 1_000_000L)
+        val carrier = RelayCarrier(rpc, capabilities, fresh.version, current, peer, network)
         carrier.watchAccount(account.changes, generation)
         return RelaySession(host.id, carrier)
     } catch (failure: Throwable) {
