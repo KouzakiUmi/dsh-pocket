@@ -1,5 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+
 /** Merge copies only for display. Every write is checked against the direct watch, never a mesh replica. */
 internal fun HiveHostView.withNeighbourRooms(): HiveHostView {
     if (neighbours.none { it.rooms.isNotEmpty() }) return this
@@ -22,14 +26,83 @@ internal data class HiveOverviewMember(
     val detail get() = task?.title ?: session?.doing?.title ?: session?.doing?.name ?: session?.title
 }
 
-internal data class HiveOverviewEvent(val time: Long, val room: String?, val name: String, val text: String, val cell: String?)
+internal enum class HiveEventKind { Say, Claim, Step, Done, Need, Back, Trouble, Afresh }
+
+internal data class HiveOverviewEvent(
+    val id: String,
+    val time: Long,
+    val room: String?,
+    val name: String,
+    val text: String,
+    val cell: String?,
+    val kind: HiveEventKind = HiveEventKind.Say,
+    val to: List<String> = emptyList(),
+    val ask: Boolean = false,
+    val all: Boolean = false,
+    val task: String? = null,
+)
 
 internal data class HiveOverview(
     val canvas: HiveCanvasState,
     val members: List<HiveOverviewMember>,
     val rooms: Map<String, HiveRoomView>,
     val activity: List<HiveOverviewEvent>,
-)
+    val seats: Map<String, Map<String, String>>,
+) {
+    val listed: List<HiveOverviewEvent> by lazy {
+        val finished = activity.asSequence().filter { it.kind == HiveEventKind.Done }
+            .map { Triple(it.cell, it.room, it.task) }.toSet()
+        activity.asSequence().filter {
+            it.kind != HiveEventKind.Step &&
+                (it.kind != HiveEventKind.Claim || Triple(it.cell, it.room, it.task) !in finished)
+        }.take(24).toList()
+    }
+
+    fun mates(id: String) = seats.values.asSequence().filter { id in it.values }
+        .flatMap { it.values.asSequence() }.filter { it != id }.toSet()
+}
+
+private fun MutableList<HiveOverviewEvent>.roomEvents(room: String, view: HiveRoomView, cells: Map<String, String>) {
+    val all = cells.values.distinct()
+    for (record in view.records) {
+        val by = record.by
+        val from = cells[by]
+        val task = view.tasks[record.task]
+        fun emit(
+            kind: HiveEventKind, text: String, speaker: String = by, to: List<String> = emptyList(),
+            broadcast: Boolean = false,
+        ) {
+            add(HiveOverviewEvent(
+                "$room/${record.id}/$kind", record.time, room,
+                view.seats[speaker]?.displayName ?: speaker, text, cells[speaker], kind, to,
+                ask = record.kind == "ask", all = broadcast, task = task?.id,
+            ))
+        }
+        val message = record.say?.takeIf { it.isNotBlank() } ?: record.files.firstOrNull()?.name
+        if (message != null) {
+            val direct = record.to.mapNotNull(cells::get)
+            emit(HiveEventKind.Say, message, to = if (record.to.isEmpty()) all.filter { it != from } else direct,
+                broadcast = record.to.isEmpty())
+            continue
+        }
+        record.trouble?.let { emit(HiveEventKind.Trouble, it) }
+        if (record.afresh) emit(HiveEventKind.Afresh, "")
+        val change = record.change ?: continue
+        if (task == null) continue
+        val who = (change["who"] as? JsonPrimitive)?.contentOrNull
+        when ((change["state"] as? JsonPrimitive)?.contentOrNull) {
+            "doing" -> if (!view.each && who != null) emit(HiveEventKind.Claim, task.title, who)
+            "done" -> if (view.each) {
+                emit(HiveEventKind.Say, task.result.orEmpty(), to = listOf(HIVE_ROOM_YOU))
+            } else emit(HiveEventKind.Done, task.title)
+            "need" -> emit(HiveEventKind.Need, (change["question"] as? JsonPrimitive)?.contentOrNull ?: task.title)
+            "open" -> emit(HiveEventKind.Back, task.title)
+            null -> (change["step"] as? JsonPrimitive)?.intOrNull?.let {
+                emit(HiveEventKind.Step, task.steps.getOrNull(it) ?: task.title)
+            }
+        }
+    }
+}
 
 /** A roster entry survives when its last session goes idle. Concurrent room sessions each get a cell. */
 internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = null): HiveOverview {
@@ -39,6 +112,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
         .associate { it.key to it.value }
     val members = mutableListOf<HiveOverviewMember>()
     val activity = mutableListOf<HiveOverviewEvent>()
+    val sessions = mutableMapOf<Pair<Int, String>, String>()
     val devices = hosts.mapIndexed { index, host ->
         val disabled = if (index == 0) disabledLocally else emptySet()
         val roster = host.roomCandidates(disabled).associateTo(linkedMapOf()) { it.id to it.label }
@@ -46,6 +120,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
             roster.putIfAbsent(it.agent, it.label)
         }
         val ids = mutableListOf<String>()
+        if (index == 0) ids.add(HIVE_ROOM_YOU)
         for ((agent, label) in roster) {
             val working = host.sessions.filter { it.agent == agent && (it.busy || it.waiting ||
                 it.asks.isNotEmpty() || (it.room != null && host.allowsAgent(agent, disabled))) }
@@ -53,6 +128,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                 val session = working.getOrNull(slot)
                 val id = "$index/" + if (slot == 0) agent else checkNotNull(session).key
                 ids.add(id)
+                if (session != null) sessions[index to session.key] = id
                 val bound = if (session == null) views.entries.firstNotNullOfOrNull { (room, view) ->
                     view.seats.values.singleOrNull { it.agent == agent && it.node == host.id }?.let { room to it }
                 } else session.room?.let { room ->
@@ -72,29 +148,58 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                 members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status, host.id, bound?.second?.id))
             }
         }
-        for (talk in host.talk) {
-            if (talk.text.isBlank() || until != null && talk.time > until) continue
-            val from = members.firstOrNull { it.device == index && it.session?.key == talk.from }
-                ?: members.firstOrNull { it.device == index && it.agent == talk.from.substringBefore('/') }
-            if (from != null) activity.add(HiveOverviewEvent(talk.time, null, from.name, talk.text, from.id))
-        }
         HiveCanvasDevice(host.id, host.name.ifBlank { host.id }, cellIds = ids)
     }
-    for ((room, view) in views) {
-        for (record in view.records) {
-            val text = record.say ?: record.trouble ?: record.ask ?: record.files.firstOrNull()?.name ?: continue
-            val name = view.seats[record.by]?.displayName ?: record.by
-            activity.add(HiveOverviewEvent(record.time, room, name, text, null))
+    val byId = members.associateBy { it.id }
+    val deviceIndex = devices.mapIndexed { i, device -> device.id to i }.toMap()
+    fun cell(index: Int, key: String): String? {
+        val host = if ('@' in key) deviceIndex[key.substringAfterLast('@')] ?: return null else index
+        val local = key.substringBeforeLast('@')
+        return sessions[host to local] ?: "$host/${local.substringBefore('/')}".takeIf { it in byId }
+    }
+    val asked = mutableSetOf<String>()
+    fun question(index: Int, talk: HiveHostTalk) = talk.ask?.let { if ('@' in it) it else "$index:$it" }
+    val answered = buildSet {
+        hosts.forEachIndexed { index, host ->
+            host.talk.filter { it.kind == "answer" || it.kind == "noAnswer" }.forEach { add(question(index, it)) }
         }
     }
+    hosts.forEachIndexed { index, host ->
+        for ((n, talk) in host.talk.withIndex()) {
+            if (until != null && talk.time > until) continue
+            val from = cell(index, talk.from) ?: continue
+            val to = cell(index, talk.to) ?: continue
+            val ask = talk.kind == "ask"
+            if (ask && until == null && question(index, talk) !in answered) asked.add(to)
+            if (talk.text.isBlank()) continue
+            activity.add(HiveOverviewEvent("$index#${talk.time}#$n", talk.time, null,
+                byId.getValue(from).name, talk.text, from, to = listOf(to), ask = ask))
+        }
+    }
+    val seats = views.mapValues { (id, view) ->
+        val cells = view.seats.mapValues { (_, seat) ->
+            val index = deviceIndex[seat.node]
+            val live = index?.let { hosts[it] }?.sessions?.firstOrNull {
+                it.agent == seat.agent && it.room == id && it.seat == seat.id
+            }
+            (if (index == null) null else cell(index, live?.key ?: seat.agent))
+                ?: "away:${seat.node}/${seat.agent}"
+        } + (HIVE_ROOM_YOU to HIVE_ROOM_YOU)
+        activity.roomEvents(id, view, cells)
+        cells
+    }
+    val shown = members.map {
+        if (it.id in asked && it.status == HiveCellStatus.Busy) it.copy(status = HiveCellStatus.Asked) else it
+    }
+    val count = shown.size + 1
     val canvas = HiveCanvasState(
         devices = devices,
-        cells = members.map {
+        cells = listOf(HiveCanvasCell(HIVE_ROOM_YOU, 0, HIVE_ROOM_YOU)) + shown.map {
             HiveCanvasCell(it.id, it.device, it.name.take(3), it.status, it.task?.progress ?: 0f, description = it.detail)
         },
-        links = hosts.indices.drop(1).map { i ->
-            HiveCanvasLink(0, i, active = members.any { it.device == i && it.status == HiveCellStatus.Busy })
-        },
+        links = hosts.indices.drop(1).map { i -> HiveCanvasLink(0, i) },
+        largestCellRadius = when { count <= 8 -> 40f; count <= 14 -> 35f; else -> 31f },
+        across = if (count > 14) 15.2f else 11.6f,
     )
-    return HiveOverview(canvas, members, views, activity.sortedByDescending { it.time })
+    return HiveOverview(canvas, shown, views, activity.asReversed().sortedByDescending { it.time }, seats)
 }
