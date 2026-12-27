@@ -1,0 +1,77 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+
+/** Both Agent lists use the same host socket and directory format as the channel manager. */
+@Composable
+fun AgentChannelEntry(channel: AgentChannel, strings: L10n, open: () -> Unit, detection: Int = 0) {
+    val directory = rememberAgentChannels(channel, detection)
+    val subtitle = when (directory) {
+        is AgentChannels.Ready -> directory.data.rows.joinToString("、") { it.name }
+            .ifEmpty { strings.modelChannelsSubtitle }
+        AgentChannels.Failed -> strings.modelChannelsLoadFailed
+        AgentChannels.Unsupported -> strings.modelChannelsUnsupported
+        AgentChannels.Loading -> strings.modelChannelsSubtitle
+    }
+    DshSettingsSection {
+        DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
+            subtitle = subtitle, onClick = open)
+    }
+}
+
+internal sealed interface AgentChannels {
+    data object Loading : AgentChannels
+    data object Failed : AgentChannels
+    data object Unsupported : AgentChannels
+    data class Ready(val data: ChannelDirectory) : AgentChannels
+}
+
+/** Re-read when navigating back from edits. A transport failure does not mean the host lacks channels. */
+@Composable
+internal fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
+    val owner = LocalLifecycleOwner.current
+    var value by remember(channel, detection) { mutableStateOf<AgentChannels>(AgentChannels.Loading) }
+    LaunchedEffect(channel, detection, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val result = try {
+                AgentChannels.Ready(ModelRoutes(channel).load())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: DshRemoteException) {
+                if (failure.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported"))
+                    AgentChannels.Unsupported else AgentChannels.Failed
+            } catch (_: Exception) {
+                AgentChannels.Failed
+            }
+            ensureActive()
+            value = result
+        }
+    }
+    return value
+}
+
+internal fun ChannelDirectory.agentRouteLabel(backend: String, s: L10n): String? {
+    val target = targets[backend] ?: return null
+    val used = rows.filter { target.uses(backend, it) }
+    if (target.many) return used.joinToString("、") { it.name }.ifEmpty { s.agentProvidersCustomHint }
+    val row = used.singleOrNull() ?: return if (target.active == null && used.isEmpty()) s.channelOfficial else null
+    val transport = if (row.transport == "gateway") s.channelTransportGateway else s.channelTransportDirect
+    return "${row.name} · $transport"
+}

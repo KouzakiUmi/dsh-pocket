@@ -172,6 +172,9 @@ data class AgentScreenActions(
     val onBackendSettings: ((AgentBackendInfo) -> Unit)? = null,
     val hive: (@Composable (String?) -> Unit)? = null,
     val hiveEntry: (@Composable () -> Unit)? = null,
+    val onChannels: (() -> Unit)? = null,
+    val channelEntry: (@Composable (() -> Unit) -> Unit)? = null,
+    val onProviders: (() -> Unit)? = null,
 )
 
 object AgentTags {
@@ -336,10 +339,25 @@ private fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAct
                 onClick = { actions.onAttach(session) },
             )
         }
-        if (!state.loading && !state.listFailed && state.backends.isEmpty()) {
+        actions.onChannels?.let { open ->
+            item(key = "channels") {
+                val entry = actions.channelEntry
+                if (entry != null) entry(open)
+                else DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
+                    subtitle = strings.modelChannelsSubtitle, onClick = open)
+            }
+        }
+        actions.onProviders?.let { open ->
+            item(key = "dsh") {
+                DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
+                    subtitle = strings.agentBackendDshSubtitle, onClick = open)
+            }
+        }
+        val backends = if (actions.onProviders == null) state.backends else state.backends.filterNot { it.id == "acp:dsh" }
+        if (!state.loading && !state.listFailed && backends.isEmpty() && actions.onProviders == null) {
             item { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
         }
-        items(state.backends, key = { "backend:${it.id}" }) { backend -> BackendCard(backend, strings, actions) }
+        items(backends, key = { "backend:${it.id}" }) { backend -> BackendCard(backend, strings, actions) }
         if (!state.listFailed && !state.loading && actions.onCustom != null) item {
             DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
                 subtitle = strings.agentCustomEntryHint, onClick = actions.onCustom)
