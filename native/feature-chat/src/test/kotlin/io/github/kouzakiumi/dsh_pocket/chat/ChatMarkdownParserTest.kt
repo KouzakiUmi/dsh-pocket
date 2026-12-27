@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun pipeTablesKeepDefaultHeaderAndUseOnlyTheRequestedAlternatingFill() {
+        val ink = androidx.compose.ui.graphics.Color.Black
+        val header = androidx.compose.ui.graphics.Color.LightGray
+        val clear = androidx.compose.ui.graphics.Color.Transparent
+        assertEquals(TableTintFills(header, clear), ChatTableTint.Follow.fills(header, ink, false, false))
+        assertEquals(TableTintFills(clear, clear), ChatTableTint.None.fills(header, ink, true, true))
+        assertEquals(TableTintFills(header, ink.copy(alpha = .05f)), ChatTableTint.Fill.fills(header, ink, false, false))
+        assertEquals(TableTintFills(ink.copy(alpha = .10f), ink.copy(alpha = .06f)),
+            ChatTableTint.Fill.fills(header, ink, true, true))
+        assertEquals(0, ChatMarkdownParser.MAX_ROWS_PER_TABLE_BAND % 2)
+    }
+
     @Test fun miniAppUsesTheOriginalStorageNamespaceAndBlocksLocalNavigations() {
         val origin = miniAppOrigin("abc")
         assertEquals("https://a9993e364706816a.app.dsh-go.invalid/", origin.toString())

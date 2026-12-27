@@ -84,7 +84,8 @@ internal val SwitchKey.settingsPage: ShellPage
     get() = when (this) {
         SwitchKey.HardwareEnter, SwitchKey.VisualReplies, SwitchKey.Suggestions, SwitchKey.FoldTurns,
         SwitchKey.Haptics, SwitchKey.StreamHaptics, SwitchKey.Sounds -> Interface
-        SwitchKey.AutoStart, SwitchKey.Blur, SwitchKey.Animations -> Performance
+        SwitchKey.AutoStart, SwitchKey.Blur, SwitchKey.Animations, SwitchKey.Fluid, SwitchKey.ProgressiveBlur,
+        SwitchKey.TextShimmer, SwitchKey.TextScramble, SwitchKey.DynamicToolbar -> Performance
         else -> Notifications
     }
 
@@ -105,6 +106,11 @@ private fun SwitchKey.searchLabels(s: L10n): Pair<String, String> = when (this) 
     SwitchKey.AutoStart -> s.phoneEngineAutoStart to s.searchKwAutoStart
     SwitchKey.Blur -> s.performanceBlur to s.searchKwBlur
     SwitchKey.Animations -> s.performanceAnimations to s.searchKwAnimations
+    SwitchKey.Fluid -> s.performanceFluid to s.searchKwFluidMotion
+    SwitchKey.ProgressiveBlur -> s.performanceProgressiveBlur to s.searchKwMotionDetails
+    SwitchKey.TextShimmer -> s.performanceTextShimmer to s.searchKwMotionDetails
+    SwitchKey.TextScramble -> s.performanceTextScramble to s.searchKwMotionDetails
+    SwitchKey.DynamicToolbar -> s.performanceDynamicToolbar to s.searchKwMotionDetails
 }
 
 private fun searchWords(title: String, path: String, keywords: String) = NativeSettingsSearchIndex.Words(
@@ -155,6 +161,7 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(AppearancePage, "shellAccentColor") { it.shellAccentColor to it.searchKwAccent }
     row(AppearancePage, "hubSettingsUiFont") { it.hubSettingsUiFont to it.searchKwUiFont }
     row(AppearancePage, "hubSettingsMonoFont") { it.hubSettingsMonoFont to it.searchKwMonoFont }
+    row(Interface, "hubTableTint") { it.hubTableTint to it.searchKwTableTint }
     row(Interface, "hubInterfaceHome") { it.hubInterfaceHome to it.searchKwUiMode }
     row(Interface, "commonWeb") { it.commonWeb to it.searchKwGeneral }
     row(Interface, "hubInterfaceOpenWeb") { it.hubInterfaceOpenWeb to it.searchKwOpenWeb }

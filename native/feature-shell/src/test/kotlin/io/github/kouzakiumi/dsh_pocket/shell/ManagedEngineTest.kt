@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
 import android.os.Looper
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMotion
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
@@ -196,6 +198,43 @@ class ManagedEngineTest {
         assertEquals(fromCache, offline.refresh(offline.cached(), force = true))
         prefs.putString("community.feed", "broken")
         assertEquals(shipped, offline.cached())
+    }
+
+    @Test fun effectsFollowTheModeAndResetDormantOverridesWithoutTouchingAutoStart() {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = ShellPreferences(store, null)
+        assertEquals(ChatMotion(), prefs.read().chat.motion)
+        assertTrue(prefs.performance(PerformanceMode.Full))
+        val full = ChatMotion(fluid = true, progressiveBlur = true, textShimmer = true, dynamicToolbar = true)
+        assertEquals(full, prefs.read().chat.motion)
+        assertTrue(prefs.set(SwitchKey.AutoStart, false))
+        assertTrue(store.putBoolean("performance.text_scramble", true))
+        assertTrue(prefs.set(SwitchKey.Blur, false))
+        assertEquals(full.copy(progressiveBlur = false, textScramble = true), prefs.read().chat.motion)
+        assertTrue(prefs.set(SwitchKey.Animations, false))
+        assertEquals(ChatMotion(), prefs.read().chat.motion)
+        assertTrue(SwitchKey.TextScramble in prefs.read().overrides)
+        assertTrue(prefs.resetEffects())
+        assertEquals(full, prefs.read().chat.motion)
+        assertFalse(prefs.read().autoStart)
+        assertFalse(store.contains("performance.text_scramble"))
+        assertTrue(prefs.performance(PerformanceMode.Light))
+        assertTrue(prefs.set(SwitchKey.Fluid, true))
+        assertEquals(ChatMotion(), prefs.read().chat.motion)
+        assertTrue(prefs.set(SwitchKey.Animations, true))
+        assertEquals(ChatMotion(fluid = true), ShellPreferences(store, null).read().chat.motion)
+        assertTrue(effectKeys.all { it.settingsPage == ShellPage.Performance })
+    }
+
+    @Test fun tableTintReadsTheExistingPreferenceAndPersistsEachChoice() {
+        val store = FlutterSharedPrefsStore(app)
+        assertTrue(store.putString("chat.table_tint", "unknown"))
+        assertEquals(ChatTableTint.Follow, ShellPreferences(store, null).read().chat.tableTint)
+        for (tint in ChatTableTint.entries) {
+            assertTrue(ShellPreferences(store, null).tableTint(tint))
+            assertEquals(tint.pref, store.string("chat.table_tint"))
+            assertEquals(tint, ShellPreferences(store, null).read().chat.tableTint)
+        }
     }
 
     @Test fun feedbackMigratesOldPreferencesIndependentlyWithoutForgettingStreamChoice() {
