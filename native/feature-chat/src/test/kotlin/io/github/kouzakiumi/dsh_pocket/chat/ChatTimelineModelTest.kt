@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.ui.unit.IntSize
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryReadFiles
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TokenUsage
@@ -18,6 +19,56 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun foldedTurnsNeverConsumeAnInterjectionOrAnExplicitFinalAnswer() {
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
+            Event(Kind.End, 12, 1000, 3, reason = "completed"),
+            Event(Kind.Start, 13, 1100, 4), Event(Kind.End, 16, 1300, 4, reason = "error")))
+        val rows = listOf(
+            UserChatItem(2, 1, "ask", emptyList(), emptyList()),
+            ToolChatItem("step", "read", "{}", ToolStatus.SUCCEEDED, seq = 3),
+            AssistantChatItem("a", "before", "", seq = 4),
+            UserChatItem(5, 2, "wait", emptyList(), emptyList()),
+            AssistantChatItem("b", "preparing", "", seq = 6),
+            AssistantChatItem("c", "answer 1", "thought", seq = 7, isFinalAnswer = true),
+            ToolChatItem("again", "bash", "{}", ToolStatus.SUCCEEDED, seq = 8),
+            AssistantChatItem("d", "answer 2", "", seq = 9, isFinalAnswer = true),
+            ToolChatItem("failed", "bash", "{}", ToolStatus.FAILED, seq = 14),
+            AssistantChatItem("e", "partial", "", seq = 15, interrupted = true),
+        )
+        val keys = chatTimelineKeys(rows)
+        val folded = timelineRows(rows, keys, turns, false, true, emptySet())
+        assertEquals(listOf("u2", "fold:turn:1:tstep", "a", "u5", "fold:turn:1:b", "c", "d", "tfailed", "e"),
+            folded.keys)
+        assertTrue(folded.rows[5].hideReasoning)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 4, 6, 7, 8), folded.sourceToRow.toList())
+        val opened = timelineRows(rows, keys, turns, false, true, setOf("fold:turn:1:b"))
+        assertEquals("tagain", opened.keys[opened.sourceToRow[6]])
+        assertFalse(opened.rows[opened.sourceToRow[5]].hideReasoning)
+        assertEquals(keys, timelineRows(rows, keys, turns, false, false, emptySet()).keys)
+    }
+
+    @Test fun groupKeepsTheLiveBatchAndApprovalUntilReplacedAndRetainsNativeCards() {
+        fun tool(i: Int, status: ToolStatus = ToolStatus.SUCCEEDED) =
+            ToolChatItem("id" + i, "read", """{"path":"./a"}""", status)
+        fun project(tools: List<ToolChatItem>, live: Boolean, old: ToolBatch? = null) =
+            timelineRows(tools, chatTimelineKeys(tools), emptyList(), live, false, emptySet(), old)
+        val done = (1..4).map { tool(it) }
+        val active = project(done.take(2) + tool(3, ToolStatus.AWAITING_APPROVAL) + tool(4, ToolStatus.RUNNING), true)
+        assertEquals(listOf("fold:tools:tid1", "tid3", "tid4"), active.keys)
+        val between = project(done, true, active.liveBatch)
+        assertEquals(active.keys, between.keys)
+        val next = project(done + tool(5), true, between.liveBatch)
+        assertEquals(listOf("fold:tools:tid1", "tid5"), next.keys)
+        val card = ToolChatItem("card", "make", "{}", ToolStatus.SUCCEEDED, meta = mapOf("dsh-go/media" to "x"))
+        val split = project(done + card + tool(6) + tool(7), false, next.liveBatch)
+        assertEquals(listOf("fold:tools:tid1", "tcard", "tid6", "tid7"), split.keys)
+        assertEquals(1, split.sourceToRow[4])
+        val s = L10n.forTag("en")
+        val summary = toolGroupLabel(done + tool(8, ToolStatus.FAILED), s)
+        assertEquals(s.activitySummaryReadFiles(1L), summary.text)
+        assertEquals(1, summary.failures)
+    }
+
     @Test fun turnFootnotesStayOnTheLastReplyOrAfterTheLastToolAndRequireMatchingBoundaries() {
         val turns = sessionTurnsOf(listOf(
             Event(Kind.Start, 2, 0, 4), Event(Kind.Reply, 3, 100, 4, 1),

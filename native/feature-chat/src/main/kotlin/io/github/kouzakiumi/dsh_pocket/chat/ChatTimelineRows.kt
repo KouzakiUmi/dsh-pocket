@@ -1,0 +1,191 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import org.json.JSONObject
+
+/** Only the transcript that supplied these turn boundaries may use them. */
+class ChatTurnLayout internal constructor(
+    internal val items: List<ChatItem>,
+    internal val turns: List<SessionTurn>,
+    internal val running: Boolean,
+    internal val foldCompletedTurns: Boolean,
+)
+
+val LocalChatTurnLayout = compositionLocalOf<ChatTurnLayout?> { null }
+
+@Composable
+fun rememberChatTurnLayout(frame: NativeChatFrame, foldCompletedTurns: Boolean = true): ChatTurnLayout {
+    val turns = remember(frame.session, frame.artifactLog) { sessionTurns(frame.artifactLog) }
+    return remember(frame.items, turns, frame.running, foldCompletedTurns) {
+        ChatTurnLayout(frame.items, turns, frame.running, foldCompletedTurns)
+    }
+}
+
+internal sealed interface TimelineDisclosure {
+    data class Process(val tools: Int, val messages: Int, val thoughts: Int) : TimelineDisclosure
+    class Tools(val calls: List<ToolChatItem>) : TimelineDisclosure
+}
+
+internal data class TimelineRow(
+    val key: String, val source: Int, val disclosure: TimelineDisclosure? = null,
+    val hideReasoning: Boolean = false,
+)
+
+/** The last live batch stays in place between the final result and the next dispatch. */
+internal data class ToolBatch(val group: String, val all: Set<String>, val shown: Set<String>)
+
+internal class TimelineRows(
+    val rows: List<TimelineRow>, val sourceToRow: IntArray, val liveBatch: ToolBatch?,
+) {
+    val keys = rows.map { it.key }
+
+    // Only called for a folded header. A footer attached to a hidden invocation stays reachable.
+    fun hiddenFooters(items: List<ChatItem>, footnotes: ChatTurnFootnotes?): Map<Int, ChatTurnFootnote> {
+        if (footnotes == null) return emptyMap()
+        return buildMap {
+            for (source in items.indices) {
+                val row = sourceToRow[source]
+                if (rows[row].disclosure != null) footnotes.forItem(items[source])?.let { put(row, it) }
+            }
+        }
+    }
+}
+
+private val ToolChatItem.active: Boolean get() = pendingApproval != null || when (status) {
+    ToolStatus.STREAMING, ToolStatus.RUNNING, ToolStatus.AWAITING_APPROVAL -> true
+    else -> false
+}
+
+private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
+    is JSONObject -> data.has(name)
+    is Map<*, *> -> data.containsKey(name)
+    else -> false
+}
+
+// An interactive result must never be lost behind a collapsed tool group or turn.
+private fun ToolChatItem.separate() =
+    hasMeta("dsh-go/view") || hasMeta("dsh-go/media") ||
+        name == "ask_user_question" || name.startsWith("peers_") ||
+        resultParts.any { it is FilePart || it is ImagePart } ||
+        status == ToolStatus.SUCCEEDED && name in fileTools
+
+private val fileTools = setOf("write", "edit", "apply_patch", "str_replace_editor")
+
+private fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
+    if (isEmpty()) return null
+    val seq = item.turnPoint ?: return null
+    val hit = binarySearchBy(seq) { it.startSeq }
+    val trace = getOrNull(if (hit < 0) -hit - 2 else hit) ?: return null
+    if (trace.endSeq != null && seq > trace.endSeq) return null
+    if (item is AssistantChatItem && item.turn != null && item.turn != trace.turn) return null
+    return trace
+}
+
+/** Like chat_rows.dart, cut at user interjections as well as real turn boundaries. Build only
+ * visible lazy-list rows, never a stack of empty placeholders or a giant expanded Column. */
+internal fun timelineRows(
+    items: List<ChatItem>, keys: List<String>, turns: List<SessionTurn>, running: Boolean,
+    foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null,
+): TimelineRows {
+    val rows = ArrayList<TimelineRow>()
+    val positions = IntArray(items.size)
+    var batch: ToolBatch? = null
+    // A host can supply arbitrary assistant row keys, including text that looks like our headers.
+    var prefix = "fold:"
+    while (keys.any { it.startsWith(prefix) }) prefix += ":"
+    fun raw(index: Int, hideReasoning: Boolean = false) {
+        positions[index] = rows.size
+        rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning))
+    }
+    fun toolRun(start: Int, end: Int) {
+        if (end - start < 3) {
+            for (index in start until end) raw(index)
+            return
+        }
+        val key = prefix + "tools:" + keys[start]
+        val calls = (start until end).map { items[it] as ToolChatItem }
+        val header = rows.size
+        rows.add(TimelineRow(key, start, TimelineDisclosure.Tools(calls)))
+        val active = (start until end).filter { (items[it] as ToolChatItem).active }.map { keys[it] }.toSet()
+        val tail = running && end == items.size
+        val live = if (tail || active.isNotEmpty()) {
+            val old = previous?.takeIf { it.group == key }
+            val all = keys.subList(start, end).toSet()
+            val added = if (old == null) emptySet() else all - old.all
+            val shown = when {
+                added.isNotEmpty() -> added + active
+                old != null -> old.shown.intersect(all) + active
+                active.isNotEmpty() -> active
+                else -> setOf(keys[end - 1])
+            }
+            if (end == items.size) batch = ToolBatch(key, all, shown)
+            shown
+        } else emptySet()
+        for (index in start until end) {
+            if (key in expanded || keys[index] in live) raw(index) else positions[index] = header
+        }
+    }
+    fun piece(start: Int, end: Int, turn: SessionTurn?) {
+        if (foldCompleted && turn?.reason == "completed" && turn.endSeq != null && turn.end != null) {
+            val finalAnswers = (start until end).filter { index ->
+                val item = items[index]
+                item is AssistantChatItem && item.isFinalAnswer && item.text.isNotBlank()
+            }.toMutableSet()
+            if (finalAnswers.isEmpty()) {
+                val last = (end - 1 downTo start).firstOrNull { items[it] is AssistantChatItem || items[it] is ToolChatItem }
+                if (last != null && (items[last] as? AssistantChatItem)?.text?.isNotBlank() == true) finalAnswers.add(last)
+            }
+            var tools = 0
+            var messages = 0
+            var thoughts = 0
+            val hide = (start until end).filter { index ->
+                when (val item = items[index]) {
+                    is AssistantChatItem -> {
+                        if (item.reasoning.isNotBlank()) thoughts++
+                        val hidden = index !in finalAnswers && item.images.isEmpty() && !item.interrupted
+                        if (hidden && item.text.isNotBlank()) messages++
+                        hidden
+                    }
+                    is ToolChatItem -> (!item.active && !item.separate()).also { if (it) tools++ }
+                    else -> false
+                }
+            }.toSet()
+            if (hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
+                val key = prefix + "turn:" + turn.startSeq + ":" + keys[start]
+                val header = rows.size
+                rows.add(TimelineRow(key, start, TimelineDisclosure.Process(tools, messages, thoughts)))
+                if (key !in expanded) {
+                    for (index in start until end) {
+                        if (index in hide) positions[index] = header else raw(index, index in finalAnswers)
+                    }
+                    return
+                }
+            }
+        }
+        var cursor = start
+        while (cursor < end) {
+            val first = cursor++
+            val tool = items[first] as? ToolChatItem
+            if (tool == null || tool.separate()) raw(first)
+            else {
+                while (cursor < end && (items[cursor] as? ToolChatItem)?.separate() == false) cursor++
+                toolRun(first, cursor)
+            }
+        }
+    }
+    var cursor = 0
+    while (cursor < items.size) {
+        val start = cursor++
+        if (items[start] is UserChatItem) {
+            raw(start)
+            continue
+        }
+        val turn = turns.owner(items[start])
+        while (cursor < items.size && items[cursor] !is UserChatItem && turns.owner(items[cursor]) === turn) cursor++
+        piece(start, cursor, turn)
+    }
+    return TimelineRows(rows, positions, batch)
+}

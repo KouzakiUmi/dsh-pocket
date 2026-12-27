@@ -8,9 +8,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +94,26 @@ fun ChatTimeline(
     turnFootnotes: ChatTurnFootnotes? = null,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
-    val keys = remember(items) { chatTimelineKeys(items, previousKeys) }
+    var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
+    val source = remember(items) { chatTimelineKeys(items, previousSource) }
+    val layout = LocalChatTurnLayout.current?.takeIf { it.items === items }
+    var expanded by rememberSaveable(state) { mutableStateOf(arrayListOf<String>()) }
+    val batch = remember(state) { mutableStateOf<ToolBatch?>(null) }
+    val turns = layout?.turns.orEmpty()
+    // Ignore changes to a streaming text chunk. Tool dispatch/results and durable turn
+    // boundaries can change visibility even when the transcript keys stay the same.
+    val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
+    val display = remember(source, tools, turns, layout?.running, layout?.foldCompletedTurns, expanded) {
+        timelineRows(items, source, turns, layout?.running == true, layout?.foldCompletedTurns == true,
+            expanded.toSet(), batch.value)
+    }
+    val keys = display.keys
+    val footers = remember(display, turnFootnotes) { display.hiddenFooters(items, turnFootnotes) }
+    SideEffect {
+        previousSource = source
+        batch.value = display.liveBatch
+        state.updateRows(source, display)
+    }
 
     LaunchedEffect(state) { state.followLayouts() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -147,13 +168,23 @@ fun ChatTimeline(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             itemsIndexed(
-                items = items,
+                items = display.rows,
                 key = { index, _ -> keys[index] },
-                contentType = { _, item -> item.contentType() },
-            ) { index, item ->
-                ChatTimelineItem(
+                contentType = { _, row -> if (row.disclosure != null) "disclosure" else items[row.source].contentType() },
+            ) { position, row ->
+                val index = row.source
+                val item = items[index]
+                val summary = row.disclosure
+                if (summary != null) {
+                    val open = row.key in expanded
+                    TimelineDisclosureRow(summary, row.key, open, labels, footers[position]) {
+                        if (!open) state.holdExpansion()
+                        expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
+                    }
+                } else ChatTimelineItem(
                     item = item,
-                    itemKey = keys[index],
+                    itemKey = row.key,
+                    hideReasoning = row.hideReasoning,
                     timeline = state,
                     showActions = item is AssistantChatItem && items.endsReply(index),
                     labels = labels,

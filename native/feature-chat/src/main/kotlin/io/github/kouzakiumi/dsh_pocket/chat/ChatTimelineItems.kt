@@ -84,6 +84,7 @@ internal fun ChatTimelineItem(
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     onVisualDraft: ((String) -> Unit)? = null,
     footnote: ChatTurnFootnote? = null,
+    hideReasoning: Boolean = false,
 ) {
     Column(
         Modifier
@@ -106,6 +107,7 @@ internal fun ChatTimelineItem(
             )
             is AssistantChatItem -> AssistantMessage(
                 item = item,
+                hideReasoning = hideReasoning,
                 timeline = timeline,
                 showActions = showActions,
                 itemKey = itemKey,
@@ -222,6 +224,7 @@ private fun UserMessage(
 @Composable
 private fun AssistantMessage(
     item: AssistantChatItem,
+    hideReasoning: Boolean,
     timeline: ChatTimelineState,
     showActions: Boolean,
     itemKey: String,
@@ -247,7 +250,7 @@ private fun AssistantMessage(
             regenerate = regenerate, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
+        if (!hideReasoning && item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
             ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
                 timeline, onLink, onImage)
         } else if (!hasText && item.streaming) {
