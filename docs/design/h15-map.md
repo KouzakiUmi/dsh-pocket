@@ -10,3 +10,14 @@
 - `hive_how.dart` 只在 `new_room_sheet.dart` 的分工方式选择中使用，随建群页核对。
 
 手机只做轻量检查，重型验证交给 CI。实际操作与回归结果由主线集成时核对。
+
+## 实现与核对
+
+- `36e65f08a` 对齐消息与任务事件、跨机提问、同群关系，保留先前仅显示副本的合并路径。认领和完成按群、格、任务去重。步骤仍计入时间轴，列表只取其余最近 24 条。
+- `55e7d8013` 恢复 960dp 三栏分界、窄屏横排房间卡、最近一小时 44 柱分布、点按与拖动、松手百倍播放、近末端吸附、前后台停表、非模态成员与设备面板、同格再次进入、权限与模型入口。地图只给直连活跃会话开私聊。非群权限切换由主线补 `HiveRoute` 和 `HiveWatchClient` 接口。消息沿既有网格路径流动，回退时清空，超过六条的突发更新不逐条重播。
+- 复用聊天页 `ChatAgentMark`，设备徽标与设备名都能打开没有 Agent 的设备。选择跟随原主机和会话，避免会话排序改变后误入另一个会话。原版每设备最多画十格，更多可由设备面板进入。
+- 原始对照 `app/test/hive/{hive_page,hive_model,hive_timeline,hive_idle_refresh,hive_map_perf}_test.dart`。新增 `HiveRouteTest.overviewKeepsPeerAsksRoomActivityAndPlaybackOnTheSameCells` 和 `HiveCanvasTest` 的面板切换、远端隔离、空设备、再次点选、下滑关闭、时间直方图、历史只读回归。已有 `pocket.yml` 通过 `tooling/check_native_results.py` 调用两类测试，无须新增作业。
+
+## 待核验
+
+手机只做轻量检查，重型验证交给 CI。实际点选需覆盖进入成员对话后返回原位、配对主机断线、跨机消息和群授权。仍需集成端核对从主聊天顶栏返回、群内私人发言跟随和通知前台抑制，以及真机上的动画节奏。主题另行处理。

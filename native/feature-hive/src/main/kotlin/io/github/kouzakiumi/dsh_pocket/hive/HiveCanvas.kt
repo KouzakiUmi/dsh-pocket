@@ -9,6 +9,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -286,7 +292,9 @@ fun HiveCanvas(
                             val screenDp = HivePoint(px.x / density.density, px.y / density.density)
                             val hitCell = hiveHitTestCell(layout, screenDp, currentViewport)
                             if (hitCell != null) {
-                                currentOnSelectCell?.invoke(hitCell)
+                                val hit = cellById[hitCell]
+                                if (hit?.devicePlaceholder == true) currentOnSelectDevice?.invoke(hit.deviceIndex)
+                                else currentOnSelectCell?.invoke(hitCell)
                                 return@detectTapGestures
                             }
                             val hitDevice = hiveHitTestDevice(layout, screenDp, currentViewport)
@@ -357,7 +365,8 @@ fun HiveCanvas(
                 val cell = cellById[cellId] ?: continue
                 val screen = hiveWorldToScreen(center, viewport)
                 val sizeDp = (layout.radius * 1.9f * viewport.scale).coerceAtLeast(24f)
-                val isSelected = state.selectedCellId == cellId
+                val isSelected = if (cell.devicePlaceholder) state.selectedDeviceIndex == cell.deviceIndex
+                    else state.selectedCellId == cellId
                 val statusText = labels.statusLabel(cell.status)
                 val description = buildString {
                     append(labels.cellDescription(cell, statusText))
@@ -384,12 +393,27 @@ fun HiveCanvas(
                         }
                         .combinedClickable(
                             enabled = state.gesturesEnabled,
-                            onClick = { currentOnSelectCell?.invoke(cellId) },
+                            onClick = {
+                                if (cell.devicePlaceholder) currentOnSelectDevice?.invoke(cell.deviceIndex)
+                                else currentOnSelectCell?.invoke(cellId)
+                            },
                             onLongClick = onLongPressCell?.let { cb -> { cb(cellId) } },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (state.showCellLabels && cell.label.isNotBlank()) {
+                    val mark = (sizeDp * .48f).roundToInt().coerceIn(13, 42)
+                    if (cell.devicePlaceholder) {
+                        HiveDeviceIcon(state.devices[cell.deviceIndex].phone, mark, tint.ink)
+                    } else if (cell.agent == HIVE_ROOM_YOU) {
+                        Canvas(Modifier.size(mark.dp)) {
+                            val stroke = Stroke(width = size.width * .07f, cap = StrokeCap.Round)
+                            drawCircle(tint.ink, size.width * .17f, Offset(size.width * .5f, size.height * .29f), style = stroke)
+                            drawArc(tint.ink, 180f, 180f, false, Offset(size.width * .18f, size.height * .58f),
+                                Size(size.width * .64f, size.height * .55f), style = stroke)
+                        }
+                    } else if (cell.agent != null) {
+                        ChatAgentMark(cell.agent, cell.label, mark)
+                    } else if (state.showCellLabels && cell.label.isNotBlank()) {
                         Text(
                             text = cell.label,
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -414,15 +438,19 @@ fun HiveCanvas(
                 for (index in layout.names.indices) {
                     val device = state.devices.getOrNull(index) ?: continue
                     val anchor = hiveWorldToScreen(layout.names[index], viewport)
-                    val cellCount = deviceCellLists.getOrNull(index)?.count { it != HIVE_ROOM_YOU } ?: 0
+                    val group = deviceCellLists[index].mapNotNull(cellById::get).filter { !it.devicePlaceholder && it.id != HIVE_ROOM_YOU }
+                    val cellCount = group.size
+                    val working = group.count { it.status == HiveCellStatus.Busy || it.status == HiveCellStatus.Asked }
+                    val waits = group.any { it.status == HiveCellStatus.Waiting }
                     val isDeviceSelected = state.selectedDeviceIndex == index
-                    val labelWidth = 104f
+                    val labelWidth = if (working > 0 || waits) 138f else 104f
                     val labelHeight = 28f
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    x = ((anchor.x - labelWidth / 2f) * density.density).roundToInt(),
+                                    x = ((anchor.x - labelWidth / 2f).coerceIn(0f, max(0f, widthDp - labelWidth)) *
+                                        density.density).roundToInt(),
                                     y = ((anchor.y - labelHeight / 2f) * density.density).roundToInt(),
                                 )
                             }
@@ -440,20 +468,28 @@ fun HiveCanvas(
                             .padding(horizontal = DshSpace.xs, vertical = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = device.name,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isDeviceSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = when {
-                                isDeviceSelected -> tint.accent
-                                !device.online -> tint.ink.copy(alpha = 0.5f)
-                                else -> tint.ink
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+                        Row(Modifier.background(tint.plate, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HiveDeviceIcon(device.phone, 13, tint.ink)
+                            Text(
+                                text = device.name,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isDeviceSelected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = when {
+                                    isDeviceSelected -> tint.accent
+                                    !device.online -> tint.ink.copy(alpha = 0.5f)
+                                    else -> tint.ink
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (working > 0) Text("$working " + labels.statusLabel(HiveCellStatus.Busy),
+                                color = tint.honey, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            if (waits) Box(Modifier.size(6.dp).background(tint.accent, CircleShape))
+                        }
                     }
                 }
             }
@@ -469,6 +505,22 @@ fun HiveCanvas(
                     .padding(horizontal = 8.dp, vertical = 6.dp).testTag("hive-caption-$id"),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
             }
+        }
+    }
+}
+
+@Composable
+internal fun HiveDeviceIcon(phone: Boolean, scale: Int, color: Color) {
+    Canvas(Modifier.size(scale.dp)) {
+        val u = size.width / 24
+        val line = Stroke(2 * u, cap = StrokeCap.Round)
+        if (phone) {
+            drawRoundRect(color, Offset(6 * u, 2 * u), Size(12 * u, 20 * u), CornerRadius(2 * u), style = line)
+            drawCircle(color, 1.2f * u, Offset(12 * u, 18 * u))
+        } else {
+            drawRoundRect(color, Offset(2 * u, 4 * u), Size(20 * u, 13 * u), CornerRadius(2 * u), style = line)
+            drawLine(color, Offset(12 * u, 17 * u), Offset(12 * u, 21 * u), 2 * u)
+            drawLine(color, Offset(7 * u, 21 * u), Offset(17 * u, 21 * u), 2 * u)
         }
     }
 }

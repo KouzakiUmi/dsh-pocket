@@ -28,7 +28,16 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val snapshot = remember(live, hour.head) {
         if (hour.head == null) live else state.host.overview(state.disabledLocally, hour.head)
     }
-    val labels = remember(s) { hiveCanvasLabels(s) }
+    val labels = remember(s, snapshot) {
+        hiveCanvasLabels(s).copy(cellDescription = { cell, status ->
+            val device = snapshot.canvas.devices[cell.deviceIndex]
+            when {
+                cell.devicePlaceholder -> device.name + " · " + s.hiveConnected
+                cell.id == HIVE_ROOM_YOU -> s.hiveYou + " · " + s.hiveOnline
+                else -> listOf(cell.label, device.name, cell.description ?: status).joinToString(" · ")
+            }
+        })
+    }
     val active = snapshot.members.filter { it.status != HiveCellStatus.Idle }
     val busy = active.count { it.session?.busy == true || it.status == HiveCellStatus.Busy }.toLong()
     val members = snapshot.members.size.toLong()
@@ -37,7 +46,19 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val feedback = LocalHapticFeedback.current
     var pickedDevice by rememberSaveable { mutableStateOf<String?>(null) }
     var pickedHost by rememberSaveable { mutableStateOf<String?>(null) }
-    val picked = snapshot.members.firstOrNull { it.id == state.selectedCellId && (pickedHost == null || it.node == pickedHost) }
+    var pickedSession by rememberSaveable { mutableStateOf<String?>(null) }
+    // Slot 0 belongs to the first working session. When order changes, keep following the
+    // original session on that device and never direct the second tap to its replacement.
+    val pinned = pickedSession
+    val target = live.members.firstOrNull {
+        if (pinned != null) it.node == pickedHost && it.session?.key == pinned
+        else it.id == state.selectedCellId && (pickedHost == null || it.node == pickedHost)
+    }
+    val picked = if (state.selectedCellId == null) null else snapshot.members.firstOrNull { it.id == target?.id }
+    LaunchedEffect(state.selectedCellId, target?.id, state.loading) {
+        if (!state.loading && state.selectedCellId != null && state.selectedCellId != HIVE_ROOM_YOU &&
+            state.selectedCellId != target?.id) actions.onSelectCell(target?.id)
+    }
     val index = snapshot.canvas.devices.indexOfFirst { it.id == pickedDevice }.takeIf { it >= 0 }
     val you = state.selectedCellId == HIVE_ROOM_YOU
     val selected = if (you || picked != null || index != null) HiveMapSelection(picked, index, you) else null
@@ -52,12 +73,15 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             return
         }
         if (id != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        pickedHost = snapshot.members.firstOrNull { it.id == id }?.node
+        val member = live.members.firstOrNull { it.id == id }
+        pickedHost = member?.node
+        pickedSession = member?.session?.key
         actions.onSelectCell(id)
     }
     fun chooseDevice(i: Int) {
         actions.onSelectCell(null)
         pickedHost = null
+        pickedSession = null
         pickedDevice = snapshot.canvas.devices[i].id.takeUnless { it == pickedDevice }
         if (pickedDevice != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
@@ -73,11 +97,18 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     }
     val canvas: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
         val cell = if (you) HIVE_ROOM_YOU else picked?.id
-        val figure = remember(snapshot, cell, index, s, wide) {
+        val local = map?.local == true
+        val figure = remember(snapshot, cell, index, s, wide, local) {
             val base = snapshot.canvas
+            val placeholders = base.devices.mapIndexedNotNull { i, device ->
+                if (device.cellIds.isNotEmpty()) null else HiveCanvasCell("empty-device:$i", i, device.name, devicePlaceholder = true)
+            }
             base.copy(
                 selectedCellId = cell, selectedDeviceIndex = index, roomy = wide,
-                cells = base.cells.map { if (it.id == HIVE_ROOM_YOU) it.copy(label = s.hiveYou) else it },
+                devices = base.devices.mapIndexed { i, device ->
+                    if (i == 0 && local) device.copy(phone = true, name = s.commonThisPhone) else device
+                },
+                cells = base.cells.map { if (it.id == HIVE_ROOM_YOU) it.copy(label = s.hiveYou) else it } + placeholders,
                 related = cell?.let(snapshot::mates),
             )
         }
