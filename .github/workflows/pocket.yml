@@ -433,7 +433,7 @@ jobs:
         run: |
           ./native/gradlew -p app/android -PnativeCheck=true --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
-            :app:testArm64DebugUnitTest --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
+            :app:testArm64DebugUnitTest --tests '*LauncherManifestTest' --tests '*LauncherIconsTest' --tests '*PictureShortcutsTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
             --tests '*LiveActivityPolicyTest.nullTransition*'
 
   android-tests:
