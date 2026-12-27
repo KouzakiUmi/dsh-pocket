@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -319,7 +323,7 @@ private fun BotSession(
                 problem ?: actionError, ::close, ::create)
             else NewRoomSheet(client, data, s, writable, busy, problem ?: actionError, ::close, ::create)
         }
-        if (modal != BotSheet.Bot || data == null) BotContent(client, s, title, target, team, screen, ::leave,
+        if (modal != BotSheet.Bot || data == null) BotContent(client, s, title, target, team, feed, screen, ::leave,
             { screen = BotScreen.Details }) {
             val failure = problem
             if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired) {
@@ -355,7 +359,7 @@ private fun BotSession(
                     }
                 }
             } else if (data.addressFor(target.id, target.room) != target) {
-                Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
+                Text(if (target.room) s.botsRoomGone else s.botsBotGone, Modifier.padding(16.dp))
             } else key(target, info?.textValue("boot")) {
                 val hello = checkNotNull(info)
                 fun onTarget() = selected === target && client.current() && team?.addressFor(target.id, target.room) == target &&
@@ -460,6 +464,17 @@ private fun BotThread(
                     }
                 },
                 onQuote = if (canWrite) ({ draft.quote = it }) else null)
+        }
+        state.speaker(address, feed.speaking)?.let { speaker ->
+            val name = speaker.textValue("name") ?: "Bot"
+            val job = speaker.textValue("id")?.let { state.botWork(it) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("room-typing"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotFace(client, speaker, 28)
+                Text(s.botsNamedActivity(name, job?.workLabel(s) ?: s.botsTyping), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = DshThemeTokens.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (approvals.isNotEmpty() || hostApprovals.isNotEmpty()) Column(
             Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
@@ -571,24 +586,38 @@ private fun BotQuestion(question: JsonObject, s: L10n, enabled: Boolean, answer:
 
 @Composable
 private fun BotContent(
-    client: BotClient, s: L10n, title: String, target: BotAddress?, team: JsonObject?, screen: BotScreen,
+    client: BotClient, s: L10n, title: String, target: BotAddress?, team: JsonObject?, feed: BotFeed?, screen: BotScreen,
     back: () -> Unit, details: () -> Unit, body: @Composable ColumnScope.() -> Unit,
 ) {
     val row = if (target == null) null else team?.row(target)
-    if (target == null || row == null || team == null || screen != BotScreen.Chat) {
+    if (target == null || row == null || team == null || screen != BotScreen.Chat ||
+        team.addressFor(target.id, target.room) != target) {
         SettingsFrame(if (screen == BotScreen.Record) s.botsNamedRecord(title) else title, s, back, "ds-bot", body)
         return
     }
     Column(Modifier.fillMaxSize().testTag("ds-bot").background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back) { ChatGlyph(0xe000, s.commonBack) }
-            Row(Modifier.weight(1f).testTag("bot-details").clickable(onClick = details), verticalAlignment = Alignment.CenterVertically) {
+            val activity = team.botStatus(target, s, feed?.speaking, feed?.running == true)
+            val colors = DshThemeTokens.colors
+            val color = when {
+                activity.warning -> colors.warning
+                activity.busy -> MaterialTheme.colorScheme.primary
+                else -> colors.success
+            }
+            Row(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow).testTag("bot-details")
+                .clickable(role = Role.Button, onClickLabel = s.botsViewDetails, onClick = details)
+                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (target.room) RoomFace(client, row, team, 36) else BotFace(client, row, 36)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
-                    Text(team.botStatus(target, s), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.weight(1f, fill = false).padding(start = 8.dp)) {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        ChatStatusDot(activity.busy, color, Modifier.size(6.dp))
+                        Text(activity.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (activity.warning) color else colors.textTertiary, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
-                ChatGlyph(0xe004, s.commonMore)
             }
         }
         body()

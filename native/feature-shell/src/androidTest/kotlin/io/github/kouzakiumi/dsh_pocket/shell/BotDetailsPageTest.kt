@@ -3,7 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
@@ -39,6 +42,45 @@ class BotDetailsPageTest {
                     created = {}, deleted = {}, record = {})
             }
         }
+    }
+
+    @Test fun roomApprovalRequiresAnExplicitLiveChoiceAndCannotBeReplayed() {
+        val s = L10n.forTag("en")
+        val client = BotClient(host) { true }
+        val raw = """{"bots":[{"id":"a","name":"Ada"}],"rooms":[{"id":"r","members":["a","b"]}],
+            "work":{"approvals":[{"id":"k","botId":"a","roomId":"r","sessionId":"child",
+                "tool":"read_file","answerable":true,"reason":" Inspect project "}]}}"""
+        val team = Json.parseToJsonElement(raw).jsonObject
+        val changed = Json.parseToJsonElement(raw.replace("read_file", "bash")).jsonObject
+        val room = checkNotNull(team.addressFor("r", true))
+        val enabled = mutableStateOf(false)
+        var pending: (suspend (JsonObject) -> Unit)? = null
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                BotApprovals(client, room, team, s, enabled.value) { pending = it }
+            }
+        }
+        compose.onNodeWithText(s.botsToolApprovalRead("Ada")).assertExists()
+        compose.onNodeWithText("Inspect project").assertExists()
+        compose.onNodeWithTag("bot-approval-allow").assertIsNotEnabled()
+        compose.onNodeWithTag("bot-approval-reject").assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithTag("bot-approval-allow").performClick()
+        compose.runOnIdle {
+            runBlocking { assertTrue(runCatching { checkNotNull(pending)(changed) }.isFailure) }
+            assertTrue(writes.isEmpty())
+        }
+        compose.onNodeWithTag("bot-approval-reject").performClick()
+        compose.runOnIdle {
+            val reject = checkNotNull(pending)
+            runBlocking {
+                reject(team)
+                assertTrue(runCatching { reject(team) }.isFailure)
+            }
+            assertEquals(Json.parseToJsonElement("""{"endpoint":"approval-answer","payload":{"id":"k","choice":"reject"}}"""),
+                writes.single())
+        }
+        compose.onNodeWithTag("bot-approval-allow").assertIsNotEnabled()
     }
 
     @Test fun duplicateAndDeleteRequireSeparateConfirmation() {
