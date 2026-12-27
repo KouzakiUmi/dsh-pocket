@@ -53,7 +53,8 @@ internal val configSlots = listOf("plugins.bundle.config", "plugins.row.config")
 
 internal fun JsonObject.pluginWebPlaces(pkg: String, overlaySeated: Boolean = false): List<PluginWebPlace> {
     val seated = setOf("main", "sidebar.panellist", "sidebar.right.pane.tab", "sidebar.right.pane.tab.title",
-        "tool.view.cordis", "dsh-go.panel", "conversation.view") + chatSlots + isolatedPluginPages + configSlots
+        "tool.view.cordis", "dsh-go.panel", "conversation.view", SETTINGS_SECTION, GENERAL_ITEM) +
+        chatSlots + isolatedPluginPages + configSlots
     return keys.filter { slot ->
         slot !in seated && !(overlaySeated && slot == OVERLAY) &&
             rows(slot).any { it.field("package") == pkg && !it.flag("official") }

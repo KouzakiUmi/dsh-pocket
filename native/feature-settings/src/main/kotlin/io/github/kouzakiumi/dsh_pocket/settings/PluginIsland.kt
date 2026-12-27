@@ -16,6 +16,8 @@ internal const val OVERLAY = "shell.overlay"
 internal const val SIDEBAR_FOOTER = "sidebar.footer.action"
 internal const val SETTINGS_TAB = "settings.plugins.tab"
 internal const val DETAIL_SECTION = "plugins.detail.section"
+internal const val SETTINGS_SECTION = "settings.section"
+internal const val GENERAL_ITEM = "settings.general.item"
 internal val isolatedPluginPages = listOf(SIDEBAR_FOOTER, SETTINGS_TAB, DETAIL_SECTION)
 
 internal fun JsonObject.activePluginSlots(): JsonObject? {
@@ -50,6 +52,7 @@ internal data class PluginIsland(
         slot == RIGHT_TAB && cell !in setOf("files", "terminal") -> "#dsh-go-tab=" + URLEncoder.encode(cell, "UTF-8").replace("+", "%20")
         chat -> "#dsh-go-island=" + chatSlots.joinToString(",")
         slot == SETTINGS_TAB || slot == DETAIL_SECTION -> "#dsh-go-island=$slot,settings.onboarding"
+        slot == SETTINGS_SECTION -> "#dsh-go-island=settings.onboarding"
         maskOfficial -> "#dsh-go-island=$slot"
         else -> ""
     }
@@ -92,6 +95,19 @@ internal data class PluginIsland(
                     putJsonObject("web") { put("settings", "plugins") }
                     putJsonObject("then") { put("settingsPlugin", cell) }
                 }
+                GENERAL_ITEM -> putJsonObject("web") { put("settings", "general") }
+                SETTINGS_SECTION -> {
+                    require(validPluginName(pkg))
+                    when (cell) {
+                        "" -> putJsonObject("web") { put("settings", "general") }
+                        "general", "models", "plugins", "agent-presets", "account" ->
+                            putJsonObject("web") { put("settings", cell) }
+                        else -> {
+                            putJsonObject("web") { put("settings", true) }
+                            putJsonObject("then") { put("settings", names) }
+                        }
+                    }
+                }
                 "plugins.bundle.config", DETAIL_SECTION, "plugins.row.config" -> {
                     require(validPluginName(pkg))
                     putJsonObject("web") { put("panel", "plugins") }
@@ -112,6 +128,24 @@ internal data class PluginIsland(
 
     fun accepts(frame: JsonObject, load: Int) = frame["load"].presetNumber() == load.toLong() &&
         frame.field("slot") == slot && (cell.isEmpty() || frame.field("cell") == cell)
+
+    /** Explicit web navigation stays in the already authenticated client, without an island mask. */
+    fun openTarget(): JsonObject {
+        require(session == null && validPluginName(pkg))
+        val target = target()
+        return when (slot) {
+            SETTINGS_SECTION -> buildJsonObject {
+                put("settings", cell.ifBlank { "general" })
+                put("settingsPackage", pkg)
+                put("settingsLabels", target.nested("then")["settings"] ?: JsonArray(emptyList()))
+            }
+            MAIN_PANEL -> target["web"] as? JsonObject ?: buildJsonObject { put("sidebar", true) }
+            GENERAL_ITEM, SIDEBAR_FOOTER, SETTINGS_TAB -> target.getValue("web").jsonObject
+            "plugins.bundle.config", "plugins.row.config", DETAIL_SECTION ->
+                buildJsonObject { putJsonArray("pluginItem") { add(pkg) } }
+            else -> error("Not a root plugin page")
+        }
+    }
 }
 
 internal fun ConversationWebPage.island(session: String) =
