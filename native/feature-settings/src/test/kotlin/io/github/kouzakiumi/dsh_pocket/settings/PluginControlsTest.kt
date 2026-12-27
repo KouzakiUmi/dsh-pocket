@@ -9,6 +9,17 @@ import org.junit.Test
 class PluginControlsTest {
     private val s = L10n.forTag("en")
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    @Test fun optionsKeepStableValuesAndVisualDataDoesNotBecomeAnotherTemplate() {
+        val node = pluginTree(json("""{"type":"options","id":"pick","options":{"$":"data.choices"}}"""), s)
+        val data = json("""{"choices":[{"label":"A","value":"1"},{"label":"duplicate","value":"1"},
+            {"label":"B","description":"second"}],"series":{"$":"data.other"},"other":42}""")
+        val resolved = node.displayValues(data)
+        assertEquals(listOf(PluginOption("A", "1", null), PluginOption("B", "B", "second")), resolved.pluginOptions())
+        val chart = pluginTree(json("""{"type":"chart","series":{"$":"data.series"}}"""), s)
+        assertEquals(json("""{"$":"data.other"}"""), chart.displayValues(data)["series"])
+        assertTrue("options" in pluginComponents.split(","))
+    }
     private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},
         "children":[{"type":"textField","bind":"data.name","label":"Name","required":true,"onChange":"changed"},
             {"type":"number","bind":"data.count","label":"Count","min":1,"max":10},
