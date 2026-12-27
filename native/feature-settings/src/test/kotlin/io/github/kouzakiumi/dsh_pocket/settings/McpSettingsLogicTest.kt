@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import kotlin.time.Duration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
@@ -193,6 +195,73 @@ class McpSettingsLogicTest {
         val valid = plan(item)
         val wrong = Json.parseToJsonElement("""[{"id":"another","status":"imported"}]""")
         assertTrue(runCatching { valid.results(valid.defaults, wrong) }.exceptionOrNull() is DshProtocolException)
+    }
+
+    @Test fun hostEntriesKeepUneditedArgumentsAndOptionsAndValidateTimeouts() {
+        val strings = L10n.of(L10nLocale.En)
+        val raw = Json.parseToJsonElement(
+            """{"transport":"stdio","command":"tool","args":["--sep"," ",""],"env":{"PAD":"  padded  "},"expandTemplates":true}"""
+        ).jsonObject
+        val row = McpHostServer("tool", raw, true)
+        val draft = McpHostDraft.from(row).copy(onDemand = true).text("toolCallTimeoutMs", "45")
+            .text("initialDelayMs", "0.5").text("maxAttempts", "3")
+        val saved = draft.build(row, listOf("tool"), strings)
+        assertFalse(draft.toString().contains("padded"))
+        assertEquals(raw["args"], saved["args"])
+        assertEquals(raw["env"], saved["env"])
+        assertEquals(raw["expandTemplates"], saved["expandTemplates"])
+        assertEquals(JsonPrimitive("on-demand"), saved["toolLoading"])
+        assertEquals(JsonPrimitive(45000), saved["toolCallTimeoutMs"])
+        assertEquals(Json.parseToJsonElement("""{"enabled":true,"initialDelayMs":500,"maxAttempts":3}"""), saved["reconnect"])
+        for ((key, value) in listOf("maxDelayMs" to "0.2", "closeTimeoutMs" to "2147484", "maxAttempts" to "-1")) {
+            assertTrue(runCatching { draft.text(key, value).build(row, emptyList(), strings) }.exceptionOrNull() is McpHostProblem)
+        }
+        val new = McpHostDraft(name = "my_tools", oauth = true).text("url", "https://example.test/mcp")
+        assertTrue(runCatching { new.build(null, listOf("MY-TOOLS"), strings) }.isFailure)
+        assertTrue(runCatching { new.text("headers", "Authorization: abc").build(null, emptyList(), strings) }.isFailure)
+        assertEquals(JsonPrimitive("mcp-client/my_tools"),
+            new.build(null, emptyList(), strings).getValue("oauth").jsonObject["credentialKey"])
+    }
+
+    @Test(timeout = 10_000) fun hostMutationsReadBackAndRejectReplacedEntriesOrLogins(): Unit = runBlocking {
+        var current = true
+        var revision = 1
+        var command = "tool"
+        var enabled = true
+        var writes = 0
+        val carrier = Watch { method, args ->
+            when (method) {
+                "settings/describe" -> DshRpcResult.Ok(Json.parseToJsonElement(
+                    """{"namespaces":[{"ns":"mcp-manager","revision":$revision,
+                         "value":{"servers":{"tool":{"transport":"stdio","command":"$command","enabled":$enabled}}},
+                         "user":{"servers":{"tool":{}}},"base":{"servers":{"tool":{}}}}]}"""
+                ))
+                "settings/mutate" -> {
+                    assertEquals(Json.parseToJsonElement(
+                        """{"ns":"mcp-manager","expectedRevision":1,"ops":[{"op":"set","path":["servers","tool","enabled"],"value":false}]}"""
+                    ), args)
+                    writes++
+                    enabled = false
+                    revision++
+                    DshRpcResult.Ok(null)
+                }
+                else -> error("Unexpected host action")
+            }
+        }
+        val api = McpHostSettings(PresetHost(carrier) { current })
+        val before = checkNotNull(api.read())
+        assertFalse(before.rows.single().own)
+        assertTrue(runCatching { api.write(before, "tool", null) }.isFailure)
+        val after = api.write(before, "tool", JsonPrimitive(false))
+        assertFalse(after.rows.single().enabled)
+        assertEquals(2L, after.revision)
+        val stale = after.rows.single().entry
+        command = "another"
+        revision++
+        assertEquals(PresetIssue.Conflict, runCatching { api.write(after, "tool", stale) }.exceptionOrNull()?.presetIssue())
+        current = false
+        assertEquals(PresetIssue.Changed, runCatching { api.write(after, "tool", stale) }.exceptionOrNull()?.presetIssue())
+        assertEquals(1, writes)
     }
 
     @Test(timeout = 10_000) fun anEditorCannotOverwriteChangesEvenWhenTheListRefreshed(): Unit = runBlocking {

@@ -87,6 +87,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHeaderAdd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHeaders
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpInheritedNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpImport
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHostAdd
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHostAddHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameFixed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameRequired
@@ -175,24 +177,35 @@ private fun McpSettingsPage(
     val controller = remember(gateway, scope) { McpSettingsController(gateway, scope) }
     var importing by remember { mutableStateOf(false) }
     val state by controller.state.collectAsState()
+    val hosted = remember(carrier, scope) { McpHostPage(PresetHost(carrier) { active() }, scope) }
     val runtime = remember(carrier, scope) {
-        McpRuntime(carrier, scope, { controller.state.value.acceptsRuntime(it) }) { active() }
+        McpRuntime(carrier, scope, { name ->
+            val editor = hosted.editor
+            if (editor != null) editor.row?.name == name && editor.draft == editor.initial && !hosted.busy
+            else controller.state.value.acceptsRuntime(name)
+        }) { active() }
     }
 
     LaunchedEffect(controller) {
         controller.load()
         runtime.load()
+        hosted.refresh()
     }
-    DisposableEffect(controller) { onDispose { controller.cancel() } }
+    DisposableEffect(controller) { onDispose { controller.cancel(); hosted.dispose() } }
     BackHandler(enabled = state.page is McpPageMode.Edit) { controller.navigateBack() }
 
-    McpSettingsContent(
+    val hostEditor = hosted.editor
+    if (hostEditor != null) {
+        val names = state.servers.map { it.name } + runtime.rows.keys + hostEditor.before.rows.map { it.name }
+        McpHostForm(hosted, hostEditor, runtime, names, strings, modifier)
+    } else McpSettingsContent(
         state = state,
         strings = strings,
         onBack = { if (!controller.navigateBack()) onBack() },
         onRefresh = {
             controller.load()
             runtime.load()
+            hosted.refresh()
         },
         onStartAdd = controller::startAdd,
         onStartEdit = controller::startEdit,
@@ -204,6 +217,7 @@ private fun McpSettingsPage(
         onDismissBanner = controller::dismissBanner,
         modifier = modifier,
         runtime = runtime,
+        hosted = hosted,
         onImport = if (gateway.canImport) ({ if (active()) importing = true }) else null,
     )
     if (importing) McpImportSheet(gateway, strings) {
@@ -229,6 +243,7 @@ internal fun McpSettingsContent(
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
     runtime: McpRuntime? = null,
+    hosted: McpHostPage? = null,
     onImport: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -247,7 +262,8 @@ internal fun McpSettingsContent(
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         actions = {
-            if (state.page == McpPageMode.List && (state.capabilities.canListCustom || runtime?.rows?.isNotEmpty() == true)) {
+            if (state.page == McpPageMode.List &&
+                (state.capabilities.canListCustom || runtime?.rows?.isNotEmpty() == true || hosted?.snapshot != null)) {
                 TextButton(
                     onClick = onRefresh,
                     enabled = !state.loading && state.busyIds.isEmpty() && runtime?.busy.isNullOrEmpty(),
@@ -313,13 +329,24 @@ internal fun McpSettingsContent(
                 }
             }
         }
+        if (hosted != null && hosted.issue != null && state.page == McpPageMode.List) {
+            item("host-retry") {
+                DshSettingsSection {
+                    DshSettingsRow(strings.commonRetry, subtitle = strings.connectorsFailed, onClick = hosted::refresh)
+                }
+            }
+        }
         when (val page = state.page) {
             McpPageMode.List -> {
                 val customNames = state.servers.mapTo(mutableSetOf()) { it.name }
+                val hostRows = hosted?.snapshot?.rows.orEmpty()
+                hostRows.mapTo(customNames) { it.name }
+                val addHost = hosted?.snapshot?.revision != null
                 val others = runtime?.rows?.values.orEmpty().filterNot { it.name in customNames }
-                val empty = others.isEmpty() && state.servers.isEmpty()
+                val empty = others.isEmpty() && state.servers.isEmpty() && hostRows.isEmpty()
                 val canImport = onImport != null && state.available && (state.revision != null || state.canEnable)
-                if (!state.available && empty && runtime?.loading != true && runtime?.failed != true) {
+                if (!state.available && empty && !addHost && runtime?.loading != true && runtime?.failed != true &&
+                    hosted?.busy != true && hosted?.issue == null) {
                     item(key = "unsupported") {
                         Box(
                             modifier = Modifier
@@ -331,7 +358,7 @@ internal fun McpSettingsContent(
                             Text(strings.mcpUnsupported, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
-                } else if ((state.loading || runtime?.loading == true) && empty) {
+                } else if ((state.loading || runtime?.loading == true || hosted?.busy == true) && empty) {
                     item(key = "loading") {
                         Row(
                             modifier = Modifier
@@ -345,7 +372,7 @@ internal fun McpSettingsContent(
                             Text(strings.stateLoading, modifier = Modifier.padding(start = DshSpace.sm))
                         }
                     }
-                } else if (empty && !canImport && runtime?.failed != true && state.available && state.error == null) {
+                } else if (empty && !canImport && !addHost && runtime?.failed != true && state.available && state.error == null) {
                     item(key = "empty") {
                         Box(
                             modifier = Modifier
@@ -356,7 +383,7 @@ internal fun McpSettingsContent(
                             Text(strings.mcpAddTitle, color = colors.onSurfaceVariant)
                         }
                     }
-                } else if (!empty || canImport) {
+                } else if (!empty || canImport || addHost) {
                     item(key = "servers") {
                         DshSettingsSection(title = strings.connectorsServers) {
                             state.servers.forEachIndexed { index, server ->
@@ -374,14 +401,24 @@ internal fun McpSettingsContent(
                                     onDelete = { pendingDelete = server },
                                 )
                             }
-                            if (runtime != null) others.forEachIndexed { index, server ->
+                            if (hosted != null) hostRows.forEachIndexed { index, server ->
                                 if (index > 0 || state.servers.isNotEmpty()) DshSettingsDivider()
+                                McpHostRow(hosted, server, runtime?.rows?.get(server.name), strings)
+                            }
+                            if (runtime != null) others.forEachIndexed { index, server ->
+                                if (index > 0 || state.servers.isNotEmpty() || hostRows.isNotEmpty()) DshSettingsDivider()
                                 McpRuntimeRow(runtime, server, strings)
                             }
                             if (canImport) {
                                 if (!empty) DshSettingsDivider()
                                 DshSettingsRow(strings.mcpImport, Modifier.testTag("mcp-import"), onClick = onImport,
                                     enabled = !state.loading && state.busyIds.isEmpty() && runtime?.busy.isNullOrEmpty())
+                            }
+                            if (hosted != null && addHost) {
+                                if (!empty || canImport) DshSettingsDivider()
+                                DshSettingsRow(strings.mcpHostAdd, Modifier.testTag("mcp-host-add"),
+                                    subtitle = strings.mcpHostAddHint, enabled = !hosted.busy && !state.loading,
+                                    onClick = { hosted.open(null) })
                             }
                         }
                     }
