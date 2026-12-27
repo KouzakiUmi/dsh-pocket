@@ -238,7 +238,9 @@ internal fun RelayWebPage(carrier: DshCarrier, s: L10n, current: () -> Boolean, 
     val browser = remember(service, platform, attempt, reason) {
         if (reason == null && service != null && platform != null) RelayBrowser(service, platform) { owner() } else null
     }
-    if (browser != null) LaunchedEffect(browser) { browser.show(context, dark) }
+    if (browser != null) LaunchedEffect(browser) {
+        withContext(Dispatchers.Main.immediate) { browser.show(context, dark) }
+    }
     if (onClose != null) BackHandler(onBack = onClose)
     val problem = reason ?: browser?.error
     val insets = if (onClose == null) Modifier else Modifier.safeDrawingPadding().imePadding()

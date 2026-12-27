@@ -19,6 +19,19 @@ class WebHomePageTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.of(L10nLocale.En)
 
+    @Test fun unsupportedProfilesOfferAnUpdateAndExplicitRetry() {
+        var retries = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                PluginWebError(s, unavailable = true, plugin = false) { retries++ }
+            }
+        }
+        compose.onNodeWithText(s.webPageNotOpened).assertIsDisplayed()
+        compose.onNodeWithText("Android System WebView", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(s.commonRetry).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Test fun actualWebViewExecutesTheBootModuleWithoutPermittingStringCompilation() {
         // A local, inert module only. No login, bridge, storage or network requests.
@@ -29,12 +42,14 @@ class WebHomePageTest {
 `);
             let blocked=false;
             try { Wl({}, "1") } catch(e) { blocked=e.name==="EvalError" }
-            document.title=blocked ? "booted" : "unsafe";
+            const blank=!$WEB_MOUNTED;
+            document.getElementById("root").appendChild(document.createElement("div"));
+            document.title=blocked && blank && $WEB_MOUNTED ? "booted" : "unsafe";
         """)
         val tag = """<script type="module">$module</script>"""
         val hashes = PluginPage(tag.encodeToByteArray(), "", "dsh-auth-test=unused").bootHashes
         val html = """<!doctype html><meta http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' $hashes">$tag"""
+            content="default-src 'none'; script-src 'self' $hashes"><div id="root"></div>$tag"""
         val result = java.util.concurrent.atomic.AtomicReference<String>()
         compose.setContent {
             AndroidView(factory = { context ->

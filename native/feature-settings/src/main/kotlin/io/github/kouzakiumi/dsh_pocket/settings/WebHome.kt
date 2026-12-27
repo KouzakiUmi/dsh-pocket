@@ -135,6 +135,8 @@ internal class WebHomeBridge(
     private var pending: Pair<String, CompletableDeferred<JsonObject>>? = null
     var covered by mutableStateOf(false)
         private set
+    var loading by mutableStateOf(true)
+        private set
     var missing by mutableStateOf(false)
         private set
 
@@ -160,7 +162,7 @@ internal class WebHomeBridge(
         view = page
         target = initial
         live = current
-        covered = false
+        started()
         missing = false
         fun channel(name: String, receive: (String) -> Unit) {
             WebViewCompat.addWebMessageListener(page, name, setOf(root.removeSuffix("/"))) {
@@ -200,21 +202,29 @@ internal class WebHomeBridge(
     fun layout(value: WebChrome) {
         if (chrome == value) return
         chrome = value
-        if (live()) view?.evaluateJavascript(value.layout(), null)
+        if (!loading && live()) view?.evaluateJavascript(value.layout(), null)
+    }
+
+    fun started() {
+        loading = true
+        covered = false
+        if (ready.isCompleted) ready = CompletableDeferred()
+        pending?.second?.complete(buildJsonObject {})
     }
 
     fun finished(page: WebView) {
         if (view !== page || !live()) return
         covered = false
+        loading = false
         page.evaluateJavascript(chrome.layout() + "\n" + script, null)
-        if (initial == null) ready.complete(page)
+        if (target == null) ready.complete(page)
     }
 
     suspend fun paste(draft: WebHomeDraft): JsonObject? = withTimeoutOrNull(30_000L) {
         val page = ready.await()
         if (view !== page || !live() || pending != null || !draft.claim()) return@withTimeoutOrNull null
         val message = withContext(Dispatchers.Default) { draft.paste() }
-        if (view !== page || !live()) return@withTimeoutOrNull null
+        if (view !== page || !live() || loading) return@withTimeoutOrNull null
         val response = CompletableDeferred<JsonObject>()
         pending = draft.id to response
         try {
@@ -226,14 +236,13 @@ internal class WebHomeBridge(
     fun detach(page: WebView) {
         if (view !== page) return
         view = null
-        ready = CompletableDeferred()
-        pending?.second?.complete(buildJsonObject {})
-        covered = false
+        ready.completeExceptionally(IllegalStateException("Web page closed"))
+        started()
         live = { false }
     }
 
     fun toggle() {
-        if (live()) view?.evaluateJavascript("window.__dshApp && window.__dshApp.toggleSidebar()", null)
+        if (!loading && live()) view?.evaluateJavascript("window.__dshApp && window.__dshApp.toggleSidebar()", null)
     }
 
     fun resume() {
@@ -246,9 +255,11 @@ internal class WebHomeBridge(
             leave()
             return@withLock
         }
-        val answer = CompletableDeferred<String?>()
-        page.evaluateJavascript("window.__dshAppBack ? window.__dshAppBack() : 'none'") { answer.complete(it) }
-        val step = withTimeoutOrNull(2_000) { answer.await() }
+        val step = if (loading) null else withTimeoutOrNull(2_000) {
+            val answer = CompletableDeferred<String?>()
+            page.evaluateJavascript("window.__dshAppBack ? window.__dshAppBack() : 'none'") { answer.complete(it) }
+            answer.await()
+        }
         if (page !== view || !live() || webTookBack(step)) return@withLock
         if (page.canGoBack()) page.goBack() else leave()
     }
@@ -270,7 +281,9 @@ fun WebHome(
     val remote = LocalRelayWeb.current
     LaunchedEffect(bridge, draft, pending, retry == null) {
         if (draft != null && !pending && retry == null) {
-            val result = try { bridge.paste(draft) } catch (cancel: CancellationException) {
+            val result = try {
+                withContext(Dispatchers.Main.immediate) { bridge.paste(draft) }
+            } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) { null }
             onDraftResult(draft, draft.result(result, s))
@@ -282,7 +295,7 @@ fun WebHome(
         if (hidden != 0L && SystemClock.elapsedRealtime() - hidden >= 60_000L && current()) bridge.resume()
         onStopOrDispose { hidden = SystemClock.elapsedRealtime() }
     }
-    BackHandler(!sheet) { scope.launch { bridge.back(onBack) } }
+    BackHandler(!sheet) { scope.launch(Dispatchers.Main.immediate) { bridge.back(onBack) } }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) != 0
     Surface(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -329,7 +342,7 @@ fun WebHome(
                         }
                     }
                     if (chrome == WebChrome.Drawer && host != null && !pending && retry == null) {
-                        Surface(onClick = bridge::toggle, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 1.dp,
+                        Surface(onClick = bridge::toggle, enabled = !bridge.loading, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 1.dp,
                             modifier = Modifier.size(button).semantics { contentDescription = s.webChatsWorkspaces }) {
                             val ink = MaterialTheme.colorScheme.onSurface
                             Canvas(Modifier.padding(11.dp)) {
