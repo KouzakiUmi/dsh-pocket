@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.ssh
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.loginForwardedEngine
+import io.github.kouzakiumi.dsh_pocket.core.protocol.loginLocalEngine
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A single successful login. Owned by the shell after and only after it accepts the handoff. */
@@ -31,6 +34,8 @@ interface SshForward {
     val localPort: Int
     val remotePort: Int
     val cookie: String
+    /** A separate login for WebView's local Host header. Never expose the launch token. */
+    suspend fun webCookie(): String
     val workingDirectory: String? get() = null
     val lost: StateFlow<Boolean>
     fun current(): Boolean
@@ -54,6 +59,7 @@ internal class SshConnector(
     private val transport: () -> SshTransport = ::JschTransport,
     private val login: suspend (Int, Int, String) -> String = ::loginForwardedEngine,
     private val retries: List<Long> = listOf(500, 1_000, 2_000, 4_000, 8_000),
+    private val webLogin: suspend (Int, String) -> String = ::loginLocalEngine,
 ) {
     suspend fun open(
         host: SshHost,
@@ -93,7 +99,7 @@ internal class SshConnector(
             problem = Problem.TUNNEL
             progress(SshStep.TUNNEL)
             first.probe(endpoint.port)
-            val pending = LiveForward(verified, endpoint, first, transport, origin, retries)
+            val pending = LiveForward(verified, endpoint, first, transport, origin, retries, webLogin)
             forward = pending
             pending.bind()
             if (!pending.current()) failSsh(Problem.STALE)
@@ -134,7 +140,9 @@ private class LiveForward(
     private val transport: () -> SshTransport,
     private val origin: SshOrigin?,
     private val retries: List<Long>,
+    private val webLogin: suspend (Int, String) -> String,
 ) : SshForward {
+    private val browserExchange = Mutex()
     private val closed = AtomicBoolean()
     private val failed = MutableStateFlow(false)
     private val active = AtomicReference<SshTransport?>(initial)
@@ -152,6 +160,29 @@ private class LiveForward(
         private set
     override val lost = failed.asStateFlow()
     override fun current() = !closed.get() && !failed.value && origin?.current() != false
+
+    override suspend fun webCookie(): String = withContext(Dispatchers.IO) {
+        val session = active.get() ?: failSsh(Problem.STALE)
+        fun live() = current() && active.get() === session && session.connected
+        if (!live()) failSsh(Problem.STALE)
+        // Resolve the existing process again instead of keeping a launch token on
+        // the forward. RESUME cannot start a process. Attach-only never runs exec.
+        val endpoint = if (host.attachOnly) {
+            val saved = origin ?: failSsh(Problem.STALE)
+            DshEndpoint(remotePort, saved.credentials(host).forHost(host).attachToken)
+        } else session.managed(host, ManagedAction.RESUME)
+        if (endpoint.port != remotePort || !MessageDigest.isEqual(process, digest(endpoint.token))) {
+            failSsh(Problem.STALE)
+        }
+        browserExchange.withLock {
+            currentCoroutineContext().ensureActive()
+            if (!live()) failSsh(Problem.STALE)
+            val login = webLogin(localPort, endpoint.token)
+            currentCoroutineContext().ensureActive()
+            if (!live() || login.isBlank()) failSsh(Problem.STALE)
+            login
+        }
+    }
 
     suspend fun bind() = withContext(Dispatchers.IO) {
         val server = ServerSocket()
@@ -248,8 +279,9 @@ private class LiveForward(
     override suspend fun close() = withContext(NonCancellable + Dispatchers.IO) {
         closed.set(true)
         job.cancel()
-        runCatching { listener?.close() }
         retire()
+        // Keep the port reserved until any in-flight browser exchange has retired.
+        browserExchange.withLock { runCatching { listener?.close() } }
         job.cancelAndJoin()
         retire()
     }

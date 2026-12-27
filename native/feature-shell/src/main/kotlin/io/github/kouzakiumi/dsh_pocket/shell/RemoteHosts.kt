@@ -149,6 +149,7 @@ internal fun RemoteHostPicker(
                 ChatConnection.forwarded(
                     RemoteProfile("ssh", tunnel.id, tunnel.workingDirectory),
                     tunnel.localPort, tunnel.remotePort, tunnel.cookie, tunnel.lost, tunnel::current, tunnel::close,
+                    webLogin = tunnel::webCookie,
                 )
             }
         }

@@ -27,6 +27,7 @@ import org.apache.sshd.server.forward.StaticDecisionForwardingFilter
 import org.apache.sshd.server.forward.TcpForwardingFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,11 +44,17 @@ private class LocalSshFixture : Closeable {
     val authCount = AtomicInteger()
     val execCount = AtomicInteger()
     val promptCount = AtomicInteger()
+    @Volatile var browserPort: Int? = null
     val ssh = SshServer.setUpDefaultServer()
 
     init {
         http.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                if (browserPort != null && request.getHeader("Host") == "$LOOPBACK:$browserPort" &&
+                    request.method == "GET" && request.requestUrl?.queryParameter("token") == "one+token") {
+                    return MockResponse().setResponseCode(303)
+                        .addHeader("Set-Cookie", "dsh-auth-browser=local; HttpOnly; Path=/")
+                }
                 if (request.getHeader("Host") != "$LOOPBACK:${http.port}") return MockResponse().setResponseCode(403)
                 if (request.method == "GET" && request.requestUrl?.queryParameter("token") == "one+token") {
                     return MockResponse().setResponseCode(303)
@@ -176,6 +183,35 @@ class SshLocalFixtureTest {
                 forward.close()
             }
             assertFalse(forward.current())
+        }
+    }
+
+    @Test fun webLoginUsesTheBrowserAuthorityOnlyOnDemandAndDoesNotRunExecForAttach(): Unit = runBlocking {
+        LocalSshFixture().use { fixture ->
+            val saved = fixture.host.copy(pin = fixture.pin)
+            val book = BookFixture().book
+            book.save(null, saved, fixture.auth)
+            lateinit var forward: SshForward
+            SshConnector().open(saved, fixture.auth, { error("already pinned") }, origin = book.origin(saved)) {
+                forward = it
+                true
+            }
+            try {
+                assertEquals(1, fixture.http.requestCount)
+                fixture.browserPort = forward.localPort
+                assertEquals("dsh-auth-browser=local", forward.webCookie())
+                assertEquals("dsh-auth-fixture=accepted", forward.cookie)
+                assertEquals(0, fixture.execCount.get())
+                val native = checkNotNull(fixture.http.takeRequest(5, TimeUnit.SECONDS))
+                val browser = checkNotNull(fixture.http.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("$LOOPBACK:${forward.remotePort}", native.getHeader("Host"))
+                assertEquals("$LOOPBACK:${forward.localPort}", browser.getHeader("Host"))
+                assertNull(browser.getHeader("Cookie"))
+            } finally {
+                forward.close()
+            }
+            assertTrue(runCatching { forward.webCookie() }.isFailure)
+            assertEquals(2, fixture.http.requestCount)
         }
     }
 

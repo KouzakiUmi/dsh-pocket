@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -20,7 +21,7 @@ import org.junit.Test
 
 private class TestTransport(
     val key: HostPin = fixturePin,
-    val endpoint: DshEndpoint = DshEndpoint(4000, "process", "/home/fixture"),
+    var endpoint: DshEndpoint = DshEndpoint(4000, "process", "/home/fixture"),
 ) : SshTransport {
     @Volatile override var connected = false
     val closed = AtomicInteger()
@@ -170,6 +171,45 @@ class SshForwardTest {
                 forward.close()
             }
             for (link in listOf(first, same, replacement)) assertEquals(1, link.closed.get())
+        }
+    }
+
+    @Test fun browserRefusesAReplacedManagedProcessAndDiscardsALateLogin(): Unit = runBlocking {
+        val host = fixtureHost.copy(pin = fixturePin)
+        val book = BookFixture().book
+        book.save(null, host, fixturePassword)
+        val session = TestTransport()
+        val initial = session.endpoint
+        val entered = CompletableDeferred<Int>()
+        val response = CompletableDeferred<String>()
+        val connector = SshConnector({ session }, { _, _, _ -> "dsh-auth-id=native" }, webLogin = { port, token ->
+            assertEquals(initial.token, token)
+            entered.complete(port)
+            response.await()
+        })
+        lateinit var forward: SshForward
+        connector.open(host, fixturePassword, { error("already pinned") }, origin = book.origin(host)) {
+            forward = it
+            true
+        }
+        try {
+            for (changed in listOf(DshEndpoint(4000, "replacement"), DshEndpoint(4001, initial.token))) {
+                session.endpoint = changed
+                val result = runCatching { withTimeout(3_000) { forward.webCookie() } }.exceptionOrNull()
+                assertEquals(Problem.STALE, (result as SshFailure).reason)
+                assertFalse(entered.isCompleted)
+            }
+            session.endpoint = initial
+            val pending = async { runCatching { forward.webCookie() } }
+            assertEquals(forward.localPort, withTimeout(5_000) { entered.await() })
+            book.remove(host)
+            response.complete("dsh-auth-web=late")
+            assertTrue(pending.await().isFailure)
+            assertEquals("dsh-auth-id=native", forward.cookie)
+            assertEquals(listOf(ManagedAction.OPEN) + List(3) { ManagedAction.RESUME }, session.actions.toList())
+        } finally {
+            response.cancel()
+            forward.close()
         }
     }
 

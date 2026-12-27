@@ -63,7 +63,8 @@ interface PluginWebViews {
 }
 
 internal class PluginPage(
-    val html: ByteArray, val opener: String, val island: IslandAssets? = null, val module: WebBootModule? = null,
+    val html: ByteArray, val opener: String, val browserCookie: String,
+    val island: IslandAssets? = null, val module: WebBootModule? = null,
 ) {
     // DSH embeds its boot state and the bridge's compatibility scripts in the authenticated
     // document. Hash just those scripts instead of allowing arbitrary inline code or eval.
@@ -90,6 +91,7 @@ internal fun webSessionTarget(id: String, cordis: Boolean = false) =
 /** The shell supplies a live local or SSH login, never a URL coming from the market. */
 class PluginWebHost(
     private val port: Int, private val cookie: String, private val remotePort: Int? = null,
+    private val webLogin: (suspend () -> String)? = null,
 ) {
     companion object {
         var views: PluginWebViews? = null
@@ -116,9 +118,12 @@ class PluginWebHost(
 
     internal fun sameHost(url: String): Boolean = url.startsWith(root)
 
-    /** All bridge reads and the WebView bootstrap use the same login and local route-guard probe.
+    /** Bridge reads keep the native login. Browser reads share the local guard
+     * but use the browser's own authority and cookie on SSH forwards.
      * Callers outside PluginWebHost cannot supply a URL or obtain the authenticated client. */
-    private inner class Reader(local: Boolean, private val current: () -> Boolean) {
+    private inner class Reader(
+        local: Boolean, private val current: () -> Boolean, private val browserCookie: String? = null,
+    ) {
         private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
             .callTimeout(10, TimeUnit.SECONDS).build()
         val inventory: JsonObject?
@@ -127,8 +132,10 @@ class PluginWebHost(
             Request.Builder().url((root + path).toHttpUrl().newBuilder().apply {
                 query.forEach { (key, value) -> addQueryParameter(key, value) }
             }.build()).apply {
-                remotePort?.let { header("Host", "127.0.0.1:$it") }
-                if (signed) header("Cookie", cookie)
+                // WebView supplies the forwarder's authority for subresources and
+                // WebSockets. Its bootstrap must use the same browser login.
+                if (browserCookie == null) remotePort?.let { header("Host", "127.0.0.1:$it") }
+                if (signed) header("Cookie", browserCookie ?: cookie)
             }
 
         private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) =
@@ -239,7 +246,8 @@ class PluginWebHost(
 
         init {
             check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
-            check(cookie.matches(Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")))
+            val auth = Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")
+            check(cookie.matches(auth) && (browserCookie == null || browserCookie.matches(auth)))
             inventory = if (local) {
                 // A bridge self-report alone does not prove other apps on this phone are fenced out.
                 val path = "dsh-go/v1/inventory"
@@ -333,16 +341,28 @@ class PluginWebHost(
     }
 
     internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean, island: PluginIsland? = null): PluginPage =
-        withContext(Dispatchers.IO) {
-            val reader = Reader(local, current)
-            val assets = island?.let {
-                check(it.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
-                IslandAssets(context, it)
-            }
-            val html = reader.html()
-            val module = webBootModule(html.decodeToString(), reader::module)
-            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }, assets, module)
+        prepareBrowser(local, current, island) {
+            val opener = context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }
+            opener to island?.let { IslandAssets(context, it) }
         }
+
+    internal suspend fun prepareBrowser(
+        local: Boolean, current: () -> Boolean, island: PluginIsland? = null,
+        resources: () -> Pair<String, IslandAssets?>,
+    ): PluginPage = withContext(Dispatchers.IO) {
+        check(current() && local == (remotePort == null))
+        val browserCookie = if (local) cookie else checkNotNull(webLogin).invoke()
+        check(current())
+        val reader = Reader(local, current, browserCookie)
+        if (island != null) {
+            check(island.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
+        }
+        val (opener, assets) = resources()
+        val html = reader.html()
+        val module = webBootModule(html.decodeToString(), reader::module)
+        check(current())
+        PluginPage(html, opener, browserCookie, assets, module)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
@@ -465,7 +485,7 @@ class PluginWebHost(
             }
         }
         platform.guard(view) { fail() }
-        cookies.setCookie(root, "$cookie; Path=/; HttpOnly; SameSite=Strict") { ok ->
+        cookies.setCookie(root, "${page.browserCookie}; Path=/; HttpOnly; SameSite=Strict") { ok ->
             if (ok && current()) view.loadUrl(root + fragment) else fail()
         }
     }
