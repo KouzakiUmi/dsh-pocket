@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -84,6 +85,7 @@ internal fun EngineStatus(
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
     var confirm by remember(host) { mutableStateOf<EngineAction?>(null) }
     var command by remember(host) { mutableStateOf<EngineAction?>(null) }
+    var manualStart by rememberSaveable(host) { mutableStateOf(false) }
     var report by remember(host) { mutableStateOf<EngineReport?>(null) }
     var failed by remember(host) { mutableStateOf(false) }
     var busy by remember(host) { mutableStateOf(true) }
@@ -91,6 +93,7 @@ internal fun EngineStatus(
     LaunchedEffect(host, revision) {
         val write = requested
         val action = command
+        if (action != null && action != EngineAction.STOP) manualStart = true
         val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
@@ -138,7 +141,7 @@ internal fun EngineStatus(
             snapshot.bundled == snapshot.installed && snapshot.phase in setOf("installed", "starting", "running")) {
             refreshSetup()
         } else if (setup == LaunchPage.Home && login.firstLogin && snapshot.phase == "running" && !snapshot.safe) {
-            login.connectManaged()
+            login.connectManaged(automatic = !manualStart)
         }
     }
     val pending = confirm

@@ -210,6 +210,36 @@ class ManagedEngineTest {
         }
     }
 
+    @Test fun optingOutOfStartupRestorationKeepsTheOriginalRemoteAndSessionUntilAnExplicitChoice() {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = OnboardingPrefs(store)
+        val auto = "remote_auto_connect_on_startup"
+        for (kind in listOf("ssh", "computer", "relay")) {
+            val original = """{"kind":"$kind","id":"host","name":"My host"}"""
+            assertTrue(store.putString("active_host", original))
+            assertTrue(store.putBoolean(auto, false))
+            assertTrue(ChatViewPrefs(store, kind, "host").saveSelection("remote-only"))
+            assertNull(prefs.previousRemote())
+            prefs.rememberLogin(null, automatic = true)
+            assertEquals(original, store.string("active_host"))
+            assertNull(ChatViewPrefs(store, "local", "local").loadSelection())
+            assertTrue(store.putBoolean(auto, true))
+            val resumed = checkNotNull(OnboardingPrefs(store).previousRemote())
+            assertEquals(kind, resumed.kind)
+            assertEquals("host", resumed.id)
+            assertEquals("remote-only", ChatViewPrefs(store, resumed.kind, resumed.id).loadSelection())
+
+            assertTrue(store.putBoolean(auto, false))
+            prefs.rememberLogin(RemoteProfile(kind, "other"))
+            assertTrue(store.putBoolean(auto, true))
+            assertEquals("other", prefs.previousRemote()?.id)
+            assertTrue(store.putBoolean(auto, false))
+            prefs.rememberLogin(null)
+            assertTrue(store.putBoolean(auto, true))
+            assertNull(prefs.previousRemote())
+        }
+    }
+
     @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
         val model = ChatHostModel(app)
         val releases = AtomicInteger()
@@ -231,8 +261,10 @@ class ManagedEngineTest {
         }
         assertFalse(model.connectRemote(null) { error("no active login screen") })
         model.foreground(true)
+        assertTrue(model.firstLogin)
         assertTrue(model.connectRemote(null) { login() })
         settled(0)
+        assertFalse(model.firstLogin)
         val original = checkNotNull(model.carrier)
         val firstId = model.loginIdentity
         model.foreground(false)
@@ -253,6 +285,7 @@ class ManagedEngineTest {
         model.disconnect()
         settled(3)
         assertFalse(model.connected)
+        assertFalse(model.firstLogin)
     }
 
     @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {

@@ -322,11 +322,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     val setupRuntime by lazy { SetupRuntime(checkNotNull(engine), viewModelScope) }
     var askRemoteSlim by mutableStateOf(false)
-    fun connectManaged(configure: Boolean = false, account: Boolean = false) =
-        signIn(0, "", checkNotNull(engine), configure, account)
+    fun connectManaged(configure: Boolean = false, account: Boolean = false, automatic: Boolean = false) =
+        signIn(0, "", checkNotNull(engine), configure, account, automatic)
 
-    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false, account: Boolean = false) {
-        beginLogin(owner, configure = configure, account = account) {
+    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false,
+                       account: Boolean = false, automatic: Boolean = false) {
+        beginLogin(owner, configure = configure, account = account, automatic = automatic) {
             val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
             val port = run?.port ?: manualPort
             val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
@@ -357,6 +358,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     private fun beginLogin(
         owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false, account: Boolean = false,
+        automatic: Boolean = false,
         acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
@@ -403,7 +405,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (engine != null && (owner != null || connection.remote != null)) {
                     viewModelScope.launch(Dispatchers.IO) {
                         if (host === connectedHost && connectedHost.current()) runCatching {
-                            OnboardingPrefs(prefs).rememberLogin(connection.remote)
+                            OnboardingPrefs(prefs).rememberLogin(connection.remote, automatic)
                         }
                     }
                 }
