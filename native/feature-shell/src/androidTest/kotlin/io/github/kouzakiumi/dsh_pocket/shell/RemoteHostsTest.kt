@@ -14,12 +14,29 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.relay.WorkspaceBackupPage
+import io.github.kouzakiumi.dsh_pocket.computer.ComputerBookmark
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class RemoteHostsTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.forTag("en")
+
+    @Test fun choosePairedComputerEditAndPairAreSeparateActions() {
+        val actions = mutableListOf<Pair<String?, Boolean>>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                RemoteComputerRows(s, listOf(ComputerBookmark("a", "Desk", "desk:1000")), false,
+                    true, null, {}, { id, edit -> actions += id to edit })
+            }
+        }
+        compose.onNodeWithText("desk:1000").assertIsDisplayed()
+        compose.onNodeWithTag("remote-computer-edit-a").performClick()
+        compose.onNodeWithTag("remote-computer-a").performClick()
+        compose.onNodeWithTag("remote-computer").performClick()
+        compose.runOnIdle { assertEquals(listOf("a" to true, "a" to false, null to false), actions) }
+    }
 
     @Test fun topBackFromConversationBackupKeepsDirectoryAtMoreWithoutAnotherSwipe() {
         compose.setContent {

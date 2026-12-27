@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.computer
 
 import android.os.Build
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Directory metadata only. The pairing offer and installation identity stay out of shell state. */
+data class ComputerBookmark(val id: String, val name: String, val address: String?)
+
+suspend fun computerBookmarks(context: Context): List<ComputerBookmark> = withContext(Dispatchers.IO) {
+    val app = context.applicationContext
+    ComputerStore(FlutterSharedPrefsStore(app), FlutterSecureSecretStore(app)).all().map {
+        ComputerBookmark(it.id, it.name, it.addresses.firstOrNull())
+    }
+}
+
 @Composable
 fun ComputerSettings(strings: L10n, onBack: () -> Unit, onConnected: (ComputerForward) -> Boolean) {
     ComputerSettings(strings, null, onBack, onConnected = onConnected)
@@ -63,6 +74,7 @@ fun ComputerSettings(
     initialLink: String?,
     onBack: () -> Unit,
     initialHost: String? = null,
+    editOnly: Boolean = false,
     onConnected: (ComputerForward) -> Boolean,
 ) {
     val context = LocalContext.current.applicationContext
@@ -72,7 +84,7 @@ fun ComputerSettings(
     val connector = remember(store) {
         ComputerConnector(store, computerLabel(Build.MODEL.orEmpty()).take(64).ifEmpty { "DSH Pocket" })
     }
-    ComputerPanel(strings, initialLink, store, onBack, initialHost) { computer, pair ->
+    ComputerPanel(strings, initialLink, store, onBack, initialHost, editOnly) { computer, pair ->
         connector.connect(computer, pair, onConnected)
     }
 }
@@ -86,6 +98,7 @@ internal fun ComputerPanel(
     store: ComputerStore,
     onBack: () -> Unit,
     initialHost: String? = null,
+    editOnly: Boolean = false,
     connect: suspend (PairedComputer, String?) -> Boolean,
 ) {
     val scope = rememberCoroutineScope()
@@ -102,6 +115,7 @@ internal fun ComputerPanel(
     val enabled = !loading && task == null && computers != null
 
     fun present(value: String) {
+        if (editOnly) return
         val parsed = ComputerOffer.parse(value)
         problem = if (parsed == null) strings.computerPairErrNotLink else null
         offer = parsed
@@ -148,6 +162,7 @@ internal fun ComputerPanel(
     }
 
     fun dial(computer: PairedComputer, pair: String? = null) {
+        if (editOnly) return
         perform(computer, pair != null) {
             if (!currentConnect(computer, pair)) problem = strings.commonConnectionFailed
         }
@@ -158,7 +173,9 @@ internal fun ComputerPanel(
         if (initialLink != null) restored = true
         if (!restored && enabled) {
             restored = true
-            computers?.singleOrNull { it.id == initialHost }?.let { dial(it) }
+            computers?.singleOrNull { it.id == initialHost }?.let {
+                if (editOnly) editing = Edit.NAME to it else dial(it)
+            }
         }
     }
 
@@ -175,6 +192,10 @@ internal fun ComputerPanel(
         onBack()
     }
     BackHandler(onBack = leave)
+    val rows = computers.orEmpty().filter { !editOnly || it.id == initialHost }
+    LaunchedEffect(editOnly, enabled, rows) {
+        if (editOnly && enabled && rows.isEmpty()) onBack()
+    }
     DshSettingsScaffold(
         title = strings.computerSectionTitle,
         onNavigateBack = leave,
@@ -201,7 +222,7 @@ internal fun ComputerPanel(
                 }
             }
         }
-        item("pair") {
+        if (!editOnly) item("pair") {
             DshSettingsSection(title = strings.remotePairTitle, footer = strings.computerPairHint) {
                 DshSettingsRow(
                     strings.computerPairEntry, Modifier.testTag("computer.scan"),
@@ -216,9 +237,9 @@ internal fun ComputerPanel(
                 )
             }
         }
-        items(computers.orEmpty(), key = { it.id }) { computer ->
+        items(rows, key = { it.id }) { computer ->
             DshSettingsSection(title = computer.name) {
-                DshSettingsRow(
+                if (!editOnly) DshSettingsRow(
                     strings.phoneDndConnect,
                     Modifier.testTag("computer.connect.${computer.id}"),
                     subtitle = computer.addresses.firstOrNull(),

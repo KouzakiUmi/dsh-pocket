@@ -47,10 +47,11 @@ class ComputerSettingsTest {
         context.deleteSharedPreferences(file)
     }
 
-    private fun show(initial: String? = null, block: Boolean = false) {
+    private fun show(initial: String? = null, block: Boolean = false, editOnly: Boolean = false) {
         rule.setContent {
             DshTheme(darkTheme = false) {
-                ComputerPanel(strings, initial, store, onBack = {}) { selected, pair ->
+                ComputerPanel(strings, initial, store, onBack = {}, initialHost = computer.id.takeIf { editOnly },
+                    editOnly = editOnly) { selected, pair ->
                     check(Looper.myLooper() == Looper.getMainLooper())
                     calls.add(selected.key to pair)
                     if (block) {
@@ -124,6 +125,20 @@ class ComputerSettingsTest {
             hasText(strings.computerRemove) and hasAnyAncestor(hasTestTag("computer.remove.confirm")),
         ).performClick()
         rule.waitUntil(5_000) { store.all().isEmpty() }
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun editFromDirectoryNeverDialsOrOffersAnUnconfirmedSwitch() {
+        store.remember(computer, pairing = true)
+        show(editOnly = true)
+        await("computer.edit")
+        rule.onNodeWithTag("computer.edit").performTextReplacement("Office")
+        rule.onNodeWithText(strings.commonSave).performClick()
+        rule.waitUntil(5_000) { store.all().singleOrNull()?.name == "Office" }
+        rule.onNodeWithTag("computer.scan").assertDoesNotExist()
+        rule.onNodeWithTag("computer.connect." + computer.id).assertDoesNotExist()
+        tap("computer.remove." + computer.id)
+        rule.onNodeWithText(strings.commonCancel).performClick()
         assertTrue(calls.isEmpty())
     }
 
