@@ -121,6 +121,9 @@ internal class HostedDeletion(val entry: HostedEntry) {
 }
 
 /** Called on IO after a user gesture. No engine cookies, redirects, platform auth or retrying writes. */
+/** Reading the privacy page must never start a network request, even after an interrupted deletion. */
+suspend fun visibleHostedLinkCount(store: SecretStore): Int = HostedShares(store).visibleCount()
+
 internal class HostedShares(
     private val store: SecretStore,
     private val revokeRemote: ((HostedEntry) -> Unit)? = null,
@@ -177,11 +180,19 @@ internal class HostedShares(
 
     suspend fun list(now: Instant = Instant.now()) = snapshot(now).first
 
-    suspend fun snapshot(now: Instant = Instant.now()): Pair<List<HostedEntry>, HostedDeletion?> = writes.withLock {
+    private suspend fun recent(now: Instant): List<HostedEntry> {
         val cutoff = now.minusSeconds(30L * 86_400)
-        val links = records().mapNotNull { runCatching { HostedEntry(it.jsonObject) }.getOrNull() }
+        return records().mapNotNull { runCatching { HostedEntry(it.jsonObject) }.getOrNull() }
             .filter { it.expires == null || it.expires > cutoff }
             .distinctBy { it.id }
+    }
+
+    suspend fun visibleCount(now: Instant = Instant.now()): Int = writes.withLock {
+        recent(now).count { restored[it.id] == it.raw || (!it.deleting && it.id !in deleting) }
+    }
+
+    suspend fun snapshot(now: Instant = Instant.now()): Pair<List<HostedEntry>, HostedDeletion?> = writes.withLock {
+        val links = recent(now)
             .mapNotNull { entry ->
                 if (restored[entry.id] == entry.raw) return@mapNotNull HostedEntry(JsonObject(entry.raw - "deleting"), saved = false)
                 restored.remove(entry.id)
