@@ -51,7 +51,7 @@ internal fun HiveWorkSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!assigning) OutlinedTextField(
-                value = text, onValueChange = { if (it.length <= (if (creating) 100_000 else 200)) text = it },
+                value = text, onValueChange = { if (it.length <= (if (creating) 100_000 else 1_000)) text = it },
                 enabled = !busy, maxLines = 6,
                 label = { Text(if (creating) strings.hiveNewRoomHint else strings.roomNewTask) },
                 modifier = Modifier.fillMaxWidth().testTag("hive-work-text"),

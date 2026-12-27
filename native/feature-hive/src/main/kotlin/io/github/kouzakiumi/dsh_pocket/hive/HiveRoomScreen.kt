@@ -218,7 +218,7 @@ fun HiveRoomScreen(
     val effectiveRoomId = state.selectedRoomId
     val homeScroll = rememberScrollState()
     val roomView = remember(state.host, effectiveRoomId) {
-        effectiveRoomId?.let { state.host.rooms[it]?.view() }
+        effectiveRoomId?.let { state.host.rooms[it]?.view(hostId = { state.host.id }) }
     }
     val summaries = remember(state.host) { state.host.roomSummaries() }
     val canvasLabels = remember(strings) { hiveCanvasLabels(strings) }
@@ -327,7 +327,7 @@ fun HiveRoomScreen(
 
         if (effectiveRoomId == null) {
             HiveHome(state, strings, callbacks, homeScroll)
-        } else {
+        } else androidx.compose.runtime.key(effectiveRoomId) {
             // A room may have several blocking questions. Keep the board and its
             // controls reachable even when all of the question cards are expanded.
             Column(Modifier.fillMaxWidth()
@@ -394,14 +394,18 @@ fun HiveRoomScreen(
                         inactiveTasks = state.inactiveTasks,
                     )
                     HiveRoomTab.Timeline -> HiveRoomTimelineContent(
+                        roomId = effectiveRoomId,
+                        host = state.host,
                         roomView = roomView,
                         strings = strings,
+                        onManage = callbacks.onManageMember,
                     )
                 }
             }
 
             if (effectiveRoomId != null && callbacks.onSendMessage != null) {
                 HorizontalDivider(thickness = 1.dp, color = DshThemeTokens.surfaces.chrome.hairline)
+                HiveFileTray(strings, enabled = !state.sending)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -413,6 +417,7 @@ fun HiveRoomScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
                 ) {
+                    HiveAttachKey(strings, enabled = !state.sending)
                     Column(Modifier.weight(1f)) {
                         state.recipient?.let { id ->
                             val name = roomView?.seats?.get(id)?.displayName ?: id
@@ -433,7 +438,8 @@ fun HiveRoomScreen(
                     }
                     Button(
                         onClick = { callbacks.onSendMessage?.invoke(effectiveRoomId, state.messageDraft) },
-                        enabled = !state.sending && state.messageDraft.isNotBlank(),
+                        enabled = !state.sending && (state.messageDraft.isNotBlank() ||
+                            !LocalHiveFiles.current?.files.isNullOrEmpty()),
                         modifier = Modifier.testTag(HiveRoomTags.ComposerSend),
                     ) {
                         Text(strings.hiveSend)
@@ -1106,6 +1112,7 @@ private fun HiveTaskBoardContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    task.made.forEach { HiveDocumentChip(HiveDocument.Made(task.id, task.rev, it), strings) }
                     if (!task.why.isNullOrBlank()) {
                         Text(
                             text = task.why,
@@ -1113,93 +1120,6 @@ private fun HiveTaskBoardContent(
                             color = dshColors.warning,
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HiveRoomTimelineContent(
-    roomView: HiveRoomView?,
-    strings: L10n,
-) {
-    val records = roomView?.records.orEmpty()
-    if (records.isEmpty()) {
-        HiveEmptyState(message = strings.chatTimelineEmpty)
-        return
-    }
-    val colors = MaterialTheme.colorScheme
-    val dshColors = DshThemeTokens.colors
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(HiveRoomTags.Timeline),
-        contentPadding = PaddingValues(horizontal = DshSpace.gutter, vertical = DshSpace.sm),
-        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
-    ) {
-        items(records, key = { it.id }) { record ->
-            val author = when (record.by) {
-                HIVE_ROOM_YOU -> strings.hiveYou
-                else -> roomView?.seats?.get(record.by)?.displayName ?: record.by
-            }
-            val recipient = when {
-                record.to.isEmpty() -> strings.hiveEverybody
-                else -> record.to.joinToString(", ") { id ->
-                    if (id == HIVE_ROOM_YOU) strings.hiveYou else roomView?.seats?.get(id)?.displayName ?: id
-                }
-            }
-            val body = record.say
-                ?: record.trouble
-                ?: (if (record.afresh) strings.hiveAfresh else null)
-                ?: record.change?.get("state")?.toString()
-                ?: record.task
-            if (body.isNullOrBlank()) return@items
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(HiveRoomTags.record(record.id)),
-                shape = DshThemeTokens.style.cardShape(),
-                color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                border = BorderStroke(1.dp, DshThemeTokens.surfaces.card.hairline),
-            ) {
-                Column(
-                    modifier = Modifier.padding(DshSpace.md),
-                    verticalArrangement = Arrangement.spacedBy(DshSpace.xxs),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = author,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.width(DshSpace.xs))
-                        Text(
-                            text = "→ $recipient",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = dshColors.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!record.kind.isNullOrBlank()) {
-                            Text(
-                                text = record.kind!!,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.primary,
-                            )
-                        }
-                    }
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (record.trouble != null) colors.error else colors.onSurfaceVariant,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }

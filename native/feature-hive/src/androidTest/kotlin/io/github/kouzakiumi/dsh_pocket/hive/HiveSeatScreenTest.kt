@@ -43,6 +43,7 @@ class HiveSeatScreenTest {
                         "node/hive" -> """
                             [1,{"room":"r","here":{"id":"phone","name":"Device",
                             "agents":[{"id":"codex","label":"Codex"},{"id":"dsh","label":"DSH"}],
+                            "files":{"maxFiles":2,"maxFileBytes":1024,"maxMessageBytes":1024},
                             "sessions":[{"key":"codex/one","agent":"codex","room":"r","seat":"s",
                             "busy":true,"label":"Member","mode":"auto","asks":[
                             {"id":"a","kind":"permission","title":"Check","options":[
@@ -57,7 +58,9 @@ class HiveSeatScreenTest {
                             [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"phone","name":"Member","mode":"auto"}}],
                             [3,{"id":"d","at":[3],"seat":{"id":"d","agent":"dsh","node":"phone","name":"Idle","mode":"default"}}],
                             [4,{"id":"add","at":[4],"add":{"id":"task","title":"Read"}}],
-                            [5,{"id":"question","at":[5],"on":"add","change":{"state":"need","who":"s","question":"Why?"}}]
+                            [5,{"id":"question","at":[5],"on":"add","change":{"state":"need","who":"s","question":"Why?"}}],
+                            [6,{"id":"note","at":[6],"by":"s","say":"Note","files":[
+                                {"id":"f","name":"note.txt","host":"phone","size":2,"mediaType":"text/plain"}]}]
                         """
                         else -> ""
                     }
@@ -85,6 +88,7 @@ class HiveSeatScreenTest {
                 """)
                 "cancel" -> Json.parseToJsonElement("""{"outcome":"confirmed"}""")
                 "room-open" -> Json.parseToJsonElement("""{"room":"new-room"}""")
+                "room-file" -> Json.parseToJsonElement("""{"name":"note.txt","size":2,"mediaType":"text/plain","data":"SGk="}""")
                 "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
                 else -> error(op)
             }
@@ -107,6 +111,27 @@ class HiveSeatScreenTest {
     private fun sheet(tag: String): SemanticsNodeInteraction {
         node("hive-member-sheet").performScrollToNode(hasTestTag(tag))
         return node(tag)
+    }
+
+    @Test
+    fun roomAttachmentPickerAndPreviewAreScopedToCurrentRoom() {
+        show()
+        node("hive-attach").performClick()
+        node("hive-pictures").assertExists()
+        node("hive-files").assertExists()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("hive-files").fetchSemanticsNodes().isEmpty() }
+        node("hive-attach").assertExists()
+        node(HiveRoomTags.Timeline).performScrollToNode(hasTestTag("hive-document-note.txt"))
+        node("hive-document-note.txt").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Hi").fetchSemanticsNodes().isNotEmpty() }
+        node("hive-file-close").performScrollTo().performClick()
+        node(HiveRoomTags.Timeline).assertExists()
+        rule.runOnIdle {
+            assertEquals("room-file", host.calls.single().first)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","file":"f"}"""), host.calls.single().second)
+        }
     }
 
     @Test

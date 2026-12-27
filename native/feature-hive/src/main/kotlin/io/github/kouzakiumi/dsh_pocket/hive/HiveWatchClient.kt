@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -246,6 +247,39 @@ class HiveWatchClient internal constructor(
 
     /** Speaks in [room] to everybody or seat [to]. Throws on failure; never retries automatically. */
     suspend fun say(room: String, text: String, to: String? = null) {
+        sendMessage(room, text, to, emptyList())
+    }
+
+    internal suspend fun sendAttachments(
+        owner: HiveConnection, room: String, text: String, to: String?, files: List<HiveUpload>,
+    ) {
+        val host = current(owner)
+        check(host.attachments.bounded()?.accepts(files) == true)
+        val view = checkNotNull(host.rooms[room]).view()
+        check(view.records.isNotEmpty() && (to == null || to in view.seats))
+        sendMessage(room, text, to, files)
+        current(owner)
+    }
+
+    internal suspend fun download(owner: HiveConnection, room: String, document: HiveDocument): HiveDownload {
+        check(current(owner).containsDocument(room, document))
+        val args = buildJsonObject {
+            put("room", room)
+            when (document) {
+                is HiveDocument.Said -> put("file", document.file.id)
+                is HiveDocument.Made -> {
+                    put("task", document.task)
+                    put("path", document.file.path)
+                }
+            }
+        }
+        val result = transport.request(if (document is HiveDocument.Said) "room-file" else "room-made", args)
+        val file = withContext(Dispatchers.Default) { document.decode(result) }
+        check(current(owner).containsDocument(room, document))
+        return file
+    }
+
+    private suspend fun sendMessage(room: String, text: String, to: String?, files: List<HiveUpload>) {
         ensureOpen()
         require(room.isNotBlank()) { "room is required" }
         require(text.isNotBlank()) { "text is required" }
@@ -255,6 +289,7 @@ class HiveWatchClient internal constructor(
                 put("room", room)
                 put("text", text)
                 if (!to.isNullOrBlank()) put("to", to)
+                if (files.isNotEmpty()) put("files", JsonArray(files.map { it.payload }))
             },
         )
     }
