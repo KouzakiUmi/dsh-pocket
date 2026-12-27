@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings.share
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.settings.REPLY_LIMIT
+import io.github.kouzakiumi.dsh_pocket.settings.MarketEntry
 import io.github.kouzakiumi.dsh_pocket.settings.requireReplyText
 import io.github.kouzakiumi.dsh_pocket.settings.validPluginName
 import java.io.ByteArrayOutputStream
@@ -169,6 +170,31 @@ internal fun preferencesCode(value: String, name: String): String {
         put("name", name.limit(40))
         put("created", Instant.now().toString())
         put("agentsMd", value)
+    }.toString().toByteArray())
+}
+
+/** Flutter v1's plugin share only carries its public catalog metadata and exact install target. */
+internal fun marketShareCode(entry: MarketEntry): String {
+    require(validPluginName(entry.name))
+    val spec = entry.target.spec
+    val source = if (spec == entry.name + "@" + entry.version) "npm" else {
+        val git = Regex("""git\+https://([A-Za-z0-9.-]+)/[A-Za-z0-9_./-]+#[a-f0-9]{40}(&path:/[A-Za-z0-9_./@+-]+)?""")
+        val host = requireNotNull(git.matchEntire(spec)).groupValues[1]
+        if (host == "github.com") "github" else "git"
+    }
+    return encodeBody(buildJsonObject {
+        put("v", 1)
+        put("kind", "plugin")
+        putJsonObject("plugin") {
+            put("name", entry.name)
+            put("source", source)
+            put("spec", spec)
+            put("version", entry.version)
+            if (source == "npm") entry.integrity?.let { put("integrity", it) }
+            put("title", entry.title.limit(80))
+            entry.author?.let { put("author", it.limit(80)) }
+            if (entry.summary.isNotBlank()) put("summary", entry.summary.limit(200))
+        }
     }.toString().toByteArray())
 }
 
