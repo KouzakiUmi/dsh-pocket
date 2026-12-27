@@ -1,0 +1,109 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import java.time.Instant
+import java.util.Base64
+import kotlinx.coroutines.runBlocking
+import okhttp3.*
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.junit.Assert.*
+import org.junit.Test
+
+class MarketEngagementTest {
+    private val epoch = Instant.ofEpochSecond(1_700_000_000)
+    private class Secrets : SecretStore {
+        var stored: String? = null
+        override suspend fun read(key: String): String? {
+            assertEquals("market.voter.identity.v1", key)
+            return stored
+        }
+        override suspend fun write(key: String, value: String) {
+            assertEquals("market.voter.identity.v1", key)
+            assertNull(stored)
+            stored = value
+        }
+        override suspend fun contains(key: String) = read(key) != null
+        override suspend fun delete(key: String): Unit = error("unrelated")
+        override suspend fun deleteAll(): Unit = error("unrelated")
+        override suspend fun readAll(): Map<String, String> = error("unrelated")
+    }
+
+    @Test fun publicCountsOverlayUntilANewerSnapshot() {
+        val stats = parseMarketStats("""{"schema":1,"plugins":{"x":{"d":3,"l":-1,"t":21,"r":{"fun":2,"unknown":4}},"cold":{}}}""")
+        assertEquals(MarketCounts(3, 0, 21, mapOf("fun" to 2L)), stats["x"])
+        assertFalse(stats.getValue("cold").hasCounts)
+        val totals = MarketTotals()
+        totals.confirm("x", epoch, MarketCounts(5, 2), like = true)
+        assertEquals(MarketCounts(5, 2, 21, mapOf("fun" to 2L)), totals.resolve(MarketSnapshot(epoch, stats))["x"])
+        totals.confirm("x", epoch, MarketCounts(reactions = mapOf("useful" to 1L)), like = false)
+        assertEquals(MarketCounts(5, 2, 21, mapOf("useful" to 1L)), totals.resolve(MarketSnapshot(null, stats))["x"])
+        assertEquals(stats, totals.resolve(MarketSnapshot(epoch.plusSeconds(1), stats)))
+        assertTrue(runCatching { parseMarketStats("""{"schema":2}""") }.isFailure)
+    }
+
+    @Test fun flutterCacheAndThirdReactionGuardArePreserved() {
+        val choices = parseMarketChoices("""{"v":1,"likes":["plugin:x","other"],"reactions":{
+            "plugin:x":["useful","bad","stable","useful","cute"],"plugin:y":["fun"]}}""")
+        assertEquals(MarketChoice(true, listOf("useful", "stable")), choices["plugin:x"])
+        assertEquals(choices, parseMarketChoices(encodeMarketChoices(choices)))
+        val initial = MarketVote(choices.getValue("plugin:x"), MarketCounts())
+        assertNull(initial.toggle("cute"))
+        val removed = checkNotNull(initial.toggle("useful"))
+        assertEquals(listOf("stable"), removed.choice.tags)
+        assertEquals(0L, removed.toggle(null)?.counts?.likes)
+        assertEquals(1L, removed.toggle("cute")?.counts?.reactions?.get("cute"))
+    }
+
+    @Test fun signedPutsReuseTheVoterAndRespectServerConfirmationAndRateLimits(): Unit = runBlocking {
+        val sent = mutableListOf<Request>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            sent.add(request)
+            val body = when (sent.size) {
+                1 -> """{"target":"plugin:x","liked":true,"likes":4,"downloads":8}"""
+                2 -> """{"target":"plugin:x","tags":["useful"],"reactions":{"useful":7}}"""
+                3 -> """{"target":"plugin:y","liked":false}"""
+                else -> "{}"
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture")
+                .code(if (sent.size == 4) 429 else 200).body(body.toResponseBody()).build()
+        }.build()
+        val secrets = Secrets()
+        val votes = MarketVotes(secrets, client) { epoch }
+        val initial = MarketVote(MarketChoice(), MarketCounts())
+        val liked = votes.send("x", checkNotNull(initial.toggle(null)), like = true)
+        assertEquals(MarketCounts(8, 4), liked.counts)
+        val reacted = votes.send("x", checkNotNull(liked.toggle("stable")), like = false)
+        assertEquals(listOf("useful"), reacted.choice.tags)
+        assertEquals(7L, reacted.counts.reactions["useful"])
+        assertTrue(runCatching { votes.send("x", initial, true) }.isFailure)
+        assertTrue(runCatching { votes.send("x", initial, true) }.exceptionOrNull() is MarketRateLimited)
+        assertEquals(1, sent.map { it.header("X-Market-Key") }.distinct().size)
+        for (request in sent) {
+            assertEquals("PUT", request.method)
+            assertEquals("go.chimneys.ai", request.url.host)
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("Cookie"))
+            assertEquals("1700000000", request.header("X-Market-Time"))
+            val path = request.url.encodedPath
+            assertTrue(path == "/api/market/v1/like" || path == "/api/market/v1/reactions")
+            val buffer = Buffer()
+            checkNotNull(request.body).writeTo(buffer)
+            val digest = buffer.snapshot().sha256().hex()
+            val signed = "dsh.market.req.v1\nPUT\n$path\n1700000000\n$digest".toByteArray()
+            val publicKey = Base64.getUrlDecoder().decode(checkNotNull(request.header("X-Market-Key")))
+            val signature = Base64.getUrlDecoder().decode(checkNotNull(request.header("X-Market-Sig")))
+            val verifier = Ed25519Signer()
+            verifier.init(false, Ed25519PublicKeyParameters(publicKey, 0))
+            verifier.update(signed, 0, signed.size)
+            assertTrue(verifier.verifySignature(signature))
+        }
+        secrets.stored = """{"ed25519":"invalid"}"""
+        assertTrue(runCatching { votes.send("x", initial, true) }.isFailure)
+        assertEquals(4, sent.size)
+        assertEquals("""{"ed25519":"invalid"}""", secrets.stored)
+    }
+}
