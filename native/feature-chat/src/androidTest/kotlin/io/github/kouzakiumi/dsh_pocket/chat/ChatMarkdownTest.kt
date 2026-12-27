@@ -138,7 +138,7 @@ class ChatMarkdownTest {
         rule.runOnIdle { owner.value = null }
         rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
         rule.onNodeWithTag("markdown_workspace_image").assertDoesNotExist()
-        rule.onNodeWithTag("markdown_image_blocked").assertExists()
+        rule.onNodeWithTag("markdown_image_blocked", useUnmergedTree = true).assertExists()
     }
 
     @Test fun mermaidRequiresAnExplicitPreviewOfAClosedFence() {

@@ -32,7 +32,10 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.core.view.descendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -159,6 +162,7 @@ class ChatTimelineTest {
         rule.onNodeWithText("403 service detail", substring = true).assertDoesNotExist()
     }
 
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
     @Test fun readerQuotesTheDisplayedRowAndClosesForAnApprovalOrChangedOwner() {
         val strings = L10n.forTag("en")
         val reply = AssistantChatItem("a2", "Shown answer", "reasoning", seq = 2)
@@ -171,9 +175,15 @@ class ChatTimelineTest {
                     reader = ChatReaderSource(owner, false, waiting) { true })
             }
         }
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        fun shown() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(strings.nativeReaderLive)
-            ?.isNotEmpty() == true
+        // Inspect the actual reader Dialog. The system active accessibility window
+        // can still be the closing Compose menu or the IME at this point.
+        fun readerViews(): Sequence<View> = android.view.inspector.WindowInspector.getGlobalWindowViews()
+            .asSequence().filterIsInstance<ViewGroup>().filter { it.isShown && it.isAttachedToWindow }
+            .flatMap { it.descendants }.filter { it.isShown }
+        fun shown() = rule.runOnUiThread {
+            val views = readerViews().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            views.any { strings.nativeReaderLive in it } && views.any { reply.text in it }
+        }
         fun open() {
             rule.onNodeWithTag("chat_item-a2-more").performClick()
             rule.onNodeWithTag("chat_item-a2-reader").performScrollTo().performClick()
@@ -181,9 +191,10 @@ class ChatTimelineTest {
         }
         open()
         rule.waitUntil(5_000) {
-            automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(strings.chatQuote)
-                ?.firstOrNull { it.isClickable && it.contentDescription == strings.chatQuote }
-                ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            rule.runOnUiThread {
+                readerViews().firstOrNull { it.isClickable && it.contentDescription == strings.chatQuote }
+                    ?.performClick() == true
+            }
         }
         rule.waitUntil(5_000) { !shown() }
         rule.runOnIdle { assertEquals(listOf(reply.text), quotes) }

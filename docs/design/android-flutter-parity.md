@@ -65,6 +65,18 @@
 | 聊天图文 | `a33accbd3` → `71a759265`、`3c542dca9` → `49c2a4d71`，`b72ee0b9f` | ChatTimelineTest、VisualReplyTest、ShareSelectionTest、MediaGenerationTest、GenerateHeaderTest。整条操作使用可见摘要，图片布局和长按，直接读取 Flutter 的 header_grammar_v1.json。 |
 | 主聊天与外部 Agent | `168d48782`、`8aa2cd5ee` → `181a35953`、`0bb0076e7`，`0de8cd30f` → `9348ba9dd`，`7fa100e44` | BotFeedTest、BotAlertsTest、AgentControllerTest、ShellNotificationPublisherTest。独立补拉与群聊实时刷新、迟到点击、通知仅回到当前登录。2.3.25 的 dsbot_api.dart 只支持 text 发送，房间长帖按原 file-text 受限预览。 |
 | 失败恢复与阅读 | `07654e3ba`、`5056e84b5` → `9b238ef26` | ChatReplyActionsTest、SessionCommandsTest、ChatRequestCardTest、ChatTimelineTest、NativeChatReaderTest、NativeChatSearchTest、NativeChatScrollStateTest。区分主机 continuation 和兼容重试，复用 Flutter 时期的原生阅读器。 |
+| 应用更新 | `0b1a8542a` → `ba420975e`、`957a4b26f`，`4b0d3483e`、`e30570d16` → `1962bb7b7`，`3ad72eab6` → `9be9cab92`，`0b8e73df1`、`8ce87fa89` → `089e81853` | 恢复首页检查和关于页、权限返回续接、后台下载和导出。PocketReleaseTest、PocketUpdateSheetTest、PocketGithubBridgeTest。面板初始显示 APK 大小，下载匹配后再显示增量大小。 |
+| 交互命令与压缩 | `f86ce9864`、`0fb6834f2` → `79910b217`，`e0a2736b4` → `eb927529a` | SessionCommandsTest、ComposerReferencesTest、RelayCarrierTest、ChatTimelineTest。中继协商后追踪压缩，按身份保存回执，显式取消。 |
+| 外观与图片 | `a5e6ad0bc`，`9b0cfa679` → `2264db4fb` | HostUiConfigTest、ThemeStudioSheetTest。三种预览，按主机恢复配置及翻译。主机相对图片、工作区绝对路径沿用登录和大小限制。 |
+| 协作消息 | `ea34540f4` → `3f7a21664`，`8c6954532` → `f4aa04d75` | AgentTimelineTest、ChatTimelineModelTest、ChatTimelineTest、NativeChatReaderTest。按房间、轮次和收发人还原协作消息、发送、等待及阅读锚点。 |
+| 主机身份和发送 | `8dd7c51ac` → `b3ece771d`，`3430a8465` → `390ba89da`，`f2bd7fd69`，`16e41554e` → `932559077` | NativeChatSessionTest、ChatQueueTest、ChatScreenTest、WorkspaceFileUploadTest、RelayCarrierTest。鉴权过期停原连接、回调按编辑器失效，运行中默认补充，长按中断后确认空闲才发送。明确拒绝图片时才转文件，未知响应不重投。 |
+| 旧安装启动和登录 | `26980cb8c` → `825b85aac`，`d63eb826c` → `b38a2a4a4`，`7dc41c9ef` | NativeOnboardingTest、SetupPagesTest、ManagedEngineTest、AccountSettingsTest。安全模式升级不启动进程，维护锁由用户明确处理，当前本机账号登录成功后记住引导状态。 |
+| 消息选词和交互卡片 | `69efb1f65`，`d5e9c653f` → `03677b06e`，`a1541d856`，`601e8cb49` → `84b500274` | ChatTimelineModelTest、ChatTimelineTest、VisualReplyTest、ChatMarkdownParserTest、ChatMarkdownTest、PluginControlsTest。原地选词、图形公式及表单，复用原 dsh_ui_app_document.dart 的样式和网页脚本，运行错误按确认填回草稿。 |
+| 手机操控 | `23c0dc649` → `b36a34be8` | PhoneSettingsTest、PhoneStatusTest。从系统设置返回读取实际结果，受限时按机型说明引导。Harmony 单独的系统操作设置不在 Android 入口范围。 |
+| 诊断和模型设置 | `edaa00e82` → `9de3b11da`，`cde2340ed` → `67493c003`，`1199b7135` → `3d79320fa` | EngineReportTest、SetupPagesTest、ChatModelSheetTest、ProviderApiTest、VisualReplyTest。启动方式及 Guardian 手动导出，空模型目录的提供方与密钥入口，图表触摸和导出。 |
+| 附件回归 | `5b528fb60`、`c5d441eb2` | 补齐本地化导入，ChatQueueTest 在协程恢复堆栈时检查异常类型及原始 cause，并继续断言不降级、不重发。 |
+
+[52046508199](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52046508199) 的四组设备回归和 verify 通过。新加的独立启动器检查因隐式 Intent 的默认分类失败，`9eb16221d` 改为从系统查询唯一实际桌面别名并显式启动。后续 [52049607560](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52049607560)（`3f7a21664`）已通过独立启动器、原生包、verify、platform、settings、smoke。聊天组的图片遮罩标记在未合并语义树，阅读器需要直接核验真实对话框，均由主线集成负责人修复和复验。启动用例在空白 Android 11 x64 上使用合成 Flutter 偏好，不代表已经在用户的 ARM64 环境覆盖安装。
 
 `52044330305`（`f44fd8955`）的 verify、android-tests、platform、smoke 和未签名包通过。settings 的切换主机关闭预览见 `e2ef1d320`，chat 的子代理断线见 `59621062c`，由集成负责人跟进设备复验。`003b9bc2e` 增加独立模拟器的实际启动器测试，含全新安装、重开及合成 Flutter 偏好，不替代 ARM64 覆盖升级。手机只做轻量检查，重型验证交给 CI。
 
