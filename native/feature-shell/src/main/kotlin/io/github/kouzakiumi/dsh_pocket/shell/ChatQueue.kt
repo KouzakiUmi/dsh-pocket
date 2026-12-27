@@ -19,6 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
 import io.github.kouzakiumi.dsh_pocket.chat.withoutAppNotes
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
@@ -45,21 +46,35 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     val quote by rememberUpdatedState(LocalChatQuote.current)
     val available by rememberUpdatedState(canRestore)
     val context = LocalContext.current
-    val first = frame.inbox.firstOrNull() ?: return
+    val recovery = chat.queuedRecovery
+    val queue = remember(frame.inbox, recovery) {
+        frame.inbox.filterNot { queued -> recovery.any { it.source.id == queued.id } }
+    }
+    val first = queue.firstOrNull()
+    val held = recovery.firstOrNull()
+    if (first == null && held == null) return
+    val recoveryLabel = when {
+        chat.stopping -> strings.chatStoppingTurn
+        chat.movingQueue -> strings.chatSending
+        else -> strings.chatFailedSubmission
+    }
     fun label(item: QueuedPrompt) = when {
         !frame.running -> strings.chatUnsent
         item.steering -> strings.chatSteerNextStep
         else -> strings.chatQueuedAfterTurn
     }
     TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth().testTag("chat-queue")) {
-        val preview = remember(first, strings) { first.preview(strings) }
-        Text(label(first) + " (" + frame.inbox.size + ") · " + preview,
+        val preview = remember(first, held, strings) { held?.preview ?: first?.preview(strings).orEmpty() }
+        val status = if (held != null) recoveryLabel else label(checkNotNull(first))
+        Text(status + " (" + (queue.size + recovery.size) + ") · " + preview,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (!showQueue) return
     val enabled = !chat.busy && !chat.stopping
     var selected by remember { mutableStateOf<QueuedPrompt?>(null) }
+    var failed by remember { mutableStateOf<QueueDelivery?>(null) }
     var editing by remember { mutableStateOf(false) }
+    fun readyToRestore() = canReturnPrompt(chat.draft, quote, available(), chat.retry != null)
     fun submit(item: QueuedPrompt, failure: String, work: suspend () -> Unit) {
         if (!showQueue) return
         showQueue = false
@@ -69,7 +84,29 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
             work()
         }
     }
-    val target = selected?.takeIf { it in frame.inbox }
+    val recover = failed?.takeIf { it in recovery }
+    if (recover != null) {
+        var text by remember(recover) { mutableStateOf(recover.display) }
+        AlertDialog(onDismissRequest = { failed = null },
+            title = { Text(strings.chatEditFailedSubmission) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(text, { text = it }, minLines = 2, maxLines = 8)
+                    recover.payload?.attachments?.forEach { Text(it.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = enabled && (text.isNotBlank() || recover.payload != null),
+                    modifier = Modifier.testTag("chat-queue-retry-send"), onClick = {
+                        if (failed !== recover || !showQueue) return@TextButton
+                        showQueue = false
+                        model.retryQueued(chat, actions, recover, text, images, strings)
+                    }) { Text(strings.commonSend) }
+            },
+            dismissButton = { TextButton(onClick = { failed = null }) { Text(strings.commonCancel) } })
+        return
+    }
+    val target = selected?.takeIf { it in queue }
     if (target != null) {
         val original = remember(target) { target.text }
         var text by remember(target) { mutableStateOf(original) }
@@ -91,10 +128,16 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                         } else submit(target, strings.stateChatUndoFailed) {
                             val count = target.message.parts.count { it is ImagePart || it is FilePart }
                             val attachments = target.requestId?.let { images?.queuedRestore(it, count) }
-                            actions.commands.removeQueueItem(target.id)
+                            try {
+                                actions.commands.removeQueueItem(target.id)
+                            } catch (e: DshRemoteException) {
+                                if (e.code != "session/queue-item-not-found") throw e
+                                if (model.selection === chat && chat.owns(actions)) model.error = strings.stateChatUndoTooLate
+                                return@submit
+                            }
                             if (model.selection !== chat || !chat.owns(actions)) return@submit
                             val draft = restoreChatDraft(withoutAppNotes(target.text))
-                            val restored = canReturnPrompt(chat.draft, quote, available(), chat.retry != null) &&
+                            val restored = readyToRestore() &&
                                 (count == 0 && (draft.text.isNotEmpty() || draft.quote != null) || attachments?.invoke() == true)
                             if (restored) {
                                 chat.draft = draft.text
@@ -114,10 +157,24 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
 
     DshBottomSheet(onDismissRequest = { showQueue = false }, title = strings.chatQueue) {
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
-            items(frame.inbox) { item ->
+            items(recovery) { row ->
+                Text(recoveryLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(row.preview, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                if (!chat.movingQueue) TextButton(enabled = enabled && frame.inbox.none { it.id == row.source.id },
+                    onClick = { failed = row }, modifier = Modifier.testTag("chat-queue-retry-${row.source.id}")) {
+                    Text(strings.chatEditFailedSubmission)
+                }
+            }
+            items(queue) { item ->
                 Text(label(item), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(remember(item, strings) { item.preview(strings) }, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (item.canReissue(images)) TextButton(enabled = enabled,
+                        modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
+                            if (!showQueue) return@TextButton
+                            showQueue = false
+                            model.sendQueuedNow(chat, actions, item, images, strings, ::readyToRestore)
+                        }) { Text(if (frame.running) strings.chatSendNow else strings.commonSend) }
                     if (remember(item) { item.canEditText }) TextButton(enabled = enabled, onClick = {
                         selected = item
                         editing = true
