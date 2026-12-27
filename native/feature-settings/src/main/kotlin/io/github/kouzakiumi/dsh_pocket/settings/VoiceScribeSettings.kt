@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +44,7 @@ internal fun VoiceScribePage(
 ) {
     val scope = rememberCoroutineScope()
     var editor by remember(controller) { mutableStateOf<ScribeEdit?>(null) }
+    BackHandler(onBack = onBack)
     DisposableEffect(controller) { onDispose { controller?.invalidate() } }
     LaunchedEffect(controller, active) {
         if (!active) {

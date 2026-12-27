@@ -106,7 +106,10 @@ internal class ScribeController(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: VoiceScribeInactive) {
-            if (active()) invalidate()
+            if (active()) {
+                // No editor can exist before the first load. Allow retry while the plugin starts.
+                if (data == null) error = ScribeError.Read else invalidate()
+            }
         } catch (_: Exception) {
             if (active()) error = ScribeError.Read
         } finally {

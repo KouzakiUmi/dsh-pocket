@@ -35,6 +35,7 @@ class HttpWsCarrierTest {
             var inventory = """{"entryId":"include:voice","moduleName":"dsh-voice-scribe","enabled":true,"fiberPhase":"active"}"""
             var active = true
             var loseAfterInventory = false
+            var rejectInventory = false
             val replies = LinkedBlockingQueue<MockResponse>()
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
             server.dispatcher = object : Dispatcher() {
@@ -42,6 +43,7 @@ class HttpWsCarrierTest {
                     if (request.path == "/site/api/pluginInventory/list") {
                         if (loseAfterInventory) active = false
                         val id = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject.string("rpcId")
+                        if (rejectInventory) return json("""{"type":"server-response","rpcId":"$id","result":{"ok":false,"error":{"message":"PRIVATE"}}}""")
                         return json("""{"type":"server-response","rpcId":"$id","result":{"ok":true,"value":{"entries":[$inventory]}}}""")
                     }
                     return replies.poll() ?: MockResponse().setResponseCode(400)
@@ -92,6 +94,11 @@ class HttpWsCarrierTest {
                     assertEquals(before + 2, server.requestCount)
                 }
                 val before = server.requestCount
+                rejectInventory = true
+                val rejected = runCatching { carrier.voiceScribeSettings(id, language = "zh") { active } }.exceptionOrNull()
+                assertTrue(rejected is DshProtocolException)
+                assertTrue("PRIVATE" !in rejected?.message.orEmpty())
+                rejectInventory = false
                 loseAfterInventory = true
                 assertTrue(runCatching { carrier.voiceScribeSettings(id, language = "en") { active } }.isFailure)
                 loseAfterInventory = false
@@ -100,7 +107,7 @@ class HttpWsCarrierTest {
                 assertTrue(runCatching { carrier.voiceScribeSettings(id) { active } }.exceptionOrNull() is VoiceScribeInactive)
                 inventory = inventory.replace("unloading", "active").replace("dsh-voice-scribe", "another")
                 assertTrue(runCatching { carrier.voiceScribeSettings(id) { active } }.exceptionOrNull() is VoiceScribeInactive)
-                assertEquals(before + 3, server.requestCount)
+                assertEquals(before + 4, server.requestCount)
             } finally { carrier.close() }
         }
     }
