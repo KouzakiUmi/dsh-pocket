@@ -14,15 +14,30 @@ import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationPublic
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
+import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.computeAlertDelivery
 import java.io.Closeable
 import java.security.MessageDigest
 import java.util.Base64
+
+internal fun NotificationManager.appAlertsEnabled(context: Context): Boolean =
+    (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+        areNotificationsEnabled()
+
+internal fun NotificationManager.alertChannelEnabled(channel: NotificationChannel): Boolean {
+    if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+    val group = channel.group ?: return true
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getNotificationChannelGroup(group)?.isBlocked != true
+}
 
 /** Immutable spec passed from pure publisher policy to the Android notification sink. */
 internal data class ShellNotificationSpec(
@@ -38,6 +53,7 @@ internal data class ShellNotificationSpec(
     val postedAtMs: Long,
     val visibility: Int = Notification.VISIBILITY_PRIVATE,
     val autoCancel: Boolean = true,
+    val publicText: String = text,
 )
 
 /** One active notification reported by [NotificationManager.getActiveNotifications]. */
@@ -265,6 +281,24 @@ internal class ShellNotificationPublisher(context: Context) {
         sink.prepare(strings)
     }
 
+    /** Explicit settings probe. Never register a session target or use any conversation text. */
+    fun postTest(strings: L10n, prefs: ShellNotificationPrefs, accent: Int): Boolean {
+        if (!prefs.enabled) return false
+        val plan = computeAlertDelivery("test", attention = false, reAlert = true, isReveal = false,
+            processing = false, previousChannelId = null, accentColor = accent)
+        return runCatching {
+            sink.prepare(strings)
+            sink.notify(ShellNotificationSpec(
+                tag = ShellNotificationPublisherPolicy.turnTag("local:test", "test"),
+                id = ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID,
+                channelId = plan.channelId, colorArgb = plan.colorArgb, category = plan.category,
+                title = strings.pluginsTestNotificationTitle, text = strings.pluginsTestNotificationBody,
+                publicText = strings.pluginsTestNotificationPublic, postedAtMs = System.currentTimeMillis(),
+                onlyAlertOnce = plan.onlyAlertOnce, cancelExistingFirst = plan.cancelExistingFirst,
+            ))
+        }.getOrDefault(false)
+    }
+
     fun publish(effects: List<ShellNotificationEffect>, open: ((ShellSessionTarget) -> Unit)? = null) {
         for (effect in effects) when (effect) {
             is ShellNotificationEffect.PostSystem -> if (open != null) {
@@ -356,18 +390,10 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
 
     private fun canPost(channelId: String, createIfMissing: Boolean): Boolean {
         val service = manager ?: return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return false
-        if (!service.areNotificationsEnabled()) return false
+        if (!service.appAlertsEnabled(context)) return false
         val channel = if (createIfMissing) ensureChannel(service, channelId) else service.getNotificationChannel(channelId)
         if (channel == null) return false
-        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
-        val group = channel.group
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && group != null &&
-            service.getNotificationChannelGroup(group)?.isBlocked == true
-        ) return false
-        return true
+        return service.alertChannelEnabled(channel)
     }
 
     override fun notify(spec: ShellNotificationSpec): Boolean {
@@ -403,7 +429,7 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setColor(spec.colorArgb)
             .setContentTitle(spec.title)
-            .setContentText(spec.text)
+            .setContentText(spec.publicText)
             .build()
         val builder = Notification.Builder(context, spec.channelId)
             .setSmallIcon(android.R.drawable.stat_notify_chat)

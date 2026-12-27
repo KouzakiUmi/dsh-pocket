@@ -132,7 +132,9 @@ private fun ShellPage.extraSearchWords(s: L10n): String = when (this) {
     else -> ""
 }
 
-internal fun NativeSettingsHit.targetPage() = ShellPage.valueOf(id.substringBefore('/'))
+internal fun NativeSettingsHit.targetPage() = if (id.startsWith("switch-")) {
+    SwitchKey.valueOf(id.removePrefix("switch-")).settingsPage
+} else ShellPage.valueOf(id.substringBefore('/'))
 
 // Keep each row separate. A user can find a setting by its exact name or a
 // translated alias, while the breadcrumb still names the containing page.
@@ -172,7 +174,9 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(Interface, "engineGeneralCollapseTiming") { it.engineGeneralCollapseTiming to it.searchKwWebCollapse }
     row(Interface, "engineGeneralBusySend") { it.engineGeneralBusySend to it.searchKwWebBusySend }
     row(Performance, "performanceRefresh") { it.performanceRefresh to it.searchKwRefreshRate }
-    row(Notifications, "pluginsSystemSettings") { it.pluginsSystemSettings to it.searchKwNotifySystem }
+    row(Notifications, "pluginsSystemSettings") {
+        it.pluginsSoundBannerLockScreen to (it.searchKwNotifySystem + "," + it.pluginsSystemSettings)
+    }
     row(Privacy, "hubSettingsShareConfig") { it.hubSettingsShareConfig to it.searchKwShareConfig }
     row(Privacy, "engineChatLogUpload") { it.engineChatLogUpload to it.searchKwChatLogUpload }
     row(Engine, "phoneSafeAutoSettings") { it.phoneSafeAutoSettings to it.searchKwAutoSafe }
