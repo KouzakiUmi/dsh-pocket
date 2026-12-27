@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -19,7 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -31,6 +35,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -105,7 +110,6 @@ private fun GeneratedMediaCard(
     var viewer by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
-    val description = card.description(s)
     val prompt = card.prompt
     val copy = card.revised ?: prompt
     val stillCurrent by rememberUpdatedState(current)
@@ -208,17 +212,9 @@ private fun GeneratedMediaCard(
         note = s.commonCopied
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (card.status != ToolStatus.SUCCEEDED) {
-            Text(description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (card.status == ToolStatus.RUNNING) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (card.files.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(card.files, key = { it }) { path ->
-                    MediaPreview(path, card.fileInfo[path], files, s, { live() }, { revisions[path] = it }) {
-                        if (live()) { viewer = path; refresh() }
-                    }
-                }
+        MediaBatchGrid(card, s) { path, frame ->
+            MediaPreview(path, card.fileInfo[path], files, s, { live() }, { revisions[path] = it }, frame) {
+                if (live()) { viewer = path; refresh() }
             }
         }
         MediaResultLine(card, s)
@@ -397,10 +393,114 @@ private fun MediaDetailRow(title: String, value: String, modifier: Modifier = Mo
     }
 }
 
+/** media_format.dart uses the first known size, then the request, then the media kind. */
+internal fun ChatMediaResult.batchAspect(): Float {
+    for (path in files) {
+        val item = fileInfo[path] ?: continue
+        val w = item.width ?: continue
+        val h = item.height ?: continue
+        if (w > 0 && h > 0) return w.toFloat() / h
+    }
+    val sides = request.ratio?.split(':')
+    if (sides?.size == 2) {
+        val w = sides[0].trim().toFloatOrNull()
+        val h = sides[1].trim().toFloatOrNull()
+        if (w != null && h != null && w > 0f && h > 0f) {
+            val ratio = w / h
+            if (ratio.isFinite() && ratio > 0f) return ratio
+        }
+    }
+    return if (video) 16f / 9f else 1f
+}
+
+/** Flutter media_grid.dart geometry in dp. Fit the cells under the window cap while keeping gaps fixed. */
+internal fun mediaGridCells(count: Int, aspect: Float, width: Float, windowHeight: Float): List<Rect> {
+    val n = count.coerceIn(1, 4)
+    val a = aspect.takeIf { it.isFinite() && it > 0 } ?: 1f
+    val cap = minOf(480f, windowHeight * .6f)
+    val gap = minOf(4f, width / 4f, cap / 6f)
+    fun cell(x: Float, y: Float, height: Float) = Rect(x, y, x + height * a, y + height)
+    return when {
+        n == 1 || n < 4 && a >= 1.25f -> {
+            val h = minOf(width / a, (cap - gap * (n - 1)) / n)
+            List(n) { cell(0f, it * (h + gap), h) }
+        }
+        n == 3 -> {
+            // Two small right cells plus one gap share the height of the left cell.
+            val h = minOf(((width - gap) / a - gap) / 3, (cap - gap) / 2)
+            val right = a * (h * 2 + gap) + gap
+            listOf(cell(0f, 0f, h * 2 + gap), cell(right, 0f, h), cell(right, h + gap, h))
+        }
+        else -> {
+            val h = minOf((width - gap) / 2 / a, if (n == 2) cap else (cap - gap) / 2)
+            List(n) { cell((it % 2) * (h * a + gap), (it / 2) * (h + gap), h) }
+        }
+    }
+}
+
+@Composable
+private fun MediaBatchGrid(card: ChatMediaResult, s: L10n, preview: @Composable (String, Modifier) -> Unit) {
+    val config = LocalConfiguration.current
+    val height = config.screenHeightDp.toFloat().takeIf { it > 0 } ?: 800f
+    val aspect = remember(card) { card.batchAspect() }
+    val requested = if (card.video) 1 else card.request.amount ?: 1
+    val count = maxOf(requested, card.files.size).coerceIn(1, 4)
+    val colors = DshThemeTokens.colors
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = if (constraints.hasBoundedWidth) maxWidth.value else config.screenWidthDp.toFloat()
+        val cells = remember(count, aspect, width, height) { mediaGridCells(count, aspect, width, height) }
+        val gridWidth = cells.maxOf { it.right }
+        val gridHeight = cells.maxOf { it.bottom }
+        val bounds = Modifier.size(gridWidth.dp, gridHeight.dp)
+        if (card.files.isEmpty()) {
+            Box(bounds.clip(RoundedCornerShape(20.dp)).background(colors.codeWellHeader),
+                contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(card.description(s), color = colors.textTertiary, style = MaterialTheme.typography.labelMedium)
+                    if (card.status == ToolStatus.RUNNING) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+        } else {
+            val batch: @Composable (List<String>) -> Unit = { paths ->
+                Box(bounds.testTag("generated-media-grid")) {
+                    cells.forEachIndexed { i, rect ->
+                        val left = rect.left < .5f
+                        val top = rect.top < .5f
+                        val right = gridWidth - rect.right < .5f
+                        val bottom = gridHeight - rect.bottom < .5f
+                        fun radius(outside: Boolean) = if (outside) 20.dp else 8.dp
+                        val shape = RoundedCornerShape(radius(left && top), radius(right && top),
+                            radius(right && bottom), radius(left && bottom))
+                        val frame = Modifier.absoluteOffset(rect.left.dp, rect.top.dp).size(rect.width.dp, rect.height.dp)
+                            .clip(shape).background(colors.codeWellHeader)
+                        val path = paths.getOrNull(i)
+                        if (path != null) key(path) { preview(path, frame) }
+                        else if (card.files.size <= 4) Box(frame.border(.5.dp, colors.codeWellBorder, shape),
+                            contentAlignment = Alignment.Center) {
+                            Text(s.mediaNotGenerated, color = colors.textTertiary, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            if (card.files.size <= 4) batch(card.files)
+            else {
+                // Non-standard batches can exceed the four-result picker. Keep later files reachable
+                // without starting all of their workspace downloads in the same frame.
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(card.files.chunked(4), key = { it.first() }) { paths ->
+                        Box(Modifier.width(width.dp)) { batch(paths) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MediaPreview(
     path: String, info: ChatMediaFile?, files: WorkspaceFileClient, s: L10n, current: () -> Boolean,
-    revision: (WorkspaceFileStat) -> Unit, open: () -> Unit,
+    revision: (WorkspaceFileStat) -> Unit, frame: Modifier, open: () -> Unit,
 ) {
     val video = generatedVideo(path)
     var attempt by remember { mutableIntStateOf(0) }
@@ -419,15 +519,14 @@ private fun MediaPreview(
             } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true }
         }
     }
-    Box(Modifier.width(244.dp).height(196.dp).clip(RoundedCornerShape(16.dp))
-        .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = open),
-        contentAlignment = Alignment.Center) {
+    Box(frame.clickable(onClick = open), contentAlignment = Alignment.Center) {
         when {
             video -> Text(listOfNotNull(s.mediaVideoPlay, info?.clip()).joinToString(" · ") +
                 "\n" + path.substringAfterLast('/'), Modifier.padding(12.dp))
             failed -> TextButton(onClick = { attempt++ }) { Text(s.mediaImageReload) }
             bytes == null -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            else -> AsyncImage(bytes, path.substringAfterLast('/'), Modifier.fillMaxSize(), onError = { failed = true })
+            else -> AsyncImage(bytes, path.substringAfterLast('/'), Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop, onError = { failed = true })
         }
     }
 }
