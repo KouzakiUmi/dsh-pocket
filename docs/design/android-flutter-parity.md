@@ -28,12 +28,12 @@
 | 远程页和工作区 | `031a720da`，`54bab89f1` → `76c66120f` | 远程服务发现和登录入口、工作区长按。RelaySettingsTest、WorkspaceManagerTest。仍需带真实账户验证重定向和切换。 |
 | 自动化任务与扩展 | `147aa2cb0` 的 header_schedule.dart 及原生 ScheduleSettingsLogic，插件 `4a6195361` → `91f2b81bc` | HeaderScheduleTest、NativeChatDeviceTest、PluginExtensionsTest。时钟跟随主订阅刷新，选择任务立即运行或管理。插件页面由登录持有。 |
 | 执行主机 | `24eb06401` → `c7d786bd3`，`f6acca7ee` → `f4c9e1e5b`、`cf28bd46f` → `1e0756bf1` | ExecHostOptionTest、HttpWsCarrierTest、ChatConnectionTest、SshBookTest。仅限已登录的本机引擎及授权 SSH 档案。`9390cc8b2` → `f51220d3e`，`2e3d2fc7b` → `8ee8c2f91`。ExecHostBridgeTest 覆盖桥接。实际主机切换与断开待验。 |
-| 配置分享、PR 信息 | `7423fd275` → `4e354b41a`，`5415c5bde` → `0cebb4f13` | ShareProfileTest、PullRequestTest。PR 查询、授权与面板 `abf05fc0e` → `aca52d5b1`、`d098dbbab` 至 `5ef283730` → `cdba425b0`、`fddba4c3c` → `e4953185f`、`f60603187` → `f4119d15a`。PullRequestPanelTest。Gist 仍待接入。 |
+| 配置分享、PR 信息 | `7423fd275` → `4e354b41a`，`5415c5bde` → `0cebb4f13` | ShareProfileTest、PullRequestTest。PR 查询、授权与面板 `abf05fc0e` → `aca52d5b1`、`d098dbbab` 至 `5ef283730` → `cdba425b0`、`fddba4c3c` → `e4953185f`、`f60603187` → `f4119d15a`。PullRequestPanelTest。`4fbdfe77a` → `b4e819691` 接入配置 Gist。ShareGistTest 仅使用隔离测试服务，未对外创建。 |
 | 附件草稿 | `147aa2cb0` 原版 draft_store.dart 和切换会话逻辑 → `b81eec5d8` | ChatImageInputTest。仅保留已完成读取的附件，登录变更、删除、在途选择与过期回调隔离。 |
 | 归档、搜索和执行主机 | `8f5092653` → `34709efdd`、`57f43dfad` → `89cbb3922`、`02d499b41` → `0d0da42f5` | ChatHomeShellTest、SessionLibraryTest、SessionLibraryLogicTest、ExecHostBridgeTest。 |
 | 网页首页 | `afce41808` → `50a8f6062` | WebHomeTest、WebHomeTransferTest、WebHomePageTest。对照原版 web_phone_layout、手动草稿确认和返回路径。中继及受控主机实测待验。 |
 | 主标题、快捷面板、权限 | `1605df643` → `eb925524d`、`aefe61250` → `9cf558ae9`、`386281296` → `8a8bc016a` | 恢复新建、运行任务和归档操作。SessionLibraryTest、PermissionSettingsTest、NativeChatProgressTest、NativeChatDeviceTest。 |
-| 主输入框作答与图片 | `147aa2cb0` 的 chat_screen.dart、composer.dart、empty_actions.dart、backdrop.dart → `7e55b9c51` 与本轮主输入框接线 | ChatScreenStateTest、ChatScreenTest、NativeChatDeviceTest。保留审批优先、选项授权、附件和命令分支。 |
+| 主输入框作答与图片 | `147aa2cb0` 的 chat_screen.dart、composer.dart、empty_actions.dart、backdrop.dart → `7e55b9c51` 与 `8e86b8e9a` 主输入框接线 | ChatScreenStateTest、ChatScreenTest、NativeChatDeviceTest。保留审批优先、选项授权、附件和命令分支。 |
 
 前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。52033900005 的聊天组仅全屏第一次回车失败，冒烟、平台、设置、无签名 APK 通过。`ff456e37d` 补充等待编辑器实际窗口与输入法关联，保留按键、光标、两次换行与退出后发送断言。起始页同时恢复问候、28 条提示、主题与建议偏好。`3aac5df2c` → `041652d93` 将文件夹选择接入新对话，`1a097f539` → `e2d8cd4ea` 接插件详情页。52036654744（`031a720da`）的 verify、android-tests、冒烟、设置、平台、无签名 APK 已通过。聊天测试有三条失败，涉及输入法前的按键分发及模型栏收起时机。改为在焦点所属 AndroidComposeView 上走真实的 pre-IME 和转发路径，验证按下事件已被消费，保留换行、发送及光标断言。新增会话截图前通过 follow 流发送完整一轮消息。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 
