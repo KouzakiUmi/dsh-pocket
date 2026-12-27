@@ -135,18 +135,21 @@ internal fun HiveRoomDock(
 
     val stop = callbacks.onStopRoom?.takeIf { !view.paused && stuck == null }
     val done = tasks.count { it.state == HiveRoomTaskState.Done }
-    val current = tasks.firstOrNull { it.state == HiveRoomTaskState.Need }
-        ?: tasks.firstOrNull { it.state == HiveRoomTaskState.Doing }
+    val question = tasks.firstOrNull { it.state == HiveRoomTaskState.Need }
+    val doing = tasks.filter { it.state == HiveRoomTaskState.Doing }.sortedByDescending { it.progress }
+    val current = doing.firstOrNull()
     val who = view.seats[current?.who]
-    val silent = workers.firstOrNull { it.second.still != null }
+    val silent = workers.firstOrNull { (seat, session) -> session.still != null && doing.any { it.who == seat.id } }
+    val waiting = view.seats.values.firstOrNull { state.host.observedSession(room, it)?.waiting == true }
     val taskWords = when {
         view.paused -> s.roomPaused
         stuck != null -> s.roomStuck(stuck.title)
         silent != null -> s.hiveStillWho(silent.first.displayName,
             ((now - checkNotNull(silent.second.still)) / 60_000).coerceAtLeast(1))
+        question != null -> s.hiveWaitsOn(question.title)
+        waiting != null -> s.roomHeldUp(waiting.displayName)
         done == tasks.size -> s.hiveAllDone
-        current?.state == HiveRoomTaskState.Need -> current.question ?: current.title
-        view.each && workers.isNotEmpty() -> s.hiveThinking(workers.joinToString("、") { it.first.displayName })
+        view.each && doing.isNotEmpty() -> s.hiveThinking(doing.joinToString("、") { view.seats[it.who]?.displayName.orEmpty() })
         who != null && current != null -> s.hiveDoing(who.displayName, current.title)
         current != null -> current.title
         else -> s.hiveNobodyYet

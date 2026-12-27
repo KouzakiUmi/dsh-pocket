@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveViewOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -183,6 +184,15 @@ class HiveRoomScreenTest {
         assertEquals("Review?", events.last().quote)
         assertEquals(false, room.view().roomHistory().any { it.memberChat || it.privateChat })
         assertEquals(false, room.view().lines(latest.copy(neighbours = listOf(peer, peer)), "room-1").any { it.memberChat })
+    }
+
+    @Test
+    fun eachModeLabelsEveryTaskViewWithoutMutatingTheHostSnapshot() {
+        val split = buildHost().rooms.getValue("room-1").view()
+        val each = split.copy(each = true)
+        assertEquals(en.hiveViewOf("Lemon"), each.forDisplay(en).tasks.getValue("t1").title)
+        assertEquals("Ship build", each.tasks.getValue("t1").title)
+        assertEquals("Ship build", split.forDisplay(en).tasks.getValue("t1").title)
     }
 
     @Test

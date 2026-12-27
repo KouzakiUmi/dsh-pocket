@@ -102,16 +102,7 @@ internal fun HiveRoomFrame(
                 }
             }
             Box(Modifier.fillMaxSize().then(slide)) {
-                Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(1f).fillMaxHeight()) { content(show) }
-                    if (wide && id != null) {
-                        Box(Modifier.width(360.dp).fillMaxHeight().systemBarsPadding()) {
-                            HiveTaskBoardContent(id, view, strings, callbacks.onAnswerTask, callbacks.onAssign,
-                                state.inactiveTasks, onAddTask = callbacks.onAddTask,
-                                state = state, onAction = callbacks.onTaskAction)
-                        }
-                    }
-                }
+                Column(Modifier.fillMaxSize()) { content(show) }
                 if (!wide && shown > 0f && id != null && view != null) {
                     BackHandler { settle(false) }
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .28f * shown))

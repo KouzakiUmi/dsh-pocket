@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -136,6 +137,10 @@ data class HiveRoomCallbacks(
     val onManageSeat: ((String, String, HiveSeatPanel) -> Unit)? = null,
 )
 
+/** Flutter HiveModel.of names each-mode jobs by seat before passing the room to any widget. */
+internal fun HiveRoomView.forDisplay(strings: L10n): HiveRoomView =
+    if (!each) this else copy(tasks = tasks.mapValues { (_, task) -> task.copy(title = taskLabel(task, strings)) })
+
 /** Stable test tags for [HiveRoomScreen] Compose UI regressions. */
 object HiveRoomTags {
     const val Root = "hive-room-screen"
@@ -186,8 +191,8 @@ fun HiveRoomScreen(
     val currentCallbacks by rememberUpdatedState(callbacks)
     val effectiveRoomId = state.selectedRoomId
     val homeScroll = rememberScrollState()
-    val roomView = remember(state.host, effectiveRoomId) {
-        effectiveRoomId?.let { state.host.rooms[it]?.view(hostId = { state.host.id }) }
+    val roomView = remember(state.host, effectiveRoomId, strings) {
+        effectiveRoomId?.let { state.host.rooms[it]?.view(hostId = { state.host.id })?.forDisplay(strings) }
     }
     val roomSessions = remember(state.host, effectiveRoomId) {
         if (effectiveRoomId == null) {
@@ -288,34 +293,45 @@ fun HiveRoomScreen(
             val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val height = LocalConfiguration.current.screenHeightDp
             val wide = roomView != null && showDetails == null
-            val maxDetail = (height * if (keyboard) .20f else .44f).dp
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val roomForDetails = (maxHeight - 96.dp).coerceIn(0.dp, maxDetail)
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        HiveRoomTimelineContent(
-                            roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
-                            onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
-                                val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
-                                if (session != null) callbacks.onOpenMemberChat.invoke(session)
-                                else callbacks.onManageMember?.invoke(id, seat)
-                                Unit
-                            }),
-                        )
+            Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (wide) 16.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    val maxDetail = (height * if (keyboard) .20f else .44f).dp
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val roomForDetails = (maxHeight - 96.dp).coerceIn(0.dp, maxDetail)
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                HiveRoomTimelineContent(
+                                    roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
+                                    onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
+                                        val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
+                                        if (session != null) callbacks.onOpenMemberChat.invoke(session)
+                                        else callbacks.onManageMember?.invoke(id, seat)
+                                        Unit
+                                    }),
+                                )
+                            }
+                            if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
+                                maxDetail = roomForDetails, wide = wide)
+                        }
                     }
-                    if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
-                        maxDetail = roomForDetails, wide = wide)
+
+                    // Keep the chat and draft mounted when a panel opens, including with the IME visible.
+                    val approvals = if (state.activeTab == HiveRoomTab.Board) minOf(maxDetail, (height * .24f).dp) else maxDetail
+                    Column(Modifier.fillMaxWidth().heightIn(max = approvals).verticalScroll(rememberScrollState())) {
+                        HivePendingAsks(pendingAsks, state, strings, callbacks)
+                        if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, roomSessions, state, callbacks, strings)
+                    }
+
+                    if (callbacks.onSendMessage != null) HiveRoomComposer(effectiveRoomId, roomView, state, callbacks, strings)
+                }
+                if (wide && roomView.tasks.isNotEmpty()) {
+                    Box(Modifier.width(360.dp).fillMaxHeight().navigationBarsPadding()) {
+                        HiveTaskBoardContent(effectiveRoomId, roomView, strings, callbacks.onAnswerTask, callbacks.onAssign,
+                            state.inactiveTasks, onAddTask = callbacks.onAddTask, state = state, onAction = callbacks.onTaskAction)
+                    }
                 }
             }
-
-            // Keep the chat and draft mounted when a panel opens, including with the IME visible.
-            val approvals = if (state.activeTab == HiveRoomTab.Board) minOf(maxDetail, (height * .24f).dp) else maxDetail
-            Column(Modifier.fillMaxWidth().heightIn(max = approvals).verticalScroll(rememberScrollState())) {
-                HivePendingAsks(pendingAsks, state, strings, callbacks)
-                if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, roomSessions, state, callbacks, strings)
-            }
-
-            if (callbacks.onSendMessage != null) HiveRoomComposer(effectiveRoomId, roomView, state, callbacks, strings)
         }
     }
 }
