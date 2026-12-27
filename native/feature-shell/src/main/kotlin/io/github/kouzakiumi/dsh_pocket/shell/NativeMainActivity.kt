@@ -227,6 +227,12 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
         }
     }
 
+    fun applyMode(mode: Mode) {
+        if (hostUi.active.themeMode != null || saving.value) return
+        saved["preview"] = null as String?
+        save { setThemeMode(mode) }
+    }
+
     fun preview(mode: Mode) {
         saved["preview"] = mode.wireValue
     }
@@ -398,7 +404,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             },
                         )
                     } else if (standalone && destination == ShellPage.Appearance) {
-                        SettingsAppearance(strings, model, config, mode.label(strings), ::go, ::leave)
+                        SettingsAppearance(strings, model, config, mode, ::go, ::leave)
                     } else if (standalone && destination == ShellPage.Search) {
                         SettingsSearch(
                             strings, model, options.recentSearches,

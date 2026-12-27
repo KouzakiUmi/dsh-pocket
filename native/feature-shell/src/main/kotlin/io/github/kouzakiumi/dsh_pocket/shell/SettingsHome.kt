@@ -215,7 +215,8 @@ private fun HomeRow(
 
 @Composable
 internal fun SettingsAppearance(
-    strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String,
+    strings: L10n, model: ShellModel, config: ShellConfiguration,
+    mode: io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference,
     navigate: (ShellPage) -> Unit, back: () -> Unit,
 ) {
     DshSettingsScaffold(
@@ -224,8 +225,13 @@ internal fun SettingsAppearance(
     ) {
         item {
             DshSettingsSection {
-                DshSettingsValueRow(strings.hubThemeLightDark, mode, Modifier.testTag("theme-mode"),
-                    onClick = { navigate(ShellPage.Theme) })
+                val ui = model.hostUi.active
+                val saving by model.saving.collectAsState()
+                HostModeSource(model.hostUi, strings)
+                AppearanceModes(strings, mode, !saving && ui.themeMode == null,
+                    ui.accent?.let(::hostAccent) ?: config.accent, config.pack) { selected ->
+                    model.applyMode(selected)
+                }
                 AppearanceChoices(model, config.appearance, config.pack, strings, showLanguage = false)
             }
         }

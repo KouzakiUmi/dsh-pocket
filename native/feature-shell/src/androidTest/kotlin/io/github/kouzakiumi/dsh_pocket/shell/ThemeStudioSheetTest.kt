@@ -22,6 +22,21 @@ class ThemeStudioSheetTest {
     private val draft = ThemeStudioDraft(ThemePack.PAPER, false, emptySet(), s)
     private var saved: ThemePack? = null
 
+    @Test fun modePreviewSelectsImmediatelyButCannotOverrideALiveHostSetting() {
+        val mode = androidx.compose.runtime.mutableStateOf(
+            io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference.LIGHT)
+        val enabled = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { DshTheme(false) {
+            AppearanceModes(s, mode.value, enabled.value, DshAccent.MIST, ThemePack.PAPER) { mode.value = it }
+        } }
+        compose.onNodeWithTag("appearance-mode-light").assertIsSelected()
+        compose.onNodeWithTag("appearance-mode-dark").performClick().assertIsSelected()
+        compose.onNodeWithTag("appearance-mode-system").performClick().assertIsSelected()
+        compose.runOnIdle { enabled.value = false }
+        compose.onNodeWithTag("appearance-mode-light").assertIsNotEnabled()
+        compose.onNodeWithTag("appearance-mode-system").assertIsSelected()
+    }
+
     private fun show() {
         compose.setContent { DshTheme(darkTheme = false) {
             ThemeStudioSheet(draft, library, work, blur = true, onClose = {}) { data, replacing ->

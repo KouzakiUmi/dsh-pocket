@@ -11,6 +11,16 @@ class HostUiConfigTest {
     private val fixtures = generateSequence(File("").absoluteFile) { it.parentFile }
         .map { File(it, "app/test/ui_config/fixtures") }.first { it.isDirectory }
 
+    @Test fun statusUsesTheOriginalFieldNamesWithoutShowingCommandPayloads() {
+        val s = L10n.forTag("en")
+        fun label(key: String, value: JsonElement) = HostUiEntry(key, "/source", value).settingLabel(s)
+        assertEquals(s.shellThemeMode to s.commonDark, label("theme.mode", JsonPrimitive("dark")))
+        assertEquals(s.commonHide to s.shellHideTurnFooter, label("hide.turnFooter", JsonPrimitive(true)))
+        assertEquals(s.shellHeaderActions to s.shellAllHidden, label("header.actions", JsonArray(emptyList())))
+        val command = buildJsonObject { put("title", "private command") }
+        assertEquals(s.shellQuickActions to s.shellSettingCount(1), label("composer.quickActions", JsonArray(listOf(command))))
+    }
+
     @Test fun sharedFlutterAndCheckMjsFixturesAgreeOnEveryDroppedItemAndSyntaxPosition() {
         val expected = fixtures.listFiles().orEmpty().filter { it.name.endsWith(".expected.json") }
         assertTrue(expected.size >= 27)
