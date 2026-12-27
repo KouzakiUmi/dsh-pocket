@@ -151,4 +151,30 @@ class HostModelWindowsTest {
             }
         }
     }
+
+    @Test(timeout = 20000) fun routerRejectsUnknownOperationsRedirectsAndMismatchedReplies(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "/other"))
+            server.enqueue(MockResponse().setBody(
+                """{"type":"server-response","rpcId":"different","result":{"ok":true,"value":{}}}"""))
+            val carrier = HttpWsCarrier(server.url("/site/").toString(), "dsh-auth-test=fixture", "127.0.0.1:3080")
+            val input = buildJsonObject { put("provider", "trae") }
+            try {
+                assertTrue(runCatching { carrier.modelWindowRequest("other", input) }.isFailure)
+                assertEquals(0, server.requestCount)
+                for (attempt in 1..2) {
+                    assertTrue(runCatching { carrier.modelWindowRequest("model.params", input) }.isFailure)
+                    assertEquals(attempt, server.requestCount)
+                    val request = server.takeRequest()
+                    assertEquals("/site/api/unified-router", request.path)
+                    assertEquals("127.0.0.1:3080", request.getHeader("Host"))
+                    assertNull(request.getHeader("Origin"))
+                    assertEquals(Json.parseToJsonElement("""{"method":"model.params","payload":{"provider":"trae"}}"""),
+                        Json.parseToJsonElement(request.body.readUtf8()).jsonObject["payload"])
+                }
+            } finally {
+                carrier.close()
+            }
+        }
+    }
 }

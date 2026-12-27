@@ -164,4 +164,24 @@ class HostModelExtrasTest {
         assertTrue(runCatching { save() }.isFailure)
         assertEquals(5, h.writes.size)
     }
+
+    @Test fun olderHostCanOmitWindowSupportButAccessFailuresSurfaceForRetry(): Unit = runBlocking {
+        val h = Host()
+        val extras = h.extras()
+        suspend fun read() = extras.readWindow("kiro-native", "m")
+        h.deny = "appAuth/modelWindow"
+        assertEquals(PersonalWindow(), read())
+        assertTrue(h.calls.isEmpty())
+        h.deny = ""
+        h.barrier = { throw DshHttpException(404, "absent") }
+        assertEquals(PersonalWindow(), read())
+        h.barrier = { throw DshRemoteException("METHOD_NOT_FOUND", "absent") }
+        assertEquals(PersonalWindow(), read())
+        h.barrier = { throw DshHttpException(401, "expired") }
+        assertTrue(runCatching { read() }.exceptionOrNull() is DshHttpException)
+        h.barrier = { throw DshTransportException("interrupted") }
+        assertTrue(runCatching { read() }.exceptionOrNull() is DshTransportException)
+        assertEquals(4, h.calls.size)
+        assertTrue(h.writes.isEmpty())
+    }
 }
