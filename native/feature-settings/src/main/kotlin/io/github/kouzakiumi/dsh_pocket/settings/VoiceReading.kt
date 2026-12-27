@@ -27,6 +27,41 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** One set of stages per reading, not per chunk. The TTS callbacks can run off the main thread. */
+internal class VoiceReadEvidence(private val record: (String, String) -> Unit) {
+    private var backend: String? = null
+    private var opening = false
+    private var started = false
+    private var failed = false
+
+    @Synchronized fun requested(deepSeek: Boolean) {
+        if (backend != null) return
+        val name = if (deepSeek) "deepseek" else "unknown"
+        backend = name
+        record("synthesis_requested", name)
+    }
+
+    @Synchronized fun opening() {
+        if (opening || failed || backend != "deepseek") return
+        opening = true
+        record("playback_opening", "deepseek")
+    }
+
+    @Synchronized fun started() {
+        val name = backend ?: return
+        if (started || failed) return
+        started = true
+        record("playback_started", name)
+    }
+
+    @Synchronized fun failed() {
+        val name = backend ?: return
+        if (failed) return
+        failed = true
+        record("failed", name)
+    }
+}
+
 /** A call already holds communication focus. Only the live turn owns these callbacks. */
 internal class VoiceCallPlayback(
     val progress: (Float) -> Unit,
@@ -130,6 +165,7 @@ private suspend fun withSpeechFocus(app: Context, call: VoiceCallPlayback?, play
 
 internal suspend fun speakOnDevice(
     app: Context, strings: L10n, text: String, current: () -> Boolean, call: VoiceCallPlayback? = null,
+    evidence: VoiceReadEvidence? = null,
 ) {
     val job = currentCoroutineContext().job
     val ready = CompletableDeferred<Int>()
@@ -162,7 +198,10 @@ internal suspend fun speakOnDevice(
                             }
                         }
                     }
-                    override fun onStart(utteranceId: String?) = update(utteranceId, 0)
+                    override fun onStart(utteranceId: String?) {
+                        if (utteranceId == id && job.isActive && finished.isActive) evidence?.started()
+                        update(utteranceId, 0)
+                    }
                     override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) = update(utteranceId, end)
                     override fun onDone(utteranceId: String?) { if (utteranceId == id) finished.complete(true) }
                     @Deprecated("Android legacy callback")
@@ -171,6 +210,7 @@ internal suspend fun speakOnDevice(
                         if (utteranceId == id) finished.complete(false)
                     }
                 })
+                evidence?.requested(false)
                 check(reader.speak(part, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
                 check(withTimeout(300_000) { finished.await() })
             }
@@ -197,7 +237,9 @@ private class SpeechBytes(private val data: ByteArray) : MediaDataSource() {
 
 internal suspend fun playCloudVoice(
     app: Context, bytes: ByteArray, pcm: Boolean, current: () -> Boolean, call: VoiceCallPlayback? = null,
+    evidence: VoiceReadEvidence? = null,
 ) {
+    evidence?.opening()
     val encoded = if (pcm) {
         // DeepSeek PCM is mono, 24 kHz, signed little-endian 16 bit.
         require(bytes.size % 2 == 0)
@@ -234,6 +276,7 @@ internal suspend fun playCloudVoice(
             if (!current()) return@withSpeechFocus
             call?.attach(player)
             player.start()
+            evidence?.started()
             withTimeout(300_000) {
                 if (call != null) {
                     val length = player.duration.coerceAtLeast(1)

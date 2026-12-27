@@ -51,6 +51,12 @@ class PocketVoicePlatform : VoicePlatform {
         else VoiceDiagnostics.failure(context, environment, error, "listen")
     }
 
+    override fun recordVoiceStage(context: Context, stage: String, backend: String, code: Int?) {
+        io.github.kouzakiumi.dsh_pocket.diagnostics.DiagnosticsEvidence.record(
+            context.applicationContext, "voiceStages", mapOf("stage" to stage, "backend" to backend, "code" to code),
+        ) { _, _ -> }
+    }
+
     override suspend fun capture(
         seconds: Int, stop: CompletableDeferred<Unit>, ready: () -> Unit, level: (Float) -> Unit,
     ): ByteArray? = withContext(Dispatchers.IO) {
