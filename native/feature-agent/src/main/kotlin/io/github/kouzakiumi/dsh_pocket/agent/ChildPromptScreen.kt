@@ -17,6 +17,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -35,48 +36,71 @@ internal fun ChildPreview(
     }
     val storage = remember(TeamConnection(carrier), drafts) { drafts ?: ChildDrafts() }
     DisposableEffect(storage) { onDispose { if (drafts == null) storage.close() } }
+    key(TeamConnection(carrier), parent, member.id, storage) {
+        ChildFollowScreen(carrier, parent, member, strings, onBack, current, storage)
+    }
+}
+
+private enum class ChildConnection { Opening, Ready, Failed }
+
+/** The editor belongs to this child. Only the subscription, grants and pending controls belong to
+ * one link. Keep the same focused field and picker owner while the user reconnects. */
+@Composable
+private fun ChildFollowScreen(
+    carrier: DshCarrier, parent: String, member: TeamMember, strings: L10n, onBack: () -> Unit,
+    current: () -> Boolean, storage: ChildDrafts,
+) {
     val owner by rememberUpdatedState(current)
     var retry by remember { mutableIntStateOf(0) }
-    key(TeamConnection(carrier), parent, member.id, storage, retry) {
-        val visit = remember { ChildVisit(carrier, parent, member.id) { owner() } }
-        var page by remember { mutableStateOf<ChildScreenState?>(null) }
-        var failed by remember { mutableStateOf(false) }
-        DisposableEffect(visit) { onDispose { visit.retire() } }
-        LaunchedEffect(visit) {
-            if (!owner()) {
-                failed = true
-                return@LaunchedEffect
+    val attempt = retry
+    val visit = remember(attempt) { ChildVisit(carrier, parent, member.id) { attempt == retry && owner() } }
+    var page by remember { mutableStateOf<ChildScreenState?>(null) }
+    var connection by remember(visit) { mutableStateOf(ChildConnection.Opening) }
+    DisposableEffect(visit) { onDispose { visit.retire() } }
+    LaunchedEffect(visit) {
+        try {
+            check(owner())
+            visit.watch().collect { next ->
+                check(attempt == retry && owner())
+                page = next
+                connection = ChildConnection.Ready
             }
-            try {
-                visit.watch().collect { page = it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                visit.retire()
-                failed = true
-            }
-        }
-        fun leave() {
-            if (!owner()) return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             visit.retire()
-            onBack()
+            connection = ChildConnection.Failed
         }
-        BackHandler(onBack = ::leave)
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("agent-team-conversation")) {
-            AgentPanelBack(member.name, strings, ::leave)
-            val view = page
-            when {
-                failed -> AgentReadError(strings.stateChatSyncInterrupted, strings) { if (owner()) retry++ }
-                view == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                else -> {
-                    ChildTimeline(strings, view.items, view.window, visit::loadOlder)
-                    if (view.eligible) {
-                        val draft = remember { storage.entry(parent, member.id) }
-                        CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
-                            ChildEditorContent(visit, view, strings, draft)
-                        }
-                    } else AgentReadError(strings.stateChatSyncRequired, strings) { if (owner()) retry++ }
-                }
+    }
+    fun reconnect() {
+        if (attempt != retry || !owner()) return
+        visit.retire()
+        retry++
+    }
+    fun leave() {
+        if (!owner()) return
+        visit.retire()
+        onBack()
+    }
+    BackHandler(onBack = ::leave)
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("agent-team-conversation")) {
+        AgentPanelBack(member.name, strings, ::leave)
+        val view = page.takeIf { owner() }
+        val ready = connection == ChildConnection.Ready
+        when (connection) {
+            ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
+            ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            ChildConnection.Ready -> if (view?.eligible != true) {
+                AgentReadError(strings.stateChatSyncRequired, strings, ::reconnect)
+            }
+        }
+        if (view != null) {
+            ChildTimeline(strings, view.items, view.window.takeIf { ready }, visit::loadOlder)
+        }
+        if (view?.eligible == true) {
+            val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
+                ChildEditorContent(visit, view, strings, draft, ready)
             }
         }
     }
@@ -123,8 +147,10 @@ internal fun ColumnScope.ChildTimeline(
 }
 
 @Composable
-private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10n, entry: ChildDraft) {
+private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10n, entry: ChildDraft, ready: Boolean) {
     val scope = rememberCoroutineScope()
+    var request by remember(visit) { mutableStateOf<Job?>(null) }
+    DisposableEffect(visit, ready) { onDispose { request?.cancel() } }
     val draft = entry.field
     val running = page.running
     DisposableEffect(entry) { onDispose { entry.save() } }
@@ -134,17 +160,17 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
             entry.save()
         }
     }
-    var error by remember { mutableStateOf<String?>(null) }
-    var grant by remember { mutableStateOf<Any?>(null) }
-    var sending by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(false) }
+    var error by remember(visit) { mutableStateOf<String?>(null) }
+    var grant by remember(visit) { mutableStateOf<Any?>(null) }
+    var sending by remember(visit) { mutableStateOf(false) }
+    var picking by remember(visit) { mutableStateOf(false) }
+    var mode by remember(visit) { mutableStateOf(false) }
     val token = grant
-    val live = visit.live()
+    val live = ready && visit.live()
     val allowed = live && token != null
     val images = rememberChatImageInput(entry.id) { error = s.chatReadImageFailed }
     val pending = entry.pending
-    val received = pending != null && pending.requestId in page.received
+    val received = ready && pending != null && pending.requestId in page.received
     LaunchedEffect(pending, received) {
         if (received && pending != null) {
             entry.acknowledge(pending.requestId, images)
@@ -154,7 +180,7 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
     val busy = sending || images.busy
     val activeRunning by rememberUpdatedState(running)
     fun send(delivery: PromptMode?, expected: Any?) {
-        if ((delivery != null && expected == null) || grant !== expected || sending ||
+        if (!live || (delivery != null && expected == null) || grant !== expected || sending ||
             images.busy || !visit.live() || received) return
         val text = draft.text.toString()
         val ids = images.attachments.map { it.id }
@@ -164,7 +190,7 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
         }
         sending = true
         error = null
-        scope.launch {
+        request = scope.launch {
             try {
                 val accepted = visit.submit(expected, input, dispatching = {
                     if (input != null) entry.dispatch(input, ids)
@@ -227,7 +253,7 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
         draft, remember(s) { ChatComposerLabels.from(s) },
         onSend = { send(if (activeRunning) PromptMode.STEER else PromptMode.QUEUE, token) },
         onStop = { if (activeRunning && visit.canStop) send(null, token) },
-        status = ChatComposerStatus(sendAllowed = allowed, busy = busy,
+        status = ChatComposerStatus(connected = ready, sessionReady = ready, sendAllowed = allowed, busy = busy,
             running = live && running && visit.canStop),
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
         onSendOptions = if (allowed && running && !busy) ({ mode = true }) else null,
