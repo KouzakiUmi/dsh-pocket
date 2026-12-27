@@ -40,6 +40,7 @@ jobs:
           bash tooling/test_pocket_ci_suites.sh > /dev/null
           python3 -I -m unittest discover -s tooling -p test_check_native_results.py
           python3 -I -m unittest discover -s tooling -p test_check_native_apk.py
+          python3 -I -m unittest discover -s tooling -p test_check_native_launch.py
       - name: Test the local bridge and Agent installer
         if: github.ref != 'refs/heads/ci/pocket-native-verify'
         run: |
@@ -434,6 +435,47 @@ jobs:
             -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
             :app:testArm64DebugUnitTest --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
             --tests '*LiveActivityPolicyTest.nullTransition*'
+      - name: Cold-start Pocket and check upgrade routing on a disposable Android 11 device
+        if: github.ref == 'refs/heads/ci/pocket-flutter25'
+        run: |
+          ./native/gradlew -p app/android -PnativeCheck=true --no-parallel --max-workers=2 \
+            -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
+            :app:assembleX64Debug
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-30;google_apis;x86_64'
+          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          # avdmanager and the emulator can choose different default user directories.
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd -n launcher -k "$image" --device pixel_2 --force
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx launcher
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" @launcher -port 5562 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb -s emulator-5562 emu kill || true' EXIT
+          deadline=$((SECONDS + 240))
+          until [[ "$(timeout 5 adb -s emulator-5562 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS > deadline )); then
+              tail -100 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          python3 -I tooling/check_native_launch.py app/build/app/outputs/apk/x64/debug/app-x64-debug.apk \
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Keep synthetic first-run screenshots
+        if: always() && github.ref == 'refs/heads/ci/pocket-flutter25'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pocket-launch-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launch/*.png
+          if-no-files-found: warn
+          retention-days: 1
 
   android-tests:
     if: startsWith(github.ref, 'refs/heads/ci/pocket-') && github.ref != 'refs/heads/ci/pocket-native-verify'
