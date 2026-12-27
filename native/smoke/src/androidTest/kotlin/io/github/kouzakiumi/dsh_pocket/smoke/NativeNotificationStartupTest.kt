@@ -14,9 +14,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -314,6 +318,30 @@ class NativeNotificationStartupTest {
                     compose.onNodeWithTag("computer.confirm").assertDoesNotExist()
                 }
                 assertEquals(0, server.requestCount)
+            }
+        }
+    }
+
+    @Test fun coldRemoteSearchKeepsFirstRunAndReturnsFromTheLocatedRowToTheQuery() {
+        val app = targetApp()
+        withOnboardingPrefs(app, seen = false) {
+            ActivityScenario.launch(NativeMainActivity::class.java).use { scenario ->
+                awaitTag("settings-search")
+                compose.onNodeWithTag("settings-search").performClick()
+                compose.onNodeWithTag("settings-query").performTextInput("Conversation backups")
+                compose.onNodeWithTag("result-Remote/sessionBackup").performScrollTo().performClick()
+                awaitTag("notice-Welcome")
+                compose.onNodeWithTag("notice-Welcome").performScrollTo().performClick()
+                awaitTag("notice-Channels")
+                compose.onNodeWithTag("notice-Channels").performScrollTo().performClick()
+                awaitTag("remote-hosts")
+                compose.waitUntil(10_000) { compose.onNodeWithTag("remote-session-backup").isDisplayed() }
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag("settings-query")
+                compose.onNodeWithTag("settings-query").assert(hasText("Conversation backups"))
+                compose.onNodeWithTag("engine-token").assertDoesNotExist()
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag("open-chats")
             }
         }
     }

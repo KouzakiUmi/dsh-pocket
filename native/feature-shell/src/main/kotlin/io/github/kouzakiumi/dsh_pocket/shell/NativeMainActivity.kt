@@ -597,7 +597,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         )
                     }
                 }
-                composable<Conversations> {
+                composable<Conversations> { entry ->
                     if (standalone) CompositionLocalProvider(LocalChatPreferences provides options.chat) {
                         NativeConversations(
                             strings, checkNotNull(model.sessionPublisher), model.inbox,
@@ -609,6 +609,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             quickPanel = model.quickPanel,
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = { openPage(ShellPage.Settings) },
+                            onCloseRemoteMenu = {
+                                if (nav.currentBackStackEntry === entry &&
+                                    nav.previousBackStackEntry?.destination?.hasRoute<PreferencesPage>() == true
+                                ) nav.popBackStack()
+                            },
                         )
                     }
                 }
