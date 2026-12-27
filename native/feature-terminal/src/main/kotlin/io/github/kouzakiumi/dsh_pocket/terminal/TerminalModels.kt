@@ -64,6 +64,7 @@ data class TerminalInfo(
     val origin: String? = null,
     val control: String? = null,
     val agentReleased: Boolean? = null,
+    val cwd: String? = null,
 ) {
     /** The first input takes such a terminal away from its Agent, for good. */
     val agentControlled: Boolean get() = origin == "agent" && control == "agent" && agentReleased != true
@@ -89,6 +90,7 @@ data class TerminalInfo(
                 origin = map.text("origin"),
                 control = map.text("control"),
                 agentReleased = map.flag("agentReleased"),
+                cwd = map.text("cwd"),
             )
         }
 

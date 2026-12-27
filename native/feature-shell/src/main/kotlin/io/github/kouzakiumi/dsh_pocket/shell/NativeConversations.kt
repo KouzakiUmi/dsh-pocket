@@ -458,11 +458,12 @@ private fun HostDestinations(
             }
         }
         composable<AgentRoutePage> { entry ->
+            fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
+            val terminal = rememberAgentTerminal(model, carrier, ::current)
             val palette = remember(entry, agentHost, strings) {
-                AgentCommandPalette(model, strings, active = {
-                    model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
-                }) { _, name ->
+                AgentCommandPalette(model, strings, active = ::current) { chat, name, valid ->
                     when (name) {
+                        "terminal" -> terminal.open(chat.cwd, valid)
                         "channel" -> nav.navigate(ChannelSettingsPage)
                         "settings" -> nav.navigate(AgentSettingsPage)
                     }
@@ -472,13 +473,15 @@ private fun HostDestinations(
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
-            if (hidden == null) LinearProgressIndicator() else {
+            if (terminal.showing) terminal.Screen(strings)
+            else if (hidden == null) LinearProgressIndicator() else {
                 val member = model.memberChat(carrier)
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
                     palette = palette,
                     onInitialSessionHandled = {
                         if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
                     })
+                terminal.Notice(strings)
             }
         }
         composable<PluginSettingsPage> { entry ->

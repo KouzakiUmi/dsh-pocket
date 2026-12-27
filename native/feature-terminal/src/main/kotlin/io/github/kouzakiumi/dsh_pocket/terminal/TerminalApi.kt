@@ -36,7 +36,7 @@ class TerminalStream(
 }
 
 /** The terminal calls of one carrier, over one shared link. Closing does not close the carrier. */
-class TerminalApi(private val carrier: DshCarrier) {
+class TerminalApi(private val carrier: DshCarrier, private val current: () -> Boolean = { true }) {
     private val lock = Any()
     private val opening = Mutex()
     private var link: DshMuxLink? = null
@@ -49,6 +49,14 @@ class TerminalApi(private val carrier: DshCarrier) {
         } else {
             listOf("follow", "write", "resize").all { carrier.allowsEndpoint("terminal/$it") }
         }
+
+    internal fun supports(owner: String) = current() &&
+        if (owner == HOST_TERMINAL_OWNER) carrier.hostTerminalEndpoints() else supported
+
+    private fun checkEndpoint(endpoint: String) {
+        if (!current()) throw DshClosedException("terminal owner retired")
+        if (!carrier.allowsEndpoint(endpoint)) throw DshRemoteException("TERMINAL_DISABLED", "Terminal unavailable")
+    }
 
     suspend fun environment(owner: String): TerminalEnvironment =
         TerminalEnvironment.fromJson(call(operation(owner, "environment"), ownerArgs(owner)))
@@ -65,7 +73,9 @@ class TerminalApi(private val carrier: DshCarrier) {
         TerminalInfo.listFromJson(call(operation(owner, "list"), ownerArgs(owner, "sessionId")))
 
     /** Idempotent for an open [id]; a closed id can never be created again. */
-    suspend fun create(owner: String, id: String, cols: Int, rows: Int, shellPath: String? = null): TerminalInfo {
+    suspend fun create(
+        owner: String, id: String, cols: Int, rows: Int, shellPath: String? = null, cwd: String? = null,
+    ): TerminalInfo {
         val value = call(
             operation(owner, "create"),
             args(owner) {
@@ -74,6 +84,7 @@ class TerminalApi(private val carrier: DshCarrier) {
                     put("cols", cols)
                     put("rows", rows)
                     if (shellPath != null) put("shellPath", shellPath)
+                    if (owner == HOST_TERMINAL_OWNER && cwd != null) put("cwd", cwd)
                 }
             },
         )
@@ -127,11 +138,13 @@ class TerminalApi(private val carrier: DshCarrier) {
         more()
     }
 
-    private suspend fun call(endpoint: String, args: JsonObject): JsonElement? =
-        when (val result = carrier.call(endpoint, args)) {
+    private suspend fun call(endpoint: String, args: JsonObject): JsonElement? {
+        checkEndpoint(endpoint)
+        return when (val result = carrier.call(endpoint, args)) {
             is DshRpcResult.Ok -> result.value
             is DshRpcResult.Error -> throw result.error
         }
+    }
 
     private suspend fun connected(): DshMuxLink = opening.withLock {
         synchronized(lock) {
@@ -152,7 +165,9 @@ class TerminalApi(private val carrier: DshCarrier) {
     }
 
     private suspend fun open(endpoint: String, payload: JsonObject): TerminalStream {
+        checkEndpoint(endpoint)
         val link = connected()
+        checkEndpoint(endpoint)
         val id = UUID.randomUUID().toString()
         val items = Channel<JsonElement?>(Channel.UNLIMITED)
         synchronized(lock) {
@@ -169,6 +184,7 @@ class TerminalApi(private val carrier: DshCarrier) {
         return TerminalStream(
             items.consumeAsFlow(),
             sender = { value ->
+                checkEndpoint(endpoint)
                 if (!live()) throw DshClosedException("terminal detached")
                 link.sendItem(id, value)
             },
@@ -310,6 +326,7 @@ class TerminalApi(private val carrier: DshCarrier) {
         return TerminalStream(
             out.consumeAsFlow(),
             sender = { command ->
+                checkEndpoint(operation(owner, if (command.text("type") == "resize") "resize" else "write"))
                 if (closed) throw DshClosedException("terminal detached")
                 queue.addLast(inputEpoch to command)
                 if (!sending) {
