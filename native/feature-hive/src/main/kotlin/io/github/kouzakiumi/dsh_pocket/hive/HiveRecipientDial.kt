@@ -22,7 +22,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -127,6 +129,7 @@ internal fun HiveRecipientKey(view: HiveRoomView, enabled: Boolean, s: L10n) {
     val chosen = view.seats[dial.selected]
     val feedback = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     fun hold() {
         focus.clearFocus()
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -144,51 +147,46 @@ internal fun HiveRecipientKey(view: HiveRoomView, enabled: Boolean, s: L10n) {
             }
             .pointerInput(dial, enabled) {
                 awaitEachGesture {
-                    val down = awaitFirstDown()
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
                     down.consume()
                     var moved = false
-                    val keyCenter = Offset(size.width / 2f, size.height / 2f)
+                    var held = false
+                    val center = Offset(size.width / 2f, size.height / 2f)
                     val slop = 10.dp.toPx()
-                    var pending: PointerInputChange? = null
-                    val released = withTimeoutOrNull(180L) {
-                        var pressed = true
-                        while (pressed) {
-                            val next = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                ?: return@withTimeoutOrNull false
-                            if (next.isConsumed) return@withTimeoutOrNull false
-                            // Batched touch events can arrive before the hold timer runs.
-                            if (next.uptimeMillis - down.uptimeMillis >= 180L) {
-                                pending = next
+                    val started = down.uptimeMillis
+                    val at = down.position
+                    val timer = if (enabled) scope.launch {
+                        delay(180)
+                        held = true
+                        hold()
+                    } else null
+                    // Consume this key's movement before the side pull competes for the same pointer.
+                    try {
+                        while (true) {
+                            val next = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                            if (next == null || next.isConsumed) {
+                                if (held) dial.finish(null)
                                 break
                             }
                             next.consume()
-                            if ((next.position - down.position).getDistance() > slop) moved = true
-                            pressed = next.pressed
+                            // Batched touch events can arrive before the hold timer runs.
+                            if (enabled && !held && next.uptimeMillis - started >= 180L) {
+                                timer?.cancel()
+                                held = true
+                                hold()
+                            }
+                            if ((next.position - at).getDistance() > slop) moved = true
+                            if (held && moved && dial.open) dial.move(next.position - center) {
+                                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (!next.pressed) {
+                                if (!held && !moved) dial.menu = true
+                                if (held && moved && dial.open) dial.finish(dial.over)
+                                break
+                            }
                         }
-                        true
-                    }
-                    if (released != null && pending == null || !enabled) {
-                        if (released == true && !moved) dial.menu = true
-                        return@awaitEachGesture
-                    }
-                    hold()
-                    // Keep the original pointer owner. A modal window here cancels this gesture.
-                    while (true) {
-                        val next = pending ?: awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                        pending = null
-                        if (next == null || next.isConsumed || !dial.open) {
-                            dial.finish(null)
-                            break
-                        }
-                        next.consume()
-                        if ((next.position - down.position).getDistance() > slop) moved = true
-                        if (moved) dial.move(next.position - keyCenter) {
-                            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        if (!next.pressed) {
-                            if (moved) dial.finish(dial.over)
-                            break
-                        }
+                    } finally {
+                        timer?.cancel()
                     }
                 }
             }) {

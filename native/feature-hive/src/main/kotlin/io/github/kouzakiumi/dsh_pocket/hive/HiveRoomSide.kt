@@ -69,7 +69,7 @@ internal fun HiveRoomFrame(
                 }
             }
             val show = if (view != null && !wide) ({ settle(true) }) else null
-            val slide = if (show == null || dial.open) Modifier else Modifier.pointerInput(id, pixels) {
+            val slide = if (show == null) Modifier else Modifier.pointerInput(id, pixels) {
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
                     onDragStart = {
@@ -180,7 +180,7 @@ private fun HiveMemberRow(
     }
 }
 
-private fun L10n.ago(time: Long, now: Long): String {
+internal fun L10n.ago(time: Long, now: Long): String {
     val seconds = (now - time) / 1000L
     return when {
         seconds < 8 -> hiveJustNow
