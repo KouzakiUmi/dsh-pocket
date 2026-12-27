@@ -60,9 +60,19 @@ internal fun WebChrome.layout(): String {
         """:root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]{--dsh-frame-leading-clearance:84px!important}
            :root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]>[data-shell-leading]{left:48px!important}
            :root:root [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip]{padding-left:84px!important}"""
+    // The outer Compose surface already removes the system bars and IME. The browser
+    // still needs a *definite* height for the nested percentage-height DSH flex panels.
+    // Mirror WebPageInsets in 2.3.25 without applying those insets a second time.
+    val dialog = """:where(body,body>[data-document-portal])>[role="presentation"]:has(>[role="dialog"][aria-modal="true"])"""
+    val stage = """:where(body,body>[data-document-portal])>[role="dialog"][aria-modal="true"][class*="_backdrop"]>[class*="_stage"]"""
     val css = """:root{--dsh-app-inset-top:${top}px;--dsh-app-inset-bottom:0px;--dsh-app-inset-left:0px;
         --dsh-app-inset-right:0px;--dsh-app-lead:${lead}px;--dsh-app-lead-h:${maxOf(0, top - 6)}px;
-        --dsh-app-status:0px;--dsh-app-band:${band}px;--dsh-app-frame-bottom:0px;} $seat"""
+        --dsh-app-status:0px;--dsh-app-band:${band}px;--dsh-app-frame-bottom:0px;}
+        #root{position:fixed!important;inset:0!important;height:auto!important;min-height:0!important;margin:0!important}
+        html,body{overflow:hidden!important;overscroll-behavior:none!important}
+        $dialog,$stage{top:var(--dsh-app-inset-top)!important;bottom:0!important;left:0!important;right:0!important;height:auto!important}
+        $dialog>[role="dialog"]{max-height:100%}
+        $seat"""
     return """(function(){
         var html=document.documentElement;
         if('$mode') html.setAttribute('data-dsh-app-layout','$mode'); else html.removeAttribute('data-dsh-app-layout');
