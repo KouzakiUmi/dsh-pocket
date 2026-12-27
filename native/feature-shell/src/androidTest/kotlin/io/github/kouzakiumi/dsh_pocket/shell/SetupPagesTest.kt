@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalFeatureTileStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureTile
 import io.github.kouzakiumi.dsh_pocket.core.design.TileStyle
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,29 @@ class SetupPagesTest {
         compose.onNodeWithTag("table-tint-fill").assertIsSelected()
         click("table-tint-none")
         compose.onNodeWithTag("table-tint-none").assertIsSelected()
+    }
+
+    @Test fun featureEmptyViewsFollowTheSharedStyleAndRetainDisabledWorkspaceActions() {
+        var available by mutableStateOf(false)
+        var opens = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val style = if (available) TileStyle.geometric else TileStyle.glassy
+                CompositionLocalProvider(LocalFeatureTileStyle provides style) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        FeatureEmptyView(FeatureKind.subagents, strings.botsNoSubagents, compact = true)
+                        FeatureEmptyView(FeatureKind.workspace, strings.remoteWorkspaceEmpty,
+                            message = strings.remoteWorkspaceEmptyHint, enabled = available,
+                            action = strings.remoteWorkspaceAdd to { opens += 1 })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(strings.botsNoSubagents).assertExists()
+        compose.onNodeWithText(strings.remoteWorkspaceAdd).assertIsNotEnabled()
+        compose.runOnIdle { available = true }
+        compose.onNodeWithText(strings.remoteWorkspaceAdd).performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test fun desktopIconGridKeepsTheSelectedAliasAndRequiresAnImageBeforePinning() {

@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
@@ -222,8 +224,9 @@ fun WorkspaceManager(
                 }
             }
             if (workspaces.isEmpty()) item {
-                Text(strings.remoteWorkspaceEmpty, Modifier.padding(top = DshSpace.lg), style = MaterialTheme.typography.titleMedium)
-                Text(strings.remoteWorkspaceEmptyHint, style = MaterialTheme.typography.bodyMedium)
+                FeatureEmptyView(FeatureKind.workspace, strings.remoteWorkspaceEmpty,
+                    Modifier.padding(top = 40.dp, bottom = 24.dp), message = strings.remoteWorkspaceEmptyHint,
+                    action = strings.remoteWorkspaceAdd to onBrowse, enabled = canEdit)
             }
             // A LazyColumn may reuse a clickable semantics node for a different folder.
             // A retained action must stay bound to its original row and ordering.

@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.chat.rememberDelegationRows
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -117,7 +119,9 @@ fun SubagentsTab(
     }
     val delegations = rememberDelegationRows(frame, calls, strings)
     LazyColumn(Modifier.fillMaxSize().testTag("session-subagents")) {
-        if (nodes.isEmpty() && calls.isEmpty()) item { Text(strings.hubSessionNoSubagents, Modifier.padding(24.dp)) }
+        if (nodes.isEmpty() && calls.isEmpty()) item {
+            FeatureEmptyView(FeatureKind.subagents, strings.hubSessionNoSubagents, Modifier.padding(vertical = 24.dp))
+        }
         items(nodes, key = { it.id }) { node ->
             SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id)) {
                 if (current() && nodes.visited(node) != null) preview = node

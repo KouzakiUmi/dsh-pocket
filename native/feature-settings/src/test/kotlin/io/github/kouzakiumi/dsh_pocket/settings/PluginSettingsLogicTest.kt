@@ -27,6 +27,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginSettingsLogicTest {
+    @Test fun installedArtworkDoesNotReplaceAQueryErrorOrBrokenThirdPartySelection() {
+        val official = PluginBundle("builtin", official = true, installed = true)
+        val ready = PluginSettingsState(PluginHostCapabilities(canListBundles = true), bundles = listOf(official))
+        assertTrue(ready.showEmptyInstalled())
+        assertFalse(ready.copy(loading = true).showEmptyInstalled())
+        assertFalse(ready.copy(error = "unavailable").showEmptyInstalled())
+        assertFalse(ready.copy(query = "none").showEmptyInstalled())
+        assertFalse(ready.copy(capabilities = PluginHostCapabilities(canListPlugins = true)).showEmptyInstalled())
+        val broken = PluginBundle("third", enabled = true, error = PluginManagerError("missing"))
+        assertFalse(ready.copy(bundles = listOf(official, broken)).showEmptyInstalled())
+        assertFalse(ready.copy(bundles = listOf(PluginBundle("other", installed = true))).showEmptyInstalled())
+    }
+
     @Test fun oldTeamBundleRequiresCurrentWritableInventoryAndVerifiedReadback(): Unit = runBlocking {
         val disabled = PluginBundle(TEAM_PROFILE, installed = true, version = "1")
         val host = FakeGateway(bundles = listOf(disabled))

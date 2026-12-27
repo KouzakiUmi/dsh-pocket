@@ -111,7 +111,7 @@ internal fun CommunityPage(
             }
             if (current == null) return@LazyColumn
             if (current.empty && !plugins) item {
-                Text(strings.botsCommunityEmpty, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FeatureEmptyView(FeatureKind.community, strings.botsCommunityEmpty)
             }
             val loading = market == null
             val retry = market?.isFailure == true || (listings.isEmpty() && catalog?.partial == true)

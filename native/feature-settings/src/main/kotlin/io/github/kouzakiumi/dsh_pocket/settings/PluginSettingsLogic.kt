@@ -649,6 +649,11 @@ data class PluginSettingsState(
                 entry.title(locale).lowercase().contains(q)
         }
     }
+
+    /** Optional/official rows do not fill the installed section. Selected broken third-party rows still do. */
+    internal fun showEmptyInstalled(): Boolean =
+        capabilities.canListBundles && !loading && error == null && query.isBlank() &&
+            bundles.none { !it.official && (it.installed || (!it.optional && it.enabled && it.error != null)) }
 }
 
 /**

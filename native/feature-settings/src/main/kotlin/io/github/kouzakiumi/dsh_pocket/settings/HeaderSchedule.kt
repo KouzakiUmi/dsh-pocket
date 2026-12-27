@@ -106,7 +106,7 @@ private fun HeaderScheduleContent(
             if (failed) DshSettingsRow(strings.viewScheduleRefreshFailed, value = strings.commonRetry,
                 enabled = ready && !sending, onClick = { retry++ })
             if (task == null) {
-                if (tasks.isEmpty()) Text(strings.viewScheduleNone)
+                if (tasks.isEmpty()) FeatureEmptyView(FeatureKind.automation, strings.viewScheduleNone, compact = true)
                 for (row in tasks) {
                     val stamp = row.scheduledInstant()?.let {
                         if (it.isAfter(now.toInstant())) strings.viewScheduleNext(scheduleStamp(it, now, strings))

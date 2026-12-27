@@ -74,6 +74,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostPluginsRead
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsInstalledVersion
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoMatchingPlugins
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoThirdParty
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsPluginsDescription
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsBrowseMarket
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsReadingPlugins
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSettingsReadOnly
@@ -372,8 +375,15 @@ internal fun PluginSettingsContent(
                         else -> {
                             val bundles = state.filteredBundles(locale)
                             val plugins = state.filteredPlugins(locale)
+                            val showBrowse = onMarket != null && state.showEmptyInstalled()
+                            if (showBrowse && onMarket != null) item(key = "third-party-empty") {
+                                FeatureEmptyView(FeatureKind.plugins, strings.pluginsNoThirdParty,
+                                    Modifier.padding(top = 24.dp, bottom = 8.dp).testTag(PluginSettingsTags.Empty),
+                                    message = strings.pluginsPluginsDescription,
+                                    action = strings.pluginsBrowseMarket to onMarket, enabled = state.busyKeys.isEmpty())
+                            }
                             if (bundles.isEmpty() && plugins.isEmpty()) {
-                                item(key = "empty") {
+                                if (!showBrowse) item(key = "empty") {
                                     PluginStatusBox(
                                         text = if (state.query.isNotBlank()) {
                                             strings.pluginsNoMatchingPlugins
