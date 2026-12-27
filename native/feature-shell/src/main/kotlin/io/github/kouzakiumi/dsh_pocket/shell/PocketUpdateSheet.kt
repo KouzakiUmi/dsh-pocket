@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -52,7 +51,7 @@ internal fun PocketUpdateLaunch(
     LaunchedEffect(updates, lifecycle) {
         val after = android.os.SystemClock.elapsedRealtime() + 6000
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            updates.resumed(activity)
+            if (!show || !available) updates.resumed(activity)
             delay((after - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
             if (!show && updates.automatic() && available && view.hasWindowFocus() &&
                 ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) != true) show = true
@@ -134,9 +133,10 @@ private fun UpdateDialog(updates: PocketUpdates, s: L10n, onPair: (() -> Unit)?,
         previousTask = state.task
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
+    // About can own the foreground while the chat launch effect is stopped.
+    LaunchedEffect(lifecycle, activity) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (updates.state.value.ready != null) updates.refreshRoutes()
+            if (activity != null) updates.resumed(activity)
         }
     }
     if (!state.externalPrompt) PocketUpdateSheet(state, s, updates.canUpdate, onPair, dismiss) { action, input ->
@@ -313,8 +313,14 @@ internal fun PocketUpdateSheet(
             } else {
                 val context = LocalContext.current
                 val icon = remember(context) {
-                    runCatching { context.applicationInfo.loadIcon(context.packageManager).toBitmap(128, 128).asImageBitmap() }
-                        .getOrNull()
+                    runCatching {
+                        val bitmap = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.ARGB_8888)
+                        context.applicationInfo.loadIcon(context.packageManager).apply {
+                            setBounds(0, 0, bitmap.width, bitmap.height)
+                            draw(android.graphics.Canvas(bitmap))
+                        }
+                        bitmap.asImageBitmap()
+                    }.getOrNull()
                 }
                 val date = remember(state.published) {
                     state.published?.let {
