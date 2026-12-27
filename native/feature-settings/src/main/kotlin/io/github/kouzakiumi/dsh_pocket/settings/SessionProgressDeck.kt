@@ -295,18 +295,19 @@ private fun ActivityDetail(s: L10n, activity: DockActivity, progress: NativeChat
     val phrases = remember(s) { ActivityPhrases(s) }
     val turn = progress.turnStartedAt
     val step = progress.stepStartedAt
-    val value = key(phrases, copy, turn, step) {
+    val skew = progress.clockSkewMs
+    val value = key(phrases, copy, turn, step, skew) {
         val now = remember { System.currentTimeMillis() }
-        produceState(remember { phrases.line(copy, turn, step, now) }) {
+        produceState(remember { phrases.line(copy, turn, step, now, skew) }) {
             val start = step ?: turn ?: return@produceState
             while (true) {
                 val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(0L)
                 delay(ActivityWindow - elapsed % ActivityWindow)
-                value = phrases.line(copy, turn, step, System.currentTimeMillis())
+                value = phrases.line(copy, turn, step, System.currentTimeMillis(), skew)
             }
         }
     }
-    PillText(value.value, modifier)
+    PillText(if (activity.detail.isEmpty()) value.value else "${activity.detail} · ${value.value}", modifier)
 }
 
 @Composable

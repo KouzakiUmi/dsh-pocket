@@ -35,6 +35,7 @@ internal data class SessionSpan(
     val outcome: ApprovalOutcome? = null, val failed: Boolean = false, val cutShort: Boolean = false,
     val firstToken: Long? = null, val usage: TokenUsage? = null, val retries: Int = 0,
     val hasText: Boolean = false, val toolCalls: Int = 0,
+    val retryFailures: List<String> = emptyList(),
 ) {
     val waiting get() = kind == SpanKind.Approval || kind == SpanKind.Question
     val decodingMs get() = if (end != null && firstToken != null && end >= firstToken) end - firstToken else null
@@ -92,7 +93,7 @@ private class TurnBuilder(private val start: SessionTraceEvent) {
     private val spans = mutableListOf<SessionSpan>()
     private val starts = linkedMapOf<Int, Long>()
     private val attempts = mutableMapOf<Int, Long>()
-    private val retries = mutableMapOf<Int, Int>()
+    private val retries = mutableMapOf<Int, MutableList<String?>>()
     private val calls = linkedMapOf<Int, SessionSpan>()
     private val approvals = linkedMapOf<String, SessionSpan>()
 
@@ -108,13 +109,15 @@ private class TurnBuilder(private val start: SessionTraceEvent) {
             }
             Boundary -> boundary = maxOf(boundary, event.time)
             Attempt -> event.firstToken?.let { attempts[event.step] = minOf(it, attempts[event.step] ?: it) }
-            Retry -> retries[event.step] = retries.getOrDefault(event.step, 0) + 1
+            Retry -> retries.getOrPut(event.step) { mutableListOf() }.add(event.retryFailure)
             Reply -> {
                 step = maxOf(step, event.step)
+                val failures = retries.remove(event.step).orEmpty()
                 spans += SessionSpan(SpanKind.Model, event.seq, event.step, starts.remove(event.step) ?: boundary,
                     event.time, name = event.model, usage = event.usage, failed = event.failed,
                     firstToken = listOfNotNull(attempts.remove(event.step), event.firstToken).minOrNull(),
-                    retries = retries.remove(event.step) ?: 0, hasText = event.hasText, toolCalls = event.toolCalls)
+                    retries = failures.size, retryFailures = failures.filterNotNull(),
+                    hasText = event.hasText, toolCalls = event.toolCalls)
                 boundary = event.time
             }
             Call -> calls[event.seq] = SessionSpan(
@@ -152,8 +155,11 @@ private class TurnBuilder(private val start: SessionTraceEvent) {
         val open = approvals.values + calls.values.filterNot { it.seq in pending }
         for (span in open) spans += span.copy(end = end, cutShort = end != null)
         if (end == null && open.isEmpty() && starts.isEmpty()) starts[step + 1] = boundary
-        for ((number, time) in starts) spans += SessionSpan(SpanKind.Model, -1, number, time, end,
-            cutShort = end != null, firstToken = attempts[number], retries = retries[number] ?: 0)
+        for ((number, time) in starts) {
+            val failures = retries[number].orEmpty()
+            spans += SessionSpan(SpanKind.Model, -1, number, time, end, cutShort = end != null,
+                firstToken = attempts[number], retries = failures.size, retryFailures = failures.filterNotNull())
+        }
         spans.sortWith(compareBy({ it.start }, { if (it.seq < 0) Int.MAX_VALUE else it.seq }))
         return SessionTurn(start.turn, start.seq, endSeq, start.time, end, reason, spans)
     }

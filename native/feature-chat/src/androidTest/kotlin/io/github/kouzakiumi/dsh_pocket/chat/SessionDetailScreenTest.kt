@@ -35,6 +35,22 @@ class SessionDetailScreenTest {
         rule.onNodeWithTag("context-limit").assertDoesNotExist()
     }
 
+    @Test fun stepShowsOnlyTheFirstTwoMaskedFailureMessagesAndAllRetryAttempts() {
+        val turn = sessionTurnsOf(events + end).single()
+        val secret = "sk-" + "12345678".repeat(4)
+        val span = turn.spans.single().copy(retries = 4,
+            retryFailures = listOf("429", "token $secret", "skip this message"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionStepDetail(turn, span, SessionRows(items), s) {}
+            }
+        }
+        rule.onNodeWithTag("session-step-retries").performScrollTo()
+            .assertTextEquals("${s.activityStepRetryCount(4)} · 429 · token ${chatMaskedText(secret)}")
+        rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("skip this message", substring = true).assertDoesNotExist()
+    }
+
     @Test fun longOutputOpensAndJumpsWithoutShowingColourCodes() {
         val output = "\u001B[31mfirst\n" + "filler\n".repeat(150) + "last\u001B[0m"
         rule.setContent { DshTheme(darkTheme = false) { SessionOutputBlock(s.activityOutput, output, s) } }

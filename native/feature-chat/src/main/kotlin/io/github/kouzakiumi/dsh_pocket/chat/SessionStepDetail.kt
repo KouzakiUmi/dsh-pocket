@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -100,6 +101,18 @@ internal fun SessionStepDetail(
                         val output = span.usage?.outputTokens ?: 0
                         if (duration >= 200 && output > 0) sessionSpeedLabel(output * 1000.0 / duration)?.let {
                             DshSettingsRow(s.activityStepSpeed, value = s.activityStepTokenSpeed(it))
+                        }
+                    }
+                    if (span.retries > 0) {
+                        val summary = remember(span, s) {
+                            (listOf(s.activityStepRetryCount(span.retries.toLong())) +
+                                span.retryFailures.take(2).map(::chatMaskedText)).joinToString(" · ")
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(s.commonRetry, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.width(12.dp))
+                            Text(summary, Modifier.weight(1f).testTag("session-step-retries"),
+                                color = DshThemeTokens.colors.warning, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }

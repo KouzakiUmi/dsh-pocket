@@ -47,6 +47,28 @@ class SessionDetailTest {
         assertEquals(4, chatFileChanges(insert).single().hunks.single().newStart)
     }
 
+    @Test fun retryReasonsStayWithTheirStepAndBlankFailuresStillCount() {
+        val first = listOf(
+            SessionTraceEvent(Kind.Start, 1, 10, 1),
+            SessionTraceEvent(Kind.Step, 2, 20, 1, 1),
+            SessionTraceEvent(Kind.Retry, 3, 30, 1, 1),
+            SessionTraceEvent(Kind.Retry, 4, 40, 1, 1, retryFailure = "429"),
+        )
+        val open = sessionTurnsOf(first).single().spans.single()
+        assertEquals(2, open.retries)
+        assertEquals(listOf("429"), open.retryFailures)
+        val spans = sessionTurnsOf(first + listOf(
+            SessionTraceEvent(Kind.Reply, 5, 50, 1, 1),
+            SessionTraceEvent(Kind.Step, 6, 60, 1, 2),
+            SessionTraceEvent(Kind.Retry, 7, 70, 1, 2, retryFailure = "timeout"),
+            SessionTraceEvent(Kind.End, 8, 80, 1),
+        )).single().spans
+        assertEquals(2, spans.first().retries)
+        assertEquals(listOf("429"), spans.first().retryFailures)
+        assertTrue(spans.last().cutShort)
+        assertEquals(listOf("timeout"), spans.last().retryFailures)
+    }
+
     @Test fun tracesUseActualStartTimesAndCachedInputEvenForRepliesWithNoVisibleText() {
         val transcript = ChatTranscript()
         fun append(seq: Int, time: Int, type: String, data: String = "{}") {
