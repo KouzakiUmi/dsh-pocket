@@ -152,7 +152,7 @@ fun AgentRoute(
                     }
                 })
         } else {
-            AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, onBack)
+            AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(palette = palette, checklist = checklist, onSignIn = { backend ->
                     if (current() && backend.id !in hidden && controller.state.value.backends.any { it === backend }) {
                         model.signIn = backend.id
@@ -165,6 +165,7 @@ fun AgentRoute(
 internal fun AgentController.actions(
     loadImage: AgentImageReader? = null,
     enabled: (String) -> Boolean = { true },
+    current: () -> Boolean = { true },
     onBack: () -> Unit,
 ) = AgentScreenActions(
     loadImage = loadImage,
@@ -185,6 +186,7 @@ internal fun AgentController.actions(
     onSendMode = this::sendWithMode,
     onSendAttachments = this::sendAttachments,
     ownsRequest = this.activity::ownsRequest,
+    ownsComposer = { shown -> current() && activity.ownsComposer(shown) },
     onStop = this::stop,
     onRespond = this::respond,
     onAnswer = this::answerQuestion,
