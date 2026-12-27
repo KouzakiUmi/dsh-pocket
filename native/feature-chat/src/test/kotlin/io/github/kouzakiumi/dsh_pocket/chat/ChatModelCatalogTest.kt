@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelSelectionResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -19,7 +20,7 @@ class ChatModelCatalogTest {
     private fun rows(name: String) = ModelCatalog(choice, listOf("p"),
         listOf(ProviderGroup("p", "Provider", listOf(ModelInfo("p", "one", name)))), emptyList())
 
-    private class Session(override val sessionId: String) : ChatModelGateway {
+    private class Session(override val sessionId: String, val beforeWrite: suspend () -> Unit = {}) : ChatModelGateway {
         var writes = 0
         var reads = 0
         override suspend fun listModels(): ModelCatalog = error("Unexpected second catalog request")
@@ -29,8 +30,114 @@ class ChatModelCatalogTest {
         }
         override suspend fun setModelResult(provider: String, model: String, reasoningEffort: String?): ModelSelectionResult {
             writes++
+            beforeWrite()
             return ModelSelectionResult(ModelSelection(provider, model, reasoningEffort))
         }
+    }
+
+    @Test(timeout = 10_000) fun firstReadyNeverReplaysAFailedReadRegardlessOfTiming() = runBlocking {
+        for (readyBeforeFailure in listOf(false, true)) {
+            var calls = 0
+            val release = CompletableDeferred<Unit>()
+            val catalogs = ChatModelCatalog(this) {
+                if (++calls == 1) {
+                    release.await()
+                    error("Catalog refused or transport retry already exhausted")
+                }
+                rows("Manual reload")
+            }
+            catalogs.start()
+            yield()
+            if (readyBeforeFailure) catalogs.hostChanged(1)
+            release.complete(Unit)
+            val failure = catalogs.state.first { !it.loading }
+            if (!readyBeforeFailure) catalogs.hostChanged(1)
+            catalogs.start()
+            yield()
+            assertEquals(1, calls)
+            assertSame(failure, catalogs.state.value)
+            assertNull(failure.catalog)
+            catalogs.refresh()
+            assertEquals(rows("Manual reload"), catalogs.state.first { !it.loading }.catalog)
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test(timeout = 10_000) fun changedCatalogRetiresRetriesAndValidatesCurrentRoutesAndEfforts() = runBlocking {
+        val before = choice.copy(reasoningEffort = "high")
+        val after = choice.copy(reasoningEffort = "custom")
+        fun level(id: String): ModelCatalog {
+            val model = ModelInfo("p", "one", id, efforts = listOf(ReasoningEffort(id, id)))
+            return rows(id).copy(groups = listOf(ProviderGroup("p", "Provider", listOf(model))))
+        }
+        var data = level("high")
+        val catalogs = ChatModelCatalog(this) { data }
+        val session = Session("one") { error("Write refused") }
+        val sheet = ChatModelSheetController(session, this, catalogs)
+        sheet.load()
+        sheet.state.first { it.phase is ChatModelPhase.Ready }
+        sheet.select(before) { fail() }
+        sheet.state.first { it.pendingRetry == before }
+        sheet.retrySelection { fail() }
+        sheet.state.first { it.pendingRetry == before }
+        assertEquals(2, session.writes)
+        data = level("custom")
+        catalogs.hostChanged(2)
+        sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == data }
+        assertNull(sheet.state.value.pendingRetry)
+        sheet.retrySelection { fail() }
+        sheet.select(before) { fail() }
+        sheet.select(after.copy(provider = "old")) { fail() }
+        sheet.select(after.copy(model = "gone")) { fail() }
+        yield()
+        assertEquals(2, session.writes)
+        sheet.select(after) { fail() }
+        sheet.state.first { it.pendingRetry == after }
+        assertEquals(3, session.writes)
+        // Same IDs and levels, different account generation. The user must choose again.
+        catalogs.hostChanged(3)
+        sheet.state.first { it.pendingRetry == null }
+        sheet.retrySelection { fail() }
+        yield()
+        assertEquals(3, session.writes)
+        sheet.cancel()
+    }
+
+    @Test(timeout = 10_000) fun aQueuedSelectionIsDroppedIfTheCatalogChangesBeforeDispatch() = runBlocking {
+        var calls = 0
+        val catalogs = ChatModelCatalog(this) { rows((++calls).toString()) }
+        val session = Session("one")
+        val sheet = ChatModelSheetController(session, this, catalogs)
+        sheet.load()
+        sheet.state.first { it.phase is ChatModelPhase.Ready }
+        sheet.select(choice) { fail() }
+        catalogs.hostChanged(2)
+        sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == rows("2") }
+        assertNull(sheet.state.value.selecting)
+        assertEquals(0, session.writes)
+        sheet.cancel()
+    }
+
+    @Test(timeout = 10_000) fun aLateWriteFailureDoesNotRestoreARetryOnAnotherCatalog() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val catalogs = ChatModelCatalog(this) { rows((++calls).toString()) }
+        val session = Session("one") { release.await(); error("Late refusal") }
+        val sheet = ChatModelSheetController(session, this, catalogs)
+        sheet.load()
+        sheet.state.first { it.phase is ChatModelPhase.Ready }
+        sheet.select(choice) { fail() }
+        yield()
+        assertEquals(1, session.writes)
+        catalogs.hostChanged(2)
+        sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == rows("2") }
+        release.complete(Unit)
+        val failed = sheet.state.first { it.actionError != null }
+        assertNull(failed.pendingRetry)
+        sheet.retrySelection { fail() }
+        yield()
+        assertEquals(1, session.writes)
+        sheet.cancel()
     }
 
     @Test(timeout = 10_000) fun delayedHeaderRequestSurvivesSheetDismissalAndKeepsSeparateProjections() = runBlocking {

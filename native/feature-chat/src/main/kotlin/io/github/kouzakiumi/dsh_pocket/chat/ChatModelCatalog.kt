@@ -34,7 +34,9 @@ class ChatModelCatalog(
 
     /** A new session's first ready joins the login read. Later ready events mean reconnect. */
     fun hostChanged(revision: Long) {
-        if (revision > 1 || (revision == 1L && !result.value.loading && result.value.catalog == null)) refresh()
+        // SessionDirectory already owns the one interrupted-read retry. A late first ready
+        // must not replay an exhausted read or an authentication failure.
+        if (revision > 1L) refresh()
     }
 
     fun refresh() {

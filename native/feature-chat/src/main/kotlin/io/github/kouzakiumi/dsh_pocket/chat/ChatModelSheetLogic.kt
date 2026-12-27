@@ -203,9 +203,15 @@ internal class ChatModelSheetController(
     private var selectJob: Job? = null
     private var shown: ChatModelCatalog.Snapshot? = null
 
+    private fun accepts(snapshot: ChatModelCatalog.Snapshot?) =
+        shared == null || (snapshot != null && shared.accepts(snapshot))
+
     private suspend fun observeCatalog(catalogs: ChatModelCatalog) {
         catalogs.state.collectLatest { snapshot ->
             if (cancelled) return@collectLatest
+            // A retry belongs to the exact catalog in which the user picked the route.
+            // New credentials can reuse both the old model ID and its effort names.
+            if (_state.value.pendingRetry != null) _state.update { it.copy(pendingRetry = null) }
             val previous = _state.value.phase as? ChatModelPhase.Ready
             val catalog = snapshot.catalog
             when {
@@ -278,9 +284,13 @@ internal class ChatModelSheetController(
 
     fun select(selection: ModelSelection, onConfirmed: (ModelSelection) -> Unit) {
         if (cancelled) return
-        if (shared != null && shown?.let(shared::accepts) != true) return
+        val snapshot = shown
+        if (!accepts(snapshot)) return
         if (_state.value.selecting != null) return
-        if (_state.value.phase !is ChatModelPhase.Ready) return
+        val catalog = (_state.value.phase as? ChatModelPhase.Ready)?.catalog ?: return
+        val model = pickerGroups(catalog.groups).firstOrNull { it.id == selection.provider }
+            ?.models?.firstOrNull { it.id == selection.model } ?: return
+        if (selection.reasoningEffort != null && model.efforts.none { it.id == selection.reasoningEffort }) return
         val gen = ++selectGeneration
         _state.update {
             it.copy(
@@ -291,6 +301,10 @@ internal class ChatModelSheetController(
         }
         selectJob = scope.launch {
             try {
+                if (!accepts(snapshot)) {
+                    _state.update { it.copy(selecting = null) }
+                    return@launch
+                }
                 val result = gateway.setModelResult(
                     provider = selection.provider,
                     model = selection.model,
@@ -330,7 +344,7 @@ internal class ChatModelSheetController(
                                 phase = ready?.copy(currentSelection = outcome.actual) ?: current.phase,
                                 selecting = null,
                                 actionError = "",
-                                pendingRetry = selection,
+                                pendingRetry = selection.takeIf { accepts(snapshot) },
                                 defaultSaveFailed = defaultSaveFailed,
                             )
                         }
@@ -344,7 +358,7 @@ internal class ChatModelSheetController(
                     it.copy(
                         selecting = null,
                         actionError = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
-                        pendingRetry = selection,
+                        pendingRetry = selection.takeIf { accepts(snapshot) },
                     )
                 }
             }
