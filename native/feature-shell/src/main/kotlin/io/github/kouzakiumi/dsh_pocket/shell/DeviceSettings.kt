@@ -231,6 +231,8 @@ internal fun DeviceSettingsPage(
                     Slider(size, { size = it }, Modifier.padding(horizontal = 20.dp).testTag("chat-text-size"),
                         enabled = !saving, valueRange = 8f..32f, steps = 23,
                         onValueChangeFinished = { val chosen = size.roundToInt(); model.change { textSize(chosen) } })
+                    Toggle(strings.hubSettingsCollapseSteps, SwitchKey.FoldTurns, value.foldCompletedTurns,
+                        model, strings.hubSettingsCollapseStepsHint)
                     Toggle(strings.hubHardwareEnterSends, SwitchKey.HardwareEnter, value.hardwareEnterSends, model,
                         strings.hubHardwareEnterSendsHint)
                     if (hasEngine) Toggle(strings.hubSettingsVisualReplies, SwitchKey.VisualReplies, options.visualReplies,
@@ -339,7 +341,7 @@ internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Toggle(
+internal fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,
 ) {
     val busy by model.saving.collectAsState()

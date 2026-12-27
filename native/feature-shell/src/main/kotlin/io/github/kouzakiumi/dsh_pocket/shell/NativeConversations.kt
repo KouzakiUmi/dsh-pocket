@@ -1265,7 +1265,7 @@ private fun ChatListContent(
                                         val index = chat.session.state.value.items.indexOfFirst { it is UserChatItem && it.seq == seq }
                                         if (index >= 0) {
                                             timeline.onUserScroll()
-                                            timeline.listState.scrollToItem(index)
+                                            timeline.scrollToSourceItem(index)
                                             timeline.refreshPinned()
                                         } else model.error = strings.activityStepMissing
                                     }
@@ -1717,6 +1717,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         }
     }
     val workspaceCwd = frame.cwd
+    val turns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns)
+    CompositionLocalProvider(LocalChatTurnLayout provides turns) {
     WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
         ChatScreen(state, strings, ChatScreenCallbacks(
             showRequests = !callOpen, onEditor = { editor.field = it },
@@ -1863,5 +1865,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
             onLink = chatLinkHandler(model, chat, inbox, strings),
         ), Modifier.imePadding(), timeline = timeline)
+    }
     }
 }

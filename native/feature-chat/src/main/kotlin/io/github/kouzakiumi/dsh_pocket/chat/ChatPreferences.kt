@@ -23,6 +23,7 @@ data class ChatPreferences(
     val visualReplies: Boolean = true,
     val suggestions: Boolean = true,
     val animations: Boolean = true,
+    val foldCompletedTurns: Boolean = true,
 ) {
     init { require(textScale in 0.5f..2f) }
 }

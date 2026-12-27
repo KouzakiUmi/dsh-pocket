@@ -59,6 +59,8 @@ class NativeSettingsSearchIndexTest {
         assertEquals(ShellPage.Notifications, SwitchKey.Alerts.settingsPage)
         assertEquals(ShellPage.Performance, SwitchKey.Blur.settingsPage)
         assertEquals(ShellPage.Interface, SwitchKey.HardwareEnter.settingsPage)
+        assertEquals(ShellPage.Interface, SwitchKey.FoldTurns.settingsPage)
+        assertTrue(index.search(labels.hubSettingsCollapseSteps).any { it.id == "switch-FoldTurns" })
         assertEquals(labels.searchNeedsSlimShown,
             index.search(labels.hubSettingsCommunity).first { it.id == ShellPage.Community.name }.detail)
         assertEquals(ShellPage.Interface, simple.destination(ShellPage.Community))

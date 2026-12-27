@@ -133,7 +133,7 @@ private fun RevealVersion(
             timeline.onUserScroll()
             withFrameNanos { }
             if (!chat.owns(owner) || model.selection !== chat) return@LaunchedEffect
-            timeline.listState.scrollToItem(position)
+            timeline.scrollToSourceItem(position)
             timeline.refreshPinned()
             chat.revealReply = null
             return@LaunchedEffect

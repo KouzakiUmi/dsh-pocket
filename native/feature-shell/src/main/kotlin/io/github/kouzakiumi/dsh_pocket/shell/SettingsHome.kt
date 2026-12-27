@@ -178,6 +178,11 @@ internal fun SettingsHome(
                                     (page == ShellPage.Notifications && options.alerts.enabled && notifications == false),
                                 navigate = navigate,
                             )
+                            if (page == ShellPage.ChatTextSize) {
+                                DshSettingsDivider(indented = true)
+                                Toggle(strings.hubSettingsCollapseSteps, SwitchKey.FoldTurns,
+                                    options.chat.foldCompletedTurns, model, strings.hubSettingsCollapseStepsHint)
+                            }
                         }
                     }
                 }
