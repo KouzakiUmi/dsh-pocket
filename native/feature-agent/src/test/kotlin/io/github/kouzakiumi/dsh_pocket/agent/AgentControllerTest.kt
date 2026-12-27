@@ -554,7 +554,10 @@ class AgentControllerTest {
         assertEquals(1, ops("open"))
         pushes.tryEmit(AgentPush.Closed("claude/s1", "ended"))
         assertEquals(2, ops("open"))
-        assertEquals("/work", sent.last { it.first == "open" }.second["cwd"]?.jsonPrimitive?.content)
+        assertEquals(
+            Json.parseToJsonElement("""{"kind":"resume","sessionId":"s1","cwd":"/work"}"""),
+            sent.last { it.first == "open" }.second["target"],
+        )
         assertEquals(AgentConnection.Connected, chat.connection)
         assertEquals(AgentNotice.ChannelRestarted("Work"), controller.state.value.notice)
         assertEquals(0, ops("submit"))
