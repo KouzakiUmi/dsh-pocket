@@ -243,7 +243,7 @@ class PullRequestTest {
     }
 
     @Test fun resolvesExplicitPushUrlOnceWithLongestAliasFirstAndChecksFinalHost(): Unit = runBlocking {
-        suspend fun checkout(rewrite: String) = workspaceGit("/repo") {
+        suspend fun checkout(rewrite: String, repeated: String = "https://later.test/") = workspaceGit("/repo") {
             when (it) {
                 "/repo/.git/HEAD" -> "ref: refs/heads/main"
                 "/repo/.git/config" -> origin + """
@@ -252,7 +252,7 @@ class PullRequestTest {
                     [url "$rewrite"] # alias
                     insteadOf=work:org/
                     insteadOf=something-else:
-                    [url "https://other.test/"] insteadOf=work:org/
+                    [url "$repeated"] insteadOf=work:org/
                     [url "https://other.test/"] insteadOf=git@github.com:
                 """
                 "/repo/.git/refs/heads/main" -> sha
@@ -261,6 +261,8 @@ class PullRequestTest {
         }
         assertEquals("mine/app", checkout("git@github.com:mine/")?.head.toString())
         assertNull(checkout("https://elsewhere.test/mine/"))
+        // Reopening the first base appends to that earlier group, so it wins equal lengths.
+        assertNull(checkout("git@github.com:mine/", repeated = "https://other.test/"))
     }
 
     @Test fun detachedUnsafeOrAbsentCheckoutsDoNotReadArbitraryPaths(): Unit = runBlocking {
