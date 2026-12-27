@@ -178,6 +178,30 @@ class PaletteAndFontsTest {
         assertEquals(MonoFontChoice.maple, MonoFontChoice.fromPref("maple"))
     }
 
+    @Test
+    fun headerComposerAndPillStylesMatchBuiltInPacksAndDefault() {
+        val defaultStyle = DshThemeStyle.build(null, darkTheme = false)
+        val lightScheme = DshPalette.lightScheme(DshAccent.MIST)
+        val lightSurfaces = DshSurfaces.light(DshAccent.MIST)
+        assertEquals(null, defaultStyle.headerGlass(lightScheme))
+        assertEquals(lightSurfaces.chrome, defaultStyle.composerGlass(lightScheme, lightSurfaces))
+        assertEquals(androidx.compose.foundation.shape.CircleShape, defaultStyle.pillShape(44f))
+
+        val paperStyle = DshThemeStyle.build(ThemePack.PAPER, darkTheme = false)
+        val paperScheme = applyThemePackScheme(DshPalette.lightScheme(DshAccent.fromThemePack(ThemePack.PAPER)), ThemePack.PAPER, false)
+        val paperSurfaces = applyThemePackSurfaces(DshSurfaces.light(DshAccent.fromThemePack(ThemePack.PAPER)), ThemePack.PAPER, false, true)
+        assertEquals(Color.Transparent, paperStyle.headerGlass(paperScheme)?.fill)
+        assertEquals(paperStyle.composerFill ?: paperScheme.surfaceContainerLowest, paperStyle.composerGlass(paperScheme, paperSurfaces).fallbackFill)
+        assertEquals(paperStyle.composerBorder ?: paperScheme.outlineVariant, paperStyle.composerGlass(paperScheme, paperSurfaces).hairline)
+
+        val terminalStyle = DshThemeStyle.build(ThemePack.TERMINAL_NOIR, darkTheme = true)
+        val terminalScheme = applyThemePackScheme(DshPalette.darkScheme(DshAccent.fromThemePack(ThemePack.TERMINAL_NOIR)), ThemePack.TERMINAL_NOIR, true)
+        val terminalSurfaces = applyThemePackSurfaces(DshSurfaces.dark(DshAccent.fromThemePack(ThemePack.TERMINAL_NOIR)), ThemePack.TERMINAL_NOIR, true, true)
+        val terminalHeader = terminalStyle.headerGlass(terminalScheme)
+        assertTrue(terminalHeader != null && terminalHeader.hairline.alpha > 0f)
+        assertEquals(terminalStyle.composerBorder ?: terminalScheme.outline, terminalStyle.composerGlass(terminalScheme, terminalSurfaces).hairline)
+    }
+
     private fun argbOf(color: Color): Int {
         val a = (color.alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
         val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)

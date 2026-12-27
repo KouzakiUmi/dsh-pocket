@@ -1,8 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
 import android.content.res.AssetManager
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +13,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +80,77 @@ data class DshThemeStyle(
 
     fun cardShape(): CornerBasedShape = DshShapeTokens.cornerShape(cardRadius, style = shapes.cornerStyle)
     fun groupShape(): CornerBasedShape = DshShapeTokens.cornerShape(groupRadius, style = shapes.cornerStyle)
+
+    fun pillShape(heightDp: Float): CornerBasedShape = if (pack == null) CircleShape else {
+        DshShapeTokens.cornerShape(scaleRadius(heightDp / 2f).coerceIn(0f, 44f), style = shapes.cornerStyle)
+    }
+
+    /** Chat header capsule material; null keeps the active theme's chrome glass. */
+    fun headerGlass(colors: ColorScheme): GlassStyle? = when (components.headerStyle) {
+        ThemeHeaderStyle.glass -> null
+        ThemeHeaderStyle.ghost -> GlassStyle(
+            fill = Color.Transparent,
+            fallbackFill = Color.Transparent,
+            hairline = Color.Transparent,
+            rim = Color.Transparent,
+        )
+        ThemeHeaderStyle.outlined -> GlassStyle(
+            fill = Color.Transparent,
+            fallbackFill = Color.Transparent,
+            hairline = colors.outlineVariant,
+            rim = Color.Transparent,
+            hairlineWidthDp = 1f,
+        )
+        ThemeHeaderStyle.minimal -> GlassStyle(
+            fill = colors.surfaceContainerLow.copy(alpha = 0.72f),
+            fallbackFill = colors.surfaceContainerLow,
+            hairline = Color.Transparent,
+            rim = Color.Transparent,
+        )
+    }
+
+    /** Composer material shared by chat and room inputs, respecting pack fill/border overrides. */
+    fun composerGlass(colors: ColorScheme, surfaces: DshSurfaces): GlassStyle {
+        val base = when (components.composerStyle) {
+            ThemeComposerStyle.floatingGlass -> surfaces.chrome
+            ThemeComposerStyle.solidPaper -> GlassStyle(
+                fill = colors.surfaceContainerLowest,
+                fallbackFill = colors.surfaceContainerLowest,
+                hairline = colors.outlineVariant,
+                rim = Color.Transparent,
+                hairlineWidthDp = borderWidth.value.coerceIn(0.5f, 2.5f),
+            )
+            ThemeComposerStyle.outlined -> GlassStyle(
+                fill = colors.surface.copy(alpha = 0.92f),
+                fallbackFill = colors.surface,
+                hairline = colors.outline,
+                rim = Color.Transparent,
+                hairlineWidthDp = borderWidth.value.coerceIn(1f, 2.5f),
+            )
+        }
+        val fill = composerFill
+        val border = composerBorder
+        return if (fill == null && border == null) base else base.copy(
+            fill = fill ?: base.fill,
+            fallbackFill = fill?.compositeOver(colors.surface) ?: base.fallbackFill,
+            hairline = border ?: base.hairline,
+        )
+    }
+
+    /** Resolves the chat header title font from the active pack and user font preference. */
+    fun headerTitleTextStyle(base: TextStyle): TextStyle {
+        val role = FontResolver.resolveHeaderTitle(fontConfig, pack, loadedFonts)
+        val family = DshBundledFontLoader.resolveComposeFamily(
+            descriptor = role.descriptor,
+            families = fontFamilies,
+            assets = assets,
+            packFolderPath = pack?.folderPath,
+        )
+        return base.copy(
+            fontFamily = family,
+            fontFeatureSettings = if (role.disableLigatures) FontResolver.MONO_DISABLE_LIGATURES else base.fontFeatureSettings,
+        )
+    }
 
     fun bubbleShape(): CornerBasedShape = when (shapes.bubbleCorners) {
         ThemeBubbleCorners.uniform -> DshShapeTokens.cornerShape(bubbleRadius, style = shapes.cornerStyle)
@@ -202,6 +276,7 @@ val LocalDshColors = staticCompositionLocalOf { DshColors.LIGHT }
 val LocalDshSurfaces = staticCompositionLocalOf { DshSurfaces.light() }
 val LocalDshThemeStyle = staticCompositionLocalOf { DshThemeStyle() }
 val LocalDshDarkTheme = staticCompositionLocalOf { false }
+val LocalDshBackdropOverlay = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
 
 /** Convenience accessor for DSH design tokens inside any composable under [DshTheme]. */
 object DshThemeTokens {
@@ -281,11 +356,15 @@ fun DshTheme(
         LocalDshSurfaces provides dshSurfaces,
         LocalDshThemeStyle provides themeStyle,
     ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = typography,
-            shapes = shapes,
-            content = content,
-        )
+        CompositionLocalProvider(
+            LocalContentColor provides colorScheme.onSurface,
+        ) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = typography,
+                shapes = shapes,
+                content = content,
+            )
+        }
     }
 }

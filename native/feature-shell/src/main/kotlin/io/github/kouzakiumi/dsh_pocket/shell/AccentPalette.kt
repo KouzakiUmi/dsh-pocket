@@ -53,6 +53,7 @@ internal fun paletteHue(hue: Double, chroma: Double = .11) =
 @Composable
 internal fun AccentPalette(
     s: L10n, appearance: AppearanceSnapshot, wallpaper: Int?, saving: Boolean,
+    showHeader: Boolean = true,
     select: (AccentSourcePreference, String?, Long?) -> Unit,
 ) {
     val dark = DshThemeTokens.isDark
@@ -60,7 +61,7 @@ internal fun AccentPalette(
     val custom = appearance.accentSource == AccentSourcePreference.CUSTOM
     val swatches = accentPresets(s) + (DshAccent.CUSTOM_ID to s.pluginsCustomColor)
     Column(settingFocus("shellAccentColor").fillMaxWidth().testTag("choice-accent")) {
-        Text(s.pluginsColors, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        if (showHeader) Text(s.pluginsColors, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
             val count = if (maxWidth < 42.dp * swatches.size) 4 else swatches.size
@@ -87,7 +88,9 @@ internal fun AccentPalette(
                                 if (rainbow) Box(Modifier.size(17.dp).background(
                                     if (custom) seed else MaterialTheme.colorScheme.surface, CircleShape))
                             }
-                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2,
+                            Text(label, style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
                                 textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                         }
                     }

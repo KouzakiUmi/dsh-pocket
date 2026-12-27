@@ -135,6 +135,49 @@ class NativeSettingsSearchIndexTest {
         assertTrue(index.search(labels.viewScheduleTitle).first { it.id == ShellPage.Schedules.name }.feature)
     }
 
+    @Test fun themePacksSearchAndAppearanceSummaryReflectActiveAccentOrPack() {
+        val zh = L10n.forTag("zh")
+        val index = settingsSearchIndex(zh, full)
+        val hit = index.search("主题包").first { it.id == "Appearance/themePacks" }
+        assertEquals(ShellPage.Appearance, hit.targetPage())
+        assertTrue(index.search("素纸").any { it.id == "Appearance/themePacks" })
+
+        val base = io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot(
+            language = io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppLanguagePreference.ZH,
+            themeMode = io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference.SYSTEM,
+            accentSource = io.github.kouzakiumi.dsh_pocket.core.platform.storage.AccentSourcePreference.PRESET,
+            accentPresetId = "daiqing",
+            accentCustomColor = 0xff4b67b4L,
+            themePackId = null,
+            notifyColor = null,
+            uiFont = io.github.kouzakiumi.dsh_pocket.core.platform.storage.UiFontPreference.FOLLOW_THEME,
+            monoFont = io.github.kouzakiumi.dsh_pocket.core.platform.storage.MonoFontPreference.FOLLOW_THEME,
+        )
+        val opts = ShellOptions(
+            alerts = ShellNotificationPrefs(),
+            chat = io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences(),
+            visualReplies = true,
+            performance = PerformanceMode.Auto,
+            refresh = RefreshMode.Auto,
+            autoStart = true,
+            blur = true,
+            animations = true,
+            lightweight = false,
+            simple = false,
+            recentSearches = emptyList(),
+            overrides = emptySet(),
+        )
+        val presetConfig = ShellConfiguration(base, opts, io.github.kouzakiumi.dsh_pocket.core.design.DshAccent.DAIQING, null)
+        assertEquals("${zh.shellAccentDaiqing} · ${zh.commonFollowSystem}",
+            appearanceSummary(zh, presetConfig, zh.commonFollowSystem))
+
+        val paper = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER
+        val packConfig = ShellConfiguration(base.copy(themePackId = paper.id), opts,
+            io.github.kouzakiumi.dsh_pocket.core.design.DshAccent.fromThemePack(paper), paper)
+        assertEquals("${paper.displayName(zh.locale.tag)} · ${zh.commonFollowSystem}",
+            appearanceSummary(zh, packConfig, zh.commonFollowSystem))
+    }
+
     private fun synonym(text: String, normalized: String) = Synonym(text, normalized)
 
     private fun words(title: String, path: String = "", synonyms: List<Synonym> = emptyList()) =

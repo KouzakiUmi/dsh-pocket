@@ -34,13 +34,17 @@ internal fun featureKind(id: String): FeatureKind? = when (id) {
 }
 
 @Composable
-internal fun TileStylePicker(s: L10n, selected: TileStyle, enabled: Boolean, choose: (TileStyle) -> Unit) {
+internal fun TileStylePicker(
+    s: L10n, selected: TileStyle, enabled: Boolean, showHeader: Boolean = true, choose: (TileStyle) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val dark = DshThemeTokens.isDark
     val shape = MaterialTheme.shapes.medium
     Column(Modifier.padding(16.dp)) {
-        Text(s.pluginsFeatureIcons, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(12.dp))
+        if (showHeader) {
+            Text(s.pluginsFeatureIcons, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+        }
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (style in TileStyle.entries) {
                 val picked = selected == style

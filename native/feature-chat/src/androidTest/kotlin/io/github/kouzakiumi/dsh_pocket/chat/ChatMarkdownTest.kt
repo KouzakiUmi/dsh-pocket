@@ -40,6 +40,25 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun themedHeadingsBulletsAndCodeBlocksRenderAcrossBuiltInPacks() {
+        val sample = "## Title\n\n- Alpha\n- Beta\n\n```kotlin\nval x = 1\n```"
+        val pack = mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(
+            io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER,
+        )
+        rule.setContent {
+            DshTheme(darkTheme = pack.value == io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR, themePack = pack.value) {
+                ChatMarkdown(sample, visualStrings = L10n.forTag("en"))
+            }
+        }
+        rule.onNodeWithText("Title").assertIsDisplayed()
+        rule.onNodeWithText("Alpha").assertIsDisplayed()
+        rule.onNodeWithTag("markdown_code_block").assertIsDisplayed()
+        rule.runOnIdle { pack.value = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR }
+        rule.onNodeWithText("Title").assertIsDisplayed()
+        rule.onNodeWithText("Beta").assertIsDisplayed()
+        rule.onNodeWithTag("markdown_code_block").assertIsDisplayed()
+    }
+
     @Test fun miniAppReportsErrorsAndOnlyRequestsADraftOnExplicitAction() {
         val strings = L10n.forTag("en")
         var draft = ""

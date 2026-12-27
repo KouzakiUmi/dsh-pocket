@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -94,8 +95,10 @@ internal fun SettingsHome(
         onPauseOrDispose {}
     }
     val hostName = if (remote) strings.commonRemoteHost else strings.commonThisPhone
+    val appearanceAccent = model.hostUi.active.accent?.let(::hostAccent) ?: config.accent
+    val appearanceDot = appearanceAccent.seedFor(DshThemeTokens.isDark)
     fun detail(page: ShellPage): String? = when (page) {
-        ShellPage.Appearance -> listOfNotNull(config.pack?.displayName(strings.locale.tag), mode).joinToString(" · ")
+        ShellPage.Appearance -> appearanceSummary(strings, config, mode)
         ShellPage.ChatTextSize -> chatSizeLabel(options.chat.textScale)
         ShellPage.Language -> config.appearance.language.displayName(strings)
         ShellPage.Interface -> (if (options.webHome) strings.stateUiWeb else strings.stateUiNative).let {
@@ -177,6 +180,7 @@ internal fun SettingsHome(
                                 enabled = !saving || (page != ShellPage.Language && page != ShellPage.ChatTextSize),
                                 warning = (page == ShellPage.Background && battery == false) ||
                                     (page == ShellPage.Notifications && options.alerts.enabled && blocked != null),
+                                accentDot = appearanceDot.takeIf { page == ShellPage.Appearance },
                                 navigate = navigate,
                             )
                             if (page == ShellPage.ChatTextSize) {
@@ -192,10 +196,16 @@ internal fun SettingsHome(
     }
 }
 
+internal fun appearanceSummary(strings: L10n, config: ShellConfiguration, mode: String): String {
+    val name = config.pack?.displayName(strings.locale.tag) ?: accentLabel(strings, config.appearance)
+    return listOf(name, mode).joinToString(" · ")
+}
+
 @Composable
 private fun HomeRow(
     page: ShellPage, strings: L10n, icon: Int, hue: Int, detail: String?,
-    enabled: Boolean = true, warning: Boolean = false, tag: String = "settings-${page.name}",
+    enabled: Boolean = true, warning: Boolean = false, accentDot: Color? = null,
+    tag: String = "settings-${page.name}",
     navigate: (ShellPage) -> Unit,
 ) {
     val below = LocalDensity.current.fontScale > 1.2f
@@ -205,9 +215,14 @@ private fun HomeRow(
         leading = { DshSettingsIconBadge(tintIndex = hue) { ChatGlyph(icon, size = 20, color = tint) } },
         subtitle = detail?.takeIf { below },
         trailing = if (below || detail.isNullOrBlank()) null else ({
-            Text(detail, Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.bodyMedium,
-                color = if (warning) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (accentDot != null) {
+                    Box(Modifier.size(10.dp).background(accentDot, CircleShape).testTag("settings-appearance-dot"))
+                }
+                Text(detail, Modifier.widthIn(max = 140.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = if (warning) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }),
         showChevron = true, onClick = { navigate(page) },
     )
@@ -219,29 +234,62 @@ internal fun SettingsAppearance(
     mode: io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference,
     navigate: (ShellPage) -> Unit, back: () -> Unit,
 ) {
+    val ui = model.hostUi.active
+    val saving by model.saving.collectAsState()
+    val failed by model.saveFailed.collectAsState()
+    val wallpaper = rememberWallpaperSeed(
+        config.appearance.accentSource == io.github.kouzakiumi.dsh_pocket.core.platform.storage.AccentSourcePreference.WALLPAPER,
+    )
     DshSettingsScaffold(
         title = strings.pluginsTheme, modifier = Modifier.testTag("page-Appearance"),
         onNavigateBack = back, backContentDescription = strings.commonBack,
     ) {
-        item {
-            DshSettingsSection {
-                val ui = model.hostUi.active
-                val saving by model.saving.collectAsState()
+        if (failed) item(key = "save-failed") {
+            Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.error)
+        }
+        item(key = "mode") {
+            DshSettingsSection(title = strings.hubThemeLightDark) {
                 HostModeSource(model.hostUi, strings)
                 AppearanceModes(strings, mode, !saving && ui.themeMode == null,
                     ui.accent?.let(::hostAccent) ?: config.accent, config.pack) { selected ->
                     model.applyMode(selected)
                 }
-                AppearanceChoices(model, config.appearance, config.pack, strings, showLanguage = false)
             }
         }
-        if (model.launcherIcons != null) item { LauncherOptions(strings, model.launcherIcons) }
-        item {
-            DshSettingsSection {
-                DshSettingsRow(strings.launchScreenTitle, subtitle = strings.launchFooter,
-                    onClick = { navigate(ShellPage.LaunchScreen) })
-                DshSettingsRow(strings.wallpaperTitle, subtitle = strings.wallpaperFooterMedia,
-                    onClick = { navigate(ShellPage.Wallpaper) })
+        item(key = "colors") {
+            DshSettingsSection(title = strings.pluginsColors) {
+                AccentPalette(strings, config.appearance, wallpaper, saving, showHeader = false) { source, preset, color ->
+                    model.save { chooseAccent(source, preset, color) }
+                }
+            }
+        }
+        item(key = "fonts") {
+            DshSettingsSection(title = strings.hubSettingsFonts) {
+                FontChoiceRows(model, config.appearance, strings, saving)
+            }
+        }
+        item(key = "tiles") {
+            DshSettingsSection(settingFocus("pluginsFeatureIcons"), title = strings.pluginsFeatureIcons) {
+                TileStylePicker(strings, LocalFeatureTileStyle.current, !saving, showHeader = false) {
+                    model.change { tileStyle(it) }
+                }
+            }
+        }
+        if (model.launcherIcons != null) item(key = "launcher") { LauncherOptions(strings, model.launcherIcons) }
+        item(key = "launch-screen") {
+            DshSettingsSection(title = strings.launchScreenTitle, footer = strings.launchFooter) {
+                DshSettingsRow(strings.launchScreenTitle, onClick = { navigate(ShellPage.LaunchScreen) })
+            }
+        }
+        item(key = "wallpaper") {
+            DshSettingsSection(title = strings.wallpaperTitle, footer = strings.wallpaperFooterMedia) {
+                DshSettingsRow(strings.wallpaperTitle, onClick = { navigate(ShellPage.Wallpaper) })
+            }
+        }
+        item(key = "theme-packs") {
+            DshSettingsSection(settingFocus("themePacks"), title = strings.studio("主题包", "Theme Packs")) {
+                ThemePacksSection(model, config.pack, strings, saving)
             }
         }
     }

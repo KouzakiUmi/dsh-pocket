@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshSurfaces
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import io.github.kouzakiumi.dsh_pocket.settings.pluginToolCard
@@ -596,11 +597,16 @@ private fun HostDestinations(
                             selected.session.state.value.actions?.let(selected::owns) == true &&
                             model.sessions.any { it.sessionId == id && !it.isSubagent } })
                 }
-                CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatModelSetup provides setup,
-                    LocalChatModelCatalog provides catalogs, LocalChatModelExtras provides extras,
+                CompositionLocalProvider(
+                    LocalHeaderCatalog provides catalog,
+                    LocalChatModelSetup provides setup,
+                    LocalChatModelCatalog provides catalogs,
+                    LocalChatModelExtras provides extras,
+                    LocalDshSurfaces provides if (wallpaper) DshThemeTokens.surfaces.copy(hasWallpaper = true) else DshThemeTokens.surfaces,
                     LocalChatPreferences provides options.chat.copy(
-                    wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
-                )) {
+                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                    ),
+                ) {
                     ChatListContent(
                         visits = shell.visits, updates = shell.updates, botAlerts = botAlerts, memberBack = memberBack,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,

@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -79,6 +80,26 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun turnDividerRendersBetweenAssistantAndUserOnlyWhenEnabledByThemePack() {
+        val s = L10n.forTag("en")
+        val items = listOf(
+            UserChatItem(1, 0L, "First", emptyList(), emptyList()),
+            AssistantChatItem("a1", "Answer", "", seq = 2),
+            UserChatItem(3, 0L, "Second", emptyList(), emptyList()),
+        )
+        var pack by mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(null)
+        rule.setContent {
+            DshTheme(darkTheme = pack == io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR, themePack = pack) {
+                ChatTimeline(items, buildChatTimelineLabels(s))
+            }
+        }
+        rule.onAllNodesWithTag("chat-turn-divider").assertCountEquals(0)
+        rule.runOnIdle { pack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER }
+        rule.onAllNodesWithTag("chat-turn-divider").assertCountEquals(1)
+        rule.runOnIdle { pack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR }
+        rule.onAllNodesWithTag("chat-turn-divider").assertCountEquals(1)
+    }
 
     @Test fun backgroundJobInboxIsCollapsedMaskedAndPlainAndAReplacementNeverInheritsExpansion() {
         val strings = L10n.forTag("en")

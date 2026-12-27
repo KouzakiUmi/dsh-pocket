@@ -243,7 +243,7 @@ internal fun DeviceSettingsPage(
         }
         when (page) {
             ShellPage.Interface -> item {
-                DshSettingsSection(Modifier.selectableGroup(), title = strings.hubInterfaceHome) {
+                DshSettingsSection(settingFocus("hubInterfaceHome").selectableGroup(), title = strings.hubInterfaceHome) {
                     for (web in listOf(false, true)) {
                         val active = web == options.webHome
                         val choose = { if (!saving && !active) model.change { interfaceMode(web) } }
@@ -255,14 +255,14 @@ internal fun DeviceSettingsPage(
                             trailing = { RadioButton(active, onClick = null, enabled = !saving) })
                     }
                 }
-                DshSettingsSection(title = strings.commonWeb) {
-                    DshSettingsRow(strings.hubInterfaceOpenWeb, Modifier.testTag("settings-open-web"),
+                DshSettingsSection(settingFocus("commonWeb"), title = strings.commonWeb) {
+                    DshSettingsRow(strings.hubInterfaceOpenWeb, settingFocus("hubInterfaceOpenWeb").testTag("settings-open-web"),
                         enabled = options.webHome || available,
                         subtitle = if (options.webHome || available) null else strings.webHostUnavailable,
                         onClick = { if (options.webHome) returnHome() else if (ownsLogin()) preview = true })
                     DshSettingsSwitchRow(strings.hubInterfacePhoneLayout, options.webPhoneLayout,
-                        { value -> model.change { phoneLayout(value) } }, enabled = !saving,
-                        subtitle = strings.hubSettingsWebPhoneLayoutHint)
+                        { value -> model.change { phoneLayout(value) } }, settingFocus("hubInterfacePhoneLayout"),
+                        enabled = !saving, subtitle = strings.hubSettingsWebPhoneLayoutHint)
                 }
                 DshSettingsSection(title = strings.hubSettingsChat) {
                     DshSettingsSwitchRow(strings.slimTitle, options.simple,
@@ -415,7 +415,7 @@ internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
 @Composable
 internal fun TableTintSection(s: L10n, selectedTint: ChatTableTint, enabled: Boolean, select: (ChatTableTint) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    DshSettingsSection(Modifier.selectableGroup(), title = s.hubTableTint) {
+    DshSettingsSection(settingFocus("hubTableTint").selectableGroup(), title = s.hubTableTint) {
         for (tint in ChatTableTint.entries) {
             val (title, description) = when (tint) {
                 ChatTableTint.Follow -> s.hubTableTintFollow to s.hubTableTintFollowHint
@@ -451,8 +451,12 @@ internal fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,
 ) {
     val busy by model.saving.collectAsState()
-    DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
-        settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+    val feedback = LocalDshFeedback.current
+    DshSettingsSwitchRow(title, value, { next ->
+        model.change { set(key, next) }
+        if (next && key == SwitchKey.Haptics) feedback.emit(DshBeat.On, haptic = true, sound = false)
+        if (next && key == SwitchKey.Sounds) feedback.emit(DshBeat.On, haptic = false, sound = true)
+    }, settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
 }
 
 @Composable

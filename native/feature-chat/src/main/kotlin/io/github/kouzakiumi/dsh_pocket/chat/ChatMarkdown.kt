@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,10 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -74,6 +80,11 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeAssistantStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeBulletStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeBlockStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeHeaderStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeadingStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
@@ -290,16 +301,35 @@ private fun MarkdownBlockList(
                         4 -> 15.5f
                         else -> 14.5f
                     }
+                    val variant = style.components.headingStyle
                     val headingBase = MaterialTheme.typography.titleMedium.copy(
                         fontSize = (if (secondary) rawSize * 0.92f else rawSize).sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (secondary) colors.textTertiary else (style.heading ?: scheme.onSurface),
+                        color = if (secondary) colors.textTertiary else (
+                            style.heading ?: if (variant == ThemeHeadingStyle.accent) scheme.primary else scheme.onSurface
+                        ),
                     )
                     val headingStyle = style.headingTextStyle(headingBase)
+                    val decoration = when {
+                        secondary -> Modifier
+                        variant == ThemeHeadingStyle.underline && block.level <= 2 -> Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                drawLine(scheme.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+                            }
+                            .padding(bottom = 4.dp)
+                        variant == ThemeHeadingStyle.marker -> Modifier
+                            .drawBehind {
+                                val w = 3.dp.toPx()
+                                drawLine(style.rule ?: scheme.primary, Offset(w / 2f, 0f), Offset(w / 2f, size.height), w)
+                            }
+                            .padding(start = 11.dp)
+                        else -> Modifier
+                    }
                     Text(
                         text = buildInlineAnnotatedString(block.inlines, headingStyle, onLink),
                         style = headingStyle,
-                        modifier = Modifier.padding(top = if (block.level <= 2) DshSpace.xs else 0.dp),
+                        modifier = Modifier.padding(top = if (block.level <= 2) DshSpace.xs else 0.dp).then(decoration),
                     )
                 }
 
@@ -397,25 +427,35 @@ private fun MarkdownBlockList(
                 }
 
                 is MarkdownBlock.ListBlock -> {
+                    val bullet = if (!secondary && !block.ordered) style.components.bulletStyle else ThemeBulletStyle.dot
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (item in block.items) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Top,
                             ) {
-                                val leading = when (item.checked) {
-                                    true -> "☑"
-                                    false -> "☐"
-                                    null -> item.marker
+                                if (!block.ordered && item.checked == null) {
+                                    MarkdownBulletMark(
+                                        bullet = bullet,
+                                        color = colors.textTertiary,
+                                        fontSizeSp = if (baseBody.fontSize.value.isFinite()) baseBody.fontSize.value else 16f,
+                                        modifier = Modifier.width(22.dp).padding(end = 6.dp),
+                                    )
+                                } else {
+                                    val leading = when (item.checked) {
+                                        true -> "☑"
+                                        false -> "☐"
+                                        null -> item.marker
+                                    }
+                                    Text(
+                                        text = leading,
+                                        style = baseBody.copy(
+                                            color = if (item.checked == true) scheme.primary else colors.textTertiary,
+                                            fontWeight = if (block.ordered) FontWeight.Medium else FontWeight.Normal,
+                                        ),
+                                        modifier = Modifier.widthIn(min = 22.dp).padding(end = 6.dp),
+                                    )
                                 }
-                                Text(
-                                    text = leading,
-                                    style = baseBody.copy(
-                                        color = if (item.checked == true) scheme.primary else colors.textTertiary,
-                                        fontWeight = if (block.ordered) FontWeight.Medium else FontWeight.Normal,
-                                    ),
-                                    modifier = Modifier.widthIn(min = 22.dp).padding(end = 6.dp),
-                                )
                                 MarkdownBlockList(
                                     blocks = item.blocks,
                                     modifier = Modifier.weight(1f),
@@ -593,18 +633,45 @@ internal fun MarkdownCodeBlock(
         if (diff) AnnotatedString("") else highlightCodeSimple(block.code, style.syntax)
     }
 
+    val surfaces = DshThemeTokens.surfaces
+    val scheme = MaterialTheme.colorScheme
+    val codeStyle = style.components.codeBlockStyle
+    val framed = style.pack != null && style.components.assistantStyle in setOf(
+        ThemeAssistantStyle.card,
+        ThemeAssistantStyle.quote,
+        ThemeAssistantStyle.glass,
+    )
+    val wellBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
+    val boxFill = when (codeStyle) {
+        ThemeCodeBlockStyle.well -> colors.codeWellBg
+        ThemeCodeBlockStyle.outlined -> if (framed) colors.codeWellBg else scheme.surface.copy(alpha = 0.72f)
+        ThemeCodeBlockStyle.card -> surfaces.card.fallbackFill
+    }
+    val headerFill = when {
+        style.components.codeHeaderStyle == ThemeCodeHeaderStyle.plain -> Color.Transparent
+        codeStyle == ThemeCodeBlockStyle.well -> colors.codeWellHeader
+        codeStyle == ThemeCodeBlockStyle.outlined -> colors.codeWellHeader.copy(alpha = 0.45f)
+        else -> colors.codeWellHeader.copy(alpha = if (surfaces.hasWallpaper) 0.50f else 0.70f)
+    }
+    val boxBorderColor = if (codeStyle == ThemeCodeBlockStyle.outlined) scheme.outlineVariant else wellBorder
+    val boxBorderWidth = if (style.pack == null) 0.5.dp else if (codeStyle == ThemeCodeBlockStyle.outlined) {
+        style.borderWidth.value.coerceIn(1f, 2f).dp
+    } else {
+        style.borderWidth.value.coerceIn(0.5f, 2f).dp
+    }
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("markdown_code_block"),
         shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
-        color = colors.codeWellBg,
-        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+        color = boxFill,
+        border = BorderStroke(boxBorderWidth, boxBorderColor),
         tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.codeWellHeader)
+                    .background(headerFill)
                     .heightIn(min = 38.dp)
                     .padding(start = DshSpace.md, end = DshSpace.xs),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1082,6 +1149,54 @@ internal object MarkdownIcons {
                 pathBuilder = body,
             )
         }.build()
+}
+
+@Composable
+private fun MarkdownBulletMark(bullet: ThemeBulletStyle, color: Color, fontSizeSp: Float, modifier: Modifier = Modifier) {
+    val lineHeightDp = (fontSizeSp * 1.45f).dp
+    Canvas(modifier.height(lineHeightDp)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val radius = (fontSizeSp * 0.14f).dp.toPx().coerceAtLeast(2f)
+        when (bullet) {
+            ThemeBulletStyle.dot -> drawCircle(color = color, radius = radius, center = Offset(cx, cy))
+            ThemeBulletStyle.square -> drawRect(
+                color = color,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+            )
+            ThemeBulletStyle.diamond -> {
+                val d = radius * 1.3f
+                val diamond = Path().apply {
+                    moveTo(cx, cy - d)
+                    lineTo(cx + d, cy)
+                    lineTo(cx, cy + d)
+                    lineTo(cx - d, cy)
+                    close()
+                }
+                drawPath(diamond, color = color)
+            }
+            ThemeBulletStyle.dash -> {
+                val half = (fontSizeSp * 0.2f).dp.toPx()
+                drawLine(color = color, start = Offset(cx - half, cy), end = Offset(cx + half, cy),
+                    strokeWidth = (fontSizeSp * 0.09f).dp.toPx().coerceAtLeast(1.5f), cap = StrokeCap.Round)
+            }
+            ThemeBulletStyle.arrow -> {
+                val w = (fontSizeSp * 0.1f).dp.toPx()
+                val h = (fontSizeSp * 0.2f).dp.toPx()
+                val chevron = Path().apply {
+                    moveTo(cx - w, cy - h)
+                    lineTo(cx + w, cy)
+                    lineTo(cx - w, cy + h)
+                }
+                drawPath(chevron, color = color, style = Stroke(
+                    width = (fontSizeSp * 0.09f).dp.toPx().coerceAtLeast(1.5f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ))
+            }
+        }
+    }
 }
 
 // Text supplied by a model is only a preview. Controls require a host projection.

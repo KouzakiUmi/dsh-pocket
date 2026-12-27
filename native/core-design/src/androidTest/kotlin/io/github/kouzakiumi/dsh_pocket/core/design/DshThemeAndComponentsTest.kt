@@ -36,6 +36,23 @@ class DshThemeAndComponentsTest {
     val rule = createComposeRule()
 
     @Test
+    fun darkThemeSettingsSectionProvidesOnSurfaceContentColor() {
+        var observed: androidx.compose.ui.graphics.Color? = null
+        var expected: androidx.compose.ui.graphics.Color? = null
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                expected = MaterialTheme.colorScheme.onSurface
+                DshSettingsSection(title = "Group") {
+                    observed = androidx.compose.material3.LocalContentColor.current
+                    Text("Label")
+                }
+            }
+        }
+        assertEquals(expected, observed)
+        assertTrue(observed != androidx.compose.ui.graphics.Color.Black)
+    }
+
+    @Test
     fun dshThemeProvidesLightDarkAndThemePackTokens() {
         var darkObserved: Boolean? = null
         var packObserved: String? = null

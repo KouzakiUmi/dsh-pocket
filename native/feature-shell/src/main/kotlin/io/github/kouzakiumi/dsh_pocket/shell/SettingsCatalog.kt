@@ -165,6 +165,9 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(AppearancePage, "pluginsFeatureIcons") { it.pluginsFeatureIcons to it.searchKwTileStyle }
     row(AppearancePage, "hubSettingsUiFont") { it.hubSettingsUiFont to it.searchKwUiFont }
     row(AppearancePage, "hubSettingsMonoFont") { it.hubSettingsMonoFont to it.searchKwMonoFont }
+    row(AppearancePage, "themePacks") {
+        it.studio("主题包", "Theme Packs") to (it.searchKwTheme + ",theme pack,主题包,晨雾玻璃,素纸,竹青,墨黑,樱卡,琥珀")
+    }
     row(Interface, "hubTableTint") { it.hubTableTint to it.searchKwTableTint }
     row(Interface, "hubInterfaceHome") { it.hubInterfaceHome to it.searchKwUiMode }
     row(Interface, "commonWeb") { it.commonWeb to it.searchKwGeneral }

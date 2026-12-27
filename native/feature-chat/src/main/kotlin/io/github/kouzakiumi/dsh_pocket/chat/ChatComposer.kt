@@ -650,7 +650,8 @@ private fun ComposerSurface(
     content: @Composable (open: Float, onKeys: (Int) -> Unit) -> Unit,
 ) {
     val style = DshThemeTokens.style
-    val chrome = DshThemeTokens.surfaces.chrome
+    val surfaces = DshThemeTokens.surfaces
+    val glass = style.composerGlass(MaterialTheme.colorScheme, surfaces)
     val measurer = rememberTextMeasurer()
     val keyWidth = with(LocalDensity.current) { KeySlot.roundToPx() }
     val fieldPadding = with(LocalDensity.current) { 2.dp.roundToPx() * 2 }
@@ -676,10 +677,10 @@ private fun ComposerSurface(
         val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
         Column(
             Modifier.fillMaxWidth().testTag(ChatComposerTags.Root)
-                .dshShadows(shape, chrome)
+                .dshShadows(shape, glass)
                 .clip(shape)
-                .background(style.composerFill ?: chrome.fallbackFill)
-                .border(chrome.hairlineWidthDp.dp, style.composerBorder ?: chrome.hairline, shape),
+                .background(glass.effectiveFill(surfaces.blurEnabled))
+                .border(glass.hairlineWidthDp.dp, glass.hairline, shape),
         ) {
             content(open) { trailingWidth = it }
         }

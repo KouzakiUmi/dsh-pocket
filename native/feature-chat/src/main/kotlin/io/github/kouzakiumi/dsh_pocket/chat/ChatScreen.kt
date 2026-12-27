@@ -664,24 +664,30 @@ fun ChatTopBar(
     schedule: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val chrome = DshThemeTokens.surfaces.chrome
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val chrome = style.headerGlass(colors) ?: surfaces.chrome
+    val pillShape = style.pillShape(44f)
+    val pillFill = chrome.effectiveFill(surfaces.blurEnabled)
     val status = when {
         state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
         state.connection == ChatConnectionState.Disconnected -> DshThemeTokens.colors.warning
         state.connection != ChatConnectionState.Connected || !state.sessionReady -> DshThemeTokens.colors.textTertiary
         else -> DshThemeTokens.colors.success
     }
-    val rim = BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline)
-    val pill = Modifier.dshShadows(CircleShape, chrome)
+    val rim = if (chrome.hairline.alpha > 0f && chrome.hairlineWidthDp > 0f) {
+        BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline)
+    } else null
+    val pill = Modifier.dshShadows(pillShape, chrome)
     @Composable fun modelKey(modifier: Modifier) {
-        Surface(modifier = modifier.then(pill), shape = CircleShape, color = chrome.fallbackFill, border = rim) {
+        Surface(modifier = modifier.then(pill), shape = pillShape, color = pillFill, border = rim) {
             Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                 modelPicker?.invoke()
             }
         }
     }
     @Composable fun roundKey(tag: String, icon: Int, label: String, click: () -> Unit) {
-        Surface(onClick = click, shape = CircleShape, color = chrome.fallbackFill,
+        Surface(onClick = click, shape = pillShape, color = pillFill,
             modifier = pill.size(44.dp).testTag(tag), border = rim) {
             Box(contentAlignment = Alignment.Center) { ChatGlyph(icon, label) }
         }
@@ -703,13 +709,13 @@ fun ChatTopBar(
                 val click = if (onTitle == null) Modifier else Modifier.clickable(
                     role = Role.Button, onClickLabel = strings.chatViewChatDetails, onClick = onTitle,
                 )
-                Surface(modifier = pill, shape = CircleShape, color = chrome.fallbackFill, border = rim) {
+                Surface(modifier = pill, shape = pillShape, color = pillFill, border = rim) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
                             .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
                             ChatMotionLabel(androidx.compose.ui.text.AnnotatedString(state.title.ifBlank { strings.chatChat }),
                                 fluidSwap = false,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                style = style.headerTitleTextStyle(MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)))
                             state.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Box(Modifier.size(6.dp).background(status, CircleShape))

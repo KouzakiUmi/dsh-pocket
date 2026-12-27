@@ -1,12 +1,18 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -28,6 +36,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeTurnDivider
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
@@ -206,6 +217,9 @@ fun ChatTimeline(
     }
 
     val openReader = rememberOpenChatReader(reader, page.items, labels.visualStrings, onQuote)
+    val style = DshThemeTokens.style
+    val turnDivider = style.components.turnDivider
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
     TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
         LazyColumn(
             modifier = modifier
@@ -247,63 +261,113 @@ fun ChatTimeline(
                 val summary = row.disclosure
                 if (item == null) page.header?.invoke()
                 else TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
-                    if (row.cardOnly != null) {
-                        row.cardOnly.content()
-                    } else if (row.peerTalk != null) {
-                        Column {
-                            PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
-                            footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
-                        }
-                    } else if (row.artifactEnd != null) {
-                        artifacts?.render?.invoke(row.artifactEnd)
-                    } else if (row.changes != null) {
-                        TimelineChanges(row.key, row.changes, labels, onFileChange)
-                    } else if (summary != null) {
-                        val open = row.key in expanded
-                        TimelineDisclosureRow(summary, row.key, open, labels, footers[position], trailing = {
-                            ToolImageStrip(summary, labels, loadImage, onImageAttachment)
-                        }) {
-                            if (!open) state.holdExpansion()
-                            expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
-                        }
-                    } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
-                        ChatTimelineItem(
-                            item = item,
-                            peerQuestions = questions,
-                            itemKey = row.key,
-                            hideReasoning = row.hideReasoning,
-                            groupedEdit = row.groupedEdit,
-                            pluginCard = if (item is ToolChatItem) cards[item] else null,
-                            brokenCard = item is ToolChatItem && item in cards && cards[item] == null,
-                            cardOutside = row.cardOutside,
-                            slice = row.slice,
-                            timeline = state,
-                            showActions = item is AssistantChatItem && page.items.endsReply(index),
-                            labels = labels,
-                            onFork = onFork,
-                            onEdit = onEdit,
-                            onQuote = onQuote,
-                            onLink = onLink,
-                            onImage = onImage,
-                            onTool = onTool,
-                            onNotice = onNotice,
-                            onFileChange = onFileChange,
-                            workspaceCwd = workspaceCwd,
-                            onWorkspaceFile = onWorkspaceFile,
-                            onImageAttachment = onImageAttachment,
-                            onFileAttachment = onFileAttachment,
-                            loadImage = loadImage,
-                            replyActions = replyActions,
-                            replyMenu = replyMenu,
-                            footnote = if (row.slice?.end == null) page.footnotes?.forItem(item) else null,
-                            onVisualDraft = if (item === visualOwner) onVisualDraft else null,
+                    val previousItem = display.rows.getOrNull(position - 1)?.source?.takeIf { it >= 0 }
+                        ?.let(page.items::getOrNull)
+                    val showTurnDivider = turnDivider != ThemeTurnDivider.none &&
+                        item is UserChatItem && previousItem != null && previousItem !is UserChatItem
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (showTurnDivider) TurnDividerMark(
+                            turnDivider, dividerColor,
+                            Modifier.fillMaxWidth().widthIn(max = DshSpace.readingWidth)
+                                .padding(horizontal = style.shapes.gutter.dp).height(12.dp)
+                                .testTag("chat-turn-divider"),
                         )
+                        if (row.cardOnly != null) {
+                            row.cardOnly.content()
+                        } else if (row.peerTalk != null) {
+                            Column {
+                                PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
+                                footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
+                            }
+                        } else if (row.artifactEnd != null) {
+                            artifacts?.render?.invoke(row.artifactEnd)
+                        } else if (row.changes != null) {
+                            TimelineChanges(row.key, row.changes, labels, onFileChange)
+                        } else if (summary != null) {
+                            val open = row.key in expanded
+                            TimelineDisclosureRow(summary, row.key, open, labels, footers[position], trailing = {
+                                ToolImageStrip(summary, labels, loadImage, onImageAttachment)
+                            }) {
+                                if (!open) state.holdExpansion()
+                                expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
+                            }
+                        } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
+                            ChatTimelineItem(
+                                item = item,
+                                peerQuestions = questions,
+                                itemKey = row.key,
+                                hideReasoning = row.hideReasoning,
+                                groupedEdit = row.groupedEdit,
+                                pluginCard = if (item is ToolChatItem) cards[item] else null,
+                                brokenCard = item is ToolChatItem && item in cards && cards[item] == null,
+                                cardOutside = row.cardOutside,
+                                slice = row.slice,
+                                timeline = state,
+                                showActions = item is AssistantChatItem && page.items.endsReply(index),
+                                labels = labels,
+                                onFork = onFork,
+                                onEdit = onEdit,
+                                onQuote = onQuote,
+                                onLink = onLink,
+                                onImage = onImage,
+                                onTool = onTool,
+                                onNotice = onNotice,
+                                onFileChange = onFileChange,
+                                workspaceCwd = workspaceCwd,
+                                onWorkspaceFile = onWorkspaceFile,
+                                onImageAttachment = onImageAttachment,
+                                onFileAttachment = onFileAttachment,
+                                loadImage = loadImage,
+                                replyActions = replyActions,
+                                replyMenu = replyMenu,
+                                footnote = if (row.slice?.end == null) page.footnotes?.forItem(item) else null,
+                                onVisualDraft = if (item === visualOwner) onVisualDraft else null,
+                            )
+                        }
                     }
                 }
             }
             itemsIndexed(backgroundTasks, key = { index, _ -> "job-notice-$index" },
                 contentType = { _, _ -> "job-notice" }) { _, task ->
                 ChatBackgroundTask(task, labels) { state.holdExpansion() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurnDividerMark(style: ThemeTurnDivider, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val y = size.height / 2f
+        val stroke = 1.dp.toPx()
+        when (style) {
+            ThemeTurnDivider.none -> Unit
+            ThemeTurnDivider.hairline -> drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+            ThemeTurnDivider.dashed -> {
+                val step = 8.dp.toPx()
+                val dash = 4.dp.toPx()
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(color, Offset(x, y), Offset(minOf(x + dash, size.width), y), strokeWidth = stroke)
+                    x += step
+                }
+            }
+            ThemeTurnDivider.dots -> {
+                val center = size.width / 2f
+                val gap = 8.dp.toPx()
+                val r = 1.5.dp.toPx()
+                for (dx in listOf(-gap, 0f, gap)) {
+                    drawCircle(color, radius = r, center = Offset(center + dx, y))
+                }
+            }
+            ThemeTurnDivider.fade -> {
+                val brush = Brush.horizontalGradient(
+                    0.0f to color.copy(alpha = 0f),
+                    0.22f to color,
+                    0.78f to color,
+                    1.0f to color.copy(alpha = 0f),
+                )
+                drawLine(brush, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
             }
         }
     }

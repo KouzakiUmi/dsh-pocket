@@ -52,4 +52,12 @@ class WallpaperMediaTest {
         assertEquals("gif", wallpaperFormat("GIF89a".toByteArray()))
         assertEquals("mp4", wallpaperFormat("0000ftypisom".toByteArray()))
     }
+
+    @Test fun livePlayingWallpaperUsesToneWithoutExtraGuardVeil() {
+        assertEquals(0.58f, wallpaperVeilAlpha(dark = false, tone = 0f, guard = true, livePlay = false), 0.001f)
+        assertEquals(0.54f, wallpaperVeilAlpha(dark = true, tone = 0f, guard = true, livePlay = false), 0.001f)
+        assertEquals(0.0f, wallpaperVeilAlpha(dark = false, tone = 0f, guard = true, livePlay = true), 0.001f)
+        assertEquals(0.25f, wallpaperVeilAlpha(dark = true, tone = 0.25f, guard = true, livePlay = true), 0.001f)
+        assertEquals(0.30f, wallpaperVeilAlpha(dark = false, tone = 0.30f, guard = false, livePlay = false), 0.001f)
+    }
 }

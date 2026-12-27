@@ -65,6 +65,25 @@ class ChatComposerTest {
     private val events = mutableListOf<String>()
     private lateinit var view: View
 
+    @Test fun composerRendersPaperAndOutlinedThemePackStyles() {
+        val pack = mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(
+            io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER,
+        )
+        compose.setContent {
+            DshTheme(darkTheme = pack.value == io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR, themePack = pack.value) {
+                ChatComposer(
+                    draft = draft,
+                    labels = labels,
+                    onSend = {},
+                    onStop = {},
+                )
+            }
+        }
+        compose.onNodeWithTag(ChatComposerTags.Root).assertIsDisplayed()
+        compose.runOnIdle { pack.value = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR }
+        compose.onNodeWithTag(ChatComposerTags.Root).assertIsDisplayed()
+    }
+
     @Test fun plusPresentsCallAndGenerationAsIndependentTilesAndChecksOwnershipOnPick() {
         val open = mutableStateOf(true)
         var live = false

@@ -79,60 +79,63 @@ fun DshSettingsScaffold(
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .dshBackdrop()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = Color.Transparent,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    if (onNavigateBack != null) {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = DshIcons.ArrowBack,
-                                contentDescription = backContentDescription,
-                            )
-                        }
-                    }
-                },
-                actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
-                    navigationIconContentColor = scheme.onSurface,
-                    titleContentColor = scheme.onSurface,
-                    actionIconContentColor = scheme.onSurfaceVariant,
-                ),
-                scrollBehavior = scrollBehavior,
-            )
-        },
-        bottomBar = bottomBar,
-    ) { innerPadding ->
-        Box(
+    Box(modifier = modifier.fillMaxSize().dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            LazyColumn(
-                state = listState,
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            containerColor = Color.Transparent,
+            contentColor = scheme.onSurface,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        if (onNavigateBack != null) {
+                            IconButton(onClick = onNavigateBack) {
+                                Icon(
+                                    imageVector = DshIcons.ArrowBack,
+                                    contentDescription = backContentDescription,
+                                )
+                            }
+                        }
+                    },
+                    actions = actions,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
+                        navigationIconContentColor = scheme.onSurface,
+                        titleContentColor = scheme.onSurface,
+                        actionIconContentColor = scheme.onSurfaceVariant,
+                    ),
+                    scrollBehavior = scrollBehavior,
+                )
+            },
+            bottomBar = bottomBar,
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
-                    .widthIn(max = DshSpace.readingWidth)
-                    .fillMaxWidth(),
-                contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
-                content = content,
-            )
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .widthIn(max = DshSpace.readingWidth)
+                        .fillMaxWidth(),
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -165,6 +168,7 @@ fun DshSettingsSection(
             modifier = Modifier.fillMaxWidth(),
             shape = style.groupShape(),
             color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(style.borderWidth, surfaces.card.hairline),
             tonalElevation = 0.dp,
         ) {

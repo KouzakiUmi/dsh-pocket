@@ -385,7 +385,7 @@ fun ChatHomeShell(
                 ModalDrawerSheet(
                     Modifier.width(drawerWidth),
                     drawerShape = DshShapeTokens.cornerShape(0f, radius, radius, 0f, style.shapes.cornerStyle),
-                    drawerContainerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+                    drawerContainerColor = DshThemeTokens.surfaces.sheet.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
                 ) {
                     if (!persistent && drawerVisible) sidebar()
                 }
@@ -395,7 +395,7 @@ fun ChatHomeShell(
                 if (persistent) {
                     Surface(
                         Modifier.width(SidebarWidth).fillMaxHeight(),
-                        color = DshThemeTokens.surfaces.sheet.fallbackFill,
+                        color = DshThemeTokens.surfaces.sheet.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
                     ) {
                         Box(Modifier.windowInsetsPadding(
                             WindowInsets.systemBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),

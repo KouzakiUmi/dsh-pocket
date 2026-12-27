@@ -71,6 +71,13 @@ fun WallpaperBackdrop(
     }
 }
 
+internal fun wallpaperVeilAlpha(dark: Boolean, tone: Float, guard: Boolean, livePlay: Boolean): Float {
+    val clamped = tone.coerceIn(0f, 1f)
+    if (!guard || livePlay) return clamped
+    val floor = if (dark) 0.54f else 0.58f
+    return floor + (1f - floor) * clamped
+}
+
 @Composable
 internal fun WallpaperSurface(
     item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, muted: Boolean = false,
@@ -89,6 +96,7 @@ internal fun WallpaperSurface(
         onPauseOrDispose { resumed = false }
     }
     val play = resumed && item.play && !reducedMotion && !lightweight
+    val livePlay = (item.video || item.animated) && play
     val blur = if (item.launch || lightweight || item.blur <= 0f) Modifier else Modifier.blur((24 * item.blur).dp)
     Box(Modifier.fillMaxSize().clipToBounds().background(base)) {
         Box(Modifier.fillMaxSize().then(blur).graphicsLayer {
@@ -113,9 +121,8 @@ internal fun WallpaperSurface(
         if (!item.launch) {
             val dark = page.luminance() < .5f
             val tone = if (dark) item.dim else item.lighten
-            val guard = if (dark) .54f else .58f
-            val alpha = if (item.guard) guard + (1f - guard) * tone else tone
-            Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
+            val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay)
+            if (alpha > 0f) Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
         }
     }
 }

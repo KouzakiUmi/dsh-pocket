@@ -70,6 +70,49 @@ private fun L10n.MediaSettings(
             withContext(NonCancellable + Dispatchers.IO) { files.discard() }
         }
     }
+    val saveMutex = remember(files) { kotlinx.coroutines.sync.Mutex() }
+    var saveError by remember { mutableStateOf(false) }
+    suspend fun persist(next: WallpaperMedia?, leaveOnDone: Boolean) {
+        saveMutex.lock()
+        try {
+            val before = original
+            val changed = withContext(Dispatchers.IO) {
+                files.save(before, next)
+                next?.file?.takeIf { it != before?.file }?.length()
+            }
+            original = next
+            draft = next
+            broken = false
+            saveError = false
+            if (changed != null) {
+                val message = when {
+                    !launch -> wallpaperChanged
+                    changed <= 0 -> launchChanged
+                    else -> launchChangedSize(launchMediaSize(changed))
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+            if (leaveOnDone) onBack()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            draft = original
+            saveError = true
+            error = commonSaveFailedRetry
+        } finally {
+            saveMutex.unlock()
+        }
+    }
+    fun applyChange(next: WallpaperMedia) {
+        if (busy) return
+        draft = next
+        saving = true
+        error = null
+        scope.launch {
+            try { persist(next, leaveOnDone = false) }
+            finally { saving = false }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || busy) return@rememberLauncherForActivityResult
         busy = true
@@ -77,7 +120,9 @@ private fun L10n.MediaSettings(
         val previous = draft
         scope.launch {
             try {
-                draft = withContext(Dispatchers.IO) { files.stage(uri, previous, coroutineContext.job) }
+                val staged = withContext(Dispatchers.IO) { files.stage(uri, previous, coroutineContext.job) }
+                draft = staged
+                persist(staged, leaveOnDone = false)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (limit: MediaLimit) {
@@ -94,34 +139,12 @@ private fun L10n.MediaSettings(
     }
     fun save() {
         if (busy) return
-        val before = original
         val next = draft
         saving = true
         busy = true
         scope.launch {
-            try {
-                val changed = withContext(Dispatchers.IO) {
-                    files.save(before, next)
-                    next?.file?.takeIf { it != before?.file }?.length()
-                }
-                original = next
-                if (changed != null) {
-                    val message = when {
-                        !launch -> wallpaperChanged
-                        changed <= 0 -> launchChanged
-                        else -> launchChangedSize(launchMediaSize(changed))
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                }
-                onBack()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                error = commonSaveFailedRetry
-            } finally {
-                saving = false
-                busy = false
-            }
+            try { persist(next, leaveOnDone = broken && next == null) }
+            finally { saving = false; busy = false }
         }
     }
     fun back() {
@@ -131,16 +154,20 @@ private fun L10n.MediaSettings(
     val current = draft
     if (current != null && preview) {
         WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
-            onDone = { draft = it; preview = false }, onFailure = { preview = false; error = unreadable })
+            onDone = { updated ->
+                preview = false
+                if (updated != original) applyChange(updated)
+            }, onFailure = { preview = false; error = unreadable })
         return
     }
     val ratio = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.coerceAtLeast(1) }
     DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,
-        Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonCancel,
+        Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonBack,
         actions = {
-            TextButton(onClick = ::save, enabled = !busy && (current != original || broken),
-                modifier = Modifier.testTag("media-save")) {
-                Text(if (broken && current == null) shellRestoreDefaults else commonSave)
+            if ((broken && current == null) || saveError) {
+                TextButton(onClick = ::save, enabled = !busy, modifier = Modifier.testTag("media-save")) {
+                    Text(if (broken && current == null) shellRestoreDefaults else commonRetry)
+                }
             }
         },
     ) {
@@ -152,7 +179,7 @@ private fun L10n.MediaSettings(
             DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
                 if (current != null) {
                     DshSettingsSwitchRow(if (launch) launchCustom else wallpaperCustom, current.on,
-                        { draft = current.copy(on = it) }, enabled = !busy,
+                        { applyChange(current.copy(on = it)) }, enabled = !busy && !saving,
                         subtitle = if (current.on) null else if (launch) launchDefault else wallpaperDefault)
                     Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                         Box(Modifier.height(180.dp).aspectRatio(ratio.coerceIn(.25f, 3f))) {
@@ -167,7 +194,7 @@ private fun L10n.MediaSettings(
                         subtitle = wallpaperEditorHint, enabled = !busy, onClick = { framing = true; preview = true })
                 }
                 DshSettingsRow(if (launch) launchReplace else wallpaperReplaceMedia, Modifier.testTag("media-pick"),
-                    enabled = !busy, onClick = {
+                    enabled = !busy && !saving, onClick = {
                         try {
                             picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
                         } catch (_: RuntimeException) {
@@ -179,36 +206,40 @@ private fun L10n.MediaSettings(
         if (current != null) item("look") {
             if (launch) {
                 DshSettingsSection(title = launchFit) {
-                    MediaOption(launchFitFill, !current.center, !busy) { draft = current.copy(center = false) }
-                    MediaOption(launchFitCenter, current.center, !busy) { draft = current.copy(center = true) }
+                    MediaOption(launchFitFill, !current.center, !busy && !saving) { applyChange(current.copy(center = false)) }
+                    MediaOption(launchFitCenter, current.center, !busy && !saving) { applyChange(current.copy(center = true)) }
                     if (current.audio) DshSettingsSwitchRow(launchSound, current.sound,
-                        { draft = current.copy(sound = it) }, subtitle = launchSoundHint, enabled = !busy)
+                        { applyChange(current.copy(sound = it)) }, subtitle = launchSoundHint, enabled = !busy && !saving)
                 }
                 DshSettingsSection(title = launchBackground) {
                     listOf("auto" to launchBackdropAuto, "edge" to launchBackdropEdge,
                         "white" to launchBackdropWhite, "black" to launchBackdropBlack).forEach { (id, label) ->
-                        MediaOption(label, current.backdrop == id, !busy && (id != "edge" || current.edge != null)) {
-                            draft = current.copy(backdrop = id)
+                        MediaOption(label, current.backdrop == id, !busy && !saving && (id != "edge" || current.edge != null)) {
+                            applyChange(current.copy(backdrop = id))
                         }
                     }
                 }
             } else {
                 DshSettingsSection {
-                    if (Build.VERSION.SDK_INT >= 31) MediaSlider(wallpaperBlur, current.blur, !busy && !lightweight) {
-                        draft = current.copy(blur = it)
-                    }
-                    MediaSlider(wallpaperLighten, current.lighten, !busy) { draft = current.copy(lighten = it) }
-                    MediaSlider(wallpaperDim, current.dim, !busy) { draft = current.copy(dim = it) }
-                    DshSettingsSwitchRow(wallpaperGuard, current.guard, { draft = current.copy(guard = it) },
-                        subtitle = wallpaperGuardHint, enabled = !busy)
+                    if (Build.VERSION.SDK_INT >= 31) MediaSlider(wallpaperBlur, current.blur, !busy && !lightweight,
+                        update = { draft = current.copy(blur = it) },
+                        finish = { draft?.let(::applyChange) })
+                    MediaSlider(wallpaperLighten, current.lighten, !busy,
+                        update = { draft = current.copy(lighten = it) },
+                        finish = { draft?.let(::applyChange) })
+                    MediaSlider(wallpaperDim, current.dim, !busy,
+                        update = { draft = current.copy(dim = it) },
+                        finish = { draft?.let(::applyChange) })
+                    DshSettingsSwitchRow(wallpaperGuard, current.guard, { applyChange(current.copy(guard = it)) },
+                        subtitle = wallpaperGuardHint, enabled = !busy && !saving)
                     if (current.video || current.animated) {
                         DshSettingsSwitchRow(if (current.video) wallpaperPlayVideo else wallpaperPlay, current.play,
-                            { draft = current.copy(play = it) }, enabled = !busy,
+                            { applyChange(current.copy(play = it)) }, enabled = !busy && !saving,
                             subtitle = if (current.video) wallpaperPlayVideoHint else wallpaperPlayHint)
                     }
-                    if (current.audio) MediaSlider(wallpaperVolume, current.volume, !busy && current.play) {
-                        draft = current.copy(volume = it)
-                    }
+                    if (current.audio) MediaSlider(wallpaperVolume, current.volume, !busy && current.play,
+                        update = { draft = current.copy(volume = it) },
+                        finish = { draft?.let(::applyChange) })
                 }
             }
         }
@@ -222,9 +253,11 @@ private fun MediaOption(label: String, selected: Boolean, enabled: Boolean, onCl
 }
 
 @Composable
-private fun MediaSlider(label: String, value: Float, enabled: Boolean, update: (Float) -> Unit) {
+private fun MediaSlider(
+    label: String, value: Float, enabled: Boolean, update: (Float) -> Unit, finish: () -> Unit,
+) {
     DshSettingsRow(label, value = "${(value * 100).roundToInt()}%", enabled = enabled)
-    Slider(value, update, Modifier.padding(horizontal = 16.dp), enabled = enabled)
+    Slider(value, update, Modifier.padding(horizontal = 16.dp), enabled = enabled, onValueChangeFinished = finish)
 }
 
 @Composable

@@ -62,21 +62,20 @@ internal fun accentPresets(strings: L10n) = mapOf(
         "amber" to strings.shellAccentAmber, "graphite" to strings.shellAccentGraphite,
     )
 
+internal fun accentLabel(strings: L10n, snapshot: AppearanceSnapshot): String = when (snapshot.accentSource) {
+    AccentSourcePreference.CUSTOM -> strings.pluginsCustomColor
+    AccentSourcePreference.WALLPAPER -> strings.pluginsFollowWallpaper
+    AccentSourcePreference.PRESET -> accentPresets(strings)[snapshot.accentPresetId] ?: strings.shellAccentMist
+}
+
 @Composable
-internal fun AppearanceChoices(
-    model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n, showLanguage: Boolean = true,
-) {
-    val saving by model.saving.collectAsState()
-    val failed by model.saveFailed.collectAsState()
-    if (showLanguage) ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
-        AppLanguagePreference.entries, saving, { it.displayName(strings) }) { model.save { setLanguage(it) } }
+internal fun rememberWallpaperSeed(active: Boolean): Int? {
     val context = LocalContext.current
-    val wallpaper = remember(context, snapshot.accentSource) {
-        wallpaperSeed(context, snapshot.accentSource == AccentSourcePreference.WALLPAPER)
-    }
-    AccentPalette(strings, snapshot, wallpaper, saving) { source, preset, color ->
-        model.save { chooseAccent(source, preset, color) }
-    }
+    return remember(context, active) { wallpaperSeed(context, active) }
+}
+
+@Composable
+internal fun FontChoiceRows(model: ShellModel, snapshot: AppearanceSnapshot, strings: L10n, saving: Boolean) {
     ChoiceRow("ui", strings.hubSettingsUiFont, strings, snapshot.uiFont, UiFontPreference.entries, saving, {
         when (it) {
             UiFontPreference.FOLLOW_THEME -> strings.hubSettingsFontFollowTheme
@@ -92,6 +91,21 @@ internal fun AppearanceChoices(
             MonoFontPreference.JET_BRAINS -> strings.hubSettingsFontJetBrains
         }
     }) { model.save { setMonoFont(it) } }
+}
+
+@Composable
+internal fun AppearanceChoices(
+    model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n, showLanguage: Boolean = true,
+) {
+    val saving by model.saving.collectAsState()
+    val failed by model.saveFailed.collectAsState()
+    if (showLanguage) ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
+        AppLanguagePreference.entries, saving, { it.displayName(strings) }) { model.save { setLanguage(it) } }
+    val wallpaper = rememberWallpaperSeed(snapshot.accentSource == AccentSourcePreference.WALLPAPER)
+    AccentPalette(strings, snapshot, wallpaper, saving) { source, preset, color ->
+        model.save { chooseAccent(source, preset, color) }
+    }
+    FontChoiceRows(model, snapshot, strings, saving)
     Column(settingFocus("pluginsFeatureIcons")) {
         TileStylePicker(strings, LocalFeatureTileStyle.current, !saving) {
             model.change { tileStyle(it) }

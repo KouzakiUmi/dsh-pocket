@@ -347,8 +347,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
         val motion = remember(options.animations, options.chat.motion.fluid) {
             ShellPageMotion(options.animations, options.chat.motion.fluid)
         }
+        val backdropOverlay: (@Composable () -> Unit)? = if (hasThemeBackdrop()) {
+            { ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight) }
+        } else null
         CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles,
-            LocalPageMotion provides motion) {
+            LocalPageMotion provides motion, LocalDshBackdropOverlay provides backdropOverlay) {
         HostUiBox(ui, model.hostUi.restored) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { motion.enter(pop = false) },
