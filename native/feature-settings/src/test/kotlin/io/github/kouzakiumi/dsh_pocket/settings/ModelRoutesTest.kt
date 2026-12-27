@@ -23,6 +23,18 @@ class ModelRoutesTest {
         }
     })
 
+    @Test fun quickSwitchRequiresTheSameBackendRoutesAndAnActiveOwnerBeforeDispatch(): Unit = runBlocking {
+        val before = routes.load()
+        val selected = before.forBackend("agent").single()
+        assertTrue(before.forBackend("other").isEmpty())
+        assertTrue(runCatching { routes.assign(selected, "agent", true, before) { false } }.isFailure)
+        directory = directory.replace("example.org", "changed.example.org")
+        assertTrue(runCatching { routes.assign(selected, "agent", true, before) }.exceptionOrNull() is DshProtocolException)
+        directory = directory.replace("changed.example.org", "example.org").replace("agent", "acp:dsh")
+        assertTrue(routes.load().forBackend("acp:dsh").isEmpty())
+        assertTrue(calls.none { it.first == "channel-use" })
+    }
+
     @Test fun unchangedAddressOmitsSecretAndChecksReadback(): Unit = runBlocking {
         val old = routes.load().rows.single()
         routes.save(old, old.name, old.endpoints, old.models, "")

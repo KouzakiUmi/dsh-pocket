@@ -31,6 +31,31 @@ class ChannelSettingsTest {
 
     private val strings = L10n.forTag("en")
 
+    @Test fun scopedPickerShowsManagementWithoutSwitchingAndConfirmsOnlyTheNamedBackend() {
+        val channel = FakeAgentChannel(assigned = false)
+        val routes = ModelRoutes(channel)
+        var managed = 0
+        var switched = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentChannelChoices(routes, strings, "claude", { true }, { managed++ }, { switched++ }, {})
+            }
+        }
+        await("channel-choice-c1")
+        compose.onNodeWithTag("channel-sheet-manage").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, managed) }
+        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertTrue(channel.requests.none { it.op == "channel-use" })
+        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+        compose.waitUntil(5_000) { switched == 1 }
+        val change = channel.requests.single { it.op == "channel-use" }.args
+        assertEquals(JsonPrimitive("claude"), change["backend"])
+        assertEquals(JsonPrimitive("c1"), change["channelId"])
+        assertEquals(JsonPrimitive(false), change["restartLive"])
+    }
+
     @Test fun newChannelNeedsAKeyAndCancelClearsIt() {
         val routes = ModelRoutes(object : AgentChannel {
             override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {

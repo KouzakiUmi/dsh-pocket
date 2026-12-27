@@ -37,7 +37,7 @@ private class AgentBinding(
     val lang: String,
     parent: CoroutineScope,
 ) {
-    private val channel = AgentSocketChannel(carrier)
+    val channel = AgentSocketChannel(carrier)
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     val controller = AgentController(AgentOperations(channel), channel.pushes, scope, lang)
 
@@ -77,6 +77,7 @@ internal class AgentRouteModel : ViewModel() {
     }
 
     fun images(chat: AgentChat): AgentImageReader? = binding?.images(chat)
+    fun channel(controller: AgentController) = binding?.takeIf { it.controller === controller }?.channel
 
     override fun onCleared() {
         binding?.close()
@@ -116,6 +117,8 @@ fun AgentRoute(
     local: Boolean = false,
     onLoginTerminal: ((String, () -> Boolean) -> Unit)? = null,
     onChannels: (() -> Unit)? = null,
+    onBackendChannels: ((String) -> Unit)? = null,
+    channelPicker: AgentChannelPicker? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -145,7 +148,9 @@ fun AgentRoute(
         if (login != null) key(login.id) {
             AgentSignInPage(carrier, login, strings, local,
                 current = { model.signIn == login.id && current() && login.id !in hidden },
-                onTerminal = onLoginTerminal, onChannels = onChannels, back = {
+                onTerminal = onLoginTerminal, onChannels = if (onBackendChannels == null) onChannels else ({
+                    if (model.signIn == login.id && current() && login.id !in hidden) onBackendChannels(login.id)
+                }), back = {
                     if (model.signIn == login.id && current()) {
                         model.signIn = null
                         controller.loadList(null, refresh = true)
@@ -153,7 +158,14 @@ fun AgentRoute(
                 })
         } else {
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
-                .copy(palette = palette, checklist = checklist, onSignIn = { backend ->
+                .copy(palette = palette, checklist = checklist, channelPicker = channelPicker,
+                    keyPage = { id, valid, back ->
+                        val channel = model.channel(controller)
+                        if (channel != null) AgentKeyPage(channel, id, strings, current = {
+                            current() && model.channel(controller) === channel && id !in hidden &&
+                                controller.state.value.chat?.backendId == id && valid()
+                        }, back = { back(); controller.loadList(null, refresh = true) })
+                    }, onSignIn = { backend ->
                     if (current() && backend.id !in hidden && controller.state.value.backends.any { it === backend }) {
                         model.signIn = backend.id
                     }

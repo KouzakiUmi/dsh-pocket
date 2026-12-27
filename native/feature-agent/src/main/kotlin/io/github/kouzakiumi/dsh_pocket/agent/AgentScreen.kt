@@ -101,6 +101,8 @@ data class AgentControlActions(
     val onMode: (String, Boolean) -> Unit = { _, _ -> },
 )
 
+typealias AgentChannelPicker = @Composable (String, () -> Boolean, () -> Unit, () -> Unit) -> Unit
+
 @Immutable
 data class AgentScreenActions(
     /** No default: a route that forgets to wire it must not compile. */
@@ -132,6 +134,8 @@ data class AgentScreenActions(
     val checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
     val onSignIn: ((AgentBackendInfo) -> Unit)? = null,
     val ownsComposer: (AgentChat) -> Boolean = { true },
+    val channelPicker: AgentChannelPicker? = null,
+    val keyPage: (@Composable (String, () -> Boolean, () -> Unit) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -524,7 +528,36 @@ private fun ChatPage(
         controls = true
         actions.controls.onRefresh()
     }
-    if (controls) ControlsDialog(chat, strings, actions.controls) { controls = false }
+    val info = page.backends.singleOrNull { it.id == chat.backendId }
+    val routes = info?.hasSharedChannels == true && actions.channelPicker != null
+    var choosingChannel by remember(chat.activity.attachment) { mutableStateOf(false) }
+    fun current() = actions.ownsComposer(chat) && actions.activity.canRunCommand(chat)
+    fun chooseChannel() {
+        if (!routes || !current()) return
+        controls = false
+        choosingChannel = true
+    }
+    val picker = actions.channelPicker
+    if (choosingChannel && routes && picker != null) picker(chat.backendId, { choosingChannel && current() }, {
+        if (choosingChannel && current()) {
+            choosingChannel = false
+            actions.onRefresh()
+            actions.controls.onRefresh()
+        }
+    }, { choosingChannel = false })
+    if (controls) {
+        val live = page.live.singleOrNull { it.backendId == chat.backendId && it.key == chat.key }
+        val name = if (live != null) live.activeChannel?.text("name")
+            else chat.channelName ?: info?.activeChannel?.text("name")
+        ControlsDialog(chat, strings, actions.controls, channel = name,
+            onChannel = if (routes) ::chooseChannel else null,
+            onSettings = if (info == null) null else ({
+                if (controls && current()) {
+                    controls = false
+                    inventory = InventoryPart.Settings
+                }
+            })) { controls = false }
+    }
     if (details) AgentDetails(chat, backend, strings, ::openControls, onActivity = {
         details = false
         actions.activity.open(chat, it)
@@ -532,8 +565,8 @@ private fun ChatPage(
         details = false
         handoff = AgentWorkId()
     }) else null, onDismiss = { details = false })
-    val modelPicker: (@Composable () -> Unit)? = if (chat.hasModelPicker) ({
-        AgentControlChip(chat, strings, mode = false, onOpen = ::openControls)
+    val modelPicker: (@Composable () -> Unit)? = if (chat.hasModelPicker || routes) ({
+        AgentControlChip(chat, strings, mode = false, channelAvailable = routes, onOpen = ::openControls)
     }) else null
 
     Column(Modifier.fillMaxSize()) {
@@ -601,7 +634,7 @@ private fun ChatPage(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!typingLandscape && !welcome && chat.showsMode) {
                 Box(Modifier.widthIn(max = 160.dp)) {
-                    AgentControlChip(chat, strings, mode = true, onOpen = ::openControls)
+                    AgentControlChip(chat, strings, mode = true, channelAvailable = routes, onOpen = ::openControls)
                 }
             }
             if (!details && (!typingLandscape || chat.activity.panel != null)) {
@@ -626,7 +659,6 @@ private fun ChatPage(
             current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
         val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
         if (query != null && palette != null) {
-            val info = page.backends.firstOrNull { it.id == chat.backendId }
             palette.Candidates(chat, info, draft, query, current = {
                 actions.activity.canRunCommand(chat) && !expanded && quote == null &&
                     images.attachments.isEmpty() && !images.busy && draft.selection.collapsed
@@ -638,6 +670,7 @@ private fun ChatPage(
                     draft.clearText()
                     when (name) {
                         "new" -> actions.onNew(chat.backendId)
+                        "channel" -> chooseChannel()
                         "login" -> if (info != null) actions.onSignIn?.invoke(info)
                         "model", "mode", "permissions", "approvals" -> openControls()
                         "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)

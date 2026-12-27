@@ -24,13 +24,19 @@ internal data class ChannelSummary(
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
 
-internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean)
+internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean,
+    val live: Int = 0)
 
 internal data class ChannelDirectory(
     val rows: List<ChannelSummary>,
     val targets: Map<String, ChannelTarget>,
     val gateway: ChannelGateway? = null,
-)
+) {
+    fun forBackend(id: String): List<ChannelSummary> =
+        if (id !in targets) emptyList() else rows.filter { id in it.uses || id in it.fits }
+}
+
+internal data class ChannelChange(val directory: ChannelDirectory, val hot: Boolean, val restartRequired: Boolean)
 
 private val advancedFields = setOf("piProvider", "modelSlots", "headers", "extraEnv", "fallbackIds")
 private val authHeaders = setOf("auto", "bearer", "x-api-key", "x-goog-api-key")
@@ -74,12 +80,14 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             for (entry in (data["targets"] as? JsonArray).orEmpty()) {
                 val target = entry as? JsonObject ?: continue
                 val backend = target.textField("backend") ?: target.textField("id") ?: continue
-                if (backend.isNotBlank() && backend != "acp:gemini" && backend != "dsh") {
+                if (backend.isNotBlank() && backend !in setOf("acp:gemini", "dsh", "acp:dsh")) {
+                    if (backend in this) invalid()
                     put(backend, ChannelTarget(
                         label = target.textField("label").orEmpty().ifBlank { backend },
                         oauth = target.textField("oauth") ?: target.textField("account"),
                         active = target.textField("active"),
                         many = target.textField("mode") == "many",
+                        live = (target["liveCount"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
                     ))
                 }
             }
@@ -94,19 +102,32 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         return ChannelDirectory(rows, targets, gateway)
     }
 
-    suspend fun assign(row: ChannelSummary, backend: String, enabled: Boolean): ChannelDirectory {
-        require(backend != "acp:gemini" && backend != "dsh" && backend.isNotBlank())
+    suspend fun assign(
+        row: ChannelSummary, backend: String, enabled: Boolean,
+        before: ChannelDirectory? = null, current: () -> Boolean = { true },
+    ): ChannelChange {
+        require(backend !in setOf("acp:gemini", "dsh", "acp:dsh") && backend.isNotBlank())
         require(if (enabled) backend in row.fits && backend !in row.uses else backend in row.uses)
-        channel.request("channel-use", buildJsonObject {
+        if (before != null) {
+            check(current())
+            val latest = load()
+            if (latest.targets[backend] == null || before.targets[backend] != latest.targets[backend] ||
+                before.forBackend(backend) != latest.forBackend(backend) || row !in latest.forBackend(backend)) invalid()
+        }
+        check(current())
+        val outcome = channel.request("channel-use", buildJsonObject {
             put("channelId", row.id)
             put("backend", backend)
             put("on", enabled)
             put("restartLive", false)
-        }, 2.minutes)
+        }, 2.minutes) as? JsonObject
+        check(current())
         val result = load()
+        check(current())
         val updated = result.rows.singleOrNull { it.id == row.id } ?: invalid()
         if ((backend in updated.uses) != enabled) invalid()
-        return result
+        return ChannelChange(result, outcome?.get("hotSwitched") == JsonPrimitive(true),
+            outcome?.get("restartRequired") == JsonPrimitive(true))
     }
 
     suspend fun remove(row: ChannelSummary): ChannelDirectory {
