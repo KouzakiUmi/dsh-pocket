@@ -8,7 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -97,9 +99,16 @@ class ChatMarkdownTest {
         }
         rule.onNodeWithTag("dsh-ui-plot").assertExists()
         rule.onNodeWithContentDescription(strings.viewFullOpen).performClick()
-        rule.onNode(hasTestTag("dsh-ui-plot") and hasAnyAncestor(hasTestTag("dsh-ui-fullscreen")))
-            .performTouchInput { click() }
-        rule.onNodeWithTag("dsh-ui-readout").assertExists()
+        val plot = rule.onNode(hasTestTag("dsh-ui-plot") and hasAnyAncestor(hasTestTag("dsh-ui-fullscreen")))
+        plot.performTouchInput { click() }
+        rule.onNodeWithTag("dsh-ui-readout").assertTextContains("f = 1", substring = true)
+        // A rapid tap elsewhere must sample a different point, not reset the viewport.
+        plot.performTouchInput { click(center * .25f) }
+        rule.onNodeWithTag("dsh-ui-readout").assertTextContains("f = 3", substring = true)
+        plot.performTouchInput { doubleClick() }
+        rule.onNodeWithTag("dsh-ui-readout").assertDoesNotExist()
+        plot.performTouchInput { click() }
+        rule.onNodeWithTag("dsh-ui-readout").assertTextContains("f = 1", substring = true)
         rule.onNodeWithContentDescription(strings.commonClose).performClick()
         rule.onNodeWithTag("dsh-ui-readout").assertDoesNotExist()
     }
