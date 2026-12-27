@@ -172,6 +172,27 @@ class HiveCanvasTest {
     }
 
     @Test
+    fun mapShowsOnlyFreshCaptionsAndClearsThemOnSeek() {
+        val history = HiveCanvasSignal("old", "a", emptyList(), "Already known", note = true)
+        val update = HiveCanvasSignal("fresh", "a", emptyList(), "Current step", note = true)
+        var state by mutableStateOf(HiveCanvasState(
+            devices = listOf(HiveCanvasDevice("one", "Phone", cellIds = listOf("a"))),
+            cells = listOf(HiveCanvasCell("a", 0, "A")),
+            signals = listOf(history),
+        ))
+        rule.setContent {
+            DshTheme(darkTheme = false) { HiveCanvas(state, labels, Modifier.size(360.dp, 300.dp)) }
+        }
+        rule.onNodeWithTag("hive-caption-a").assertDoesNotExist()
+        rule.runOnIdle { state = state.copy(signals = listOf(update, history)) }
+        rule.onNodeWithText("Current step").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(signals = listOf(history), scrubbing = true) }
+        rule.onNodeWithTag("hive-caption-a").assertDoesNotExist()
+        rule.runOnIdle { state = state.copy(scrubbing = false) }
+        rule.onNodeWithTag("hive-caption-a").assertDoesNotExist()
+    }
+
+    @Test
     fun peerChatRequiresItsOwnDirectProfileAndNeverUsesLocalKey() {
         val log = HiveRoomLog()
         for (json in listOf(
