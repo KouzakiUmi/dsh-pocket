@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamOpener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTimelineProjection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionProjections as WireProjections
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UsageTracker
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionHeader
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.jArr
@@ -61,6 +62,30 @@ class SessionActions internal constructor(
     }
     val commands = SessionCommands(sessionId, rpc)
     val directory = SessionDirectory(rpc)
+    internal val usageTracker = UsageTracker()
+    val usage = usageTracker.state
+    fun retryUsage() = usageTracker.retry()
+
+    /** Read only the current registration's missing baseline. Subsequent deltas arrive on session/control. */
+    suspend fun seedUsage(ticket: Long) {
+        if (usage.value.seed != ticket) return
+        val block = try {
+            directory.projections(sessionId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            usageTracker.failed(ticket)
+            return
+        }
+        usageTracker.seed(ticket, block?.let {
+            val fields = JSONObject()
+            for (key in listOf("tokenUsage", "contextPressure", "contextBreakdown", "sessionStats")) {
+                val row = it.values[key] as? JsonObject ?: continue
+                fields.put(key, JSONObject(row.toString()))
+            }
+            WireProjections(it.asOfSeq, fields)
+        })
+    }
 
     private val requests = MutableStateFlow<List<PendingHostRequest>>(emptyList())
     val pending = requests.asStateFlow()
@@ -178,6 +203,8 @@ internal class SessionControls(
         active[session]?.let { return it }
         return SessionActions(session, this).also {
             active[session] = it
+            followProjections[session]?.let(it.usageTracker::follow)
+            if (controlHasBaseline) it.usageTracker.baseline(controlCut[session])
             publishTimelineFor(session)
             refresh(session)
             publishContinuedFor(session)
@@ -206,6 +233,7 @@ internal class SessionControls(
             previous.publish(emptyList())
             previous.publishContinued(emptyList())
             previous.publishTimeline(null)
+            previous.usageTracker.retire()
         }
     }
 
@@ -278,6 +306,7 @@ internal class SessionControls(
             val previous = followProjections[session]
             if (previous == null || projections.asOfSeq >= previous.asOfSeq) {
                 followProjections[session] = projections
+                if (previous !== projections) active[session]?.usageTracker?.follow(projections)
                 if (previous !== projections && session in timelines) publishTimelineFor(session)
                 publishContinuedFor(session)
             }
@@ -333,6 +362,7 @@ internal class SessionControls(
                                 }
                                 controlHasBaseline = true
                                 active.keys.toList().forEach {
+                                    active[it]?.usageTracker?.baseline(next[it])
                                     publishTimelineFor(it)
                                     publishContinuedFor(it)
                                 }
@@ -353,6 +383,7 @@ internal class SessionControls(
                                     listOf(name to map.opt("value"))
                                 }
                                 if (entries.isEmpty()) return
+                                active[sessionId]?.usageTracker?.change(seq, entries)
                                 val timeline = entries.lastOrNull { it.first == "timeline" }
                                 if (timeline != null && seq > (timelines[sessionId]?.seq ?: -1)) {
                                     val cut = TimelineCut(seq, timeline.second)

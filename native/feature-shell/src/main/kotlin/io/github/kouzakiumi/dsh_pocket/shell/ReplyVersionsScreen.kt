@@ -89,7 +89,8 @@ internal fun WithReplyVersions(
         if (!chat.busy) model.reconcileReceipt(chat, owner, images, strings)
     }
     RevealVersion(model, chat, frame, timeline, anchors, strings)
-    CompositionLocalProvider(LocalChatReplyActions provides controls) {
+    CompositionLocalProvider(LocalChatReplyActions provides controls,
+        LocalSessionContextFraction provides sessionContextFraction(frame)) {
         Box(Modifier.fillMaxSize()) {
             content()
             val notice = chat.forkNotice

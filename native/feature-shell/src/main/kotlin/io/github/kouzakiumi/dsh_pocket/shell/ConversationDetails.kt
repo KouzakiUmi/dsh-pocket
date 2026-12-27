@@ -2,14 +2,12 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,7 +24,6 @@ import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentsTab
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.launch
@@ -147,7 +144,8 @@ internal fun ConversationDetails(
                                     DetailTab.Progress -> SessionProgressPage(carrier, chat.id, strings, back, frame.running) {
                                         current() && pager.settledPage == index
                                     }
-                                    DetailTab.Context -> ContextTab(frame, strings)
+                                    DetailTab.Context -> SessionContextTab(frame, strings,
+                                        chat.chosenModel ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.projections?.nextModel)
                                     DetailTab.Subagents -> {
                                         val registration = frame.actions
                                         SubagentsTab(carrier, lineage, frame, calls, strings, drafts = model.childDrafts, current = {
@@ -176,47 +174,6 @@ internal fun ConversationDetails(
         DetailPresentation.Panel -> {
             BackHandler(onBack = back)
             Box(Modifier.width(width).fillMaxHeight()) { content() }
-        }
-    }
-}
-
-/** Same usage accounting and newest twelve non-empty rounds as session_detail_page.dart. */
-@Composable
-private fun ContextTab(frame: NativeChatFrame, s: L10n) {
-    val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
-    val recent = remember(turns) { turns.asReversed().filterNot { it.usage.isEmpty }.take(12) }
-    val peak = recent.maxOfOrNull { it.usage.total }?.coerceAtLeast(1L) ?: 1L
-    val usage = remember(turns) { turns.fold(SessionTurnUsage()) { total, turn -> total + turn.usage } }
-    LazyColumn(Modifier.fillMaxSize().testTag("context-usage"), contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Text(s.activityUsageChat, style = MaterialTheme.typography.titleMedium)
-            if (usage.isEmpty) Text(s.activityUsageAfterMessage, Modifier.padding(vertical = 12.dp))
-            else Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((label, tokens) in listOf(s.activityInput to usage.input, s.activityStepCacheHit to usage.cacheRead,
-                        s.activityStepCacheMiss to usage.uncachedInput, s.activityStepCacheWrite to usage.cacheWrite,
-                        s.activityOutput to usage.output, s.activityStepReasoning to usage.reasoning)) {
-                        Row {
-                            Text(label, Modifier.weight(1f))
-                            Text(sessionTokenLabel(tokens))
-                        }
-                    }
-                    usage.cacheHitRate?.let { Text(s.hubSessionCacheHit((it * 100).roundToInt().toString() + "%")) }
-                    sessionSpeedLabel(sessionSpeed(turns))?.let { Text(s.activityStepTokenSpeed(it)) }
-                }
-            }
-        }
-        if (recent.isNotEmpty()) item { Text(s.hubSessionTurnUsage, style = MaterialTheme.typography.titleMedium) }
-        items(recent) { turn ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(s.hubSessionTurn(turn.turn.toLong()), style = MaterialTheme.typography.bodySmall)
-                LinearProgressIndicator(progress = { turn.usage.total.toFloat() / peak }, modifier = Modifier.weight(1f))
-                Text(sessionTokenLabel(turn.usage.total), style = MaterialTheme.typography.bodySmall)
-            }
-            val meta = listOfNotNull(turn.durationMs?.let { sessionSpanLabel(it, s) },
-                sessionSpeedLabel(turn.speed)?.let { s.activityStepTokenSpeed(it) })
-            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
