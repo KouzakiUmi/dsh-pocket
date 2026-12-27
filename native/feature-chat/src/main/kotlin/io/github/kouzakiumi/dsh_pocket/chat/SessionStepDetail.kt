@@ -3,18 +3,22 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import org.json.JSONObject
+
+private class StepSection(
+    val title: String, val body: String, val ansi: Boolean = false, val error: Boolean = false,
+    val firstLine: Int? = null, val prose: Boolean = false,
+)
 
 @Composable
 internal fun SessionStepDetail(
@@ -22,17 +26,45 @@ internal fun SessionStepDetail(
 ) {
     val tool = rows.tool(span)
     val reply = rows.reply(span)
-    val labels = remember(s) { buildChatTimelineLabels(s) }
     val sections = remember(tool, reply, s) {
-        buildList<Pair<String, String>> {
-            fun section(label: String, body: String?) {
-                if (!body.isNullOrBlank()) add(label to body)
+        buildList {
+            if (reply != null) {
+                if (reply.reasoning.isNotBlank()) add(StepSection(s.activityStepThinking, reply.reasoning, prose = true))
+                if (reply.text.isNotBlank()) add(StepSection(s.commonReply, reply.text, prose = true))
             }
-            section(s.activityStepThinking, reply?.reasoning)
-            section(s.commonReply, reply?.text)
-            section(s.activityStepArguments, tool?.arguments)
-            section(s.activityStepResult, tool?.resultText)
-            section(s.activityStepError, tool?.failure?.reason)
+            if (tool != null) {
+                val args = tool.arguments.trim()
+                val json = if (args.length <= 65536) runCatching { JSONObject(args) }.getOrNull() else null
+                if (args.isNotBlank() && args != "{}") {
+                    add(StepSection(s.activityStepArguments, runCatching { json?.toString(2) }.getOrNull() ?: args))
+                }
+                val window = tool.sessionReadWindow()
+                if (window != null) add(StepSection(s.activityStepReadContent, window.lines.joinToString("\n"),
+                    firstLine = window.first))
+                if (tool.status == ToolStatus.SUCCEEDED && json != null) {
+                    val content = when {
+                        tool.name == "write" -> json.opt("content")
+                        tool.name == "str_replace_editor" && json.opt("command") == "create" -> json.opt("file_text")
+                        else -> null
+                    }
+                    if (content is String && content.isNotEmpty()) add(StepSection(s.activityStepWrittenContent,
+                        content, firstLine = 1))
+                }
+                val result = tool.resultText.trimEnd()
+                val failure = tool.failure
+                val failed = tool.status == ToolStatus.FAILED
+                val terminal = tool.name in setOf("bash", "pwsh", "job_output")
+                when {
+                    result.isNotEmpty() -> add(StepSection(
+                        if (failed) s.activityStepError else if (terminal) s.activityOutput else s.activityStepResult,
+                        result, ansi = true, error = failed))
+                    failure != null -> add(StepSection(s.activityStepError,
+                        listOfNotNull("${failure.name} · ${failure.code}", failure.reason).joinToString("\n"), error = true))
+                    tool.status == ToolStatus.DENIED -> add(StepSection(s.activityStepResult, s.activityStepDeclined))
+                    tool.status in setOf(ToolStatus.SUCCEEDED, ToolStatus.FAILED, ToolStatus.CANCELLED) ->
+                        add(StepSection(s.activityStepResult, s.activityStepNoOutput))
+                }
+            }
         }
     }
     val changes = remember(tool) { tool?.let { chatFileChanges(it) }.orEmpty() }
@@ -91,13 +123,10 @@ internal fun SessionStepDetail(
                     }
                 }
             }
-            for ((heading, body) in sections) item {
-                DshSettingsSection(title = heading) {
-                    Column(Modifier.padding(16.dp)) {
-                        BoundedMessage(body, labels, maskPreview = true) {
-                            SelectionContainer { Text(chatMaskedText(body), style = MaterialTheme.typography.bodyMedium) }
-                        }
-                    }
+            for (section in sections) item {
+                DshSettingsSection {
+                    SessionOutputBlock(section.title, section.body, s, ansi = section.ansi, error = section.error,
+                        firstLine = section.firstLine, prose = section.prose)
                 }
             }
         }

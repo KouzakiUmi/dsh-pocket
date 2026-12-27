@@ -22,6 +22,20 @@ class SessionDetailScreenTest {
         SessionTraceEvent(Kind.Reply, 4, start + 500, 4, 1, usage = TokenUsage(12, 5), hasText = true),
     )
     private val end = SessionTraceEvent(Kind.End, 5, start + 2000, 4, reason = "completed")
+
+    @Test fun longOutputOpensAndJumpsWithoutShowingColourCodes() {
+        val output = "\u001B[31mfirst\n" + "filler\n".repeat(150) + "last\u001B[0m"
+        rule.setContent { DshTheme(darkTheme = false) { SessionOutputBlock(s.activityOutput, output, s) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("step-output-full").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("step-output-full").performClick()
+        rule.onNodeWithTag("step-output-reader").assertIsDisplayed()
+        rule.onNodeWithTag("step-output-jump").performClick()
+        rule.onNode(hasText("last") and hasAnyAncestor(hasTestTag("step-output-list"))).assertIsDisplayed()
+        rule.onNodeWithTag("step-output-jump").performClick()
+        rule.onNode(hasText("first") and hasAnyAncestor(hasTestTag("step-output-list"))).assertIsDisplayed()
+        rule.onNodeWithContentDescription(s.commonClose).performClick()
+        rule.onNodeWithTag("step-output-reader").assertDoesNotExist()
+    }
     private val items = listOf(
         UserChatItem(2, start + 10, "<dsh-note>private</dsh-note>\nRun tests", emptyList(), emptyList()),
         AssistantChatItem("4", "The result", "", seq = 4, turn = 4, step = 1),
