@@ -199,6 +199,7 @@ fun ChatHomeShell(
     onOpenFeatures: (() -> Unit)? = null,
     onAddWorkspace: (() -> Unit)? = null,
     detailOpen: Boolean = false,
+    collapseVersions: ((List<SessionSummary>) -> List<SessionSummary>)? = null,
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
@@ -241,9 +242,10 @@ fun ChatHomeShell(
         }
     }
     val sidebar: @Composable () -> Unit = {
-        val rows = remember(sessions, workspaces, state.workspaceId, archivedIds) {
+        val scoped = remember(sessions, workspaces, state.workspaceId, archivedIds) {
             chatHomeRows(sessions, workspaces, state.workspaceId, archivedIds)
         }
+        val rows = remember(scoped, collapseVersions) { collapseVersions?.invoke(scoped) ?: scoped }
         val unread = unreadIds ?: localUnread
         val query = if (onOpenLibrary == null) state.search.text.toString() else ""
         val groups = remember(rows, labels, now.atZone(zone).toLocalDate(), zone, query, pinnedIds,
