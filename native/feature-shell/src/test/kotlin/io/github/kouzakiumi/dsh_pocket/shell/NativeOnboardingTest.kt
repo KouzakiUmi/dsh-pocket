@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 
 class NativeOnboardingTest {
     @Test fun webConsoleOpensTheOriginalSecureSiteWithoutElevatingLinks() {
@@ -27,6 +29,52 @@ class NativeOnboardingTest {
     private val fresh = EngineReport("notInstalled", null, null, "2", false, true, false)
     private val current = fresh.copy(phase = "installed", installed = "2")
     private val seen = FirstRun(welcomeSeen = true, channelsSeen = true)
+
+    private class SetupEngine(var snapshot: EngineReport) : ManagedEngineHost {
+        val calls = mutableListOf<EngineAction>()
+        override fun read() = snapshot
+        override fun currentRun(): ManagedEngineRun? = null
+        override fun observe(onChange: () -> Unit): () -> Unit = {}
+        override fun automaticSafeMode(enabled: Boolean) = error("Do not change the user's mode")
+        override suspend fun perform(action: EngineAction, expected: EngineReport) {
+            check(expected == snapshot && action in expected.actions())
+            calls.add(action)
+            snapshot = when (action) {
+                EngineAction.INSTALL -> expected.copy(phase = "installed", installed = expected.bundled)
+                EngineAction.START -> expected.copy(phase = "running")
+                else -> error("Unexpected mode change")
+            }
+        }
+    }
+
+    @Test fun safeUpgradesMustUnpackOnceBeforeOfferingBothManualStartOptions(): Unit = runBlocking {
+        suspend fun launch(snapshot: EngineReport, auto: Boolean = true, declined: Boolean = false): SetupEngine {
+            val engine = SetupEngine(snapshot)
+            val page = seen.copy(localDeclined = declined).initialPage(snapshot, modelAccess = true, workOnly = true)
+            coroutineScope {
+                val runtime = SetupRuntime(engine, this)
+                repeat(2) {
+                    runtime.resumeSetup(snapshot, page, choosing = snapshot.installed == null,
+                        beside = false, declined = declined, autoStart = auto)
+                }
+            }
+            return engine
+        }
+        val old = fresh.copy(installed = "1", safe = true)
+        val updated = launch(old)
+        assertEquals(listOf(EngineAction.INSTALL), updated.calls)
+        assertEquals(current.copy(safe = true), updated.snapshot)
+        assertEquals(LaunchPage.Home, seen.initialPage(updated.snapshot, true, true))
+        assertEquals(listOf(EngineAction.START, EngineAction.NORMAL), updated.snapshot.actions())
+        assertEquals(listOf(EngineAction.INSTALL), launch(old.copy(safe = false), auto = false).calls)
+        assertEquals(listOf(EngineAction.INSTALL, EngineAction.START), launch(old.copy(safe = false)).calls)
+        assertEquals(emptyList<EngineAction>(), launch(old.copy(maintenance = true)).calls)
+        assertEquals(emptyList<EngineAction>(), launch(old.copy(phase = "installing")).calls)
+        assertEquals(emptyList<EngineAction>(), launch(old, declined = true).calls)
+        assertEquals(emptyList<EngineAction>(), launch(fresh).calls)
+        assertEquals(emptyList<EngineAction>(), launch(current.copy(safe = true)).calls)
+        assertEquals(emptyList<EngineAction>(), launch(current).calls)
+    }
 
     @Test fun welcomeAndSourceNoticesAreIndependentAcrossLaunches() {
         assertEquals(LaunchPage.Welcome, FirstRun().beforeLogin())

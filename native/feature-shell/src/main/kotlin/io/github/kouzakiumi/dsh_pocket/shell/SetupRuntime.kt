@@ -35,6 +35,17 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         }
     }
 
+    fun resumeSetup(
+        current: EngineReport, page: LaunchPage, choosing: Boolean, beside: Boolean, declined: Boolean,
+        autoStart: Boolean,
+    ) {
+        if (declined || current.maintenance || current.phase == "installing") return
+        if (!beside && (page != LaunchPage.Runtime || choosing)) return
+        // A persisted safe profile describes the next start. A bundled upgrade must still
+        // finish unpacking before either manual start option can be reached.
+        ensure(start = !current.safe && (beside || autoStart))
+    }
+
     fun ensure(retry: Boolean = false, start: Boolean = true) {
         if (active || (attempted && !retry)) return
         attempted = true
