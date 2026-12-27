@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,8 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.swipeLeft
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -25,6 +28,54 @@ class ChatMarkdownTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun singleChoiceWithFreeTextWaitsForSubmitAndCanBeDeselected() {
+        val strings = L10n.forTag("en")
+        val actions = mutableListOf<String>()
+        val text = """{"type":"options","title":"Pick","id":"hidden","options":["Blue","Red"],"freetext":true}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalVisualReplyImmediate provides true) {
+                    ChatMarkdown("~~~dsh-ui\n$text\n~~~", visualStrings = strings, onVisualDraft = { actions += it })
+                }
+            }
+        }
+        rule.onNodeWithText("Red").performClick()
+        rule.onNodeWithText("Red").performClick()
+        rule.onNodeWithTag("dsh-ui-freetext").performTextInput("Green")
+        rule.runOnIdle { assertTrue(actions.isEmpty()) }
+        rule.onNodeWithTag("dsh-ui-choice-submit").performClick()
+        rule.runOnIdle { assertEquals(listOf("[dsh-ui reply] Pick\n" + strings.viewUiReplyOther("Green")), actions) }
+    }
+
+    @Test fun checklistStaysLocalAndCountdownReusesTheSameAlarmForPauseResumeAndReset() {
+        val strings = L10n.forTag("en")
+        val alarms = mutableListOf<VisualTimerAlarm>()
+        val cards = """[{"type":"checklist","items":["Ready"]},{"type":"timer","seconds":120,"label":"Break"}]"""
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalVisualTimerAlarm provides { alarms.add(it); Unit }) {
+                    Box(Modifier.verticalScroll(rememberScrollState())) {
+                        ChatMarkdown("~~~dsh-ui\n$cards\n~~~", visualStrings = strings, onVisualDraft = { error(it) })
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("dsh-ui-check-0").performClick()
+        rule.onNodeWithText(strings.viewUiChecklistProgress(1, 1)).assertIsDisplayed()
+        rule.onNodeWithText(strings.viewUiChecklistClear).performClick()
+        rule.onNodeWithText(strings.viewUiChecklistProgress(0, 1)).assertIsDisplayed()
+        rule.runOnIdle { assertTrue(alarms.isEmpty()) }
+        rule.onNodeWithText(strings.viewUiTimerStart).performScrollTo().performClick()
+        rule.onNodeWithText(strings.viewUiTimerPause).performClick()
+        rule.onNodeWithText(strings.viewUiTimerResume).performClick()
+        rule.onNodeWithContentDescription(strings.viewUiTimerReset).performClick()
+        rule.runOnIdle {
+            assertEquals(1, alarms.map { it.id }.distinct().size)
+            assertEquals(listOf(true, false, true, false), alarms.map { it.at != null })
+            assertEquals("Break", alarms.first().title)
+        }
+    }
 
     @Test
     fun rendersBlocksSafeLinksAndBlocksUnsafeLinks() {
