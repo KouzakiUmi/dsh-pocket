@@ -1241,12 +1241,22 @@ private fun WorkspaceDialogs(
     var browsing by remember(actions) { mutableStateOf(browseFirst) }
     suspend fun submit(edit: WorkspaceEdit) = model.editWorkspace(actions, snapshot, edit, strings)
     if (browsing) {
+        val context = LocalContext.current.applicationContext
+        val permissions = remember(context, model.managedLocal) {
+            if (model.managedLocal) (context as? StandaloneChatHost)?.localPermissions else null
+        }
+        val storage by produceState(false, permissions) {
+            if (permissions != null) value = withContext(Dispatchers.IO) {
+                runCatching { permissions.read().let { it.phoneStorage && it.granted } }.getOrDefault(false)
+            }
+        }
         WorkspaceFolderPicker(
             carrier, strings,
             onDismiss = { if (browseFirst) dismiss() else browsing = false },
             onPick = { submit(WorkspaceEdit.Add(it)) },
             onAuthRequired = actions::authenticationFailed,
-            recent = prefs.recent,
+            recent = prefs.recent, managedLocal = model.managedLocal, phoneStorage = storage,
+            workingDir = model.selection?.session?.state?.value?.cwd, locationsFirst = true,
         )
     } else {
         WorkspaceManager(
@@ -1604,7 +1614,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                     }
                 }
-                if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
+                if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
                     ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
                         !images.busy && images.attachments.isEmpty() && !callOpen && generation == null &&
                             voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
@@ -1672,6 +1682,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onFork = actions?.let { available -> { item ->
                 item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
             } },
+            onQuote = { chat.restoredQuote = it },
             onRemoveQuote = { chat.restoredQuote = null },
             onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
             onLink = chatLinkHandler(model, chat, inbox, strings),

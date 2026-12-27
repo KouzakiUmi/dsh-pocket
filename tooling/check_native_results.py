@@ -32,7 +32,7 @@ SUITES = {
         "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
-            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
+            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "NativeSettingsSearchIndexTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest", "PocketReleaseTest",
         ),
