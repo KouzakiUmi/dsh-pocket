@@ -116,6 +116,33 @@ class ChildPromptTest {
         assertFalse(visit.live())
     }
 
+    @Test fun anOldDeliveryChoiceCannotSendIntoTheNextChildTurn() = runBlocking {
+        val host = Host("0.3.0").apply {
+            tail = """"cursor":0,"records":[{"event":{"type":"turn/start","seq":0,"data":{}}}]"""
+        }
+        val visit = ChildVisit(host, "root", "child") { true }
+        val frames = Channel<ChildScreenState>(8)
+        val job = launch { visit.watch().collect { frames.send(it) } }
+        try {
+            val first = requireNotNull(withTimeout(5_000) { frames.receive() }.inputTurn)
+            val grant = requireNotNull(visit.toggle(null))
+            assertTrue(visit.ownsTurn(first))
+            host.emit("""{"type":"event","event":{"type":"turn/end","seq":1,"data":{}}}""")
+            assertNull(withTimeout(5_000) { frames.receive() }.inputTurn)
+            host.emit("""{"type":"event","event":{"type":"turn/start","seq":2,"data":{}}}""")
+            val next = requireNotNull(withTimeout(5_000) { frames.receive() }.inputTurn)
+            assertFalse(visit.ownsTurn(first))
+            assertTrue(visit.ownsTurn(next))
+            val input = ChildInput("wait", emptyList(), PromptMode.QUEUE)
+            assertFalse(visit.submit(grant, input) { visit.ownsTurn(first) })
+            assertTrue(host.prompts.isEmpty())
+            assertTrue(visit.submit(grant, input) { visit.ownsTurn(next) })
+            assertEquals("queue", host.prompts.single().text("delivery"))
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
     @Test fun prefixAndLiveReceiptsUseOnePassiveChildFollow() = runBlocking {
         val host = Host("0.3.0").apply {
             tail = """"cursor":3,"records":[{"event":{"type":"user/message","seq":3,

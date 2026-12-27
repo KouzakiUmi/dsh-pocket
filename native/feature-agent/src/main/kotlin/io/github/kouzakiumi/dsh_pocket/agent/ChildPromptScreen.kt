@@ -146,6 +146,10 @@ internal fun ColumnScope.ChildTimeline(
     }
 }
 
+private class ChildSendChoice(
+    val turn: AgentWorkId, val grant: Any, val text: String, val attachments: List<String>,
+)
+
 @Composable
 private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10n, entry: ChildDraft, ready: Boolean) {
     val scope = rememberCoroutineScope()
@@ -164,7 +168,7 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
     var grant by remember(visit) { mutableStateOf<Any?>(null) }
     var sending by remember(visit) { mutableStateOf(false) }
     var picking by remember(visit) { mutableStateOf(false) }
-    var mode by remember(visit) { mutableStateOf(false) }
+    var mode by remember(visit) { mutableStateOf<ChildSendChoice?>(null) }
     val token = grant
     val live = ready && visit.live()
     val allowed = live && token != null
@@ -179,9 +183,9 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
     }
     val busy = sending || images.busy
     val activeRunning by rememberUpdatedState(running)
-    fun send(delivery: PromptMode?, expected: Any?) {
+    fun send(delivery: PromptMode?, expected: Any?, turn: AgentWorkId? = null) {
         if (!live || (delivery != null && expected == null) || grant !== expected || sending ||
-            images.busy || !visit.live() || received) return
+            images.busy || !visit.live() || received || turn != null && !visit.ownsTurn(turn)) return
         val text = draft.text.toString()
         val ids = images.attachments.map { it.id }
         val input = delivery?.let {
@@ -196,6 +200,7 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
                     if (input != null) entry.dispatch(input, ids)
                 }) {
                     grant === expected && (if (input != null) input.requestId != entry.lastReceived else activeRunning) &&
+                        (turn == null || visit.ownsTurn(turn)) &&
                         !images.busy && draft.text.toString() == text &&
                         images.attachments.map { it.id } == ids
                 }
@@ -228,22 +233,31 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
             }
         }
     }
-    LaunchedEffect(running) { if (!running) mode = false }
     if (picking && allowed) ChatAttachmentSheet(s, images, includeFiles = false, onDismiss = { picking = false },
         current = { picking && visit.live() && grant === token && !sending })
-    if (mode && allowed && running) ChatSendModeSheet(s, onDismiss = { mode = false }, onSelect = { steer ->
-        if (mode && activeRunning) {
-            mode = false
-            send(if (steer) PromptMode.STEER else PromptMode.QUEUE, token)
+    val sendMenu = mode?.let { choice ->
+        fun current() = mode === choice && allowed && !busy && activeRunning && grant === choice.grant &&
+            visit.ownsTurn(choice.turn) && draft.text.toString() == choice.text &&
+            images.attachments.map { it.id } == choice.attachments
+        fun dismiss() { if (mode === choice) mode = null }
+        fun select(delivery: PromptMode) {
+            val valid = current()
+            dismiss()
+            if (valid) send(delivery, choice.grant, choice.turn)
         }
-    })
+        if (!current()) {
+            SideEffect { dismiss() }
+            null
+        } else ChatSendMenu(s, ::dismiss,
+            onSteer = { select(PromptMode.STEER) }, onQueue = { select(PromptMode.QUEUE) })
+    }
     (error ?: s.chatTimelineReceiptUnknown.takeIf { pending != null && !sending && !received })?.let {
         Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
     }
     FilterChip(selected = allowed, onClick = {
         if (visit.live() && grant === token && !sending) {
             picking = false
-            mode = false
+            mode = null
             grant = visit.toggle(token)
         }
     }, enabled = live && !sending, label = { Text(s.chatAllowSubagentMessages) },
@@ -252,11 +266,16 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
     ChatComposer(
         draft, remember(s) { ChatComposerLabels.from(s) },
         onSend = { send(if (activeRunning) PromptMode.STEER else PromptMode.QUEUE, token) },
-        onStop = { if (activeRunning && visit.canStop) send(null, token) },
+        onStop = { if (activeRunning && visit.canStop) page.inputTurn?.let { send(null, token, it) } },
         status = ChatComposerStatus(connected = ready, sessionReady = ready, sendAllowed = allowed, busy = busy,
             running = live && running && visit.canStop),
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        onSendOptions = if (allowed && running && !busy) ({ mode = true }) else null,
+        sendMenu = sendMenu,
+        onSendOptions = if (allowed && running && !busy && page.inputTurn != null && token != null) ({
+            if (grant === token && visit.ownsTurn(page.inputTurn)) {
+                mode = ChildSendChoice(page.inputTurn, token, draft.text.toString(), images.attachments.map { it.id })
+            }
+        }) else null,
         onPlus = if (allowed && !busy) ({ picking = true }) else null,
         attachments = images.attachments, onRemoveAttachment = images::remove,
         onReceiveImages = if (allowed && !busy) images::receive else null,

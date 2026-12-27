@@ -62,6 +62,7 @@ internal data class ChildInput(
 internal data class ChildScreenState(
     val items: List<ChatItem>, val running: Boolean, val eligible: Boolean,
     val window: ChildWindow?, val received: Set<String>,
+    val inputTurn: AgentWorkId?,
 )
 
 private sealed interface ChildChange {
@@ -84,6 +85,8 @@ internal class ChildVisit(
     private val userStop = "subagents/interruptByUser"
     private val stopEndpoint get() = if (carrier.allowsEndpoint(legacyStop)) legacyStop else userStop
     @Volatile private var running = false
+    @Volatile private var inputTurn: AgentWorkId? = null
+    fun ownsTurn(turn: AgentWorkId) = inputTurn === turn && running && live()
     val canStop get() = running && carrier.allowsEndpoint(stopEndpoint)
     fun retire() { disposed.set(true); grant = null; incoming.close() }
     fun live() = !disposed.get() && synchronized && current() && carrier.allowsEndpoint("session/follow") &&
@@ -161,7 +164,14 @@ internal class ChildVisit(
                 }
                 if (applied) {
                     running = transcript.running
-                    emit(ChildScreenState(transcript.items, running, synchronized, transcript.olderWindow(), received))
+                    val frame = (next as? ChildChange.Frame)?.value
+                    inputTurn = when {
+                        !running -> null
+                        inputTurn == null || frame?.text("type") == "snapshot" ||
+                            (frame?.get("event") as? JsonObject)?.text("type") == "turn/start" -> AgentWorkId()
+                        else -> inputTurn
+                    }
+                    emit(ChildScreenState(transcript.items, running, synchronized, transcript.olderWindow(), received, inputTurn))
                 }
                 next = incoming.receive()
             }

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
@@ -23,6 +24,7 @@ class ChildPromptScreenTest {
     private val drafts = ChildDrafts()
     @Volatile private var disconnect: (() -> Unit)? = null
     @Volatile private var loseReply = false
+    @Volatile private var running = false
     @Volatile private var echo: String? = null
     private val carrier = object : DshCarrier {
         override val kind = "fixture"
@@ -45,7 +47,7 @@ class ChildPromptScreenTest {
             override fun open(streamId: String, endpoint: String, payload: JsonObject) {
                 check(endpoint == "session/follow")
                 opened.incrementAndGet()
-                val row = echo?.let {
+                val row = if (running) """{"event":{"type":"turn/start","seq":0,"data":{}}}""" else echo?.let {
                     """{"event":{"type":"user/message","seq":0,"data":{"role":"user",
                       "source":{"kind":"user","rpcId":"$it"},"content":[{"type":"text","text":"echo"}]}}}"""
                 }.orEmpty()
@@ -80,6 +82,22 @@ class ChildPromptScreenTest {
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("child-grant") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun runningChildMenuNeedsTheVisitGrantAndOnlyOffersItsTwoDeliveryModes() {
+        running = true
+        show()
+        waitForGrant()
+        rule.onNodeWithTag("child-grant").performClick()
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("later")
+        rule.onNodeWithTag(ChatComposerTags.Primary).performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithTag("send-mode-interrupt").assertDoesNotExist()
+        rule.onNodeWithTag("send-mode-steer").assertExists()
+        rule.onNodeWithTag("send-mode-queue").performClick()
+        rule.waitUntil(5_000) { prompts.size == 1 }
+        assertEquals("queue", prompts.single()["delivery"]!!.jsonPrimitive.content)
+        assertEquals("child", prompts.single()["childSessionId"]!!.jsonPrimitive.content)
+        assertEquals(1, opened.get())
     }
 
     @Test fun interruptedFollowKeepsTextButRequestsAnotherGrant() {
