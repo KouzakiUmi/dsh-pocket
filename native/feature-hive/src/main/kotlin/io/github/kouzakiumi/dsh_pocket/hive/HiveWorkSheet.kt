@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
@@ -223,6 +224,7 @@ private fun HiveRoomSetupFields(
                             if (it.candidate == candidate) it.copy(mode = mode) else it
                         }))
                     },
+                    leadingIcon = { ChatAgentMark(candidate.agent, name(candidate), 20) },
                     label = { Text(name(candidate)) },
                     modifier = Modifier.testTag("hive-pick-" + candidate.address(host.id)),
                 )
@@ -251,6 +253,7 @@ private fun HiveRoomSetupFields(
             for (candidate in seats.map { it.candidate }) FilterChip(
                 selected = candidate in setup.starters, enabled = enabled,
                 onClick = { change(setup.startWith(candidate)) },
+                leadingIcon = { ChatAgentMark(candidate.agent, name(candidate), 20) },
                 label = { Text(name(candidate)) },
                 modifier = Modifier.testTag("hive-first-" + candidate.address(host.id)),
             )

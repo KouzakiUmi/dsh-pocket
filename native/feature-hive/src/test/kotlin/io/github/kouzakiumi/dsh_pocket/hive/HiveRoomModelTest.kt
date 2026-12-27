@@ -18,6 +18,18 @@ class HiveRoomModelTest {
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
 
     @Test
+    fun onlyExplicitOneTimePermissionOptionsCanBeBatched() {
+        val always = HiveAskOption("save", "Save", "allow-always")
+        val once = HiveAskOption("yes", "OK", "allow_once")
+        val ask = HiveHostAsk("a", "permission", "Read?", null, listOf(always, once), false)
+        assertEquals(once, ask.allowOnce)
+        assertNull(ask.copy(kind = "question").allowOnce)
+        assertNull(ask.copy(options = listOf(always)).allowOnce)
+        assertNull(ask.copy(options = listOf(always.copy(kind = "allow"))).allowOnce)
+        assertNull(ask.copy(options = listOf(once.copy(id = ""))).allowOnce)
+    }
+
+    @Test
     fun overviewKeepsIdleAgentsAndBusyHiddenOnesAndMergesReadOnlyCopiesForReplay() {
         val log = HiveRoomLog().apply {
             know(record("""{"id":"1","at":[1],"time":10,"say":"start","by":"you","open":{"title":"Work"}}"""))

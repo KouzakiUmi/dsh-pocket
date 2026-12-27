@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +25,17 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+enum class HiveSeatPanel { Member, Model, Mode }
+
+internal fun L10n.hiveModeBadge(mode: String?): String = when {
+    mode == "danger-full-access" -> agentModeFullAccess
+    skipsHiveApproval(mode) -> hiveModeBypass
+    mode == "acceptEdits" || mode == "accept-edits" || mode == "auto" -> hiveModeAuto
+    mode == "plan" -> hiveModePlan
+    mode == "read-only" -> hiveModeReadOnly
+    else -> hiveModeAsk
+}
+
 internal fun L10n.hiveModeName(mode: String): String = when (mode) {
     "auto" -> agentModeAuto
     "default" -> commonDefault
@@ -33,14 +48,14 @@ internal fun L10n.hiveModeName(mode: String): String = when (mode) {
 }
 
 @Composable
-internal fun HiveRiskDialog(name: String, strings: L10n, dismiss: () -> Unit, confirm: () -> Unit) {
+internal fun HiveRiskDialog(name: String, strings: L10n, dismiss: () -> Unit, fullAccess: Boolean = false, confirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(strings.riskAllowForRoomTitle(name)) },
-        text = { Text(strings.riskAllowForRoomBody(name)) },
+        title = { Text(if (fullAccess) strings.hubSettingsFullAccessTitle else strings.riskAllowForRoomTitle(name)) },
+        text = { Text(if (fullAccess) strings.hubSettingsFullAccessBody else strings.riskAllowForRoomBody(name)) },
         confirmButton = {
             TextButton(confirm, Modifier.testTag("hive-risk-confirm")) {
-                Text(strings.riskAllowForRoomAction(name), color = MaterialTheme.colorScheme.error)
+                Text(if (fullAccess) strings.riskFullAccessAction else strings.riskAllowForRoomAction(name), color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
@@ -62,47 +77,87 @@ internal fun HiveModeButton(
     advertised: List<AgentOption> = emptyList(),
     onPick: (mode: String, riskAccepted: Boolean) -> Unit,
 ) {
-    val modes = hiveModes(agent, localDsh, advertised)
     var showModes by remember(tag, current, enabled) { mutableStateOf(false) }
-    var risk by remember(tag, current, enabled, modes) { mutableStateOf<String?>(null) }
-    fun label(mode: String): String {
-        val localized = strings.hiveModeName(mode)
-        return if (localized != mode) localized else advertised.firstOrNull { it.id == mode }?.label ?: mode
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().testTag(tag).clickable(enabled = enabled) { showModes = true }
+            .heightIn(min = 44.dp).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChatAgentMark(agent, name, 22)
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        val badge = strings.hiveModeBadge(current ?: hiveDefaultMode(agent))
+        val tint = if (skipsHiveApproval(current)) DshThemeTokens.colors.warning else colors.primary
+        Surface(color = tint.copy(alpha = .1f), shape = CircleShape) {
+            Text(badge, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = tint,
+                style = MaterialTheme.typography.labelMedium)
+        }
     }
-    OutlinedButton(onClick = { showModes = true }, enabled = enabled, modifier = Modifier.testTag(tag)) {
-        val summary = current?.let { strings.hiveModeSemantics(name, label(it)) } ?: strings.hiveSeatModeTitle(name)
-        Text(summary, color = if (skipsHiveApproval(current)) MaterialTheme.colorScheme.error else LocalContentColor.current)
+    if (showModes) HiveSeatModeSheet(
+        name, agent, current, localDsh, strings, enabled, advertised,
+        onDismiss = { showModes = false },
+    ) { mode, risk ->
+        showModes = false
+        onPick(mode, risk)
     }
-    if (showModes) AlertDialog(
-        onDismissRequest = { showModes = false },
-        title = { Text(strings.hiveSeatModeTitle(name)) },
-        confirmButton = { TextButton({ showModes = false }) { Text(strings.commonCancel) } },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (mode in modes) {
-                    val hint = when {
-                        mode == "danger-full-access" || mode == "full-access" -> strings.agentControlModeFullAccess
-                        skipsHiveApproval(mode) -> strings.agentControlModeBypass
-                        agent == "acp:agy" && mode == "default" -> strings.agentControlModeAgyDefault
-                        agent == "acp:agy" && mode == "auto" -> strings.agentControlModeAgyAuto
-                        mode == "acceptEdits" || mode == "accept-edits" -> strings.agentControlModeAcceptEdits
-                        mode == "plan" -> strings.agentControlModePlan
-                        mode == "read-only" -> strings.agentControlModeReadOnly
-                        else -> advertised.firstOrNull { it.id == mode }?.description
-                    }
-                    HiveChoice(label(mode), hint, mode == current, true, "hive-mode-$mode") {
-                        showModes = false
-                        if (mode != current) {
-                            if (skipsHiveApproval(mode)) risk = mode else onPick(mode, false)
-                        }
+}
+
+/** Shared by the new-room picker, the member panel and the direct permission shortcut. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HiveSeatModeSheet(
+    name: String, agent: String, current: String?, localDsh: Boolean, strings: L10n,
+    enabled: Boolean, advertised: List<AgentOption>, onDismiss: () -> Unit,
+    synthetic: Boolean = false, writing: Boolean = false, error: String? = null,
+    onPick: (String, Boolean) -> Unit,
+) {
+    val modes = hiveModes(agent, localDsh, advertised)
+    val effective = current?.takeIf { it in modes } ?: hiveDefaultMode(agent)
+    var risk by remember(current, enabled, modes) { mutableStateOf<String?>(null) }
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { !writing || it != SheetValue.Hidden },
+    )
+    DshBottomSheet(
+        onDismissRequest = { if (!writing) onDismiss() }, title = strings.hiveSeatModeTitle(name),
+        sheetState = sheet, closeContentDescription = strings.commonClose,
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp).testTag("hive-seat-mode-sheet")) {
+            if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (error != null) Text(error, Modifier.testTag("hive-seat-mode-error"),
+                color = MaterialTheme.colorScheme.error)
+            for (mode in modes) {
+                val option = advertised.firstOrNull { it.id == mode }
+                val localized = strings.hiveModeName(mode)
+                val label = if (localized != mode) localized else option?.label ?: mode
+                val hint = when {
+                    mode == "danger-full-access" || mode == "full-access" -> strings.agentControlModeFullAccess
+                    skipsHiveApproval(mode) -> strings.agentControlModeBypass
+                    agent == "acp:agy" && mode == "default" -> strings.agentControlModeAgyDefault
+                    agent == "acp:agy" && mode == "auto" -> strings.agentControlModeAgyAuto
+                    agent == "codex" && mode == "auto" -> strings.agentControlModeWorkspace
+                    mode == "default" -> strings.agentControlModeDefault
+                    mode == "auto" -> strings.agentControlModeAuto
+                    mode == "acceptEdits" || mode == "accept-edits" -> strings.agentControlModeAcceptEdits
+                    mode == "plan" -> strings.agentControlModePlan
+                    mode == "read-only" -> strings.agentControlModeReadOnly
+                    else -> option?.description
+                }
+                HiveChoice(label, hint, mode == effective, enabled && !writing, "hive-mode-$mode") {
+                    when {
+                        mode == effective -> onDismiss()
+                        skipsHiveApproval(mode) -> risk = mode
+                        else -> onPick(mode, false)
                     }
                 }
             }
-        },
-    )
+            if (synthetic) Text(strings.agentControlModeSyntheticNote,
+                Modifier.testTag("hive-seat-mode-synthetic-note"), style = MaterialTheme.typography.bodySmall)
+        }
+    }
     risk?.let { pending ->
-        HiveRiskDialog(name, strings, dismiss = { risk = null }) {
-            if (risk == pending && enabled && pending in modes) {
+        HiveRiskDialog(name, strings, dismiss = { risk = null }, fullAccess = true) {
+            if (risk == pending && enabled && !writing && pending in modes) {
                 risk = null
                 onPick(pending, true)
             }
@@ -145,6 +200,7 @@ internal fun HiveSeatSheet(
     onSayTo: () -> Unit,
     onAddTask: () -> Unit,
     onOpenChat: (() -> Unit)?,
+    panel: HiveSeatPanel = HiveSeatPanel.Member,
 ) {
     val target = member.target
     val room = host.rooms[target.room]?.view() ?: return
@@ -202,11 +258,25 @@ internal fun HiveSeatSheet(
             }
         }
     }
-    LaunchedEffect(member) { if (target.key != null) refresh() }
+    LaunchedEffect(member, panel) { if (panel != HiveSeatPanel.Mode && target.key != null) refresh() }
 
     val live = catalog
     val caps = live?.caps
     val currentMode = session?.mode ?: caps?.mode ?: seat.mode
+    if (panel == HiveSeatPanel.Mode) {
+        HiveSeatModeSheet(
+            seat.displayName, seat.agent, currentMode, member.localDsh, strings,
+            enabled = !busy && canAddress, advertised = emptyList(), onDismiss = onDismiss,
+            synthetic = session?.syntheticBypass == true, writing = writing,
+            error = error ?: strings.roomMemberAway.takeUnless { canAddress },
+        ) { mode, confirmed ->
+            perform(true) {
+                member.setMode(mode, confirmed)
+                onDismiss()
+            }
+        }
+        return
+    }
     val place = device?.let { it.name.ifBlank { it.id } } ?: strings.roomMemberAway
     DshBottomSheet(
         onDismissRequest = { if (!writing) onDismiss() },
@@ -220,7 +290,7 @@ internal fun HiveSeatSheet(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            item {
+            if (panel == HiveSeatPanel.Member) item {
                 val cwd = session?.cwd?.takeIf { it.isNotBlank() } ?: room.cwd?.takeIf { target.node == host.id }
                 if (!cwd.isNullOrBlank()) Text("${strings.roomSideFolder} · $cwd", style = MaterialTheme.typography.bodySmall)
                 room.held(seat.id)?.let { Text(it.title, style = MaterialTheme.typography.bodyMedium) }
@@ -239,7 +309,7 @@ internal fun HiveSeatSheet(
                 }
                 HiveModeButton(
                     seat.displayName, seat.agent, currentMode, member.localDsh, strings,
-                    enabled = !busy && device != null, tag = "hive-member-mode", advertised = caps?.modes.orEmpty(),
+                    enabled = !busy && canAddress, tag = "hive-member-mode", advertised = caps?.modes.orEmpty(),
                 ) { mode, confirmed ->
                     perform(true) {
                         member.setMode(mode, confirmed, live)
@@ -250,6 +320,8 @@ internal fun HiveSeatSheet(
                 if (session?.syntheticBypass == true || caps?.syntheticBypass == true) {
                     Text(strings.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            item {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, Modifier.testTag("hive-member-error"), color = MaterialTheme.colorScheme.error) }
                 if (target.key == null) {

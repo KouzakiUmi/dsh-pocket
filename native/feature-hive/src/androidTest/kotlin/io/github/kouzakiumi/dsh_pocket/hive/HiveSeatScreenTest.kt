@@ -32,6 +32,7 @@ class HiveSeatScreenTest {
 
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
+        var noRoomMode = false
         var model = "first"
         var effort = "low"
         override val pushes = emptyFlow<AgentPush>()
@@ -74,6 +75,10 @@ class HiveSeatScreenTest {
 
         override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
             calls.add(op to args)
+            if (noRoomMode && op == "room-seat-mode") {
+                throw io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException(
+                    "agent-backends/unknown-op", "older host")
+            }
             return when (op) {
                 "capabilities" -> Json.parseToJsonElement("""
                     {"models":{"current":"$model","options":[{"id":"first"},{"id":"next"}]},
@@ -93,7 +98,7 @@ class HiveSeatScreenTest {
                 "cancel" -> Json.parseToJsonElement("""{"outcome":"confirmed"}""")
                 "room-open" -> Json.parseToJsonElement("""{"room":"new-room"}""")
                 "room-file" -> Json.parseToJsonElement("""{"name":"note.txt","size":2,"mediaType":"text/plain","data":"SGk="}""")
-                "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
+                "mode", "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
                 else -> error(op)
             }
         }
@@ -407,11 +412,47 @@ class HiveSeatScreenTest {
     }
 
     @Test
+    fun unsupportedRoomModeOnlyAppliesToTheDirectAskingSessionAndThePendingOneTimeOption() {
+        host.noRoomMode = true
+        show(enter = false)
+        click("hive-allow-room-a")
+        node("hive-risk-confirm").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("room-seat-mode", "mode", "ask-answer"), host.calls.map { it.first })
+            assertEquals(Json.parseToJsonElement("""{"key":"codex/one","mode":"full-access"}"""),
+                host.calls[1].second)
+            assertEquals(Json.parseToJsonElement("""{"key":"codex/one","ask":"a","option":"yes"}"""),
+                host.calls.last().second)
+        }
+    }
+
+    @Test
+    fun asksCanOpenTheMemberAndRejectWithReasonWithoutChangingTheRoomMode() {
+        show(enter = false)
+        click("hive-ask-open-a")
+        rule.runOnIdle { assertEquals(listOf("codex/one"), opened) }
+        click("hive-allow-room-a")
+        node("hive-risk-cancel").performClick()
+        click("hive-reject-reason-a")
+        node(HiveRoomTags.askFreeText("a")).performScrollTo().performTextInput("  why  ")
+        click(HiveRoomTags.askSubmit("a"))
+        rule.runOnIdle {
+            val answer = host.calls.single()
+            assertEquals("ask-answer", answer.first)
+            assertEquals(Json.parseToJsonElement("""
+                {"key":"codex/one","ask":"a","option":"no","text":"why"}
+            """), answer.second)
+        }
+    }
+
+    @Test
     fun approveOnceSkipsQuestionsAndDisablesAnsweredOptionsUntilTheFeedCatchesUp() {
         show(enter = false)
         click("hive-approve-once")
         node(HiveRoomTags.askOption("a", "yes")).assertIsNotEnabled()
         node(HiveRoomTags.askOption("b", "ok")).assertIsNotEnabled()
+        node(HiveRoomTags.askFreeText("q")).assertDoesNotExist()
+        click("hive-asks-more")
         node(HiveRoomTags.askFreeText("q")).performScrollTo().performTextInput("custom")
         click(HiveRoomTags.askSubmit("q"))
         node(HiveRoomTags.askSubmit("q")).assertIsNotEnabled()
