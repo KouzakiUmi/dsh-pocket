@@ -286,6 +286,15 @@ class SessionTransport(
                 val unary = if (carrier != null) SessionSender.Tunnel(carrier)
                 else SessionSender.Http(HttpUnary(client.newBuilder().retryOnConnectionFailure(false)
                     .readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(120, TimeUnit.SECONDS)
+                    // The cookie may expire while the WebSocket stays open. Retire the exact
+                    // socket that issued this request, including binary uploads. An RPC-level
+                    // refusal inside a successful HTTP response does not expire the login.
+                    .addInterceptor { chain ->
+                        chain.proceed(chain.request()).also { response ->
+                            val status = response.code
+                            if (httpRequiresSignIn(status)) post { failed(status) }
+                        }
+                    }
                     .build(), checkNotNull(host), credential))
                 reader.onHostEvent = { event -> observe(event, unary, if (event == null) null else rawOpener) }
             }
