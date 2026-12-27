@@ -72,7 +72,7 @@ internal fun EngineSafeMode(
             if (plan.thirdParty.isNotEmpty()) {
                 val disable = SafeRepair.Disable(plan.thirdParty)
                 DshSettingsRow(s.phoneSafeDisableThirdPartySettings, Modifier.testTag("engine-disable-plugins"),
-                    subtitle = s.phoneSafeDisableThirdPartySettingsHint(plan.thirdParty.size),
+                    subtitle = s.phoneSafeDisableThirdPartySettingsHint(plan.thirdParty.size.toLong()),
                     enabled = allow(disable), onClick = { ask(disable) })
             }
         }

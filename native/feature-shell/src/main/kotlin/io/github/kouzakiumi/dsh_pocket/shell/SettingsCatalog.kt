@@ -95,11 +95,11 @@ private fun SwitchKey.searchLabels(s: L10n): Pair<String, String> = when (this) 
     SwitchKey.Approval -> s.commonWaitingApproval to s.searchKwNotifyApproval
     SwitchKey.Question -> s.pluginsQuestions to s.searchKwNotifyQuestion
     SwitchKey.Live -> s.liveSettingsSwitch to s.searchKwNotifyLive
-    SwitchKey.Haptics -> s.feelHaptics to s.feelHapticsHint
-    SwitchKey.StreamHaptics -> s.feelStreamHaptics to s.feelStreamHapticsHint
-    SwitchKey.Sounds -> s.feelSounds to s.feelSoundsHint
+    SwitchKey.Haptics -> s.feelHaptics to (s.feelHapticsHint + "," + s.searchKwFeelHaptics)
+    SwitchKey.StreamHaptics -> s.feelStreamHaptics to (s.feelStreamHapticsHint + "," + s.searchKwFeelHaptics)
+    SwitchKey.Sounds -> s.feelSounds to (s.feelSoundsHint + "," + s.searchKwFeelSounds)
     SwitchKey.FoldTurns -> s.hubSettingsCollapseSteps to s.searchKwFoldTurns
-    SwitchKey.Suggestions -> s.hubChatSuggestions to s.hubChatSuggestionsHint
+    SwitchKey.Suggestions -> s.hubChatSuggestions to (s.hubChatSuggestionsHint + "," + s.searchKwChatSuggestions)
     SwitchKey.HardwareEnter -> s.hubHardwareEnterSends to s.hubHardwareEnterSendsHint
     SwitchKey.VisualReplies -> s.hubSettingsVisualReplies to s.searchKwVisualReplies
     SwitchKey.AutoStart -> s.phoneEngineAutoStart to s.searchKwAutoStart
@@ -114,13 +114,81 @@ private fun searchWords(title: String, path: String, keywords: String) = NativeS
     },
 )
 
+private fun ShellPage.extraSearchWords(s: L10n): String = when (this) {
+    SystemActions -> s.searchKwSystemActions
+    Rules -> s.searchKwAppRules
+    PhoneDnd -> s.searchKwDnd
+    PhoneSkills -> s.searchKwPhoneSkills
+    PhoneUnlocks -> s.searchKwPhoneUnlock
+    PhoneRestore -> s.searchKwA11yRestore
+    PhoneBackground -> s.searchKwPhoneBackgroundGuide
+    PhoneConfirm -> s.searchKwPhoneConfirm + "," + s.searchKwPhoneConfirmEntry
+    else -> ""
+}
+
+internal fun NativeSettingsHit.targetPage() = ShellPage.valueOf(id.substringBefore('/'))
+
+// Keep each row separate. A user can find a setting by its exact name or a
+// translated alias, while the breadcrumb still names the containing page.
+private fun searchRows(strings: L10n, locales: List<L10n>, availability: SettingsAvailability) = buildList {
+    fun row(page: ShellPage, key: String, labels: (L10n) -> Pair<String, String>) {
+        if (!availability.supported(page)) return
+        val title = labels(strings).first
+        if (title == page.title(strings)) return
+        val words = locales.map {
+            val (label, keywords) = labels(it)
+            searchWords(label, page.path(it), keywords)
+        }
+        add(NativeSettingsSearchIndex.Entry(page.name + "/" + key, title, words, detail = page.path(strings)))
+    }
+    row(About, "askAiHelpTitle") { it.askAiHelpTitle to it.searchKwHelp }
+    row(Providers, "engineProviderAdd") { it.engineProviderAdd to it.searchKwAddProvider }
+    row(Permissions, "featuresCurrentChat") { it.featuresCurrentChat to it.searchKwPermissionCurrent }
+    row(Permissions, "featuresNewChatDefault") { it.featuresNewChatDefault to it.searchKwPermissionDefault }
+    row(Permissions, "hubSettingsPhoneFiles") { it.hubSettingsPhoneFiles to it.searchKwPhoneFiles }
+    row(Phone, "phoneAutoCollapse") { it.phoneAutoCollapse to it.searchKwPhoneAutoCollapse }
+    row(Phone, "phoneEdgeGlow") { it.phoneEdgeGlow to it.searchKwPhoneEdgeGlow }
+    row(Phone, "phoneSystemIsland") { it.phoneSystemIsland to it.searchKwPhoneSystemIsland }
+    row(Phone, "phoneReturnAfterDone") { it.phoneReturnAfterDone to it.searchKwPhoneReturn }
+    row(Plugins, "pluginsMarketTitle") { it.pluginsMarketTitle to it.searchKwPluginsMarket }
+    row(WebSearch, "searchApiKey") { it.searchApiKey to it.searchKwWebSearchKey }
+    row(AppearancePage, "shellAccentColor") { it.shellAccentColor to it.searchKwAccent }
+    row(AppearancePage, "hubSettingsUiFont") { it.hubSettingsUiFont to it.searchKwUiFont }
+    row(AppearancePage, "hubSettingsMonoFont") { it.hubSettingsMonoFont to it.searchKwMonoFont }
+    row(Interface, "hubInterfaceHome") { it.hubInterfaceHome to it.searchKwUiMode }
+    row(Interface, "commonWeb") { it.commonWeb to it.searchKwGeneral }
+    row(Interface, "hubSettingsWebPhoneLayout") { it.hubSettingsWebPhoneLayout to it.searchKwWebPhoneLayout }
+    row(EngineSettings, "engineGeneralShowCodingView") { it.engineGeneralShowCodingView to it.searchKwWebCodingView }
+    row(EngineSettings, "engineGeneralCollapseTiming") { it.engineGeneralCollapseTiming to it.searchKwWebCollapse }
+    row(EngineSettings, "engineGeneralBusySend") { it.engineGeneralBusySend to it.searchKwWebBusySend }
+    row(Performance, "performanceRefresh") { it.performanceRefresh to it.searchKwRefreshRate }
+    row(Notifications, "pluginsSystemSettings") { it.pluginsSystemSettings to it.searchKwNotifySystem }
+    row(EngineSettings, "engineChatLogUpload") { it.engineChatLogUpload to it.searchKwChatLogUpload }
+    row(Engine, "phoneSafeAutoSettings") { it.phoneSafeAutoSettings to it.searchKwAutoSafe }
+    row(Engine, "phoneSafeStartSettings") { it.phoneSafeStartSettings to it.searchKwSafeMode }
+    row(Engine, "workspaceRecoveryEnable") { it.workspaceRecoveryEnable to it.searchKwWorkspaceRecovery }
+    row(Engine, "fileSharingWorkspaceTitle") { it.fileSharingWorkspaceTitle to it.searchKwWorkspaceShare }
+    row(Engine, "fileSharingRootMaintenanceTitle") { it.fileSharingRootMaintenanceTitle to it.searchKwRootMaintenance }
+    row(Engine, "fileSharingOpenFilesTitle") { it.fileSharingOpenFilesTitle to it.searchKwOpenDocumentsUi }
+    row(Engine, "phoneEngineReset") { it.phoneEngineReset to it.searchKwEngineReset }
+    row(Engine, "localEnvUninstall") { it.localEnvUninstall to it.searchKwEngineUninstall }
+    row(Remote, "computerPairEntry") { it.computerPairEntry to it.searchKwPairComputer }
+    row(Remote, "remoteAddSshHost") { it.remoteAddSshHost to it.searchKwAddSshHost }
+    row(Subagent, "engineSubagentMaxDepth") { it.engineSubagentMaxDepth to it.searchKwSubagentDepth }
+    row(AgentLoop, "engineAgentMaxParallelCalls") { it.engineAgentMaxParallelCalls to it.searchKwParallelCalls }
+    row(Shell, "engineFieldCommandTimeout") { it.engineFieldCommandTimeout to it.searchKwCommandTimeout }
+    row(About, "commonVersion") { it.commonVersion to it.searchKwVersion }
+    row(About, "updateCheck") { it.updateCheck to it.searchKwUpdate }
+    row(About, "updateAutoCheck") { it.updateAutoCheck to it.searchKwUpdateAuto }
+}
+
 /** Built once per language/availability change. Text edits only rerank the resident catalog. */
 internal fun settingsSearchIndex(strings: L10n, availability: SettingsAvailability): NativeSettingsSearchIndex {
     val locales = L10nLocale.entries.map { L10n.of(it) }
     val pages = ShellPage.entries.filter(availability::supported).map { target ->
         val feature = target == Workspaces || target == Schedules || target == Forum
         val words = locales.map { labels ->
-            searchWords(target.title(labels), target.path(labels) + " " + target.name, target.keywords(labels))
+            searchWords(target.title(labels), target.path(labels) + " " + target.name, target.keywords(labels) + "," + target.extraSearchWords(labels))
         }
         val detail = when {
             availability.destination(target) != target -> strings.searchNeedsSlimShown
@@ -145,5 +213,5 @@ internal fun settingsSearchIndex(strings: L10n, availability: SettingsAvailabili
         NativeSettingsSearchIndex.Entry("switch-${key.name}", key.searchLabels(strings).first, words,
             detail = key.settingsPage.path(strings))
     }
-    return NativeSettingsSearchIndex(pages + switches)
+    return NativeSettingsSearchIndex(pages + switches + searchRows(strings, locales, availability))
 }

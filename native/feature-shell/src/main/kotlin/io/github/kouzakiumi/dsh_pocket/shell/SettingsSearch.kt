@@ -56,7 +56,7 @@ internal fun SettingsSearch(
         keyboard?.hide()
         model.change { rememberSearch(value) }
         if (hit.id.startsWith("switch-")) openSwitch(SwitchKey.valueOf(hit.id.removePrefix("switch-")))
-        else navigate(availability.destination(ShellPage.valueOf(hit.id)))
+        else navigate(availability.destination(hit.targetPage()))
     }
 
     SettingsFrame(strings.searchSettingsHint, strings, back, "page-Search") {

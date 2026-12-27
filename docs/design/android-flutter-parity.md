@@ -75,6 +75,14 @@
 | 手机操控 | `23c0dc649` → `b36a34be8` | PhoneSettingsTest、PhoneStatusTest。从系统设置返回读取实际结果，受限时按机型说明引导。Harmony 单独的系统操作设置不在 Android 入口范围。 |
 | 诊断和模型设置 | `edaa00e82` → `9de3b11da`，`cde2340ed` → `67493c003`，`1199b7135` → `3d79320fa` | EngineReportTest、SetupPagesTest、ChatModelSheetTest、ProviderApiTest、VisualReplyTest。启动方式及 Guardian 手动导出，空模型目录的提供方与密钥入口，图表触摸和导出。 |
 | 附件回归 | `5b528fb60`、`c5d441eb2` | 补齐本地化导入，ChatQueueTest 在协程恢复堆栈时检查异常类型及原始 cause，并继续断言不降级、不重发。 |
+| 帮助和新对话 | `fc8b17741`、`96a86c8a1`、`9086b1567` | NativeSettingsSearchIndexTest、SetupPagesTest，按主机能力填入技能或分章指南，回到草稿后保持编辑，不自动发送。 |
+| 手机轨迹与路线复核 | `08a2214b9` → `1be147077`，`96a86c8a1`、`c1324ad14` | ChatQueueTest、SetupPagesTest、PhoneSkillReplay、PhoneSkillBundleReaderTest。重新核对来源、已安装 App 和授权范围，换应用重新确认，结果不明不重发。无匹配回执的操作保留未知状态。 |
+| Agent 渠道和重启 | `a96e3826e` → `4937cc475`，`cfdd55c4e` → `88dfa3529`，`a5ba11f8d` → `6a42feb4a` | AgentControllerTest，按进程与会话复查关闭事件及恢复目标的 sessionId、cwd。 |
+| 图表、问答和模型卡片 | `9755bd950`、`e32a4afb0` → `86e0e1bc5`，`49290eb4d` → `2d908e62b`，`4aae90221` → `de220393e`，`4a974ac78` → `0d5212474`，`181867235` → `a3f29928f` | VisualReplyTest、ChatMarkdownTest。雷达图维度、空段、历史答卷、模型格式兼容、触摸抬起读数与双击复位。 |
+| 本机维护和安全模式 | `f17c9e964` → `606fe9b13`，`c059010fa` → `534762a1d`，`2ccdc7361` → `e2607905c` | EngineReportTest、ManagedEngineTest、ProfilePatchMigrationTest、SetupPagesTest。Root 复查、重启、共享目录、索引救援、保留选项、恢复预检和日志。未对真实数据做重置。 |
+| MCP 运行和导入 | `acda41f84` → `c867438a6`，`a4225dc26` → `cad97482f`，`a806919ad` → `ab0ef2ec0` | McpSettingsLogicTest、McpSettingsTest。订阅状态，显式探测和重启，预览后导入，登录变化或摘要失效不重放。 |
+
+[52052040531](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52052040531)（`1d544d9e7`）除聊天外验证通过。阅读器对话框与延时创建 WebView 的主线程调度见 `a89b4fe77`，函数图点按见 `a3f29928f`，由主线集成负责人跟进。Windows 宿主补测的两项符号链接用例在创建链接时因系统权限失败，交 Linux CI 复验。
 
 [52046508199](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52046508199) 的四组设备回归和 verify 通过。新加的独立启动器检查因隐式 Intent 的默认分类失败，`9eb16221d` 改为从系统查询唯一实际桌面别名并显式启动。后续 [52049607560](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52049607560)（`3f7a21664`）已通过独立启动器、原生包、verify、platform、settings、smoke。聊天组的图片遮罩标记在未合并语义树，阅读器需要直接核验真实对话框，均由主线集成负责人修复和复验。启动用例在空白 Android 11 x64 上使用合成 Flutter 偏好，不代表已经在用户的 ARM64 环境覆盖安装。
 

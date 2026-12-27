@@ -9,6 +9,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeSettingsSearchIndexTest {
+    @Test fun translatedRowKeywordsPointToTheRightPageAndRespectHostAvailability() {
+        val s = L10n.forTag("zh")
+        val en = L10n.forTag("en")
+        val full = SettingsAvailability(true, true, true, false)
+        val index = settingsSearchIndex(s, full)
+        fun result(query: String, title: String) = index.search(query).first { it.title == title }
+        assertEquals(ShellPage.Engine, result(en.phoneEngineReset, s.phoneEngineReset).targetPage())
+        assertEquals(ShellPage.Phone, result(en.phoneAutoCollapse, s.phoneAutoCollapse).targetPage())
+        assertEquals(ShellPage.Rules, result("blocklist", ShellPage.Rules.title(s)).targetPage())
+        assertEquals("switch-Suggestions", result("suggestion cards", s.hubChatSuggestions).id)
+        val limited = settingsSearchIndex(s, full.copy(engine = false, device = false))
+        assertTrue(limited.search(en.phoneEngineReset).none { it.title == s.phoneEngineReset })
+        assertTrue(limited.search(en.phoneAutoCollapse).none { it.title == s.phoneAutoCollapse })
+    }
+
     @Test fun guideQuestionsReachTheEditableDraftWithTheOriginalHostAndLocaleRules() {
         val topic = io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic.PhoneControl
         val strings = L10n.forTag("zh")
