@@ -754,7 +754,8 @@ private fun PrimaryKey(
         outline = if (outlined) colors.primary else null,
     ) {
         if (controls.busy) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)
+            if (currentChatMotion().fluid) FluidLoadingArc(ink)
+            else CircularProgressIndicator(Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)
         } else {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
         }

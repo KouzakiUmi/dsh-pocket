@@ -387,9 +387,9 @@ private fun ProcessCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            ChatShimmerText(
                 if (active) labels.visualStrings?.chatThinkingActive ?: labels.thinking else labels.thinking,
-                style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 1,
+                active = active, style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 1,
             )
             if (!active && !expanded) {
                 val preview = remember(content) { content.take(256).substringBefore('\n').replace("**", "").trim() }
@@ -477,8 +477,9 @@ private fun ToolMessage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
+                    ChatShimmerText(
                         text = summary.title.ifBlank { labels.tool },
+                        active = status == ToolStatus.RUNNING,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

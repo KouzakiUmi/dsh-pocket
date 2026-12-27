@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
@@ -285,7 +286,10 @@ private fun ActivityPill(
         if (showWhale) ProgressActivitySprite(activity, s, reducedMotion, level)
         val step = progress.stepStartedAt
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            PillText(activity.title, title = true)
+            ChatShimmerText(activity.title, active = !reducedMotion &&
+                activity.title != s.commonWaitingApproval && activity.title != s.commonWaitingAnswer,
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, exclusive = false)
             if (stats && (step != null || (showTokens && rate != null))) {
                 ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s, speed.takeIf { showTokens && rate != null })
             } else {

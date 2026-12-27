@@ -212,6 +212,31 @@ class ChatScreenTest {
         }
     }
 
+    @Test fun shortTitleTransitionKeepsTheFinalTextReadableThroughoutTheSwap() {
+        var title by mutableStateOf("Initial")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalChatPreferences provides ChatPreferences(motion = ChatMotion(textScramble = true)),
+                ) {
+                    ChatMotionLabel(AnnotatedString(title), style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                }
+            }
+        }
+        rule.onNodeWithText("Initial").assertExists()
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.runOnIdle { title = "Open 中文 1 🦋" }
+            rule.mainClock.advanceTimeBy(65)
+            rule.onNodeWithText("Initial").assertDoesNotExist()
+            rule.onNodeWithText(title).assertExists()
+            rule.mainClock.advanceTimeBy(350)
+            rule.onNodeWithText(title).assertIsDisplayed()
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun dynamicSendToolbarOnlyOffersTheSuppliedActions() {
         val choices = mutableListOf<String>()
         val menu = ChatSendMenu(en, onDismiss = {}, onQueue = { choices += "queue" },
