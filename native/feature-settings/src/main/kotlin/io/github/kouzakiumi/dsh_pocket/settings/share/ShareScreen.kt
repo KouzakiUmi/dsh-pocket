@@ -25,6 +25,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecret
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
 import io.github.kouzakiumi.dsh_pocket.settings.ReplyEditor
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -64,6 +65,8 @@ fun L10n.ShareScreen(
     var decision by remember { mutableStateOf<Confirmation?>(null) }
     var links by remember { mutableStateOf<List<HostedEntry>?>(null) }
     var created by remember { mutableStateOf<HostedEntry?>(null) }
+    var removal by remember { mutableStateOf<HostedDeletion?>(null) }
+    var undo by remember { mutableStateOf<HostedDeletion?>(null) }
     val canAct = live() && !busy && !picking
 
     LaunchedEffect(Unit) {
@@ -137,7 +140,8 @@ fun L10n.ShareScreen(
     }
     decision?.let { pending ->
         DshConfirmDialog(
-            pending.label, pending.body, pending.label, commonCancel,
+            if (pending.label == commonDelete) remoteHostedDeleteTitle else pending.label,
+            pending.body, pending.label, commonCancel,
             onConfirm = {
                 if (decision === pending && canAct && live()) {
                     decision = null
@@ -147,6 +151,39 @@ fun L10n.ShareScreen(
             onDismiss = { decision = null },
             destructive = pending.label == commonDelete,
         )
+    }
+
+    LaunchedEffect(removal) {
+        val pending = removal ?: return@LaunchedEffect
+        if (pending.canUndo) undo = pending
+        pending.awaitDecision()
+        undo = null
+        val outcome = pending.outcome.await()
+        if (live() && removal === pending) {
+            removal = null
+            if (outcome != DeletionOutcome.Deleted && outcome != DeletionOutcome.Stale) {
+                val row = if (outcome == DeletionOutcome.UndoUnsaved) HostedEntry(pending.entry.raw, saved = false)
+                    else pending.entry
+                links = links?.let { rows -> if (rows.none { it.id == row.id }) listOf(row) + rows else rows }
+                if (!row.saved && created == null) created = row
+            }
+            notice = when (outcome) {
+                DeletionOutcome.UndoUnsaved -> remoteHostedUndoUnsaved
+                DeletionOutcome.Forbidden -> remoteHostedErrForbidden
+                DeletionOutcome.Offline -> remoteHostedErrDeleteNetwork
+                DeletionOutcome.Failed, DeletionOutcome.Stale -> remoteHostedErrDelete
+                else -> notice
+            }
+            if (links != null && !busy) {
+                // Multiple persisted deletions may have resumed together.
+                runCatching { withContext(Dispatchers.IO) { service.snapshot() } }.getOrNull()?.let { (rows, next) ->
+                    if (live() && links != null && !busy && removal == null) {
+                        links = (listOfNotNull(created?.takeUnless { it.saved }) + rows).distinctBy { it.id }
+                        removal = next
+                    }
+                }
+            }
+        }
     }
 
     val page = preview
@@ -180,8 +217,11 @@ fun L10n.ShareScreen(
     }
 
     fun manage() = perform(remoteHostedLoadFailed) {
-        val stored = withContext(Dispatchers.IO) { service.list() }
-        if (live()) links = listOfNotNull(created?.takeUnless { it.saved }) + stored
+        val (stored, pending) = withContext(Dispatchers.IO) { service.snapshot() }
+        if (live()) {
+            links = (listOfNotNull(created?.takeUnless { it.saved }) + stored).distinctBy { it.id }
+            removal = pending
+        }
     }
 
     LaunchedEffect(hostedOnly) { if (hostedOnly && links == null && !busy) manage() }
@@ -199,7 +239,15 @@ fun L10n.ShareScreen(
     val outgoing = canAct && share != null && selected.isNotEmpty()
     val excerpt = share?.entries?.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
     val label = if (hostedOnly || activeLinks != null) remoteHostedMyLinks else commonShare
-    DshSettingsScaffold(title = label, onNavigateBack = back, backContentDescription = commonBack) {
+    DshSettingsScaffold(title = label, onNavigateBack = back, backContentDescription = commonBack,
+        bottomBar = {
+            undo?.let { pending ->
+                Snackbar(action = {
+                    TextButton(onClick = { if (!pending.undo()) notice = remoteHostedUndoFailed }) { Text(remoteUndo) }
+                }, modifier = Modifier.navigationBarsPadding().padding(12.dp)) { Text(remoteHostedLinkDeleted) }
+            }
+        },
+    ) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (hostedOnly && activeLinks == null) {
             if (!busy) item { DshSettingsRow(commonRetry, subtitle = notice ?: remoteHostedLoadFailed, onClick = ::manage) }
@@ -210,20 +258,21 @@ fun L10n.ShareScreen(
             if (activeLinks.isEmpty()) item { DshSettingsRow(remoteHostedNoLinks) }
             items(activeLinks) { row ->
                 DshSettingsSection(title = row.title.ifBlank { pluginsChat }) {
-                    val expiry = when {
-                        row.expired -> remoteHostedExpired
-                        row.expires == null -> remoteHostedNeverExpires
-                        else -> remoteHostedExpiresOn(row.expires.toString().take(10))
-                    }
-                    DshSettingsRow(viewSharePreview, subtitle = expiry, enabled = canAct && !row.expired, onClick = { read(row.url) })
+                    val expiry = row.expiry(strings, Instant.now())
+                    fun available() = !row.expired && links?.any { it.raw == row.raw } == true
+                    DshSettingsRow(viewSharePreview, subtitle = expiry, enabled = canAct && !row.expired, onClick = {
+                        if (available()) read(row.url) else notice = remoteHostedErrGone
+                    })
                     DshSettingsRow(pluginsShareLink, enabled = canAct && !row.expired, onClick = {
                         decision = Confirmation(commonShare, row.title + "\n" + expiry) {
-                            perform(viewShareOpenFailed) { shareText(context, strings, row.url) }
+                            if (available()) perform(viewShareOpenFailed) { shareText(context, strings, row.url) }
+                            else notice = remoteHostedErrGone
                         }
                     })
                     DshSettingsRow(commonCopyLink, enabled = canAct && !row.expired, onClick = {
                         decision = Confirmation(commonCopyLink, row.title + "\n" + expiry) {
                             perform(viewShareOpenFailed) {
+                                if (!available()) throw ShareHttpError(404)
                                 copyLink(context, row.url)
                                 notice = commonCopied
                             }
@@ -233,16 +282,16 @@ fun L10n.ShareScreen(
                         perform(remoteHostedSaveFailed) {
                             val stored = withContext(Dispatchers.IO) { service.save(row) }
                             created = stored
-                            links = activeLinks.map { if (it === row) stored else it }
+                            links = links?.map { if (it.raw == row.raw) stored else it }
                         }
                     })
-                    DshSettingsRow(commonDelete, danger = true, enabled = canAct, onClick = {
+                    DshSettingsRow(commonDelete, danger = true, enabled = canAct && removal == null, onClick = {
                         decision = Confirmation(commonDelete, remoteHostedDeleteBody(row.title)) {
-                            perform(remoteHostedErrDelete) {
-                                withContext(Dispatchers.IO) { service.revoke(row, live) }
+                            perform(remoteHostedDeleteSaveFailed) {
+                                check(removal == null && links?.contains(row) == true)
+                                removal = withContext(Dispatchers.IO) { service.remove(row, live) }
                                 if (created?.id == row.id) created = null
-                                links = activeLinks - row
-                                notice = remoteHostedLinkDeleted
+                                links = links?.filterNot { it.id == row.id }
                             }
                         }
                     })
