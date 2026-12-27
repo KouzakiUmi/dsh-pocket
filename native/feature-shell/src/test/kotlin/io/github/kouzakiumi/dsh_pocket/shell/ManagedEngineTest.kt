@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderKeyBinding
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderProtocol
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.settings.providerKeyRecord
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -38,6 +39,62 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
+
+    @Test fun flutterFirstPromptWaitsForSelectionsAcrossHostSwitchesAndRestarts(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val pref = "new_chat_owed_setup_v1"
+        assertTrue(store.putString(pref, """{
+          "[\"local\",\"local\",\"fresh\"]":{"preset":"minimal","permission":"read-only",
+              "model":{"provider":"custom-gw","model":"flash","reasoningEffort":"high"}},
+          "[\"ssh\",\"same\",\"fresh\"]":{"permission":"workspace-write"}
+        }"""))
+        val local = PendingChatSetups.load(store, "local", "local")
+        val remote = PendingChatSetups.load(store, "ssh", "same")
+        assertFalse(PendingChatSetups.load(store, "relay", "same").contains("fresh"))
+        assertFalse(PendingChatSetups.load(store, "local", "engine-same").contains("fresh"))
+        val calls = mutableListOf<String>()
+        suspend fun send(picks: PendingChatSetups, permitted: Boolean) {
+            picks.settle("fresh", { true }, { calls.add(it) }, {
+                calls.add(it)
+                check(permitted)
+            }, {
+                assertEquals(ModelSelection("custom-gw", "flash", "high"), it)
+                calls.add(it.model)
+            })
+            calls.add("prompt")
+        }
+        assertTrue(runCatching { send(local, false) }.isFailure)
+        assertEquals(listOf("minimal", "read-only"), calls)
+        assertEquals("workspace-write", remote.get("fresh").permission)
+        val restarted = PendingChatSetups.load(store, "local", "local")
+        assertNull(restarted.get("fresh").preset)
+        send(restarted, true)
+        assertEquals(listOf("minimal", "read-only", "read-only", "flash", "prompt"), calls)
+        assertFalse(PendingChatSetups.load(store, "local", "local").contains("fresh"))
+        send(remote, true)
+        assertEquals("workspace-write", calls[calls.lastIndex - 1])
+        assertFalse(store.contains(pref))
+    }
+
+    @Test fun onlyTheSameLoginCanSettleTheStillPendingSelection(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val pending = PendingChatSetups.load(store, "computer", "desk:42")
+        val choice = PendingChatSetup(permission = "read-only", model = ModelSelection("provider", "model"))
+        for (i in 0..20) pending.put("draft-$i", choice)
+        assertFalse(pending.contains("draft-0"))
+        val stale = PendingChatSetups.load(store, "computer", "desk:42")
+        var live = true
+        var models = 0
+        assertTrue(runCatching {
+            pending.settle("draft-20", { live }, { fail() }, { live = false }, { models++ })
+        }.isFailure)
+        assertEquals(0, models)
+        assertEquals(choice, pending.get("draft-20"))
+        pending.put("draft-20", choice.copy(model = null))
+        assertTrue(runCatching { stale.put("draft-20", PendingChatSetup()) }.isFailure)
+        val reopened = PendingChatSetups.load(store, "computer", "desk:42")
+        assertEquals(choice.copy(model = null), reopened.get("draft-20"))
+    }
 
     @Test fun communityReadsTheShippedFeedAndPreservesNewerFlutterCacheAcrossOfflineStarts(): Unit = runBlocking {
         val prefs = FlutterSharedPrefsStore(app)

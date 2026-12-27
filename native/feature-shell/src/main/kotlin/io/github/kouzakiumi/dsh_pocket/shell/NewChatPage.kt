@@ -24,8 +24,10 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 
 @Composable
 internal fun ModelPickerButton(label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -264,8 +266,31 @@ private fun NewChatChoiceSheet(
         }
     }
     confirm?.let { choice ->
-        DshHoldToConfirmDialog(title, listOfNotNull(choice.detail, strings.phoneUnlockHoldHint).joinToString("\n\n"),
-            choice.title, choice.title, strings.commonCancel, onConfirm = { select(choice) },
-            onDismiss = { confirm = null }, holdDurationMs = 1500L, confirmButtonTag = "permission-hold")
+        ConfirmNewChatChoice(strings, title, choice, { select(choice) }, { confirm = null })
     }
+}
+
+@Composable
+private fun ConfirmNewChatChoice(
+    strings: L10n, title: String, choice: NewChatChoice, accept: () -> Unit, dismiss: () -> Unit,
+) {
+    DshHoldToConfirmDialog(title, listOfNotNull(choice.detail, strings.phoneUnlockHoldHint).joinToString("\n\n"),
+        choice.title, choice.title, strings.commonCancel, onConfirm = accept,
+        onDismiss = dismiss, holdDurationMs = 1500L, confirmButtonTag = "permission-hold")
+}
+
+internal class PendingPermission(val choice: NewChatChoice, val actions: SessionActions) {
+    val accepted = CompletableDeferred<Boolean>()
+}
+
+@Composable
+internal fun ConfirmRestoredPermission(strings: L10n, chat: Conversation, active: Boolean) {
+    val request = chat.permissionRequest ?: return
+    if (!active || !chat.owns(request.actions)) {
+        SideEffect { request.accepted.complete(false) }
+        return
+    }
+    DisposableEffect(request) { onDispose { request.accepted.complete(false) } }
+    ConfirmNewChatChoice(strings, strings.featuresPermissions, request.choice,
+        { request.accepted.complete(chat.owns(request.actions)) }, { request.accepted.complete(false) })
 }

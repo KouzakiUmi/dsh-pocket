@@ -22,6 +22,36 @@ internal class PresetTestCarrier(
 }
 
 class PermissionSettingsLogicTest {
+    @Test fun aStoredElevatedIdDoesNotReplaceTheHoldAndChangedChoicesRequireFreshReview(): Unit = runBlocking {
+        val labels = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
+        var selected = "read-only"
+        var offer = "auto"
+        val carrier = PresetTestCarrier { endpoint, args ->
+            Json.parseToJsonElement(when (endpoint) {
+                "settings/describe" -> """{"namespaces":[]}"""
+                "permissionPresets/catalog" -> """{"options":[{"value":"read-only"},{"value":"$offer"}]}"""
+                "session/projections" -> """{"values":{"permissions":{"currentValue":"$selected"}}}"""
+                "commands/execute" -> {
+                    assertEquals("draft", args["agentId"]?.jsonPrimitive?.content)
+                    assertEquals("/permission auto", args["line"]?.jsonPrimitive?.content)
+                    selected = "auto"
+                    """{"result":{"kind":"success"}}"""
+                }
+                else -> error(endpoint)
+            })
+        }
+        val picked = newChatPermissions(carrier, labels) { true }.single { it.id == "auto" }
+        assertTrue(runCatching { applyNewChatPermission(carrier, "draft", picked, { true }) { false } }.isFailure)
+        assertTrue(runCatching {
+            applyNewChatPermission(carrier, "draft", picked, { true }) { offer = "changed"; true }
+        }.isFailure)
+        assertFalse("commands/execute" in carrier.calls)
+        offer = "auto"
+        applyNewChatPermission(carrier, "draft", picked, { true }) { true }
+        applyNewChatPermission(carrier, "draft", picked, { true }) { error("already applied") }
+        assertEquals(1, carrier.calls.count { it == "commands/execute" })
+    }
+
     @Test fun sessionAutoNeverBecomesADefaultAndRequiresReadback() = runBlocking {
         var defaults = ""
         val carrier = PresetTestCarrier { endpoint, args ->

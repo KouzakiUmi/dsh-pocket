@@ -278,18 +278,7 @@ internal class PresetSettingsApi(val host: PresetHost, private val cwd: String?)
         host.verify()
         requirePreset(id.length <= 512 && id.none { it.isISOControl() })
         try {
-            val selected = host.request("agentPresets/select", buildJsonObject {
-                put("agentId", id)
-                put("agentPreset", "cordis")
-            })
-            if (selected?.presetString() != "cordis") {
-                if (selected != null && selected != JsonNull || !host.allows("session/projections")) {
-                    presetFail(PresetIssue.Unconfirmed)
-                }
-                host.verify()
-                if (directory.projections(id)?.agentPreset != "cordis") presetFail(PresetIssue.Unconfirmed)
-            }
-            host.verify()
+            host.selectSessionPreset(id, "cordis")
             host.carrier.promptPresetCreator(id, proposal.request, TimeZone.getDefault().id, host::live)
             host.verify()
             return id

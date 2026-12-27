@@ -83,11 +83,13 @@ internal class ChatViewState(
     }
 
     /** Null input means still waiting for this foreground visit, distinct from an empty list. */
-    fun takeRestore(rows: List<SessionSummary>?, registry: WorkspaceSnapshot?): String? {
+    fun takeRestore(
+        rows: List<SessionSummary>?, registry: WorkspaceSnapshot?, pendingDraft: (String) -> Boolean = { false },
+    ): String? {
         if (!resumeAllowed || rows == null || registry == null) return null
         resumeAllowed = false
         val id = selected ?: return null
-        if (!canOpenSavedChat(id, rows, registry)) {
+        if (!canOpenSavedChat(id, rows, registry, pendingDraft(id))) {
             select(null)
             return null
         }
@@ -95,9 +97,11 @@ internal class ChatViewState(
     }
 }
 
-internal fun canOpenSavedChat(id: String, rows: List<SessionSummary>, registry: WorkspaceSnapshot): Boolean {
+internal fun canOpenSavedChat(
+    id: String, rows: List<SessionSummary>, registry: WorkspaceSnapshot, pendingDraft: Boolean = false,
+): Boolean {
     val row = rows.singleOrNull { it.sessionId == id } ?: return false
-    return id.isNotBlank() && !row.isSubagent && !row.blank && id !in registry.archivedIds
+    return id.isNotBlank() && !row.isSubagent && (!row.blank || pendingDraft) && id !in registry.archivedIds
 }
 
 /** Remember the containing folder, not the workspace itself. Never combine it with a phone path. */
@@ -114,7 +118,7 @@ internal fun parentFolder(path: String): String? {
 
 // Queue in user-action order before dispatching IO. A new login reads behind any already
 // accepted sign-out, even if the previous Navigation entry has since been destroyed.
-private val viewPrefsLock = Mutex()
+internal val viewPrefsLock = Mutex()
 
 internal class ChatViewPersistence private constructor(
     private val owner: ChatViewPrefs?,
@@ -127,6 +131,7 @@ internal class ChatViewPersistence private constructor(
     layout: ChatFolderLayout = ChatFolderLayout(),
     times: Map<String, Instant> = emptyMap(),
     seenJson: String? = null,
+    val pendingSetup: PendingChatSetups = PendingChatSetups(),
     writeDrawer: (String, String) -> Boolean = { _, _ -> true },
     writeReplies: (ReplyIndex) -> Boolean = { true },
 ) {
@@ -204,7 +209,8 @@ internal class ChatViewPersistence private constructor(
                     }
                     ChatViewPersistence(target, scope, target.loadWorkspace(), target.loadSelection(),
                         "$kind:$profile", target.loadDrafts(), replies,
-                        ChatFolderLayout.decode(readDrawer("view")), times, readDrawer("seen"), writeDrawer = { key, value ->
+                        ChatFolderLayout.decode(readDrawer("view")), times, readDrawer("seen"),
+                        pendingSetup = PendingChatSetups.load(store, kind, profile), writeDrawer = { key, value ->
                             runCatching { store.putString("drawer.$key.$kind.$profile", value) }.getOrDefault(false)
                         }) { index ->
                         try {

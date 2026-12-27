@@ -33,6 +33,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSyncRequired
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewNewChatModesFailed
 import io.github.kouzakiumi.dsh_pocket.settings.applyNewChatPermission
+import io.github.kouzakiumi.dsh_pocket.settings.NewChatChoice
+import io.github.kouzakiumi.dsh_pocket.settings.newChatPermissions
+import io.github.kouzakiumi.dsh_pocket.settings.restoreNewChatPreset
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import io.github.kouzakiumi.dsh_pocket.ssh.savedExecHosts
 import java.io.Closeable
@@ -558,7 +561,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (source.home.web) {
             source.home.resolve(source.view.state, sessions, workspace ?: return)
             syncViewedNotificationTarget()
-        } else source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
+        } else source.view.state.takeRestore(sessions, workspace) { id ->
+            source.view.pendingSetup.contains(id) && source.view.drafts.hasText(id)
+        }?.let { select(it, restoring = true) }
     }
 
     fun filterWorkspace(actions: WorkspaceActions, id: String?) {
@@ -711,6 +716,90 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     suspend fun prepareVoice(draft: NewConversation, images: ChatImageInput, strings: L10n) =
         firstConversation(draft, images, strings, voiceOnly = true)
 
+    fun hasPendingSetup(chat: Conversation): Boolean =
+        host?.takeIf { it.key == chat.hostKey }?.view?.pendingSetup?.contains(chat.id) == true
+
+    suspend fun prepareExistingVoice(chat: Conversation, strings: L10n): NativeChatSession? {
+        if (!hasPendingSetup(chat)) return chat.session
+        val actions = chat.session.state.value.actions ?: return null
+        if (!current(chat, actions) || chat.busy) return null
+        chat.busy = true
+        return try {
+            if (settlePicks(chat, actions, strings, interactive = false)) chat.session else null
+        } finally { chat.busy = false }
+    }
+
+    /** The picker already checked the server's selection. A previously owed model must
+     * not silently replace it after the next send or restart. */
+    fun confirmedModel(chat: Conversation, selected: ModelSelection, strings: L10n) {
+        val source = host ?: return
+        if (!current(chat) || !source.current() || chat.busy) return
+        chat.chosenModel = selected
+        val pending = source.view.pendingSetup
+        if (!pending.contains(chat.id)) return
+        chat.busy = true
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val before = pending.get(chat.id)
+                if (before.model != null) pending.put(chat.id, before.copy(model = null))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (current(chat)) error = strings.viewNewChatModesFailed
+            } finally { chat.busy = false }
+        }
+    }
+
+    /** Runs only for an explicit user action. No restore, reconnect or incoming snapshot
+     * may submit a command, an attachment, or a draft on its own. */
+    private suspend fun settlePicks(
+        chat: Conversation, actions: SessionActions, strings: L10n?,
+        confirmed: NewChatChoice? = null, interactive: Boolean = true,
+    ): Boolean {
+        val source = host ?: return false
+        if (!current(chat, actions)) return false
+        val pending = source.view.pendingSetup
+        if (!pending.contains(chat.id)) return true
+        val labels = checkNotNull(strings)
+        val draft = chat.draft
+        fun live() = source === host && current(chat, actions) && chat.draft == draft && actions.pending.value.isEmpty() &&
+            chat.session.state.value.let { it.phase == NativeChatFrame.Phase.READY && !it.running } &&
+            chat.id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == chat.id && it.isSubagent }
+        var failure = labels.viewNewChatModesFailed
+        return try {
+            pending.settle(chat.id, ::live,
+                preset = { restoreNewChatPreset(source.carrier, chat.id, it, ::live) },
+                permission = { id ->
+                    val wanted = confirmed?.also { check(it.id == id) } ?: newChatPermissions(
+                        source.carrier, labels, ::live).single { it.id == id && it.enabled }
+                    applyNewChatPermission(source.carrier, chat.id, wanted, ::live) reconfirm@{
+                        if (confirmed != null) return@reconfirm true
+                        // A saved id alone cannot authorize an elevated or custom permission.
+                        check(interactive && live() && chat.permissionRequest == null)
+                        val request = PendingPermission(wanted, actions)
+                        chat.permissionRequest = request
+                        try { request.accepted.await() && live() }
+                        finally { if (chat.permissionRequest === request) chat.permissionRequest = null }
+                    }
+                },
+                model = { requested ->
+                    failure = labels.stateChatModelSwitchFailed
+                    val target = chat.chosenModel ?: requested
+                    if (!matchesFirstModel(target, source.directory.readModelSelection(chat.id))) {
+                        source.directory.applyFirstModel(chat.id, target, ::live)
+                    }
+                    check(live())
+                    chat.chosenModel = target
+                })
+            live()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current(chat, actions)) error = failure
+            false
+        }
+    }
+
     private suspend fun firstConversation(
         draft: NewConversation, images: ChatImageInput, strings: L10n, voiceOnly: Boolean,
     ): Conversation? {
@@ -758,15 +847,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             currentCoroutineContext().ensureActive()
             if (!ownsDraft()) return null
             check(id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == id && !it.blank })
-            if (permission != null) {
-                failure = strings.viewNewChatModesFailed
-                applyNewChatPermission(source.carrier, id, permission, ::ownsDraft)
-            }
-            if (!ownsDraft()) return null
-            if (model != null) {
-                failure = strings.stateChatModelSwitchFailed
-                source.directory.applyFirstModel(id, model, ::ownsDraft)
-            }
+            // The preset went with create. Keep the remaining picks with the allocated
+            // session before the draft moves, including if a later RPC or the app stops.
+            val setup = PendingChatSetup(permission = permission?.id, model = model)
+            failure = strings.viewNewChatModesFailed
+            if (!setup.empty || source.view.pendingSetup.contains(id)) source.view.pendingSetup.put(id, setup)
             currentCoroutineContext().ensureActive()
             if (!ownsDraft()) return null
             failure = strings.stateChatSyncRequired
@@ -775,7 +860,6 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (targetFolder != null) source.view.folders.let { it.update(it.layout.move(setOf(id), targetFolder)) }
             created = chat
             chat.inputKey = draft.key
-            chat.chosenModel = model
             chat.generation = generation
             source.view.drafts.save(chat.id, submission.text, null)
             source.view.drafts.save(NEW_DRAFT, "", null)
@@ -783,9 +867,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             refresh()
             chat.busy = true
             val frame = try {
-                withTimeoutOrNull(15_000) {
+                val ready = withTimeoutOrNull(15_000) {
                     chat.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
                 }
+                if (ready?.actions != null && current(chat) && chat.draft == submission.text &&
+                    !images.busy && images.attachments == submission.attachments &&
+                    !settlePicks(chat, checkNotNull(ready.actions), strings, permission)) return null
+                ready
             } finally {
                 chat.busy = false
             }
@@ -1015,6 +1103,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     /** A legacy schedule request is a prompt. Verify the main-session snapshot before dispatch. */
     suspend fun queueSchedule(id: String, text: String, zone: String?) {
         val source = checkNotNull(host)
+        check(!source.view.pendingSetup.contains(id))
         check(scheduleVisible && !visible && scheduledOwner == null)
         check(sessions.any { it.sessionId == id && !it.isSubagent } && id !in workspace?.archivedIds.orEmpty())
         val reader = source.connection.reader(id, source.binding) {
@@ -1043,6 +1132,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
+            if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
             val output = actions.commands.executeCommand(line)
             checkCurrent(chat, actions)
             chat.commandResult = output?.takeIf { it.isNotBlank() }
@@ -1054,6 +1144,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (chat.busy || !current(chat, actions)) return
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
+            if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
             val line = resolved ?: draft.text.trim()
             val token = line.drop(1).takeWhile { !it.isWhitespace() }
             val catalog = actions.commands.commandNames()
@@ -1097,6 +1188,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.retry = attempt
         chat.busy = true
         chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
+            if (!settlePicks(chat, actions, strings)) return@runOperation
             val receipts = try {
                 attempt.stage(files) { file ->
                     checkCurrent(chat, actions)
@@ -1533,6 +1625,7 @@ internal class SessionDrafts(
     }
 
     fun take(id: String): Saved? = bySession.remove(id)
+    fun hasText(id: String) = !bySession[id]?.text.isNullOrBlank()
 }
 
 /**
@@ -1622,6 +1715,7 @@ internal class Conversation private constructor(
     val key = "$hostKey/$id"
     var inputKey = key
     var chosenModel by mutableStateOf<ModelSelection?>(null)
+    var permissionRequest by mutableStateOf<PendingPermission?>(null)
     var generation by mutableStateOf<MediaGeneration?>(null)
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
@@ -1664,7 +1758,10 @@ internal class Conversation private constructor(
     fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
 
     fun foreground(visible: Boolean, keepSession: Boolean = false, run: ManagedEngineRun? = null) {
-        if (!visible) saveDraft()
+        if (!visible) {
+            permissionRequest?.accepted?.complete(false)
+            saveDraft()
+        }
         val frame = session.state.value
         val now = System.currentTimeMillis()
         val ready = frame.phase == NativeChatFrame.Phase.READY
@@ -1682,6 +1779,7 @@ internal class Conversation private constructor(
 
     fun close() {
         saveDraft()
+        permissionRequest?.accepted?.complete(false)
         active = false
         replyTray?.ready?.complete(null)
         replyTray = null

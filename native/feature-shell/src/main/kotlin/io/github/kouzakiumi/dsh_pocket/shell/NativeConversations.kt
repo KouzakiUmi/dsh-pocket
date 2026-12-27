@@ -1528,6 +1528,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
+    ConfirmRestoredPermission(strings, chat, front && !callOpen && actions != null && frame.phase == Phase.READY)
     LaunchedEffect(chat, actions, frame.directoryRevision) {
         if (actions != null && frame.directoryRevision > 0) {
             kotlinx.coroutines.delay(400)
@@ -1615,7 +1616,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     if (actions != null) {
         if (chooseModel) ChatModelSheet(actions, strings, onDismiss = { chooseModel = false },
-            onSelected = { selected -> chat.chosenModel = selected; chooseModel = false })
+            onSelected = { selected -> model.confirmedModel(chat, selected, strings); chooseModel = false })
     }
     val status = when {
         frame.phase == Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain
@@ -1776,7 +1777,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     current = { chat === model.selection && model.owns(host) },
                     queue = { id, text, zone ->
                         check(chat.id == id && chat === model.selection && model.owns(host) &&
-                            actions != null && chat.owns(actions))
+                            actions != null && chat.owns(actions) && !model.hasPendingSetup(chat))
                         actions.commands.prompt(text, timeZone = zone)
                     }, manage = manageSchedule)
             },
