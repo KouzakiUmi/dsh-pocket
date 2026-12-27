@@ -22,6 +22,28 @@ class EngineSettingsTest {
     private val s = L10n.of(L10nLocale.En)
     private val routes = CopyOnWriteArrayList<String>()
 
+    @Test fun generationChoicesApplyAtOnceAndShowTheirEstimate() {
+        val data = Json.parseToJsonElement("""{"ratios":["1:1","3:2"], "qualities":["high"],
+            "price":{"amount":0.3}}""").jsonObject
+        val model = GenerationModel("one", "v1", "Light", false, data, 2, "ns")
+        val state = mutableStateOf(model.selection("1:1", 1, null))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    GenerationParameters(s, model, state.value) { state.value = it }
+                }
+            }
+        }
+        rule.onNodeWithText(s.mediaCostEstimate("¥0.30")).assertIsDisplayed()
+        rule.onNodeWithText("2").performClick()
+        rule.onNodeWithText(s.mediaCostEstimate("¥0.60")).assertIsDisplayed()
+        rule.onNodeWithText("3:2").performClick()
+        rule.onNodeWithText(s.mediaQualityLevelHigh).performClick()
+        rule.runOnIdle { assertEquals("〔生成图像 · 3:2 · 2 张 · 质量=high · Light〈one/v1〉〕", state.value.header) }
+        rule.onNodeWithText(s.mediaQualityAuto).performClick()
+        rule.runOnIdle { assertTrue(state.value.detail == null) }
+    }
+
     private fun show(page: String? = null, local: Boolean = false) {
         rule.setContent {
             val selected = host.value

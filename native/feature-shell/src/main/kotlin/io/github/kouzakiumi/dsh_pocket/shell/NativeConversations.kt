@@ -1788,7 +1788,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (active()) inbox.offer(ShellEntry.Page(ShellPage.Media))
                 chooseMedia = false
             },
-            onChoose = { if (active()) chat.generation = it; chooseMedia = false })
+            onChoose = { if (active()) chat.generation = it })
     }
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
     val currentModel = chat.chosenModel ?: row?.projections?.nextModel

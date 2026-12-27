@@ -530,8 +530,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             quickPanel = model.quickPanel,
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = {
-                                if (managed) nav.navigate(Home) { launchSingleTop = true }
-                                else nav.navigate(Appearance)
+                                nav.navigate(Home) { launchSingleTop = true }
                             },
                         )
                     }

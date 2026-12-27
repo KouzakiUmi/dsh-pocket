@@ -10,6 +10,24 @@ import io.github.kouzakiumi.dsh_pocket.chat.GenerateHeader
 import org.junit.Test
 
 class MediaGenerationTest {
+    @Test fun pricesAndChoicesRespectTheHostCatalogue() {
+        assertEquals("¥0.60", GenerationPrice(0.3, "CNY", false).estimate(2))
+        assertEquals("$1", GenerationPrice(0.25, "usd", true).estimate(4))
+        assertEquals("€0.25", GenerationPrice(0.25, "eur", false).estimate(null))
+        assertEquals("JPY 20", GenerationPrice(20.0, "jpy", false).format())
+        assertNull(GenerationPrice(0.15, "cny", true).estimate(null))
+        fun entry(json: String) = GenerationModel("svc", "v1", "Model", true,
+            Json.parseToJsonElement(json).jsonObject, 1, "ns")
+        assertNull(entry("""{"price":{"amount":-1}}""").price)
+        assertNull(entry("""{"price":{"amount":"0.7"}}""").price)
+        val model = entry("""{"price":{"amount":0.15,"unit":"second"},
+            "durations":[4,8,10,20],"resolutions":["720p","1080p","2160p","4k"]}""")
+        assertEquals(GenerationPrice(0.15, "CNY", true), model.price)
+        assertEquals(listOf(4, 8, 10), model.durations)
+        assertEquals(listOf("720p", "1080p"), model.resolutions)
+        assertNull(image.price)
+    }
+
     private val data = Json.parseToJsonElement("""{
         "ratios":["16:9","1:1"],"durations":[4,6,10],"maxRefs":1,
         "resolutions":["720p","1080p"],"qualities":["high","standard"]

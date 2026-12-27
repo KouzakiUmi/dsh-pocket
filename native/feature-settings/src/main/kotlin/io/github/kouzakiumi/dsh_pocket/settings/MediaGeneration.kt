@@ -21,7 +21,7 @@ import kotlinx.serialization.json.*
 
 /** The selected plugin adds a v1 header to the existing chat prompt. No separate submit path. */
 class MediaGeneration internal constructor(
-    val header: String, private val references: Int, private val video: Boolean, private val lastFrame: Boolean,
+    val header: String, private val references: Int, internal val video: Boolean, private val lastFrame: Boolean,
     internal val ratio: String?, internal val amount: Int?, internal val detail: String?,
     internal val service: String?, internal val model: String?, private val needsModel: Boolean = false,
 ) {
@@ -72,6 +72,53 @@ internal class GenerationModel(
             (data.integer("maxRefs") ?: if (supportsInput) 1 else 0).coerceIn(0, 99), video,
             (data["frames"] as? JsonObject)?.engineBool("last") == true, ratio, amount, detail, service, id)
     }
+}
+
+internal data class GenerationPrice(val amount: Double, val currency: String, val perSecond: Boolean) {
+    fun format(units: Int = 1): String {
+        val symbol = when (currency.uppercase()) {
+            "CNY", "RMB" -> "¥"
+            "USD" -> "$"
+            "EUR" -> "€"
+            else -> currency.uppercase() + " "
+        }
+        val total = amount * units
+        return symbol + String.format(java.util.Locale.ROOT, if (total % 1.0 == 0.0) "%.0f" else "%.2f", total)
+    }
+
+    fun estimate(amount: Int?): String? = when {
+        amount != null -> format(amount)
+        perSecond -> null
+        else -> format()
+    }
+}
+
+internal val GenerationModel.price: GenerationPrice?
+    get() {
+        val obj = data["price"] as? JsonObject ?: return null
+        val amount = (obj["amount"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+            ?.takeIf { it.isFinite() && it >= 0 } ?: return null
+        return GenerationPrice(amount, obj.engineText("currency") ?: "CNY", obj.engineText("unit") == "second")
+    }
+
+// These limits apply only to the compact picker. Do not rewrite the parameters of a saved prompt.
+internal val GenerationModel.durations: List<Int>
+    get() = (data["durations"] as? JsonArray).orEmpty().mapNotNull {
+        (it as? JsonPrimitive)?.takeUnless { n -> n.isString }?.intOrNull?.takeIf { n -> n in 1..60 }
+    }.distinct().take(3)
+
+internal val GenerationModel.resolutions: List<String>
+    get() = data.options("resolutions", resolution).filterNot { it == "2160p" }
+
+private fun L10n.qualityWord(value: String?) = when (value) {
+    null -> mediaQualityAuto
+    "1k" -> mediaQualityStandard
+    "2k" -> mediaQualityHigh
+    "4k" -> mediaQuality4k
+    "low" -> mediaQualityLevelLow
+    "medium" -> mediaQualityLevelMedium
+    "high" -> mediaQualityLevelHigh
+    else -> value
 }
 
 internal fun generationModels(plugins: List<MediaPlugin>): List<GenerationModel> {
@@ -183,69 +230,120 @@ fun MediaGenerationSheet(
     var models by remember(carrier) { mutableStateOf<List<GenerationModel>?>(null) }
     var failed by remember(carrier) { mutableStateOf(false) }
     var attempt by remember(carrier) { mutableIntStateOf(0) }
+    val opening = remember(carrier) { initial }
+    var plugins by remember(carrier) { mutableStateOf<List<MediaPlugin>>(emptyList()) }
+    var picking by remember(carrier) { mutableStateOf(false) }
+    var settings by remember(carrier) { mutableStateOf(opening) }
+    var image by remember(carrier) { mutableStateOf(opening?.takeUnless { it.video }) }
+    var video by remember(carrier) { mutableStateOf(opening?.takeIf { it.video }) }
+    fun apply(value: MediaGeneration) {
+        if (!current()) return
+        settings = value
+        if (value.video) video = value else image = value
+        onChoose(value)
+    }
+    fun start(entries: List<GenerationModel>, movie: Boolean) {
+        val previous = if (movie) video else image
+        val mode = previous ?: entries.restore(GenerateHeader(movie, null, null, null, null, null, null), plugins)
+        mode?.let { apply(it) }
+    }
     LaunchedEffect(carrier, attempt) {
         failed = false
         try {
-            val plugins = loadMediaPlugins(carrier, current)
-            val loaded = withContext(Dispatchers.Default) { generationModels(plugins) }
-            if (current()) models = loaded
+            val catalog = loadMediaPlugins(carrier, current)
+            val loaded = withContext(Dispatchers.Default) { generationModels(catalog) }
+            if (current()) {
+                plugins = catalog
+                models = loaded
+                if (settings == null && loaded.isNotEmpty()) start(loaded, loaded.none { !it.video })
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             if (current()) failed = true
         }
     }
-    DshBottomSheet(onClose, title = strings.mediaInstallTitle, closeContentDescription = strings.commonClose) {
+    DshBottomSheet({ if (picking) picking = false else onClose() },
+        title = if (picking) strings.mediaParamModel else null, closeContentDescription = strings.commonClose) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             val entries = models
             when {
                 failed -> TextButton(onClick = { attempt++ }) { Text(strings.commonRetry) }
                 entries == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                entries.isEmpty() -> Text(strings.mediaUnavailableTitle)
+                entries.isEmpty() -> {
+                    Text(strings.mediaUnavailableTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.mediaUnavailableBody)
+                    TextButton(onClick = onSettings) { Text(strings.mediaSettingsTitle) }
+                }
                 else -> {
-                    val prior = entries.singleOrNull { it.service == initial?.service && it.id == initial.model }
-                    var selected by remember(entries) { mutableStateOf(prior) }
-                    GenerationOption(strings.mediaParamModel, entries, selected, strings.mediaModelPick,
-                        { (if (it.video) strings.mediaKindVideo else strings.mediaKindImage) +
-                            " · ${it.name} · ${it.service}/${it.id}" }) { selected = it }
-                    selected?.let { model -> key(model) {
-                        var ratio by remember { mutableStateOf(initial?.ratio?.takeIf { model === prior }) }
-                        var amount by remember { mutableStateOf(initial?.amount?.takeIf { model === prior }) }
-                        var detail by remember { mutableStateOf(initial?.detail?.takeIf { model === prior }) }
-                        val video = model.video
-                        val sizes = if (video) (model.data["durations"] as? JsonArray).orEmpty()
-                            .mapNotNull { (it as? JsonPrimitive)?.takeUnless { p -> p.isString }?.intOrNull }
-                            .filter { it in 1..60 }.distinct() else (1..model.limit).toList()
-                        GenerationOption(strings.mediaParamAspect, model.data.options("ratios", aspect),
-                            ratio, strings.mediaQualityAuto, { it }) { ratio = it }
-                        GenerationOption(if (video) strings.mediaParamDuration else strings.mediaParamCount,
-                            sizes, amount, strings.mediaQualityAuto,
-                            { if (video) strings.mediaSeconds(it.toLong()) else strings.mediaCount(it.toLong()) }) { amount = it }
-                        GenerationOption(strings.mediaParamQuality, if (video) model.data.options("resolutions", resolution)
-                            else model.data.options("qualities", quality), detail, strings.mediaQualityAuto, { it }) { detail = it }
-                        Button(onClick = { if (current()) onChoose(model.selection(ratio, amount, detail)) },
-                            modifier = Modifier.fillMaxWidth()) { Text(strings.commonConfirm) }
-                    } }
+                    val mode = settings
+                    val movie = mode?.video == true
+                    val choices = entries.filter { it.video == movie }
+                    val selected = choices.singleOrNull { it.service == mode?.service && it.id == mode.model }
+                    if (picking) {
+                        choices.groupBy { it.service }.forEach { (service, models) ->
+                            Text(service, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(8.dp))
+                            for (model in models) {
+                                val price = model.price
+                                val unit = price?.let { if (it.perSecond) strings.mediaPricePerSecond(it.format())
+                                    else strings.mediaPricePerImage(it.format()) }
+                                DshSettingsValueRow(model.name, unit.orEmpty(), subtitle = model.id, onClick = {
+                                    apply(model.fit(mode?.ratio, mode?.amount, mode?.detail))
+                                    picking = false
+                                }, showChevron = false)
+                            }
+                        }
+                        DshSettingsValueRow(strings.mediaManageModels, "", onClick = onSettings)
+                    } else {
+                        if (choices.size != entries.size) {
+                            GenerationOptions("", listOf(false, true), movie,
+                                { if (it) strings.mediaKindVideo else strings.mediaKindImage }) { start(entries, it) }
+                        }
+                        DshSettingsValueRow(strings.mediaParamModel, selected?.name ?: strings.mediaModelPick,
+                            onClick = { picking = true })
+                        if (mode != null && selected != null) {
+                            GenerationParameters(strings, selected, mode, ::apply)
+                        }
+                    }
                 }
             }
-            TextButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) { Text(strings.mediaSettingsTitle) }
         }
     }
 }
 
 @Composable
-private fun <T : Any> GenerationOption(
-    title: String, options: List<T>, value: T?, placeholder: String, label: (T) -> String, select: (T?) -> Unit,
+internal fun GenerationParameters(
+    s: L10n, model: GenerationModel, mode: MediaGeneration, apply: (MediaGeneration) -> Unit,
 ) {
-    if (options.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        DshSettingsValueRow(title, value?.let(label) ?: placeholder, onClick = { expanded = true })
-        DropdownMenu(expanded, { expanded = false }) {
-            DropdownMenuItem(text = { Text(placeholder) }, onClick = { expanded = false; select(null) })
-            options.forEach { option ->
-                DropdownMenuItem(text = { Text(label(option)) }, onClick = { expanded = false; select(option) })
-            }
+    val ratios = model.data.options("ratios", aspect)
+    val sizes = if (model.video) model.durations else (1..model.limit).toList()
+    val qualities = if (model.video) model.resolutions else listOf(null) + model.data.options("qualities", quality)
+    GenerationOptions(s.mediaParamAspect, ratios, mode.ratio, { it }) {
+        apply(model.selection(it, mode.amount, mode.detail))
+    }
+    GenerationOptions(if (model.video) s.mediaParamDuration else s.mediaParamCount, sizes, mode.amount,
+        { if (model.video) s.mediaSeconds(it.toLong()) else it.toString() }) {
+        apply(model.selection(mode.ratio, it, mode.detail))
+    }
+    GenerationOptions(s.mediaParamQuality, qualities, mode.detail, { s.qualityWord(it) }) {
+        apply(model.selection(mode.ratio, mode.amount, it))
+    }
+    model.price?.estimate(mode.amount)?.let {
+        Text(s.mediaCostEstimate(it), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+private fun <T> GenerationOptions(
+    title: String, options: List<T>, value: T?, label: (T) -> String, select: (T) -> Unit,
+) {
+    if (options.size < 2) return
+    if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.labelLarge)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            FilterChip(selected = value == option, onClick = { select(option) }, label = { Text(label(option)) })
         }
     }
 }

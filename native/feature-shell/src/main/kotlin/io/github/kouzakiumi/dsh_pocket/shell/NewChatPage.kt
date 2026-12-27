@@ -268,7 +268,7 @@ internal fun NewChatPage(
         Picker.Media -> MediaGenerationSheet(host, strings, initial = draft.generation,
             current = { current() && !draft.busy && picker == Picker.Media }, onClose = { picker = null },
             onSettings = { picker = null; if (current()) onMediaSettings() },
-            onChoose = { if (current() && !draft.busy) draft.generation = it; picker = null })
+            onChoose = { if (current() && !draft.busy) draft.generation = it })
         Picker.Model -> NewChatModelSheet(directory, draft.model, strings, { picker = null }) {
             if (current() && !draft.busy) draft.model = it
             picker = null
