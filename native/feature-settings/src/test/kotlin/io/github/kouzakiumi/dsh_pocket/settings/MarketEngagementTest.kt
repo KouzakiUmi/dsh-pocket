@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsPluginShareTitle
+import io.github.kouzakiumi.dsh_pocket.settings.share.decodeShare
+import io.github.kouzakiumi.dsh_pocket.settings.share.marketShareCode
+import io.github.kouzakiumi.dsh_pocket.settings.share.parseLink
 import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
@@ -33,6 +38,11 @@ class MarketEngagementTest {
             "package":{"tier":"community","version":"1.0.0","dshGo":{"adapted":true},
             "risk":{"level":"low","flags":[]}}}}""").jsonObject
         val pin = parseMarket(index, sidecar, "en", "2.3.25").single()
+        val code = marketShareCode(pin)
+        val link = checkNotNull(parseLink("https://go.chimneys.ai/share/#p=$code"))
+        val strings = L10n.forTag("en")
+        assertEquals(strings.pluginsPluginShareTitle, decodeShare(checkNotNull(link.code), strings, link).title)
+        assertTrue(runCatching { marketShareCode(pin.copy(target = MarketTarget("1.0.0", "file:/data/db"))) }.isFailure)
         val web = pin.copy(name = "web", webOnly = true)
         val older = pin.copy(name = "older", target = pin.target.copy(published = 10))
         val incoming = listOf(older, pin.copy(target = MarketTarget("2.0.0", "package@2.0.0")), web)

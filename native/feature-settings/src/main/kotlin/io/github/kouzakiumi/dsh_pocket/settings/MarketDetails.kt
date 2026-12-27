@@ -22,6 +22,8 @@ import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.settings.share.ORIGIN
+import io.github.kouzakiumi.dsh_pocket.settings.share.marketShareCode
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -130,6 +132,7 @@ internal fun MarketDetails(
 ) {
     val context = LocalContext.current
     var failedShare by remember { mutableStateOf(false) }
+    var shareCode by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
     DshBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -137,10 +140,9 @@ internal fun MarketDetails(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             MarketVoteControls(s, vote, ready, send, onConfirmed, header = {
-                if (entry.listed) TextButton(onClick = {
-                    val link = "https://go.chimneys.ai/p/" + Uri.encode(entry.name)
-                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
-                    failedShare = runCatching { context.startActivity(Intent.createChooser(share, s.commonShare)) }.isFailure
+                TextButton(onClick = {
+                    shareCode = runCatching { marketShareCode(entry) }.getOrNull()
+                    failedShare = shareCode == null
                 }) { Text(s.commonShare) }
             }) {
                 if (failedShare) Text(s.pluginsShareSheetOpenFailed, color = MaterialTheme.colorScheme.error)
@@ -210,6 +212,18 @@ internal fun MarketDetails(
     preview?.let { image ->
         Dialog(onDismissRequest = { preview = null }) {
             AsyncImage(image, s.commonClose, Modifier.fillMaxSize().clickable { preview = null })
+        }
+    }
+    shareCode?.let { code ->
+        val link = if (entry.listed) "$ORIGIN/p/" + Uri.encode(entry.name) else "$ORIGIN/share/#p=$code"
+        DshBottomSheet({ shareCode = null }, title = s.pluginsPluginShareTitle, subtitle = entry.title) {
+            DshSettingsRow(s.commonCopyLink, onClick = { context.copyForumLink(link); shareCode = null })
+            DshSettingsRow(s.stateShareCode, value = s.commonCopy, onClick = { context.copyForumLink(code); shareCode = null })
+            DshSettingsRow(s.pluginsShareLink, onClick = {
+                val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                failedShare = runCatching { context.startActivity(Intent.createChooser(share, s.commonShare)) }.isFailure
+                shareCode = null
+            })
         }
     }
 }

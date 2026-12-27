@@ -4,12 +4,46 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import java.io.File
 import java.net.URLEncoder
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
 class ForumSettingsLogicTest {
+    @Test fun replyUsesItsFloorAndOnlyTheSameTopicsConfirmedPostIsInserted(): Unit = runBlocking {
+        val responses = ArrayDeque(listOf(
+            """{"post":{"id":88,"topic_id":12,"post_number":4,"cooked":"<p>sent</p>"}}""",
+            """{"action":"enqueued"}""",
+            """{"id":89,"topic_id":55,"post_number":4}""",
+        ))
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/board/posts.json", request.url.encodedPath)
+            assertEquals("POST", request.method)
+            val body = request.body as FormBody
+            assertEquals(mapOf("raw" to "hello", "topic_id" to "12", "reply_to_post_number" to "2"),
+                (0 until body.size).associate { body.name(it) to body.value(it) })
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
+                .body(responses.removeFirst().toResponseBody()).build()
+        }.build()
+        val api = ForumApi("https://forum.example.test/board", ForumGrant("unused", "fixture"), http)
+        suspend fun reply() = api.publish("", "hello", null, 12L, 2L)
+        val post = checkNotNull(reply())
+        val first = Json.parseToJsonElement("""{"id":84,"topic_id":12,"post_number":2}""").jsonObject
+        val topic = ForumTopic(Json.parseToJsonElement("""{"id":12,"posts_count":3}""").jsonObject, listOf(first), listOf(86L))
+        val updated = topic.withReply(post)
+        assertEquals(listOf(first, post), updated.posts)
+        assertEquals(4L, updated.info.id("posts_count"))
+        assertEquals(topic.missing, updated.missing)
+        assertSame(updated, updated.withReply(post))
+        assertSame(updated, updated.withReply(Json.parseToJsonElement("""{"topic_id":51,"id":89}""").jsonObject))
+        assertNull(reply())
+        assertTrue(runCatching { reply() }.isFailure)
+        assertTrue(responses.isEmpty())
+    }
+
     @Test fun lateSuccessCannotDeleteAnEditedOrDifferentOwnersDraft() {
         val first = ForumApi("https://forum.example.test", ForumGrant("a", "one"))
         val other = ForumApi(first.base, ForumGrant("b", "two"))
