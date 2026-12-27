@@ -83,6 +83,36 @@ class AgentControllerTest {
         controller.startNew(backend)
     }
 
+    @Test fun loginIsACapabilityBoundActionAndDoesNotSubmitAPrompt() {
+        replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"auth\":{\"login\":true}}") }
+        controller.startNew("claude")
+        controller.send("/login")
+        assertEquals(1, ops("auth"))
+        assertEquals(0, ops("submit"))
+        assertEquals(1, chat.acceptedCount)
+        replies["auth"] = { throw DshTransportException("offline") }
+        controller.send("/login")
+        assertEquals(0, ops("submit"))
+        assertEquals(AgentNotice.LoginFailed, controller.state.value.notice)
+        assertEquals(1, chat.acceptedCount)
+    }
+
+    @Test fun reusingARequestIdCannotCarryAnApprovalOrAnswerToTheNewCard() {
+        open()
+        val request = """{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}"""
+        pushes.tryEmit(events(request))
+        val first = chat.timeline.permissions.single()
+        assertTrue(controller.activity.ownsRequest(first.ticket))
+        controller.respond("r", AgentPermissionDecision.ALLOW_ALWAYS)
+        assertEquals(0, ops("permission"))
+        controller.respond("r", AgentPermissionDecision.ALLOW_ONCE)
+        assertTrue("r" in chat.answering)
+        pushes.tryEmit(events(request))
+        assertTrue(!controller.activity.ownsRequest(first.ticket))
+        assertTrue("r" !in chat.answering)
+        assertTrue(controller.activity.ownsRequest(chat.timeline.permissions.single().ticket))
+    }
+
     @Test fun fileOnlyMessagesAndMixedPromptsUseThePathsFromTheLiveAgent() {
         open()
         val file = ChatFileDraft("i", "notes.txt", byteArrayOf(1, 2))

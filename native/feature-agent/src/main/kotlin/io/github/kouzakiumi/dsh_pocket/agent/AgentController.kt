@@ -52,6 +52,7 @@ sealed interface AgentNotice {
     data class ImagesUnsupported(val backend: String) : AgentNotice
     data class ImageLimit(val count: Int) : AgentNotice
     data object UploadFailed : AgentNotice
+    data object LoginFailed : AgentNotice
 
     /** A handoff no longer identifies one live session on this connection. */
     data object SessionChanged : AgentNotice
@@ -319,7 +320,9 @@ class AgentController(
         if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
-        if (!ended && !chat.takesInputNow) {
+        val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
+            text.trim() == "/login" && chat.capabilities.login
+        if (!ended && !chat.takesInputNow && !login) {
             mutable.update { it.copy(notice = AgentNotice.Busy) }
             return
         }
@@ -352,6 +355,21 @@ class AgentController(
                         (selectedTurn == null || live.activity.inputTurn === selectedTurn)
                 }
                 if (!attached()) return@launch
+                if (login) {
+                    if (!source.capabilities.login) {
+                        notice(AgentNotice.LoginFailed)
+                        return@launch
+                    }
+                    try {
+                        operations.login(key)
+                        if (attached()) updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (attached()) notice(AgentNotice.LoginFailed)
+                    }
+                    return@launch
+                }
                 val pictures = if (images.isEmpty()) images else {
                     val limits = source.capabilities.imageLimits
                     if (limits == null) {
@@ -442,7 +460,9 @@ class AgentController(
     }
 
     fun respond(requestId: String, decision: AgentPermissionDecision, optionId: String? = null) {
-        answer(requestId, { chat -> chat.timeline.permissions.any { it.requestId == requestId } }) { key, owner ->
+        val request = mutable.value.chat?.timeline?.permissions?.singleOrNull { it.requestId == requestId } ?: return
+        if ((decision to optionId) !in permissionChoices(request)) return
+        answer(requestId, { chat -> chat.timeline.permissions.any { it === request } }) { key, owner ->
             val already = operations.respondPermission(key, requestId, decision, optionId)
             if (already != null && owner == generation) {
                 notice(AgentNotice.AlreadyAnswered(already.startsWith("allow")))
@@ -452,7 +472,8 @@ class AgentController(
 
     /** One answer per question, in order; null declines. */
     fun answerQuestion(requestId: String, answers: List<AgentQuestionAnswer>?) {
-        answer(requestId, { chat -> chat.timeline.questions.any { it.requestId == requestId } }) { key, _ ->
+        val request = mutable.value.chat?.timeline?.questions?.singleOrNull { it.requestId == requestId } ?: return
+        answer(requestId, { chat -> chat.timeline.questions.any { it === request } }) { key, _ ->
             operations.answerQuestion(key, requestId, answers)
         }
     }
@@ -575,9 +596,12 @@ class AgentController(
         val owner = generation
         updateChat(owner) { it.copy(answering = it.answering + requestId) }
         scope.launch {
+            val live = mutable.value.chat ?: return@launch
+            if (owner != generation || live.activity.attachment !== chat.activity.attachment ||
+                live.key != key || live.connection != AgentConnection.Connected || !pending(live)) return@launch
             // The card goes when the Host settles it. A failure only re-enables it.
             if (!write(owner) { deliver(key, owner) }) {
-                updateChat(owner) { it.copy(answering = it.answering - requestId) }
+                updateChat(owner) { if (pending(it)) it.copy(answering = it.answering - requestId) else it }
             }
         }
     }
@@ -775,7 +799,10 @@ class AgentController(
                 // A full log replays old switches; only live ones describe the present.
                 if (!push.reset) push.events.forEach { configEvent(owner, it) }
                 val snapshot = timeline.snapshot()
-                val open = (snapshot.permissions.map { it.requestId } + snapshot.questions.map { it.requestId }).toSet()
+                val open = if (chat.answering.isEmpty()) emptySet() else buildSet {
+                    for (p in snapshot.permissions) if (chat.timeline.permissions.any { it === p }) add(p.requestId)
+                    for (q in snapshot.questions) if (chat.timeline.questions.any { it === q }) add(q.requestId)
+                }
                 updateChat(owner) {
                     it.copy(
                         timeline = snapshot,

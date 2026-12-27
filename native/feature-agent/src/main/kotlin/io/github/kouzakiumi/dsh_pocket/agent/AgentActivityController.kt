@@ -133,6 +133,12 @@ class AgentActivityController internal constructor(
             it.connection == AgentConnection.Connected && it.key != null
     }
 
+    internal fun ownsRequest(ticket: AgentWorkId): Boolean {
+        val shown = state.value.chat ?: return false
+        val chat = current(shown) ?: return false
+        return chat.timeline.permissions.any { it.ticket === ticket } || chat.timeline.questions.any { it.ticket === ticket }
+    }
+
     private fun update(change: (AgentActivityState) -> AgentActivityState) {
         state.update changeState@{ old ->
             val chat = old.chat ?: return@changeState old

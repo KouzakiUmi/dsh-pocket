@@ -170,6 +170,15 @@ class AgentTimelineTest {
         }
     }
 
+    @Test fun planReviewUsesTheHostsApprovalLabelsAndKeepsTheRevisionActionSeparate() {
+        apply("""{"type":"question.request","request":{"requestId":"p","questions":[{
+            "question":"Proceed?","options":[{"label":"Proceed"}],"intent":{"kind":"plan-review",
+            "approveAlso":["Use defaults"],"decline":"Keep planning"}}]}}""")
+        val request = timeline.snapshot().questions.single()
+        assertEquals(AgentPlanReview("Proceed", listOf("Use defaults"), "Keep planning"), request.planReview)
+        assertEquals(null, timeline.snapshot().composerQuestion)
+    }
+
     @Test fun deltasBecomeOneReplyThatTheFinalMessageReplaces() {
         apply(
             """{"type":"user.message","id":"m1","text":"hi"}""",

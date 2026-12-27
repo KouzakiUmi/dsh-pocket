@@ -22,6 +22,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -123,6 +125,31 @@ class AgentScreenTest {
         compose.onNodeWithText("A").performScrollTo().performClick()
         compose.onNodeWithText(strings.chatSubmit).performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("respond:r:allow-once", "answer:q:[[A]]"), recorded())
+    }
+
+    @Test fun planReviewOnlySendsTheRequestedRevisionAfterConfirmation() {
+        val plan = AgentQuestionRequest("q", listOf(AgentQuestionItem("Plan?", null, "Details", emptyList(), false)),
+            false, null, true, dedicated = true, planReview = AgentPlanReview("Accept", listOf("Alternate"), "Revise"))
+        show(AgentUiState(chat = chat(AgentTimelineSnapshot(questions = listOf(plan)))))
+        compose.onNodeWithText("Alternate").assertExists()
+        compose.onNodeWithText("Revise").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-plan-note").performScrollTo().performTextInput("more tests")
+        assertEquals(emptyList<String>(), recorded())
+        compose.onNodeWithText(strings.agentPlanReviewSendNote).performScrollTo().performClick()
+        assertEquals(listOf("answer:q:[[Revise]]"), recorded())
+    }
+
+    @Test fun replacingAnAuthCardDropsTheInputEvenForTheSameRequestId() {
+        fun request() = AgentQuestionRequest("auth", listOf(AgentQuestionItem("Code?", null, null, emptyList(), false)),
+            true, null, true)
+        show(AgentUiState(chat = chat(AgentTimelineSnapshot(questions = listOf(request())))))
+        compose.onNodeWithTag("agent-auth-input").performScrollTo().performTextInput("fixture")
+        compose.onNodeWithText(strings.agentAuthSubmit).assertIsEnabled()
+        compose.runOnIdle {
+            state = state.copy(chat = state.chat!!.copy(timeline = AgentTimelineSnapshot(questions = listOf(request()))))
+        }
+        compose.onNodeWithText(strings.agentAuthSubmit).assertIsNotEnabled()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun aBypassModeNeedsConfirmation() {

@@ -155,6 +155,7 @@ internal fun AgentController.actions(
     onSend = this::send,
     onSendMode = this::sendWithMode,
     onSendAttachments = this::sendAttachments,
+    ownsRequest = this.activity::ownsRequest,
     onStop = this::stop,
     onRespond = this::respond,
     onAnswer = this::answerQuestion,
