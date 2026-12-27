@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -19,13 +20,16 @@ data class WorkspaceSnapshot(
     val workspaces: List<Workspace>,
     val pinnedIds: List<String>,
     val archivedIds: Set<String>,
+    /** Optional, inert until the drawer starts watching. Retired with this login's access baseline. */
+    val autoResume: SessionAutoResume? = null,
 )
 
 /**
  * Follows `workspace/follow` through dedicated physical links on [carrier].
  *
  * The flow is cold: each physical generation opens one link, starts it, and
- * opens one logical stream with the exact empty arguments envelope. It never
+ * opens one workspace stream with the exact empty arguments envelope. The
+ * drawer may attach a separate [SessionAutoResume] read stream. This flow never
  * opens `$events` or `session/follow`, performs no writes, and therefore has no
  * write retry or replay path. As in Dart, a stream end, physical link loss, or
  * transport failure resubscribes after a short delay; the next baseline is the
@@ -72,21 +76,34 @@ private suspend fun followWorkspaceLink(
     reducer: WorkspaceFeedReducer,
     emit: suspend (WorkspaceSnapshot) -> Unit,
 ) {
-    val frames = Channel<JsonElement?>(Channel.UNLIMITED)
+    val frames = Channel<Pair<JsonElement?, SessionAutoResume?>>(Channel.UNLIMITED)
     val link = carrier.openLink()
     val streamId = newRpcId()
+    val recovery = AtomicReference<SessionAutoResume?>()
+    fun finish(failure: Throwable? = null) {
+        recovery.getAndSet(null)?.retire()
+        frames.close(failure)
+    }
     try {
         link.start(
             onFrame = { frame ->
                 if (frame.stringValue("streamId") == streamId) {
                     when (frame.stringValue("type")) {
-                        "item" -> frames.trySend(frame["value"])
-                        "end" -> frames.close()
-                        "error" -> frames.close(remoteError(frame["error"]))
+                        "item" -> {
+                            val value = frame["value"]
+                            val kind = (value as? JsonObject)?.stringValue("type")
+                            if (kind == "baseline" || kind == "replace") {
+                                // Revoke any queued decision immediately, before the UI processes the new baseline.
+                                recovery.getAndSet(SessionAutoResume(carrier, link))?.retire()
+                            }
+                            frames.trySend(value to recovery.get())
+                        }
+                        "end" -> finish()
+                        "error" -> finish(workspaceStreamError(frame["error"]))
                     }
-                }
+                } else recovery.get()?.receive(frame)
             },
-            onLost = { failure, _ -> frames.close(failure) },
+            onLost = { failure, _ -> finish(failure) },
         )
         link.open(
             streamId,
@@ -96,12 +113,12 @@ private suspend fun followWorkspaceLink(
             },
         )
 
-        for (value in frames) {
-            reducer.apply(value)?.let { emit(it) }
+        for ((value, owner) in frames) {
+            reducer.apply(value)?.let { emit(it.copy(autoResume = owner)) }
         }
     } finally {
+        finish()
         reducer.reset()
-        frames.close()
         runCatching { link.cancel(streamId) }
         withContext(NonCancellable) {
             runCatching { link.close(1000, "workspace feed closed") }
@@ -185,7 +202,7 @@ private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
     }
 }
 
-private fun remoteError(json: JsonElement?): DshRemoteException {
+internal fun workspaceStreamError(json: JsonElement?): DshRemoteException {
     val map = json as? JsonObject ?: JsonObject(emptyMap())
     return DshRemoteException(
         code = map.stringValue("code") ?: "unknown",

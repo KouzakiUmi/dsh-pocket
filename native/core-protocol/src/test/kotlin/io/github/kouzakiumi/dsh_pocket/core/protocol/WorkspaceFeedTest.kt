@@ -439,7 +439,7 @@ class WorkspaceFeedTest {
         assertEquals(0, carrier.closeCalls)
     }
 
-    private class FakeCarrier : DshCarrier {
+    internal class FakeCarrier : DshCarrier {
         override val kind: String = "fake"
         val links = mutableListOf<FakeLink>()
         var calls = 0
@@ -476,7 +476,7 @@ class WorkspaceFeedTest {
         suspend fun awaitLink(): FakeLink = withTimeout(TEST_TIMEOUT_MS) { openedLinks.receive() }
     }
 
-    private class FakeLink : DshMuxLink {
+    internal class FakeLink : DshMuxLink {
         data class Open(val streamId: String, val endpoint: String, val payload: JsonObject)
 
         val opens = mutableListOf<Open>()
@@ -526,13 +526,14 @@ class WorkspaceFeedTest {
             })
         }
 
-        fun error(streamId: String, code: String, message: String) {
+        fun error(streamId: String, code: String, message: String, details: JsonObject? = null) {
             frameHandler?.invoke(buildJsonObject {
                 put("type", "error")
                 put("streamId", streamId)
                 putJsonObject("error") {
                     put("code", code)
                     put("message", message)
+                    if (details != null) put("details", details)
                 }
             })
         }
