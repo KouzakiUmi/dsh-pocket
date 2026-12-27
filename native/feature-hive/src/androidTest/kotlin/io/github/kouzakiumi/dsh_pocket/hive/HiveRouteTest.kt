@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -64,7 +65,10 @@ class HiveRouteTest {
     }
 
     /** Both authenticated hosts intentionally issue the same session key and both request IDs. */
-    private class AskingHost(private val id: String) : DshCarrier by StubCarrier() {
+    private class AskingHost(private val id: String, private val delayRoom: Boolean = false) : DshCarrier by StubCarrier() {
+        @Volatile private var deferred: JsonObject? = null
+        fun revealRoom() { emit(checkNotNull(deferred)) }
+        val roomReady: Boolean get() = deferred != null
         val writes = CopyOnWriteArrayList<JsonObject>()
         @Volatile private var roomChannel: JsonElement? = null
         private lateinit var emit: (JsonObject) -> Unit
@@ -96,7 +100,7 @@ class HiveRouteTest {
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             val request = args.getValue("request").jsonObject
             when (request.getValue("op").jsonPrimitive.content) {
-                "ask-answer", "room-seat-mode" -> writes.add(request)
+                "ask-answer", "room-seat-mode", "room-say" -> writes.add(request)
                 "frames" -> for (raw in request.getValue("frames").jsonArray) {
                     val frame = raw.jsonArray
                     if (frame[0].jsonPrimitive.content != "open") continue
@@ -116,11 +120,53 @@ class HiveRouteTest {
                         """
                         else -> continue
                     }
-                    emit(Json.parseToJsonElement("""{"frames":[["data",${frame[1]},[$data]]]}""").jsonObject)
+                    val response = Json.parseToJsonElement("""{"frames":[["data",${frame[1]},[$data]]]}""").jsonObject
+                    if (delayRoom && frame[2].jsonPrimitive.content == "$id/t/r") deferred = response else emit(response)
                 }
             }
             return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":{}}"""))
         }
+    }
+
+    @Test
+    fun deepLinkFollowsTheDirectRoomCopyAndKeepsTheRecipientWhenItsHostGoesAway() {
+        val phone = AskingHost("phone", delayRoom = true)
+        val desk = AskingHost("desk")
+        var online by mutableStateOf(true)
+        lateinit var active: HiveNetwork
+        rule.setContent {
+            val network = HiveNetwork.rememberFor(phone, across = true, profile = "local.local")
+            active = network
+            network.Maintain(keepAlive = true)
+            if (online) LaunchedEffect(network) { network.follow(desk, "computer.test") { online } }
+            CompositionLocalProvider(LocalHiveNetwork provides network) {
+                DshTheme(darkTheme = false) { HiveRoute(phone, en, {}, initialRoom = "r") }
+            }
+        }
+        rule.waitUntil(10_000) {
+            phone.roomReady && rule.onAllNodesWithTag(HiveRoomTags.ComposerInput).fetchSemanticsNodes().size == 1
+        }
+        val input = rule.onNodeWithTag(HiveRoomTags.ComposerInput)
+        val send = rule.onNodeWithTag(HiveRoomTags.ComposerSend)
+        input.performTextInput("First on desktop")
+        send.assertIsEnabled().performClick()
+        rule.waitUntil(10_000) { desk.writes.size == 1 }
+        assertTrue(phone.writes.isEmpty())
+        rule.onNodeWithTag("hive-members-key").performClick()
+        rule.onNodeWithTag("hive-side-to-desk").performScrollTo().performClick()
+        input.performTextInput("Keep this directed")
+        rule.runOnIdle { phone.revealRoom() }
+        rule.waitUntil(10_000) { active.primary?.source?.value?.rooms?.get("r")?.size == 3 }
+        rule.runOnIdle { online = false }
+        rule.waitUntil(10_000) {
+            active.direct("desk") == null && rule.onAllNodesWithTag("hive-recipient-clear").fetchSemanticsNodes().size == 1
+        }
+        input.assertTextContains("Keep this directed")
+        send.assertIsEnabled().performClick()
+        rule.waitUntil(10_000) { phone.writes.size == 1 }
+        assertEquals(Json.parseToJsonElement(
+            """{"op":"room-say","room":"r","text":"Keep this directed","to":"desk"}"""), phone.writes.single())
+        assertEquals(1, desk.writes.size)
     }
 
     @Test

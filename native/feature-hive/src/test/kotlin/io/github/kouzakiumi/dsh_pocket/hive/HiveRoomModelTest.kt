@@ -203,6 +203,32 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun roomFailoverRequiresTheSameOpeningAndRecipientOnTheDestination() {
+        val original = seatHost(node = "desk")
+        val room = original.rooms.getValue("r")
+        val visit = HiveVisit()
+        visit.showing("r", original.id, room.view())
+        val from = visit.editor(original.id)
+        from.drafts["r"] = "do not broadcast"
+        from.recipients["r"] = "s"
+        val other = HiveRoomLog().apply {
+            know(record("""{"id":"different","at":[1],"open":{"title":"Review"}}"""))
+            know(record("""{"id":"member","at":[2],"seat":{"id":"s","node":"desk","agent":"codex"}}"""))
+        }
+        val destination = original.copy(id = "desk")
+        assertFalse(visit.follow("r", destination.copy(rooms = emptyMap())))
+        assertFalse(visit.follow("r", destination.copy(rooms = mapOf("r" to other))))
+        assertFalse(visit.follow("r", seatHost(node = "unrelated").copy(id = "desk")))
+        assertFalse(visit.follow("r", seatHost(agent = "dsh", node = "desk").copy(id = "desk")))
+        assertTrue(visit.editor("desk").drafts.isEmpty())
+        assertTrue(visit.follow("r", destination))
+        assertTrue(from.drafts.isEmpty())
+        assertTrue(from.recipients.isEmpty())
+        assertEquals("do not broadcast", visit.editor("desk").drafts["r"])
+        assertEquals("s", visit.editor("desk").recipients["r"])
+    }
+
+    @Test
     fun dormantSeatOnlyFollowsAnExplicitlyCreatedSessionOnItsOwnDirectHost() {
         val room = HiveRoomLog().apply {
             know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))

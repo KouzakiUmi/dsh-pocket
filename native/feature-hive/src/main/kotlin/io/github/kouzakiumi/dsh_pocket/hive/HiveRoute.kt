@@ -16,6 +16,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** A carrier may compare equal to another connection to the same address. */
 private class HiveCarrierKey(val carrier: DshCarrier) {
@@ -43,7 +45,49 @@ class HiveVisit : androidx.lifecycle.ViewModel() {
     }
     private val editors = mutableMapOf<String, Editor>()
     internal fun editor(host: String): Editor = editors.getOrPut(host) { Editor() }
-    override fun onCleared() { editors.clear() }
+    private data class Shown(val id: String, val host: String, val view: HiveRoomView)
+    private var shown: Shown? = null
+
+    internal fun showing(room: String?, host: String, view: HiveRoomView?) {
+        if (room == null || shown?.id != room) shown = null
+        if (room != null && host.isNotBlank() && view != null && view.records.isNotEmpty()) {
+            shown = Shown(room, host, view)
+        }
+    }
+
+    /** A second copy must identify the same room and recipient before it can inherit the editor. */
+    internal fun canFollow(room: String, next: HiveHostView): Boolean {
+        val view = next.rooms[room]?.view() ?: return false
+        if (view.records.isEmpty()) return false
+        val old = shown?.takeIf { it.id == room } ?: return true
+        val opened = old.view.records.firstOrNull { "open" in it.json } ?: return false
+        if (view.records.none { it.json == opened.json }) return false
+        if (old.host != next.id && editors[next.id]?.drafts?.get(room)?.isNotEmpty() == true &&
+            editors[old.host]?.drafts?.get(room)?.isNotEmpty() == true) return false
+        val to = editors[old.host]?.recipients?.get(room) ?: return true
+        val before = old.view.seats[to] ?: return false
+        val after = view.seats[to] ?: return false
+        return before.node == after.node && before.agent == after.agent
+    }
+
+    internal fun follow(room: String, next: HiveHostView): Boolean {
+        if (!canFollow(room, next)) return false
+        val old = shown?.takeIf { it.id == room && it.host != next.id } ?: return true
+        val from = editor(old.host)
+        val to = editor(next.id)
+        from.trays.remove(room)
+        to.trays.remove(room)
+        if (room in from.drafts || room in from.recipients) {
+            from.drafts.remove(room)?.let { to.drafts[room] = it } ?: to.drafts.remove(room)
+            from.recipients.remove(room)?.let { to.recipients[room] = it } ?: to.recipients.remove(room)
+        }
+        return true
+    }
+
+    override fun onCleared() {
+        editors.clear()
+        shown = null
+    }
 }
 
 /** The shell must explicitly identify a managed local runtime before DSH full access is offered. */
@@ -82,9 +126,13 @@ fun HiveRoute(
     val target = location.peer.value
     val peer = target?.let { network?.direct(it) }
     val client = if (target == null) primary else peer?.client
+    val room = location.room.value ?: initialRoom
+    if (room != null && transfer == null && network != null) {
+        FollowRoomHolder(network, client, visit, location, room, initialRoom)
+    }
     if (client == null) {
         fun leave() {
-            if (target == null) onBack() else location.peer.value = null
+            if (target == null || initialRoom != null) onBack() else location.leavePeer()
         }
         BackHandler { leave() }
         HiveRoomScreen(HiveRoomScreenState(loading = target == null,
@@ -106,11 +154,47 @@ fun HiveRoute(
     }
 }
 
+/** Resolve deep links and recover a lost direct room watch without ever writing through a replica. */
+@Composable
+private fun FollowRoomHolder(
+    network: HiveNetwork, client: HiveWatchClient?, visit: HiveVisit, location: HiveLocation,
+    room: String, initial: String?,
+) {
+    var choice: HiveNetwork.Direct? = null
+    for (direct in network.directReaders()) {
+        val watch = direct.client
+        val copy = key(watch, room) {
+            remember(watch, room) { watch.source.map { it.rooms[room] }.distinctUntilChanged() }
+                .collectAsState(watch.source.value.rooms[room]).value
+        }
+        if (copy == null || copy.size == 0) continue
+        if (watch === client) return
+        if (visit.canFollow(room, watch.source.value) && (choice == null || watch === network.primary)) choice = direct
+    }
+    val next = choice ?: return
+    val prior = location.peer.value
+    LaunchedEffect(room, prior, next) {
+        val source = next.client.source.value
+        if (location.peer.value == prior && (location.room.value ?: initial) == room && next.current() &&
+            network.direct(source.id) === next && visit.follow(room, source)) {
+            location.host.value = source.id
+            location.room.value = room
+            location.peer.value = if (next.client === network.primary) null else source.id
+        }
+    }
+}
+
 internal class HiveLocation(
     val host: MutableState<String?>, val room: MutableState<String?>,
     val peer: MutableState<String?>,
     val cell: MutableState<String?>, val device: MutableState<Int?>, val tab: MutableState<HiveRoomTab>,
-)
+) {
+    fun leavePeer() {
+        room.value = null
+        host.value = null
+        peer.value = null
+    }
+}
 
 @Composable
 private fun rememberHiveLocation(initial: String?) = HiveLocation(
@@ -268,7 +352,7 @@ internal fun HiveConnected(
     }
     fun goBack() {
         if (location.peer.value != null) {
-            location.peer.value = null
+            if (initialRoom != null) onBack() else location.leavePeer()
             return
         }
         if (selectedRoomId == null || initialRoom != null) onBack() else {
@@ -280,6 +364,7 @@ internal fun HiveConnected(
     BackHandler(enabled = roomId != null) { goBack() }
     val recipient = roomId?.let { recipients[it] }
     val room = roomId?.let { host.rooms[it]?.view() }
+    SideEffect { visit.showing(roomId, host.id, if (writable) room else roomId?.let { display.rooms[it]?.view() }) }
     // A direct peer can disappear or reconnect with the same ID while this page remains open.
     // Keep both the displayed node and its live connection, never just the agent's local key.
     val askOwners = buildMap<String, HiveConnection> {

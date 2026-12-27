@@ -135,6 +135,8 @@ class HiveNetwork(
     internal fun direct(id: String): Direct? =
         bindings.values.singleOrNull { it.owner.hostId == id }?.takeIf { it.current() }
 
+    internal fun directReaders(): List<Direct> = bindings.values.filter { direct(it.owner.hostId) === it }
+
     internal val profiles: Map<String, String> get() =
         bindings.values.map { it.owner.hostId }.distinct().mapNotNull { id ->
             direct(id)?.profile?.let { id to it }
