@@ -57,8 +57,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -122,6 +120,7 @@ data class AgentScreenActions(
     val onComposerAnswer: ((AgentQuestionRequest, String, () -> Unit) -> Unit)? = null,
     val onHandoff: ((AgentChat, String, String) -> Boolean)? = null,
     val onSendAttachments: ((AgentWorkId?, Boolean, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
+    val ownsRequest: (AgentWorkId) -> Boolean = { true },
 )
 
 object AgentTags {
@@ -211,6 +210,7 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
         AgentNotice.ImageReadFailed -> strings.chatReadImageFailed
         AgentNotice.UploadFailed -> strings.stateAttachmentUploadFailed
+        AgentNotice.LoginFailed -> strings.agentLoginFailed
         is AgentNotice.ImagesUnsupported -> strings.agentImagesUnsupported(notice.backend)
         is AgentNotice.ImageLimit -> strings.chatAttachmentLimit(notice.count.toLong())
         AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
@@ -620,13 +620,22 @@ private fun Requests(chat: AgentChat, strings: L10n, actions: AgentScreenActions
             .testTag(AgentTags.Requests),
     ) {
         for (request in permissions) {
-            key(request.requestId) {
+            key(request.ticket) {
                 PermissionCard(request, strings, connected && request.requestId !in chat.answering, actions)
             }
         }
         for (request in questions) {
-            key(request.requestId) {
-                QuestionCard(request, strings, connected && request.requestId !in chat.answering, actions)
+            key(request.ticket) {
+                val enabled = connected && request.requestId !in chat.answering
+                fun answer(values: List<AgentQuestionAnswer>?) {
+                    if (enabled && actions.ownsRequest(request.ticket)) actions.onAnswer(request.requestId, values)
+                }
+                when {
+                    request.planReview != null -> AgentPlanReviewCard(request, request.planReview, strings, enabled, ::answer)
+                    request.dedicated || request.secret || request.link != null ->
+                        AgentAuthCard(request, strings, enabled, { actions.ownsRequest(request.ticket) }, ::answer)
+                    else -> QuestionCard(request, strings, enabled, ::answer)
+                }
             }
         }
     }
@@ -671,7 +680,7 @@ private fun PermissionCard(
                     generic
                 }
                 OutlinedButton(
-                    { actions.onRespond(request.requestId, decision, optionId) },
+                    { if (actions.ownsRequest(request.ticket)) actions.onRespond(request.requestId, decision, optionId) },
                     Modifier.fillMaxWidth(),
                     enabled = enabled,
                 ) { Text(label) }
@@ -685,20 +694,13 @@ private fun QuestionCard(
     request: AgentQuestionRequest,
     strings: L10n,
     enabled: Boolean,
-    actions: AgentScreenActions,
+    answer: (List<AgentQuestionAnswer>?) -> Unit,
 ) {
     var selected by remember { mutableStateOf(List(request.questions.size) { emptyList<String>() }) }
     var custom by remember { mutableStateOf(List(request.questions.size) { "" }) }
-    val uris = LocalUriHandler.current
     val complete = request.questions.indices.all { selected[it].isNotEmpty() || custom[it].isNotBlank() }
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Only a web page the person chooses to open; other schemes are not followed.
-            request.link?.takeIf { it.startsWith("https://") }?.let { link ->
-                Text(link, style = MaterialTheme.typography.bodySmall)
-                // No browser to hand it to leaves the address on screen.
-                TextButton({ runCatching { uris.openUri(link) } }) { Text(strings.agentAuthOpenLink) }
-            }
             request.questions.forEachIndexed { index, item ->
                 item.header?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                 Text(item.question, style = MaterialTheme.typography.titleSmall)
@@ -743,16 +745,13 @@ private fun QuestionCard(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = enabled,
                         label = { Text(strings.commonOther) },
-                        visualTransformation =
-                            if (request.secret) PasswordVisualTransformation() else VisualTransformation.None,
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     {
-                        actions.onAnswer(
-                            request.requestId,
+                        answer(
                             request.questions.indices.map {
                                 AgentQuestionAnswer(selected[it], custom[it].ifBlank { null })
                             },
@@ -760,7 +759,7 @@ private fun QuestionCard(
                     },
                     enabled = enabled && complete,
                 ) { Text(strings.chatSubmit) }
-                TextButton({ actions.onAnswer(request.requestId, null) }, enabled = enabled) {
+                TextButton({ answer(null) }, enabled = enabled) {
                     Text(strings.commonCancel)
                 }
             }

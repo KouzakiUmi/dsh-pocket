@@ -24,9 +24,11 @@ data class AgentPermissionRequest(
     /** The command, path or reason the permission is about. */
     val detail: String?,
     val choices: List<AgentPermissionChoice>,
+    val ticket: AgentWorkId = AgentWorkId(),
 )
 
 data class AgentQuestionOption(val label: String, val description: String?)
+data class AgentPlanReview(val approve: String?, val alternatives: List<String>, val decline: String?)
 
 data class AgentQuestionItem(
     val question: String,
@@ -45,6 +47,8 @@ data class AgentQuestionRequest(
     val allowsFreeText: Boolean,
     /** Authentication and plan review have their own controls, even with a single prompt. */
     val dedicated: Boolean = false,
+    val planReview: AgentPlanReview? = null,
+    val ticket: AgentWorkId = AgentWorkId(),
 )
 
 /** An immutable view of one session's log. */
@@ -347,6 +351,14 @@ class AgentTimeline(private val lane: Boolean = false) {
         val raw = (request["questions"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         if (raw.isEmpty()) return
         val first = raw.first()
+        val intent = (first["intent"] as? JsonObject)?.takeIf { it.text("kind") == "plan-review" }
+        val plan = intent?.let {
+            val firstOption = (first["options"] as? JsonArray)?.firstOrNull() as? JsonObject
+            val others = (intent["approveAlso"] as? JsonArray).orEmpty().mapNotNull { option ->
+                (option as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+            }
+            AgentPlanReview(intent.text("approve") ?: firstOption?.text("label"), others, intent.text("decline"))
+        }
         questions[id] = AgentQuestionRequest(
             requestId = id,
             questions = raw.map { question ->
@@ -364,8 +376,8 @@ class AgentTimeline(private val lane: Boolean = false) {
             secret = first.flag("secret") == true,
             link = first.text("link"),
             allowsFreeText = first.flag("hideCustomInput") != true,
-            dedicated = first.text("purpose") == "auth" ||
-                (first["intent"] as? JsonObject)?.text("kind") == "plan-review",
+            dedicated = first.text("purpose") == "auth" || plan != null,
+            planReview = plan,
         )
     }
 }
