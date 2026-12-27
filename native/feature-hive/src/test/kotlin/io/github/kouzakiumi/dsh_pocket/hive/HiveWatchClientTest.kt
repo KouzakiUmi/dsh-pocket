@@ -96,6 +96,50 @@ class HiveWatchClientTest {
     }
 
     @Test(timeout = 30_000)
+    fun askRequiresTheOriginalConnectionPromptSeatAndIssuingNode(): Unit = runBlocking {
+        val transport = FakeTransport()
+        val client = HiveWatchClient(transport, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            client.start()
+            val hive = transport.openChannelFor("host-a/hive")
+            fun announce(pos: Int, title: String) = transport.emitFrame("""
+                ["data",$hive,[[$pos,{"here":{"id":"host-a","sessions":[
+                    {"key":"codex/1","room":"r","seat":"s","asks":[
+                        {"id":"a","kind":"permission","title":"$title","options":[{"id":"yes","kind":"allow-once"}]}
+                    ]}
+                ]},"room":"r"}]]]
+            """)
+            announce(1, "Original")
+            val room = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$room,[
+                [1,{"id":"o","at":[1],"open":{"title":"Review"}}],
+                [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"host-a"}}]
+            ]]""")
+            val owner = checkNotNull(client.connection.value)
+            val shown = client.current(owner).sessions.single()
+            val ask = shown.asks.single()
+            val response = HiveRoomAskAnswer("host-a", shown.key, ask.id, optionId = "yes")
+            suspend fun tryAnswer(
+                connection: HiveConnection = owner, session: HiveHostSession = shown,
+                answer: HiveRoomAskAnswer = response,
+            ) = runCatching { client.answerDisplayedAsk(connection, session, ask, answer, false, emptySet()) }
+            assertTrue(tryAnswer(HiveConnection(owner.hostId)).isFailure)
+            assertTrue(tryAnswer(session = shown.copy(seat = "other")).isFailure)
+            assertTrue(tryAnswer(answer = response.copy(nodeId = "host-b")).isFailure)
+            assertTrue(tryAnswer(answer = response.copy(optionId = "persistent")).isFailure)
+            assertTrue(transport.rpcs.isEmpty())
+            tryAnswer().getOrThrow()
+            announce(2, "Replacement")
+            assertTrue(tryAnswer().isFailure)
+            assertEquals(listOf("ask-answer"), transport.rpcs.map { it.op })
+            assertEquals(Json.parseToJsonElement("""{"key":"codex/1","ask":"a","option":"yes"}"""),
+                transport.rpcs.single().args)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun failedAnnouncementRetiresLinkBeforeRetry(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val transport = FakeTransport().apply { failNextSend = true }
