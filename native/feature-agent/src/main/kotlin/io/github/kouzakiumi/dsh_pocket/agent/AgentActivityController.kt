@@ -139,6 +139,16 @@ class AgentActivityController internal constructor(
         return chat.timeline.permissions.any { it.ticket === ticket } || chat.timeline.questions.any { it.ticket === ticket }
     }
 
+    /** Composer callbacks can outlive the frame that displayed a channel, even when the same
+     * backend and session key are immediately reattached. Never apply a stale tap to the next one. */
+    internal fun ownsComposer(shown: AgentChat): Boolean {
+        val page = state.value
+        val chat = page.chat ?: return false
+        return active && scope.isActive && page.history == null && chat.draftKey == shown.draftKey &&
+            chat.activity.attachment === shown.activity.attachment && chat.activity.inputTurn === shown.activity.inputTurn &&
+            chat.timeline.composerQuestion?.ticket === shown.timeline.composerQuestion?.ticket
+    }
+
     internal fun canRunCommand(shown: AgentChat): Boolean {
         val chat = current(shown) ?: return false
         return chat.capabilities == shown.capabilities && chat.activity.panel == null &&

@@ -4,6 +4,11 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +16,33 @@ import org.junit.Test
 class BotAlertsTest {
     private fun notice(seq: Int, id: String = "a") = buildJsonObject {
         put("seq", seq); put("kind", "message"); put("botId", id); put("text", "private")
+    }
+
+    @Test fun noticeCatchUpDoesNotBlockLiveRepliesAndRetiresAtTheNextHello(): Unit = runBlocking {
+        val first = buildJsonObject { put("boot", "first") }
+        val next = buildJsonObject { put("boot", "next") }
+        val started = CompletableDeferred<Unit>()
+        val retired = CompletableDeferred<Unit>()
+        val synced = CompletableDeferred<Unit>()
+        val seen = mutableListOf<String>()
+        withTimeout(5_000) {
+            flow {
+                emit("hello" to first)
+                started.await()
+                emit("stream" to first)
+                emit("room" to first)
+                emit("hello" to next)
+                retired.await()
+                synced.await()
+                emit("message" to next)
+            }.collectBotFeed(catchUp = { data ->
+                if (data == first) {
+                    started.complete(Unit)
+                    try { awaitCancellation() } finally { retired.complete(Unit) }
+                } else synced.complete(Unit)
+            }) { kind, _ -> seen.add(kind) }
+        }
+        assertEquals(listOf("hello", "stream", "room", "hello", "message"), seen)
     }
 
     @Test fun cursorSurvivesLiveEventsDuringCatchUpButDoesNotCarryToANewBoot() {

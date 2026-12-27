@@ -130,6 +130,7 @@ data class AgentScreenActions(
     val onGoal: ((AgentChat, AgentGoalAction, String?) -> Unit)? = null,
     val checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
     val onSignIn: ((AgentBackendInfo) -> Unit)? = null,
+    val ownsComposer: (AgentChat) -> Boolean = { true },
 )
 
 object AgentTags {
@@ -420,6 +421,7 @@ private fun ChatPage(
             chat.connection == AgentConnection.Connected && chat.activity.panel == null
     }
     fun send(choice: AgentSendMenu? = null, steer: Boolean = false, picked: Boolean = false) {
+        if (!actions.ownsComposer(chat)) return
         val text = draft.text.toString()
         if (!picked && palette?.pick() == true) return
         if (answer != null && choice == null && quote == null && images.attachments.isEmpty()) {
@@ -439,7 +441,7 @@ private fun ChatPage(
     }
 
     menu?.let { choice ->
-        fun current() = choice.turn === turn && !images.busy && draft.text.toString() == choice.text &&
+        fun current() = actions.ownsComposer(chat) && choice.turn === turn && !images.busy && draft.text.toString() == choice.text &&
             images.attachments.map { it.id } == choice.images && quote == choice.quote
         fun dismiss() { if (menu === choice) menu = null }
         if (!current()) {
@@ -559,7 +561,7 @@ private fun ChatPage(
                     log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize(),
                     state = timeline,
                     onQuote = { passage ->
-                        if (passage.isNotBlank()) {
+                        if (passage.isNotBlank() && actions.ownsComposer(chat)) {
                             quote = passage
                             focus.requestFocus()
                         }
@@ -609,7 +611,7 @@ private fun ChatPage(
                         else strings.activityUsageContext + " · " + (progress * 100).toInt() + "%")
                 }
             },
-            current = { picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
+            current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
         val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
         if (query != null && palette != null) {
             val info = page.backends.firstOrNull { it.id == chat.backendId }
@@ -657,7 +659,7 @@ private fun ChatPage(
             onSendOptions = if (turn != null && actions.onSendMode != null && !images.busy) {
                 { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
             } else null,
-            onStop = actions.onStop,
+            onStop = { if (actions.ownsComposer(chat)) actions.onStop() },
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             status = ChatComposerStatus(
                 // An ended session takes the next message by resuming first.
@@ -670,12 +672,12 @@ private fun ChatPage(
                 waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),
             ),
             attachments = images.attachments,
-            onRemoveAttachment = images::remove,
+            onRemoveAttachment = { if (actions.ownsComposer(chat)) images.remove(it) },
             quote = quote,
-            onRemoveQuote = { quote = null },
+            onRemoveQuote = { if (actions.ownsComposer(chat)) quote = null },
             footer = if (modelInHeader) null else modelPicker,
-            onPlus = if (takesImages || takesFiles) ({ picking = true }) else null,
-            onReceiveImages = if (takesImages) images::receive else null,
+            onPlus = if (takesImages || takesFiles) ({ if (actions.ownsComposer(chat)) picking = true }) else null,
+            onReceiveImages = if (takesImages) ({ if (actions.ownsComposer(chat)) images.receive(it) }) else null,
         )
     }
 }

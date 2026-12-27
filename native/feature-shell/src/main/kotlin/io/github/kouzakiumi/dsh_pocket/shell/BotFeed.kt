@@ -17,12 +17,15 @@ private fun JsonObject.sameMessage(other: JsonObject): Boolean =
 
 /** One instance per connection, plugin boot and selected conversation. Mutated on the UI dispatcher. */
 internal class BotFeed(val address: BotAddress) {
+    var reload by mutableIntStateOf(0)
+        private set
     var messages by mutableStateOf(emptyList<JsonObject>())
         private set
     var streaming by mutableStateOf<String?>(null)
         private set
-    var running by mutableStateOf(false)
+    var run by mutableStateOf<Any?>(null)
         private set
+    val running get() = run != null
     var speaking by mutableStateOf<String?>(null)
         private set
     private var attempt: String? = null
@@ -84,7 +87,11 @@ internal class BotFeed(val address: BotAddress) {
     }
 
     fun event(kind: String, data: JsonObject) {
+        if (kind == "hello") reload++
         if (kind == "hello" || kind == "lost") return resetStream()
+        if (address.room && kind == "room" && data.textValue("roomId") == address.id) reload++
+        if (!address.room && kind == "message" && data.textValue("botId") == address.id &&
+            data.textValue("sessionId") != address.part) reload++
         if (address.room || data.textValue("botId") != address.id || data.textValue("sessionId") != address.part) return
         when (kind) {
             "stream" -> {
@@ -126,7 +133,7 @@ internal class BotFeed(val address: BotAddress) {
                 cursor = page["cursor"]
             }
             check(inFlight === arrivals)
-            running = latest.flag("running")
+            run = if (latest.flag("running")) run ?: Any() else null
             speaking = latest.textValue("speaking")
             rows.forEach { item -> if (messages.none { it.sameMessage(item) }) settle(item) }
             messages = rows + arrivals.filter { item -> rows.none { it.sameMessage(item) } }

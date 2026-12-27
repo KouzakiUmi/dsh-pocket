@@ -292,6 +292,28 @@ class AgentControllerTest {
         assertTrue(chat.capabilities.commands.isEmpty())
     }
 
+    @Test fun oldComposerActionsCannotReachAnIdenticalSessionKeyOnAnotherVisit() {
+        open()
+        var login = true
+        val actions = controller.actions(current = { login }, onBack = {})
+        val previous = chat
+        assertTrue(actions.ownsComposer(previous))
+        open()
+        assertEquals(previous.key, chat.key)
+        assertFalse(actions.ownsComposer(previous))
+        assertTrue(actions.ownsComposer(chat))
+        login = false
+        assertFalse(actions.ownsComposer(chat))
+        login = true
+        controller.activity.foreground(false)
+        assertFalse(actions.ownsComposer(chat))
+        controller.activity.foreground(true)
+        assertTrue(actions.ownsComposer(chat))
+        controller.leaveChat()
+        assertFalse(actions.ownsComposer(previous))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun initAndCompactMustStillBelongToTheDisplayedAgent() {
         replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"init\":true,\"compact\":true}") }
         controller.startNew("claude")

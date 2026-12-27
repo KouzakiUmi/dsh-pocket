@@ -349,6 +349,8 @@ class AgentController(
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
                 if (key == null || !currentSubmission()) return@launch
                 val source = mutable.value.chat ?: return@launch
+                // Only an explicit resume of an ended chat may replace the link before dispatch.
+                if (!ended && source.activity.attachment !== chat.activity.attachment) return@launch
                 fun attached(): Boolean {
                     val live = mutable.value.chat ?: return false
                     return currentSubmission() && live.key == key && live.connection == AgentConnection.Connected &&
