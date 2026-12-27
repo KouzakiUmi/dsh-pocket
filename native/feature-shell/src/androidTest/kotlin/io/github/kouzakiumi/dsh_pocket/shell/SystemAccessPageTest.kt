@@ -81,7 +81,8 @@ class SystemAccessPageTest {
             revision++
         }
         awaitTag("access-files.storage")
-        row("access-phone.accessibility").assertTextContains(s.accessStateOn).assertHasNoClickAction()
+        row("access-phone.accessibility").assertHasNoClickAction()
+            .assert(hasAnyDescendant(hasText(s.accessStateOn)))
     }
 
     @Test fun vendorVisitNeedsAnExplicitAckAndCanBeReopenedAfterReentry() {

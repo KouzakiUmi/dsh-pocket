@@ -59,7 +59,9 @@ class NotificationSettingsTest {
         }
         row("background-protection-location").performClick()
         row("background-protection-audio").performClick()
-        row("background-protection-status").assertTextContains(s.backgroundProtectionReady)
+        // Read-only rows don't merge their title and subtitle into a clickable parent.
+        row("background-protection-status").assert(hasAnyDescendant(hasText(s.backgroundProtectionReady)))
+            .assertHasNoClickAction()
         compose.runOnIdle { assertTrue(location && audio) }
     }
 
