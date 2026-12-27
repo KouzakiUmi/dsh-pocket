@@ -36,6 +36,62 @@ class AutomaticDiagnosticRowsTest {
 
     @After fun cleanup() { scope.cancel() }
 
+    @Test fun summaryRequiresATapAndUnavailableImeOffersPermissionsAndCanBeCleared() {
+        val summary = DiagnosticSummary(DeviceReport(emptyMap(), listOf("do-not-copy")), null,
+            null, null, null, null, s)
+        val evidence = mutableStateOf<Map<String, Any?>?>(null)
+        var copied: String? = null
+        var permissions = 0
+        compose.setContent {
+            DshTheme(false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DiagnosticCopyRow(s, summary, false) { copied = it }
+                    ImeEvidenceRows(s, evidence.value, capturing = false, working = false,
+                        onPhone = { permissions++ },
+                        collect = { evidence.value = mapOf("code" to "unavailable", "capturedAt" to 123456L) },
+                        clear = { evidence.value = null })
+                }
+            }
+        }
+        compose.runOnIdle { assertNull(copied) }
+        compose.onNodeWithTag("diagnostics-copy-summary").performClick()
+        compose.onNodeWithText(s.pluginsDiagnosticsCopied).assertExists()
+        compose.runOnIdle { assertEquals(summary.clipboardText(), copied); assertFalse(copied!!.contains("do-not-copy")) }
+        compose.onNodeWithText(s.systemImeClear).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(s.systemImePermissions).assertDoesNotExist()
+        compose.onNodeWithText(s.systemImeCollect).performScrollTo().performClick()
+        compose.onNodeWithText("0 / 64").assertExists()
+        compose.onNodeWithText(s.systemImeCapturedAt).assertExists()
+        compose.onNodeWithText(s.systemImePermissions).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, permissions) }
+        compose.onNodeWithText(s.systemImeClear).performScrollTo().performClick()
+        compose.onNodeWithText(s.systemImePermissions).assertDoesNotExist()
+        compose.onNodeWithText(s.systemImeCapturedAt).assertDoesNotExist()
+        compose.onNodeWithText(s.systemImeClear).assertIsNotEnabled()
+    }
+
+    @Test fun privacyShowsLocalRecognitionAndOnlyOffersProfileWhileLoggedIn() {
+        var destination: ShellPage? = null
+        var shared = 0
+        val login = mutableStateOf(false)
+        compose.setContent {
+            DshTheme(false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PrivacyRows(s, if (login.value) 42 else 0, login.value, { destination = it }) { shared++ }
+                }
+            }
+        }
+        compose.onNodeWithTag("settings-share-profile").assertDoesNotExist()
+        compose.onNodeWithTag("settings-SharedLinks").assert(!hasText("0")).performClick()
+        compose.runOnIdle { assertEquals(ShellPage.SharedLinks, destination) }
+        compose.onNodeWithText(s.phoneLocalOcrDisclosure, substring = true).assertExists()
+        compose.onNodeWithTag("privacy-phone-control").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(ShellPage.Phone, destination); login.value = true }
+        compose.onNodeWithTag("settings-SharedLinks").performScrollTo().assertTextContains("42")
+        compose.onNodeWithTag("settings-share-profile").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, shared) }
+    }
+
     private fun open(saved: String? = null) {
         compose.runOnIdle {
             model = AutomaticDiagnostics(scope, object : AutomaticDiagnosticHost {

@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference
 import java.io.File
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -51,7 +53,8 @@ class DeviceReport(val info: Map<String, Any?>, val logs: List<String>) {
 
 @Composable
 internal fun DiagnosticsPage(
-    device: DeviceSettingsHost, strings: L10n, back: () -> Unit, chat: ChatHostModel?, returnHome: () -> Unit = back,
+    device: DeviceSettingsHost, strings: L10n, back: () -> Unit, chat: ChatHostModel?, returnHome: () -> Unit,
+    onPhone: () -> Unit, theme: ThemeModePreference?, autoStart: Boolean,
 ) {
     val context = LocalContext.current
     val engine = (context.applicationContext as? StandaloneChatHost)?.managedEngine as? EngineLaunchHost
@@ -85,7 +88,25 @@ internal fun DiagnosticsPage(
             }
         }
     }
-    fun refresh() = perform { report = withContext(Dispatchers.IO) { device.diagnostics() } }
+    var runtime by remember { mutableStateOf<EngineReport?>(null) }
+    var configured by remember { mutableStateOf<Boolean?>(null) }
+    fun refresh() = perform {
+        val (snapshot, status, hasKey) = withContext(Dispatchers.IO) {
+            val diagnostics = device.diagnostics()
+            val local = runCatching { engine?.read() }.getOrNull()
+            val configuredKey = try {
+                FlutterSecureSecretStore(context.applicationContext).contains("deepseek_api_key")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            Triple(diagnostics, local, configuredKey)
+        }
+        runtime = status
+        configured = hasKey
+        report = snapshot
+    }
     LaunchedEffect(device) { refresh() }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val snapshot = report
@@ -102,9 +123,14 @@ internal fun DiagnosticsPage(
     val lines = remember(snapshot, query) {
         snapshot?.logs.orEmpty().asReversed().filter { it.contains(query, ignoreCase = true) }
     }
+    val origin = chat?.takeIf { it.managedLocal }?.localOrigin
+    val summary = remember(snapshot, runtime, configured, theme, autoStart, origin, strings) {
+        snapshot?.let { DiagnosticSummary(it, runtime, origin, configured, theme, autoStart, strings) }
+    }
     DshSettingsScaffold(
         title = strings.phoneEngineDiagnostics, onNavigateBack = back, backContentDescription = strings.commonBack,
     ) {
+        if (summary != null) item { DiagnosticSummaryRows(strings, summary) }
         item {
             DshSettingsSection(footer = strings.phoneDiagnosticsNote) {
                 if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -129,6 +155,10 @@ internal fun DiagnosticsPage(
                                 context.startActivity(Intent.createChooser(intent, strings.commonShare))
                             }
                         })
+                    if (summary != null) DiagnosticCopyRow(strings, summary, working) { text ->
+                        val clipboard = checkNotNull(context.getSystemService(android.content.ClipboardManager::class.java))
+                        clipboard.setPrimaryClip(ClipData.newPlainText(strings.pluginsDiagnostics, text))
+                    }
                     DshSettingsRow(strings.diagnosticsForAi, subtitle = strings.diagnosticsForAiHint, enabled = !working,
                         onClick = {
                             perform {
@@ -148,42 +178,32 @@ internal fun DiagnosticsPage(
             }
         }
         item {
-            DshSettingsSection(title = strings.systemImeTitle, footer = strings.systemImePrivacy) {
-                val status = when (ime?.get("code")) {
-                    "ok" -> "${strings.systemImeEventCount} · ${(ime?.get("events") as? List<*>)?.size ?: 0}"
-                    "noEvents" -> strings.systemImeNoEvents
-                    "denied" -> strings.systemImeDenied
-                    "busy" -> strings.systemImeBusy
-                    "unsupported" -> strings.systemImeUnsupported
-                    "unavailable" -> strings.systemImeUnavailable
-                    "cancelled" -> strings.systemImeCancelled
-                    "timeout" -> strings.systemImeTimeout
-                    "limitExceeded" -> strings.systemImeLimitExceeded
-                    null -> strings.systemImeNotCollected
-                    else -> strings.systemImeFailed
-                }
-                DshSettingsRow(strings.systemImeCollect,
-                    subtitle = if (capturing != null) strings.systemImeCollecting else status,
-                    enabled = capturing == null && !working, onClick = {
-                        val activity = context.findComponentActivity() ?: return@DshSettingsRow
+            ImeEvidenceRows(strings, ime, capturing != null, working, onPhone,
+                collect = {
+                    val activity = context.findComponentActivity()
+                    if (activity == null) {
+                        ime = mapOf("code" to "failed")
+                    } else {
                         ime = null
                         val job = scope.launch(start = CoroutineStart.LAZY) {
                             try {
-                                ime = device.collectIme(activity)
+                                val evidence = device.collectIme(activity)
+                                ensureActive()
+                                ime = evidence
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
+                                ensureActive()
                                 ime = mapOf("code" to "failed")
                             } finally {
-                                capturing = null
+                                if (capturing === coroutineContext.job) capturing = null
                             }
                         }
                         capturing = job
                         job.start()
-                    })
-                if (ime != null || capturing != null) DshSettingsRow(strings.systemImeClear,
-                    enabled = !working, onClick = { capturing?.cancel(); ime = null })
-            }
+                    }
+                },
+                clear = { capturing?.cancel(); capturing = null; ime = null })
         }
         if (engine != null) item("launch-options") {
             EngineLaunchSection(engine, strings, onTrace = if (device is PhoneTraceHost) ({

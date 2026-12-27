@@ -35,6 +35,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.chat.tableFills
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
+import io.github.kouzakiumi.dsh_pocket.settings.share.visibleHostedLinkCount
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
 import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelSettings
@@ -213,7 +215,8 @@ internal fun DeviceSettingsPage(
         return
     }
     if (page == ShellPage.Diagnostics && device != null) {
-        DiagnosticsPage(device, strings, back, settingsChat, returnHome)
+        DiagnosticsPage(device, strings, back, settingsChat, returnHome, onPhone = { navigate(ShellPage.Phone) },
+            theme = model.configuration.value?.getOrNull()?.appearance?.themeMode, autoStart = options.autoStart)
         return
     }
     if (page == ShellPage.SystemAccess) {
@@ -365,13 +368,20 @@ internal fun DeviceSettingsPage(
                 else Text(strings.backgroundProtectionUnavailable, Modifier.padding(16.dp))
             }
             ShellPage.Privacy -> item {
+                val count by produceState<Int?>(null, context) {
+                    value = try {
+                        withContext(Dispatchers.IO) { visibleHostedLinkCount(FlutterSecureSecretStore(context.applicationContext)) }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Keep the link to the full list, where unreadable storage can be retried.
+                        null
+                    }
+                }
+                PrivacyRows(strings, count, available, navigate) {
+                    if (ownsLogin() && model.inbox.current == null) model.inbox.offer(ShellEntry.Share(profileOnly = true, source = source))
+                }
                 DshSettingsSection(title = strings.shellUsagePrivacyTitle, footer = strings.shellUsagePrivacyBody) {
-                    DshSettingsRow(strings.remoteHostedMyLinks, Modifier.testTag("settings-SharedLinks"),
-                        onClick = { navigate(ShellPage.SharedLinks) })
-                    if (available) DshSettingsRow(strings.hubSettingsShareConfig, Modifier.testTag("settings-share-profile"),
-                        onClick = {
-                            if (ownsLogin() && model.inbox.current == null) model.inbox.offer(ShellEntry.Share(profileOnly = true, source = source))
-                        })
                     DshSettingsRow(strings.accessPageTitle, onClick = { navigate(ShellPage.SystemAccess) })
                     DshSettingsRow(strings.pluginsNotifications, onClick = { navigate(ShellPage.Notifications) })
                 }
@@ -440,6 +450,23 @@ internal fun Toggle(
     val busy by model.saving.collectAsState()
     DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
         settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+}
+
+@Composable
+internal fun PrivacyRows(
+    strings: L10n, linkCount: Int?, available: Boolean, navigate: (ShellPage) -> Unit, shareProfile: () -> Unit,
+) {
+    DshSettingsSection(title = strings.hubPrivacySharing) {
+        DshSettingsRow(strings.remoteHostedMyLinks, Modifier.testTag("settings-SharedLinks"),
+            value = linkCount?.takeIf { it > 0 }?.toString(), onClick = { navigate(ShellPage.SharedLinks) })
+        if (available) DshSettingsRow(strings.hubSettingsShareConfig,
+            settingFocus("hubSettingsShareConfig").testTag("settings-share-profile"), onClick = shareProfile)
+    }
+    DshSettingsSection(title = strings.phoneLocalOcrTitle) {
+        Text(strings.phoneLocalOcrDisclosure + "\n\n" + strings.phoneLocalOcrDetails, Modifier.padding(16.dp))
+        DshSettingsRow(strings.phoneControlTitle, Modifier.testTag("privacy-phone-control"),
+            subtitle = strings.phoneLocalOcrTitle, onClick = { navigate(ShellPage.Phone) })
+    }
 }
 
 @Composable

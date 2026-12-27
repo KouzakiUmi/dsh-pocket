@@ -37,6 +37,20 @@ class ShareHostedTest {
         if (deleting) put("deleting", true)
     })
 
+    @Test fun privacyCountIsReadOnlyAndDoesNotResumePendingRevocations() = runBlocking {
+        val now = Instant.parse("2026-01-10T00:00:00Z")
+        val saved = listOf(link("privacy001"), link("privacy001"), link("privacy002", deleting = true),
+            link("privacy003", "2025-12-01T00:00:00Z"), link("privacy004", "2026-01-08T00:00:00Z"))
+            .joinToString(prefix = "[", postfix = "]") { it.raw.toString() }
+        val store = Store().apply { text = saved; writable = false }
+        var attempts = 0
+        val service = HostedShares(store) { attempts++ }
+        assertEquals(2, service.visibleCount(now))
+        assertEquals(2, service.visibleCount(now))
+        assertEquals(saved, store.text)
+        assertEquals(0, attempts)
+    }
+
     @Test fun expiryUsesTheLocalCalendarAcrossDaylightSavingAndRetainsRecentEntries() = runBlocking {
         val zone = ZoneId.of("America/New_York")
         val now = Instant.parse("2026-03-08T05:45:00Z")

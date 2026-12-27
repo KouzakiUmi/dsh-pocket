@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference
 import kotlin.time.Duration
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +11,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AutomaticDiagnosticsTest {
+    @Test fun clipboardReportUsesVersionFieldsAndCountsButNeverLogsAccountsOrRemoteUrls() {
+        val info = mapOf(
+            "app" to mapOf("versionName" to "2.3.26", "name" to "private-app"),
+            "manifest" to mapOf("dshVersion" to "1.2.3", "nodeVersion" to "22.10.0?token=private-token"),
+            "device" to "private-phone", "events" to listOf("private-ime"),
+            "error" to "private-error", "launch" to "/private-home/",
+        )
+        val device = DeviceReport(info, listOf("private-log"))
+        val status = EngineReport("running", "arm64-v8a", "1.2", "1.3", false, true, false)
+        fun summary(origin: String, engine: EngineReport = status) =
+            DiagnosticSummary(device, engine, origin, true, ThemeModePreference.DARK, false, L10n.forTag("en"))
+        val local = summary("http://127.0.0.1:2026")
+        val copy = local.clipboardText()
+        assertFalse(copy.contains("private"))
+        val data = Json.parseToJsonElement(copy).jsonObject
+        assertEquals("2.3.26", data.getValue("app").jsonPrimitive.content)
+        val runtime = data.getValue("runtime").jsonObject
+        assertEquals("http://127.0.0.1:2026", runtime.getValue("baseUrl").jsonPrimitive.content)
+        assertEquals(1, runtime.getValue("logLines").jsonPrimitive.int)
+        assertEquals("1.2.3", runtime.getValue("dshVersion").jsonPrimitive.content)
+        assertEquals(JsonNull, runtime.getValue("nodeVersion"))
+        val settings = data.getValue("settings").jsonObject
+        assertTrue(settings.getValue("hasApiKey").jsonPrimitive.boolean)
+        assertEquals("dark", settings.getValue("themeMode").jsonPrimitive.content)
+        assertFalse(settings.getValue("autoStartLocal").jsonPrimitive.boolean)
+        listOf("http://127.0.0.1:8000/private-path", "http://127.0.0.1:65536",
+            "https://private-host", "http://127.0.0.1:22@private-host").forEach {
+            val remote = summary(it, status.copy(phase = "private-phase", abi = "private-abi", installed = "private"))
+            assertNull(remote.address)
+            assertFalse(remote.clipboardText().contains("private"))
+        }
+    }
+
     private val origin = object : DshCarrier {
         override val kind = "fake"
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected connection")
