@@ -152,13 +152,15 @@ internal class PhoneScope(
         change(PhoneChange.Policy(before, edit))
     }
 
-    fun openSettings(destination: Destination) {
+    fun openSettings(destination: Destination, failure: String? = null) {
         if (activity == null || !model.host.open(activity, destination)) {
-            model.notice(when (destination) {
+            model.notice(failure ?: when (destination) {
                 Destination.Accessibility -> strings.phoneOpenAccessibilityFailed
                 Destination.ProviderSite -> strings.phoneDndBrowserFailed("https://shizuku.rikka.app/download/")
                 else -> strings.phoneOpenAppInfoFailed
             })
+        } else if (destination == Destination.Accessibility) {
+            model.openedAccessibility()
         }
     }
 }
@@ -305,5 +307,5 @@ fun L10n.title(page: PhonePage) = when (page) {
     PhonePage.System -> systemActionsTitle
     PhonePage.SelfCheck -> phoneSelfCheckTitle
     PhonePage.Guide -> phoneBackgroundGuideTitle
-    PhonePage.AccessibilityGuide -> accessRestrictedTitle
+    PhonePage.AccessibilityGuide -> phoneRestrictedTitle
 }
