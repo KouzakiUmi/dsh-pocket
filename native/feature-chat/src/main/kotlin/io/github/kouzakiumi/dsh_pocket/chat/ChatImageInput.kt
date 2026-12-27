@@ -224,6 +224,22 @@ class ChatImageInput internal constructor(
 
     fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
 
+    /** Only a constructed, confirmed replay draft uses this path. Never turn an arbitrary
+     * incoming URI into an internal attachment or bypass the external provider checks. */
+    fun receiveReplay(file: IncomingShareFile): Boolean {
+        val remaining = MaxChatImagesTotalBytes - entries.sumOf { it.loaded.byteCount }
+        if (closed || busy || entries.size >= MaxChatImages || file.mime != "text/markdown" ||
+            !file.name.endsWith(".md") || file.name.length !in 4..128 ||
+            file.name.any { it == '/' || it == '\\' || it.isISOControl() } ||
+            file.bytes.size !in 1..minOf(MaxChatImageBytes, remaining)) {
+            if (!closed) onFailure?.invoke()
+            return false
+        }
+        val chip = ChatComposerAttachment(UUID.randomUUID().toString(), file.name)
+        entries = entries + ChatInputEntry(chip, LoadedChatFile(file))
+        return true
+    }
+
     /** A late result must not append to another conversation or to the user's newer picks. */
     fun restoreReplyImages(key: String, images: ReplyImages): Boolean {
         if (closed || busy || key != sessionKey || entries.isNotEmpty() || cameraFile != null) return false

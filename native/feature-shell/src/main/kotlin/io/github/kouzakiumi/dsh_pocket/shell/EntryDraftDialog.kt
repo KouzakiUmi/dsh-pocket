@@ -39,7 +39,7 @@ internal fun EntryDraftDialog(
     actions: WorkspaceActions?,
 ) {
     val share = entry.share
-    val total = if (share == null) 0 else share.images.size + share.files.size
+    val total = (share?.let { it.images.size + it.files.size } ?: 0) + if (entry.replay != null) 1 else 0
     if (share != null && share.text.isBlank() && total == 0) {
         EntryProblem(strings.stateShareFileUnreadable, strings) { model.finishEntry(delivery) }
         return
@@ -58,6 +58,7 @@ internal fun EntryDraftDialog(
                 if (share != null) {
                     if (share.text.isNotBlank()) Text(share.text.take(1200), Modifier.testTag("entry-preview-text"))
                     if (total > 0) Text(strings.chatFile + " × " + total)
+                    entry.replay?.let { Text(it.name, Modifier.testTag("entry-replay-file")) }
                     if (share.skipped > 0) {
                         Text(strings.stateShareFileUnreadable, color = MaterialTheme.colorScheme.error)
                     }

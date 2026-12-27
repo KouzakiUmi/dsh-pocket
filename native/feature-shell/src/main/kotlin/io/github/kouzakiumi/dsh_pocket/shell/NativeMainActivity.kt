@@ -269,7 +269,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
                 page == ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
                 page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage) { launchSingleTop = true }
-                page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share())
+                page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share(hostedOnly = true))
                 page in devicePages -> {
                     // A search result and its parent share the PreferencesPage route. SingleTop
                     // would replace the search entry, losing the query and scroll position.
@@ -411,19 +411,15 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         else strings.ShareScreen(
                             ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
                             personalization = profile,
-                            current = ::current, onEdit = { text ->
+                            hostedOnly = share.hostedOnly, current = ::current, onContinue = { text, attachment ->
                                 if (current() && nav.currentBackStackEntry === route) {
-                                    if (chat != null) {
-                                        chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n\n" + text
-                                        chat.importedText = chat.draft
-                                        chat.draftVersion++
-                                        close()
-                                    } else {
-                                        // Use the normal target and draft confirmation for external content.
-                                        request.entry = ShellEntry.Compose(IncomingShare(text, emptyList(), 0))
-                                        request.routed = false
-                                        nav.popBackStack()
-                                    }
+                                    // A replay always becomes a new editable draft. The existing chat
+                                    // and its draft stay intact, and the Markdown never leaves memory.
+                                    request.entry = ShellEntry.Compose(
+                                        IncomingShare(text, emptyList(), 0), replay = attachment,
+                                    )
+                                    request.routed = false
+                                    nav.popBackStack()
                                 }
                             },
                         )
@@ -511,7 +507,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     return@LaunchedEffect
                 }
                 if (entry is ShellEntry.Share || page == ShellPage.SharedLinks) {
-                    if (entry !is ShellEntry.Share) delivery.entry = ShellEntry.Share()
+                    if (entry !is ShellEntry.Share) delivery.entry = ShellEntry.Share(hostedOnly = true)
                     delivery.routed = true
                     nav.navigate(SharePreview) { launchSingleTop = true }
                     return@LaunchedEffect

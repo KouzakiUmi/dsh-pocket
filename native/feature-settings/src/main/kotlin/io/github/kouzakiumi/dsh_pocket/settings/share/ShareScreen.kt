@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
 import android.net.Uri
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
 import io.github.kouzakiumi.dsh_pocket.settings.ReplyEditor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,7 +42,8 @@ fun L10n.ShareScreen(
     initial: String? = null,
     file: Uri? = null,
     current: () -> Boolean = { true },
-    onEdit: ((String) -> Unit)? = null,
+    onContinue: ((String, IncomingShareFile) -> Unit)? = null,
+    hostedOnly: Boolean = false,
     personalization: PersonalizationHost? = null,
 ) {
     val strings = this
@@ -48,7 +51,7 @@ fun L10n.ShareScreen(
     val scope = rememberCoroutineScope()
     val service = remember(context) { HostedShares(FlutterSecureSecretStore(context)) }
     val owner = remember { current }
-    val live = { owner() && current() }
+    val live = { scope.isActive && owner() && current() }
     val snapshot = remember { items.toList() }
     var source by remember { mutableStateOf<Replay?>(null) }
     var selected by remember { mutableStateOf(emptySet<Int>()) }
@@ -64,7 +67,7 @@ fun L10n.ShareScreen(
     val canAct = live() && !busy && !picking
 
     LaunchedEffect(Unit) {
-        if (initial != null || file != null || !live()) return@LaunchedEffect
+        if (initial != null || file != null || hostedOnly || !live()) return@LaunchedEffect
         val ready = withContext(Dispatchers.Default) { conversation(snapshot, title, strings) }
         if (live()) {
             source = ready
@@ -156,13 +159,12 @@ fun L10n.ShareScreen(
         }
         ReplayPage(page, strings, onBack = { preview = null },
             onPreferences = if (canImport) { { editPreferences = true } } else null,
-            onEdit = if (onEdit == null || !canAct) null else {
+            onEdit = if (onContinue == null || !canAct) null else {
                 {
                     decision = Confirmation(viewReplayContinue, page.title + "\n" + viewShareMessageCount(page.entries.size.toLong())) {
                         perform(pluginsShareOpenFailed) {
-                            val draft = withContext(Dispatchers.Default) { page.markdown(strings) }
-                            if (draft.length > 200_000) throw TooLarge()
-                            if (live()) onEdit(draft)
+                            val attachment = withContext(Dispatchers.Default) { page.continuation(strings) }
+                            if (live() && preview === page) onContinue(viewContinuePrompt, attachment)
                         }
                     }
                 }
@@ -182,8 +184,9 @@ fun L10n.ShareScreen(
         if (live()) links = listOfNotNull(created?.takeUnless { it.saved }) + stored
     }
 
+    LaunchedEffect(hostedOnly) { if (hostedOnly && links == null && !busy) manage() }
     val activeLinks = links
-    val back: () -> Unit = { if (links != null) { links = null; notice = null } else onBack() }
+    val back: () -> Unit = { if (!hostedOnly && links != null) { links = null; notice = null } else onBack() }
     BackHandler(enabled = activeLinks != null, onBack = back)
     val data = source
     val share = remember(data, selected) {
@@ -195,9 +198,13 @@ fun L10n.ShareScreen(
     val ttlOptions = mapOf("7d" to remoteHostedTtlWeek, "30d" to remoteHostedTtlMonth, "forever" to remoteHostedTtlForever)
     val outgoing = canAct && share != null && selected.isNotEmpty()
     val excerpt = share?.entries?.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
-    val label = if (activeLinks != null) remoteHostedMyLinks else commonShare
+    val label = if (hostedOnly || activeLinks != null) remoteHostedMyLinks else commonShare
     DshSettingsScaffold(title = label, onNavigateBack = back, backContentDescription = commonBack) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (hostedOnly && activeLinks == null) {
+            if (!busy) item { DshSettingsRow(commonRetry, subtitle = notice ?: remoteHostedLoadFailed, onClick = ::manage) }
+            return@DshSettingsScaffold
+        }
         notice?.let { message -> item { DshSettingsRow(message, onClick = { notice = null }) } }
         if (activeLinks != null) {
             if (activeLinks.isEmpty()) item { DshSettingsRow(remoteHostedNoLinks) }

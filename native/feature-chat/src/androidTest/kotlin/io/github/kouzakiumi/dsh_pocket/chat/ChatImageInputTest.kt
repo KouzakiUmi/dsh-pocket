@@ -49,6 +49,22 @@ class ChatImageInputTest {
     private fun settle(input: ChatImageInput) = compose.waitUntil(5_000) { !input.busy }
     private fun names(input: ChatImageInput) = compose.runOnUiThread { input.attachments.map { it.name } }
 
+    @Test fun confirmedReplayStaysInMemoryAndObeysTheTrayBudgetAndType() {
+        val input = input()
+        val bytes = "# Work\n".encodeToByteArray()
+        ui {
+            assertTrue(!input.receiveReplay(IncomingShareFile("../work.md", "text/markdown", bytes)))
+            assertTrue(!input.receiveReplay(IncomingShareFile("work.md", "application/octet-stream", bytes)))
+            assertTrue(!input.receiveReplay(IncomingShareFile("work.md", "text/markdown", byteArrayOf())))
+            assertTrue(input.receiveReplay(IncomingShareFile("work.md", "text/markdown", bytes)))
+            assertEquals("work.md", input.attachments.single().name)
+            assertSame(bytes, input.files.single().bytes)
+            assertTrue(read.isEmpty())
+            input.remove(input.attachments.single().id)
+            assertTrue(input.files.isEmpty())
+        }
+    }
+
     @Test fun regenerateRestoresOnlyToAnEmptyChildTrayAndPreservesOriginalOrder() {
         val input = input()
         val recovered = ReplyImages(listOf(loaded("first"), loaded("second")))
