@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
+import io.github.kouzakiumi.dsh_pocket.settings.pluginToolCard
 import io.github.kouzakiumi.dsh_pocket.settings.LocalRelayWeb
 import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
@@ -2007,7 +2008,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             labels = ChatMarkdownLabels.fromL10n(strings))
     }
     val childOpener = rememberComposerChildren(model, chat, frame, strings, front && !callOpen)
+    val toolCard = remember(strings) { { raw: Any -> pluginToolCard(raw, strings) } }
     CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards, LocalChatSecondLook provides secondLook,
+        LocalChatPluginToolCard provides toolCard,
         LocalChatChildren provides childOpener,
         LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
         LocalVisualTimerAlarm provides timer, LocalChatWorkspacePictures provides pictures) {

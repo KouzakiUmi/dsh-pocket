@@ -10,6 +10,26 @@ class PluginControlsTest {
     private val s = L10n.forTag("en")
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun replayedToolCardsUseTheirOwnByteTreeAndReadOnlyLimits() {
+        val forecast = """{"type":"stack","title":"Tokyo","children":[{"type":"metric","label":"High","value":"21°"}]}"""
+        assertEquals("Tokyo", pluginToolCard(org.json.JSONObject(forecast), s)?.title)
+        assertEquals("Tokyo", pluginToolCard(json(forecast), s)?.title)
+        val text = mapOf("type" to "text", "text" to "forecast")
+        fun stack(children: List<Any>) = mapOf("type" to "stack", "children" to children)
+        assertNotNull(pluginToolCard(text, s))
+        assertNull(pluginToolCard("{}", s))
+        assertNull(pluginToolCard(text + ("type" to "gauge"), s))
+        assertNull(pluginToolCard(text + ("v" to 3), s))
+        assertNull(pluginToolCard(text + ("text" to "字".repeat(3000)), s))
+        assertNull(pluginToolCard(text + ("type" to "confirm") + ("id" to "execute"), s))
+        assertNull(pluginToolCard(stack(List(17) { text }), s))
+        assertNull(pluginToolCard(stack(List(4) { stack(List(10) { text }) }), s))
+        assertNull(pluginToolCard((1..6).fold<Int, Any>(text) { raw, _ -> stack(listOf(raw)) }, s))
+        val cycle = mutableMapOf<String, Any>("type" to "text")
+        cycle["text"] = cycle
+        assertNull(pluginToolCard(cycle, s))
+    }
+
     @Test fun imageSourcesStayInTheOwningPackageAndRejectUnboundedPictures(): Unit = runBlocking {
         val reads = mutableListOf<String>()
         val asset: suspend (String) -> ByteArray = { reads.add(it); byteArrayOf(1, 2) }

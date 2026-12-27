@@ -33,6 +33,20 @@ internal sealed interface TimelineDisclosure {
     class Tools(val calls: List<ToolChatItem>) : TimelineDisclosure
 }
 
+/** A tool view is only a rendering of a completed result. The renderer has no invocation callback. */
+class ChatPluginToolCard(val title: String?, val content: @Composable () -> Unit)
+val LocalChatPluginToolCard = compositionLocalOf<((Any) -> ChatPluginToolCard?)?> { null }
+
+internal fun ToolChatItem.pluginView(): Any? {
+    if (status != ToolStatus.SUCCEEDED || hasMeta("dsh-go/media")) return null
+    val key = "dsh-go/view"
+    return when (val data = meta) {
+        is JSONObject -> data.opt(key)
+        is Map<*, *> -> if (key in data) data[key] ?: JSONObject.NULL else null
+        else -> null
+    }
+}
+
 class TurnArtifactCards(val ends: Set<Int>, val render: @Composable (Int) -> Unit)
 val LocalTurnArtifactCards = compositionLocalOf<TurnArtifactCards?> { null }
 
@@ -41,6 +55,7 @@ internal data class TimelineRow(
     val hideReasoning: Boolean = false,
     val changes: List<ToolChatItem>? = null, val groupedEdit: Boolean = false,
     val peerTalk: PeerTalk? = null, val artifactEnd: Int? = null,
+    val cardOnly: ChatPluginToolCard? = null, val cardOutside: Boolean = false,
 )
 
 /** The last live batch stays in place between the final result and the next dispatch. */
@@ -110,7 +125,7 @@ private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
 
 // An interactive result must never be lost behind a collapsed tool group or turn.
 private fun ToolChatItem.hasVisibleCard() =
-    hasMeta("dsh-go/view") || hasMeta("dsh-go/media") ||
+    hasMeta("dsh-go/media") ||
         name == "ask_user_question" || name == "peers" || name.startsWith("peers_") ||
         resultParts.any { it is FilePart || it is ImagePart }
 
@@ -132,6 +147,7 @@ private fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
 internal fun timelineRows(
     items: List<ChatItem>, keys: List<String>, turns: List<SessionTurn>, running: Boolean,
     foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null, artifactEnds: Set<Int> = emptySet(),
+    cards: Map<ToolChatItem, ChatPluginToolCard?> = emptyMap(),
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
@@ -164,8 +180,8 @@ internal fun timelineRows(
             for (index in first + 1 until at) grouped[index] = first
         }
     }
-    fun ToolChatItem.separate() = hasVisibleCard() || (!mergeEdits && edit)
-    fun raw(index: Int, hideReasoning: Boolean = false) {
+    fun ToolChatItem.separate() = hasVisibleCard() || cards[this] != null || (!mergeEdits && edit)
+    fun raw(index: Int, hideReasoning: Boolean = false, cardOutside: Boolean = false) {
         val group = grouped[index]
         if (group != null) {
             positions[index] = positions[group]
@@ -179,7 +195,7 @@ internal fun timelineRows(
         }
         positions[index] = rows.size
         rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning, peerTalk = talks[index],
-            groupedEdit = mergeEdits && item is ToolChatItem && item.edit))
+            groupedEdit = mergeEdits && item is ToolChatItem && item.edit, cardOutside = cardOutside))
     }
     fun toolRun(start: Int, end: Int) {
         if (end - start < 3) {
@@ -230,17 +246,33 @@ internal fun timelineRows(
                         if (hidden && item.text.isNotBlank()) messages++
                         hidden
                     }
-                    is ToolChatItem -> (!item.active && !item.separate()).also { if (it) tools++ }
+                    is ToolChatItem -> (!item.active && (!item.separate() || cards[item] != null)).also { if (it) tools++ }
                     else -> false
                 }
             }.toSet()
             if (hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
                 val key = header("turn:" + turn.startSeq + ":" + keys[start])
-                val header = rows.size
+                val processRow = rows.size
                 rows.add(TimelineRow(key, start, TimelineDisclosure.Process(tools, messages, thoughts)))
+                val outside = hide.mapNotNull { index ->
+                    val item = items[index] as? ToolChatItem ?: return@mapNotNull null
+                    cards[item]?.let { index to it }
+                }.toMap()
+                if (outside.isNotEmpty()) {
+                    // A folded tool keeps its raw parameters in the process row. Its card
+                    // stays at the original chronological position, even when reopened.
+                    if (key in expanded) for (index in hide) raw(index, cardOutside = index in outside)
+                    for (index in start until end) {
+                        val card = outside[index]
+                        if (card != null) rows.add(TimelineRow(header("card:" + keys[index]), index, cardOnly = card))
+                        if (index !in hide) raw(index, key !in expanded && index in finalAnswers)
+                        else if (key !in expanded) positions[index] = processRow
+                    }
+                    return
+                }
                 if (key !in expanded) {
                     for (index in start until end) {
-                        if (index in hide) positions[index] = header else raw(index, index in finalAnswers)
+                        if (index in hide) positions[index] = processRow else raw(index, index in finalAnswers)
                     }
                     return
                 }

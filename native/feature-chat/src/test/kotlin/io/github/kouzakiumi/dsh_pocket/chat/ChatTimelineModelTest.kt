@@ -265,6 +265,27 @@ class ChatTimelineModelTest {
         assertFalse(outside.rows.any { it.groupedEdit })
     }
 
+    @Test fun completedToolViewStaysOnceBeforeTheAnswerWhenReopeningItsProcess() {
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
+            Event(Kind.End, 6, 1000, 3, reason = "completed")))
+        val meta = mapOf("dsh-go/view" to mapOf("type" to "metric", "value" to "21°"))
+        fun item(status: ToolStatus) = ToolChatItem("forecast", "weather", "{}", status, seq = 3, meta = meta)
+        assertEquals(null, item(ToolStatus.FAILED).pluginView())
+        val tool = item(ToolStatus.SUCCEEDED)
+        assertEquals(meta["dsh-go/view"], tool.pluginView())
+        val rows = listOf(tool, AssistantChatItem("a", "answer", "", seq = 4))
+        val view = ChatPluginToolCard("Tokyo") {}
+        fun display(expanded: Set<String>) = timelineRows(rows, chatTimelineKeys(rows), turns, false,
+            true, expanded, cards = mapOf(tool to view))
+        val folded = display(emptySet())
+        assertEquals(listOf("fold:turn:1:tforecast", "fold:card:tforecast", "a"), folded.keys)
+        assertEquals(listOf(0, 2), folded.sourceToRow.toList())
+        val open = display(setOf(folded.keys.first()))
+        assertTrue(open.rows[1].cardOutside)
+        assertEquals(view, open.rows.single { it.cardOnly != null }.cardOnly)
+        assertEquals(listOf(1, 3), open.sourceToRow.toList())
+    }
+
     @Test fun foldedTurnsNeverConsumeAnInterjectionOrAnExplicitFinalAnswer() {
         val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
             Event(Kind.End, 12, 1000, 3, reason = "completed"),

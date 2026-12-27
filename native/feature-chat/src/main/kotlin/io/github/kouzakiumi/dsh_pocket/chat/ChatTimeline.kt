@@ -109,14 +109,25 @@ fun ChatTimeline(
     // Ignore changes to a streaming text chunk. Tool dispatch/results and durable turn
     // boundaries can change visibility even when the transcript keys stay the same.
     val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
+    val resolveCard = LocalChatPluginToolCard.current
+    val cache = remember(resolveCard) { java.util.WeakHashMap<ToolChatItem, ChatPluginToolCard?>() }
+    val cards = remember(tools, resolveCard) {
+        buildMap<ToolChatItem, ChatPluginToolCard?> {
+            if (resolveCard != null) for (tool in tools) {
+                val raw = tool.pluginView() ?: continue
+                if (!cache.containsKey(tool)) cache[tool] = resolveCard(raw)
+                put(tool, cache[tool])
+            }
+        }
+    }
     val questions = remember(tools) { peerQuestions(tools) }
     val running = layout?.running ?: reader?.running ?: false
     val history = remember(items, running) { VisualReplyHistory(items, running) }
     val artifacts = LocalTurnArtifactCards.current
     val ends = artifacts?.ends.orEmpty()
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends) {
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards) {
         timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value, ends)
+            expanded.toSet(), batch.value, ends, cards)
     }
     val keys = display.keys
     val arrivals = remember(state, source, display) {
@@ -187,6 +198,7 @@ fun ChatTimeline(
                 key = { index, _ -> keys[index] },
                 contentType = { _, row -> when {
                     row.disclosure != null -> "disclosure"
+                    row.cardOnly != null -> "tool-card"
                     row.peerTalk != null -> "peer-talk"
                     row.artifactEnd != null -> "artifacts"
                     row.changes != null -> "files"
@@ -197,7 +209,9 @@ fun ChatTimeline(
                 val item = items[index]
                 val summary = row.disclosure
                 TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
-                    if (row.peerTalk != null) {
+                    if (row.cardOnly != null) {
+                        row.cardOnly.content()
+                    } else if (row.peerTalk != null) {
                         Column {
                             PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
                             footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
@@ -219,6 +233,9 @@ fun ChatTimeline(
                             itemKey = row.key,
                             hideReasoning = row.hideReasoning,
                             groupedEdit = row.groupedEdit,
+                            pluginCard = if (item is ToolChatItem) cards[item] else null,
+                            brokenCard = item is ToolChatItem && item in cards && cards[item] == null,
+                            cardOutside = row.cardOutside,
                             timeline = state,
                             showActions = item is AssistantChatItem && items.endsReply(index),
                             labels = labels,
