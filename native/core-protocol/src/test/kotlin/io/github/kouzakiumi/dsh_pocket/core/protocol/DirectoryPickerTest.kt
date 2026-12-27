@@ -12,6 +12,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectoryPickerTest {
+    @Test fun creationIsBoundToTheCurrentListingAndRelayGrantWithASingleName(): Unit = runBlocking {
+        val writes = mutableListOf<JsonObject>()
+        var allowed = false
+        var access = true
+        val relay = object : DshCarrier {
+            override val kind = "remote-relay"
+            override fun allowsEndpoint(endpoint: String) = endpoint == "directoryPicker/list" || access
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "directoryPicker/list") return DshRpcResult.Ok(Json.parseToJsonElement(
+                    """{"path":"/work","canCreateDirectory":$allowed}""",
+                ))
+                assertEquals("directoryPicker/createDirectory", endpoint)
+                writes += args
+                return DshRpcResult.Ok(kotlinx.serialization.json.JsonPrimitive("/work/New project"))
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+        }
+        val picker = DirectoryPicker(relay)
+        val denied = picker.list()
+        assertFalse(picker.canCreate(denied))
+        assertTrue(runCatching { picker.create(denied, "bad") }.exceptionOrNull() is DshRemoteException)
+        allowed = true
+        val old = picker.list()
+        val current = picker.list()
+        assertFalse(picker.canCreate(old))
+        assertFalse(DirectoryPicker(relay).canCreate(current))
+        assertTrue(picker.canCreate(current))
+        for (invalid in listOf("", ".", "..", "a/b", "a\\b", "x\n")) {
+            assertTrue(runCatching { picker.create(current, invalid) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        access = false
+        assertTrue(runCatching { picker.create(current, "New project") }.exceptionOrNull() is DshRemoteException)
+        assertTrue(writes.isEmpty())
+        access = true
+        assertEquals("/work/New project", picker.create(current, "New project"))
+        assertEquals(Json.parseToJsonElement("""{"path":"/work","name":"New project"}"""), writes.single())
+    }
+
     private class Host : DshCarrier {
         override val kind = "test"
         var enabled = true

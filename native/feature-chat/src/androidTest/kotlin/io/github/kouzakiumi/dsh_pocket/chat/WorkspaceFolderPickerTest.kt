@@ -39,6 +39,75 @@ class WorkspaceFolderPickerTest {
     private fun listing(json: String) = DshRpcResult.Ok(Json.parseToJsonElement(json))
     private fun node(tag: String) = rule.onNodeWithTag(tag)
 
+    @Test fun locationsDoNotReadUntilSelectedAndCreationDoesNotRegisterTheNewDirectory() {
+        val calls = mutableListOf<String>()
+        val picked = mutableListOf<String>()
+        val host = object : DshCarrier {
+            override val kind = "http"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val path = args["path"]?.jsonPrimitive?.content
+                calls.add("$endpoint $path")
+                if (endpoint == "directoryPicker/createDirectory") {
+                    assertEquals("project", args["name"]?.jsonPrimitive?.content)
+                    return DshRpcResult.Ok(kotlinx.serialization.json.JsonPrimitive("/sdcard/Download/project"))
+                }
+                return listing("""{"path":"$path","home":"/root"}""")
+            }
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceFolderPicker(host, en, {}, { picked += it; null }, {},
+                    recent = listOf("/sdcard/Download"), managedLocal = true, phoneStorage = true, locationsFirst = true)
+            }
+        }
+        node("folder-recent-0").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(emptyList<String>(), calls) }
+        node("folder-location-downloads").performScrollTo().performClick()
+        node("folder-path").assertTextEquals("/sdcard/Download")
+        node("folder-create").performClick()
+        node("folder-input").performTextInput("../unsafe")
+        node("folder-input-confirm").assertIsNotEnabled()
+        node("folder-input").performTextReplacement("project")
+        val confirm = checkNotNull(node("folder-input-confirm").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle { confirm(); confirm() }
+        node("folder-path").assertTextEquals("/sdcard/Download/project")
+        node("folder-back").performClick()
+        node("folder-path").assertTextEquals("/sdcard/Download")
+        rule.runOnIdle {
+            assertEquals(emptyList<String>(), picked)
+            assertEquals(listOf("directoryPicker/list /sdcard/Download", "directoryPicker/createDirectory /sdcard/Download",
+                "directoryPicker/list /sdcard/Download/project", "directoryPicker/list /sdcard/Download"), calls)
+        }
+        node("folder-pick").performClick()
+        rule.runOnIdle { assertEquals(listOf("/sdcard/Download"), picked) }
+    }
+
+    @Test fun typedAbsolutePathIsBrowsedBeforeConfirmationAndBackReturnsToLocations() {
+        val calls = mutableListOf<String?>()
+        val host = Host { path ->
+            calls.add(path)
+            listing("""{"path":"C:/work"}""")
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceFolderPicker(host, en, {}, { error("Unexpected pick") }, {}, phoneStorage = true,
+                    workingDir = "C:/home", locationsFirst = true)
+            }
+        }
+        node("folder-location-downloads").assertDoesNotExist()
+        node("folder-location-default").assertExists()
+        node("folder-type").performClick()
+        node("folder-input").performTextInput("relative")
+        node("folder-input-confirm").assertIsNotEnabled()
+        node("folder-input").performTextReplacement("C:/work/")
+        node("folder-input-confirm").performClick()
+        node("folder-path").assertTextEquals("C:/work")
+        node("folder-back").performClick()
+        node("folder-locations").assertExists()
+        rule.runOnIdle { assertEquals(listOf("C:/work"), calls) }
+    }
+
     @Test fun recentFoldersRequireAnExplicitTapOnAValidCurrentShortcut() {
         val calls = mutableListOf<String?>()
         val host = Host { path ->
