@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
@@ -35,6 +37,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+
+/** Shared by Web home, standalone DSH pages and the settings preview. */
+val LocalWebPhoneLayout = compositionLocalOf { true }
 
 /** The WebView itself is inset to the safe drawing bounds and IME. Only the original heading
  * and drawer insets are applied to the page. Values match WebChromeMetrics in web_view_page. */
@@ -365,12 +370,13 @@ fun WebHome(
             }
         }
     }
-    if (sheet) ModalBottomSheet(onDismissRequest = { sheet = false }) {
-        DshSettingsSection(title = "DSH") {
-            DshSettingsRow(s.webSwitchToNative, showChevron = false, onClick = { sheet = false; onNative() })
-            DshSettingsRow(s.webAppSettings, onClick = { sheet = false; onSettings() })
-            DshSettingsRow(s.webSwitchHost, value = if (local) s.commonThisPhone else s.commonRemoteHost,
-                onClick = { sheet = false; onHost() })
+    if (sheet) DshBottomSheet({ sheet = false }, title = "DSH", closeContentDescription = s.commonClose) {
+        DshSettingsSection(Modifier.padding(horizontal = 16.dp)) {
+            DshSettingsRow(s.webSwitchToNative, leading = { ChatGlyph(0xe011) }, showChevron = false,
+                onClick = { sheet = false; onNative() })
+            DshSettingsRow(s.webAppSettings, leading = { ChatGlyph(0xe03c) }, onClick = { sheet = false; onSettings() })
+            DshSettingsRow(s.webSwitchHost, leading = { ChatGlyph(if (local) 0xe079 else 0xe07b) },
+                value = if (local) s.commonThisPhone else s.commonRemoteHost, onClick = { sheet = false; onHost() })
         }
     }
 }

@@ -55,6 +55,7 @@ internal fun WebHomeRoute(
     var draft by remember { mutableStateOf<WebHomeDraft?>(null) }
     var issue by remember { mutableStateOf<String?>(null) }
     var manage by remember { mutableStateOf(false) }
+    var switching by remember(carrier) { mutableStateOf(false) }
     val live = { model.owns(carrier) && !model.safeMode && !model.agentOnly &&
         model.status != ChatHomeStatus.SignInRequired && shell.configuration.value?.getOrNull()?.options?.webHome == true }
     val relay = model.relayHost
@@ -67,7 +68,7 @@ internal fun WebHomeRoute(
             current = { live() && (relay || model.webVisit === page && page != null) },
             onSession = { id -> if (page != null && live()) model.webSession(carrier, page, id) },
             onNative = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
-            onSettings = onSettings, onHost = { open(RemoteHostsPage) },
+            onSettings = onSettings, onHost = { if (model.owns(carrier)) switching = true },
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
             pending = host != null && page == null && status != ChatHomeStatus.Failed,
             retry = if (host != null && page == null && status == ChatHomeStatus.Failed) ({
@@ -82,6 +83,20 @@ internal fun WebHomeRoute(
                     issue = error
                 }
             })
+    }
+    // The handle opens the same host chooser as the native drawer. Only its
+    // final row opens the remote directory. Back leaves the WebView in place.
+    if (switching) {
+        fun go(destination: Any) {
+            if (switching && model.owns(carrier)) {
+                switching = false
+                open(destination)
+            }
+        }
+        RemoteHostPicker(s, model, carrier, null, switcher = HostSwitcher(
+            hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
+            agents = { go(AgentSettingsPage) }, selectAgent = { go(SelectedBackend(it)) },
+        ), onBack = { switching = false })
     }
     if (manage && actions != null && registry != null) workspace(actions, registry) { manage = false }
     val incoming = request?.entry

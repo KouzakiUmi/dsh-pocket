@@ -196,6 +196,24 @@ class WebHomePageTest {
         compose.runOnIdle { assertEquals(1, native) }
     }
 
+    @Test fun handleDismissesBeforeOpeningTheChosenNativeDestination() {
+        val visits = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WebHome(null, null, false, false, false, false, s, current = { true }, onSession = {},
+                    onNative = { visits += "native" }, onSettings = { visits += "settings" },
+                    onHost = { visits += "chooser" }, onBack = { visits += "out" })
+            }
+        }
+        for (action in listOf(s.webSwitchHost, s.webAppSettings)) {
+            compose.onNodeWithContentDescription(s.webNativeFeatures).performClick()
+            compose.onNodeWithText(s.commonRemoteHost).assertExists()
+            compose.onNodeWithText(action).performClick()
+            compose.onNodeWithText(s.webSwitchToNative).assertDoesNotExist()
+        }
+        compose.runOnIdle { assertEquals(listOf("chooser", "settings"), visits) }
+    }
+
     @Test fun directoryFailureOffersRetryWithoutResumingNativeChat() {
         var retries = 0
         compose.setContent {
