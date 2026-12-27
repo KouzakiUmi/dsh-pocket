@@ -64,10 +64,11 @@ class ChildPromptScreenTest {
     }
     private var visit by mutableIntStateOf(0)
     private var mode by mutableStateOf("continuable")
+    private var visible by mutableStateOf(true)
     private fun show() {
         rule.setContent {
             DshTheme(darkTheme = false) {
-                key(visit) {
+                if (visible) key(visit) {
                     val member = TeamMember("child", "Review", false, "active", null, false, null, null, mode)
                     ChildPreview(carrier, "root", member, s, load = { null }, onBack = {},
                         current = { true }, drafts = drafts)
@@ -76,7 +77,9 @@ class ChildPromptScreenTest {
         }
     }
     private fun waitForGrant() {
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("child-grant").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasTestTag("child-grant") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test fun interruptedFollowKeepsTextButRequestsAnotherGrant() {
@@ -86,10 +89,40 @@ class ChildPromptScreenTest {
         rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("still here")
         rule.runOnIdle { checkNotNull(disconnect).invoke() }
         rule.waitUntil(5_000) { rule.onAllNodesWithText(s.commonRetry).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("child-grant").assertIsNotEnabled().assertIsNotSelected()
+        rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("still here")
+        rule.onNodeWithTag(ChatComposerTags.Primary).assertIsNotEnabled()
         rule.onNodeWithText(s.commonRetry).performClick()
         waitForGrant()
         rule.onNodeWithTag("child-grant").assertIsNotSelected()
         rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("still here")
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun reconnectTwiceThenLeaveAndReopenNeverRestoresAGrant() {
+        show()
+        waitForGrant()
+        repeat(2) { index ->
+            rule.onNodeWithTag("child-grant").assertIsNotSelected().performClick()
+            if (index == 0) rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("keep me")
+            val oldDisconnect = rule.runOnIdle { checkNotNull(disconnect) }
+            rule.runOnIdle { oldDisconnect() }
+            rule.waitUntil(5_000) { rule.onAllNodesWithText(s.commonRetry).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag(ChatComposerTags.Primary).assertIsNotEnabled()
+            rule.onNodeWithText(s.commonRetry).performClick()
+            waitForGrant()
+            rule.runOnIdle { oldDisconnect() }
+            rule.onNodeWithTag("child-grant").assertIsEnabled().assertIsNotSelected()
+            rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("keep me")
+            rule.onNodeWithTag(ChatComposerTags.Primary).assertIsNotEnabled()
+        }
+        rule.runOnIdle { visible = false }
+        rule.onNodeWithTag(ChatComposerTags.Field).assertDoesNotExist()
+        rule.runOnIdle { visible = true }
+        waitForGrant()
+        rule.onNodeWithTag("child-grant").assertIsNotSelected()
+        rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("keep me")
+        assertEquals(4, opened.get())
         assertTrue(prompts.isEmpty())
     }
 
