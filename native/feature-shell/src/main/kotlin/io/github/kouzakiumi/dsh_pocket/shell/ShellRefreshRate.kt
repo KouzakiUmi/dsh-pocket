@@ -31,13 +31,16 @@ internal fun ShellRefreshRate(mode: RefreshMode) {
     val window = view.context.findComponentActivity()?.window ?: return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(view, window, mode, lifecycle) {
-        val request = DisplayRequest(view, window)
+        val request = DisplayRequest(view, window, mode)
+        val focus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            request.update(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED), focused)
+        }
+        val tree = view.viewTreeObserver
+        tree.addOnWindowFocusChangeListener(focus)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> request.attach(mode)
-                // Android can still be animating the live window into Recents. Do not
-                // relayout it mid-gesture. A cancelled swipe resumes without an idle vote.
-                Lifecycle.Event.ON_PAUSE -> request.pause()
+                Lifecycle.Event.ON_RESUME -> request.update(true, view.hasWindowFocus())
+                Lifecycle.Event.ON_PAUSE -> request.update(false, view.hasWindowFocus())
                 Lifecycle.Event.ON_STOP -> request.detach()
                 else -> Unit
             }
@@ -45,49 +48,89 @@ internal fun ShellRefreshRate(mode: RefreshMode) {
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            if (tree.isAlive) tree.removeOnWindowFocusChangeListener(focus)
             request.detach()
         }
     }
 }
 
-private class DisplayRequest(private val view: View, private val window: Window) : ViewTreeObserver.OnDrawListener {
-    private var lastDraw = 0L
+/** Only consecutive motion frames extend an automatic request. A blinking cursor is not motion. */
+internal class ShellMotionFrames {
+    private var previous: Long? = null
+    private var gaps = 0
+    var active = false
+        private set
+
+    fun update(resumed: Boolean, focused: Boolean): Boolean {
+        val next = resumed && focused
+        if (active == next) return false
+        active = next
+        previous = null
+        gaps = 0
+        return true
+    }
+
+    fun draw(now: Long): Boolean {
+        if (!active) return false
+        val last = previous
+        previous = now
+        gaps = if (last != null && now - last in 0L..45L) minOf(gaps + 1, 2) else 0
+        return gaps == 2
+    }
+
+    companion object { const val IDLE_MS = 700L }
+}
+
+private class DisplayRequest(private val view: View, private val window: Window, private val mode: RefreshMode) :
+    ViewTreeObserver.OnDrawListener {
+    private val frames = ShellMotionFrames()
     private var requested = false
     private var observer: ViewTreeObserver? = null
+    private fun interactive() = frames.active && view.isAttachedToWindow && view.hasWindowFocus()
     private val release = Runnable {
+        if (!interactive()) return@Runnable
         requested = false
-        lastDraw = 0L
         vote(0)
     }
     private val apply = Runnable {
-        if (!view.isAttachedToWindow || !requested) return@Runnable
+        if (!interactive() || !requested) return@Runnable
         val display = view.display ?: return@Runnable
         runCatching { bestDisplayMode(display.mode.record(), display.supportedModes.map { it.record() }) }
             .onSuccess(::vote)
     }
 
-    fun attach(mode: RefreshMode) {
+    fun update(resumed: Boolean, focused: Boolean) {
+        if (!frames.update(resumed, focused)) return
+        // The launcher can take focus well before onPause. Cancel both pending writes
+        // without touching LayoutParams while the system is moving the live window.
+        if (!frames.active) {
+            observer?.takeIf { it.isAlive }?.removeOnDrawListener(this)
+            observer = null
+            view.removeCallbacks(apply)
+            view.removeCallbacks(release)
+            return
+        }
         when (mode) {
             RefreshMode.Max -> { requested = true; view.post(apply) }
             RefreshMode.Auto -> {
                 observer = view.viewTreeObserver.also { it.addOnDrawListener(this) }
-                if (requested) view.postDelayed(release, 350L)
+                // A lost focus event may have cancelled the very first post(apply).
+                requested = window.attributes.preferredDisplayModeId != 0
+                if (requested) view.postDelayed(release, ShellMotionFrames.IDLE_MS)
             }
             RefreshMode.System -> vote(0)
         }
     }
 
     override fun onDraw() {
-        val now = SystemClock.uptimeMillis()
-        if (requested || (lastDraw != 0L && now - lastDraw <= 100L)) {
+        if (frames.draw(SystemClock.uptimeMillis())) {
             if (!requested) {
                 requested = true
                 view.post(apply)
             }
             view.removeCallbacks(release)
-            view.postDelayed(release, 350L)
+            view.postDelayed(release, ShellMotionFrames.IDLE_MS)
         }
-        lastDraw = now
     }
 
     private fun vote(id: Int) {
@@ -96,16 +139,9 @@ private class DisplayRequest(private val view: View, private val window: Window)
         runCatching { window.attributes = params.apply { preferredDisplayModeId = id } }
     }
 
-    fun pause() {
-        observer?.takeIf { it.isAlive }?.removeOnDrawListener(this)
-        observer = null
-        view.removeCallbacks(apply)
-        view.removeCallbacks(release)
-        lastDraw = 0L
-    }
-
     fun detach() {
-        pause()
-        release.run()
+        update(false, false)
+        requested = false
+        vote(0)
     }
 }
