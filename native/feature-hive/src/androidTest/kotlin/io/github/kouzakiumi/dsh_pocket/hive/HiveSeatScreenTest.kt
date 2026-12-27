@@ -104,7 +104,14 @@ class HiveSeatScreenTest {
             }
         }
         rule.waitForIdle()
-        if (enter) click(HiveRoomTags.roomItem("r"))
+        if (enter) enterRoom()
+    }
+
+    private fun enterRoom() {
+        // Bring the horizontal room shelf into the vertical viewport before touching its card.
+        node(HiveRoomTags.RoomList).performScrollTo().assertIsDisplayed()
+        node(HiveRoomTags.roomItem("r")).assertIsDisplayed().performClick()
+        node(HiveRoomTags.Timeline).assertExists()
     }
 
     private fun node(tag: String) = rule.onNodeWithTag(tag)
@@ -146,7 +153,7 @@ class HiveSeatScreenTest {
             DshTheme(darkTheme = false) { HiveConnected(client, strings, {}) }
         }
         rule.waitForIdle()
-        click(HiveRoomTags.roomItem("r"))
+        enterRoom()
         node(HiveRoomTags.ComposerInput).performTextInput("draft")
         restore.emulateSavedInstanceStateRestore()
         rule.waitForIdle()
@@ -180,12 +187,12 @@ class HiveSeatScreenTest {
         show(enter = false)
         node("hive-home").assertExists()
         node(HiveRoomTags.Composer).assertDoesNotExist()
-        click(HiveRoomTags.roomItem("r"))
+        enterRoom()
         node(HiveRoomTags.Timeline).assertExists()
         node(HiveRoomTags.ComposerInput).performTextInput("Draft")
         node(HiveRoomTags.Back).performClick()
         node("hive-home").assertExists()
-        click(HiveRoomTags.roomItem("r"))
+        enterRoom()
         node(HiveRoomTags.ComposerInput).assertTextContains("Draft")
         node(HiveRoomTags.ComposerSend).performClick()
         rule.runOnIdle {
@@ -198,8 +205,9 @@ class HiveSeatScreenTest {
     fun missingDeepLinkCannotAddressAnotherAnnouncedRoom() {
         show(enter = false, initialRoom = "late")
         node(HiveRoomTags.Loading).assertExists()
-        node(HiveRoomTags.ComposerInput).performTextInput("Wrong target")
-        node(HiveRoomTags.ComposerSend).assertIsNotEnabled()
+        node(HiveRoomTags.ComposerInput).assertDoesNotExist()
+        node(HiveRoomTags.ComposerSend).assertDoesNotExist()
+        node(HiveRoomTags.manage("s")).assertDoesNotExist()
         rule.runOnIdle { assertTrue(host.calls.isEmpty()) }
     }
 
@@ -244,6 +252,7 @@ class HiveSeatScreenTest {
     @Test
     fun liveMemberReadsBackModelAndEffortBeforeChangingRoomPermission() {
         show()
+        node("hive-live-toggle").performClick()
         click(HiveRoomTags.manage("s"))
         sheet("hive-model-next").performClick()
         sheet("hive-model-next").assertIsSelected()
@@ -265,6 +274,7 @@ class HiveSeatScreenTest {
     @Test
     fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
         show()
+        node("hive-live-toggle").performClick()
         click(HiveRoomTags.manage("d"))
         rule.onNodeWithText(strings.sessionModelDormant).assertExists()
         node("hive-member-chat").assertDoesNotExist()
@@ -291,6 +301,7 @@ class HiveSeatScreenTest {
     @Test
     fun stopAndPrivateChatUseOnlyTheDirectSeatAndKeepRoomStopSeparate() {
         show()
+        node("hive-live-toggle").performClick()
         click(HiveRoomTags.manage("s"))
         sheet("hive-member-chat").performClick()
         click(HiveRoomTags.stopMember("codex/one"))
@@ -309,7 +320,9 @@ class HiveSeatScreenTest {
     @Test
     fun openTaskQuestionAcceptsFreeTextOnlyOnceAtTheDisplayedRevision() {
         show()
+        node("hive-room-question").assertExists()
         node(HiveRoomTags.TabBoard).performClick()
+        node("hive-room-question").assertDoesNotExist()
         node("hive-task-answer-task").performScrollTo().performTextInput("because")
         click("hive-task-send-task")
         node("hive-task-send-task").assertIsNotEnabled()
