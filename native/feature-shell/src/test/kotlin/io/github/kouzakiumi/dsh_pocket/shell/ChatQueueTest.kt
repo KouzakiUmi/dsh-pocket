@@ -7,11 +7,43 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun reconnectRecoversOnlyTheSameLoginAndNeverReplaysAQueueAction() {
+        MockWebServer().use { server ->
+            repeat(6) { server.enqueue(MockResponse().setResponseCode(403)) }
+            val url = server.url("/").toString()
+            fun session(host: String) = Conversation("session", url, "cookie=a", host)
+            val original = session("local")
+            val row = QueueDelivery(queued("removed"), null)
+            original.queuedRecovery = listOf(row)
+            original.restoredQuote = "previous answer"
+            original.movingQueue = true
+            val saved = original.retryDraft()
+            original.close()
+            val next = session("local")
+            val other = session("other")
+            try {
+                saved.restore(next)
+                saved.restore(other)
+                assertEquals(listOf(row), next.queuedRecovery)
+                assertEquals("previous answer", next.restoredQuote)
+                assertFalse(next.movingQueue)
+                assertFalse(next.busy)
+                assertTrue(other.queuedRecovery.isEmpty())
+                assertNull(other.restoredQuote)
+            } finally {
+                next.close()
+                other.close()
+            }
+        }
+    }
+
     private fun queued(
         id: String, steer: Boolean = false, text: String = id, origin: String = "user",
         parts: List<Part> = listOf(TextPart(text)),

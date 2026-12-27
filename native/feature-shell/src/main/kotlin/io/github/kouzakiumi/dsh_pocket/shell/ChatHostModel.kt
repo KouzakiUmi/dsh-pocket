@@ -867,7 +867,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun retry(previous: Conversation) {
         if (current(previous) && previous.session.state.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
+            val recovery = previous.retryDraft()
             select(previous.id)
+            selection?.takeIf { it !== previous && current(it) }?.let(recovery::restore)
         }
     }
 
@@ -1457,6 +1459,21 @@ internal class ApprovalAttempts {
     }
 }
 
+/** An explicit retry recreates the reader. Never transfer live requests, grants or a pending send. */
+internal class RetryDraft(private val chat: Conversation) {
+    private val rows = chat.queuedRecovery
+    private val images = chat.replyTray?.images
+
+    fun restore(next: Conversation) {
+        if (chat.hostKey != next.hostKey || chat.id != next.id || chat.binding != next.binding) return
+        next.inputKey = chat.inputKey
+        next.restoredQuote = chat.restoredQuote
+        next.generation = chat.generation
+        next.queuedRecovery = rows
+        next.replyTray = images?.let(::ReplyTray)
+    }
+}
+
 internal class Conversation private constructor(
     val id: String, val hostKey: String, var draft: String, var retry: Attempt?, val binding: Int,
     private val currentRun: () -> Boolean,
@@ -1499,6 +1516,8 @@ internal class Conversation private constructor(
     var loading by mutableStateOf(false)
     var grant by mutableStateOf<AutoAllowGrant?>(null)
     val replying = mutableSetOf<PendingHostRequest>()
+
+    fun retryDraft() = RetryDraft(this)
 
     fun accept(submitted: String) {
         if (draft == submitted) {
