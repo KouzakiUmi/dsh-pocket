@@ -17,6 +17,14 @@ internal fun HiveRoomView.taskLabel(task: HiveRoomTask, s: L10n): String {
     return if (each && seat != null) s.hiveViewOf(seat.displayName) else task.title
 }
 
+internal fun HiveOverview.roomStatus(id: String, view: HiveRoomView, s: L10n, now: Long): Pair<String, Boolean> =
+    view.status(s, now, roomMembers(id, view))
+
+private fun HiveOverview.roomMembers(id: String, view: HiveRoomView): Map<String, HiveOverviewMember?> {
+    val cells = seats.getValue(id)
+    return view.seats.mapValues { (seat, _) -> members.firstOrNull { it.id == cells[seat] } }
+}
+
 /** A decision for the person takes precedence over the last line of conversation. */
 private fun HiveRoomView.status(
     s: L10n, now: Long, agents: Map<String, HiveOverviewMember?>,
@@ -51,8 +59,7 @@ internal fun HiveRoomCard(
     id: String, view: HiveRoomView, snapshot: HiveOverview, s: L10n, now: Long, modifier: Modifier, open: (String) -> Unit,
     wide: Boolean = false,
 ) {
-    val cells = snapshot.seats.getValue(id)
-    val agents = view.seats.mapValues { (seat, _) -> snapshot.members.firstOrNull { it.id == cells[seat] } }
+    val agents = snapshot.roomMembers(id, view)
     val (status, mine) = view.status(s, now, agents)
     val colors = MaterialTheme.colorScheme
     val limit = if (wide) 4 else 3
