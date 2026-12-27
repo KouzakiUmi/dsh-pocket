@@ -31,9 +31,34 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.*
 
-private class BotDraft {
+internal class BotDraft {
     val field = TextFieldState()
-    var quote by mutableStateOf<String?>(null)
+    private var revision = 0L
+    private var selectedQuote by mutableStateOf<String?>(null)
+    var quote: String?
+        get() = selectedQuote
+        set(value) { revision++; selectedQuote = value }
+
+    data class Snapshot(val text: String, val quote: String?, val revision: Long)
+    fun snapshot() = Snapshot(field.text.toString(), quote, revision)
+
+    /** Take the rendered quote once, after the last address check and before the write yields. */
+    suspend fun send(sent: Snapshot, room: Boolean, current: () -> Boolean, dispatch: suspend (String) -> Unit) {
+        check(current() && sent.text.isNotBlank() && snapshot() == sent)
+        val body = botMessage(sent.quote, sent.text, room)
+        quote = null
+        val ticket = revision
+        field.setTextAndPlaceCursorAtEnd("")
+        try {
+            dispatch(body)
+        } catch (error: Exception) {
+            if (error !is CancellationException && current() && ticket == revision && field.text.isEmpty()) {
+                quote = sent.quote
+                field.setTextAndPlaceCursorAtEnd(sent.text.trim())
+            }
+            throw error
+        }
+    }
 }
 
 private enum class BotSheet { Bot, Room }
@@ -66,6 +91,7 @@ private fun BotSession(
     val locale = s.locale.tag
     val updates = remember(client) { Channel<Unit>(Channel.CONFLATED) }
     val drafts = remember(client) { mutableMapOf<BotAddress, BotDraft>() }
+    var visit by remember(client) { mutableIntStateOf(0) }
     var selected by remember(client) { mutableStateOf<BotAddress?>(null) }
     var sheet by remember(client) { mutableStateOf<BotSheet?>(null) }
     var team by remember(client) { mutableStateOf<JsonObject?>(null) }
@@ -81,12 +107,23 @@ private fun BotSession(
     val scope = rememberCoroutineScope()
     fun refresh() { updates.trySend(Unit) }
     val target = selected
+    val entered = visit
+    val connection = attempt
+    fun ownsVisit() = selected === target && entered == visit && connection == attempt && !webOpen
+    fun updateTeam(fresh: JsonObject) {
+        // Retire stale actions even when an entity disappears and reappears between frames.
+        val now = selected
+        if (now != null && team?.addressFor(now.id, now.room) != fresh.addressFor(now.id, now.room)) visit++
+        drafts.keys.removeAll { fresh.addressFor(it.id, it.room) != it }
+        team = fresh
+    }
     val catalog = remember(directory, carrier) { directory ?: SessionDirectory.from(carrier) }
     var screen by remember(client) { mutableStateOf(BotScreen.Chat) }
     val stack = remember(client) { mutableListOf<Pair<BotAddress, BotScreen>>() }
     val photos = remember(client, info?.textValue("boot")) { BotPhotos() }
     fun open(next: BotAddress) {
         if (target != null) stack.add(target to screen)
+        visit++
         selected = next
         screen = BotScreen.Chat
         actionError = null
@@ -94,15 +131,15 @@ private fun BotSession(
     suspend fun created(id: String, room: Boolean) {
         try {
             val fresh = client.state(locale)
-            if (client.current() && selected === target && handshake) {
-                team = fresh
+            if (client.current() && ownsVisit() && handshake) {
+                updateTeam(fresh)
                 val next = fresh.addressFor(id, room)
                 if (next != null) open(next) else actionError = s.botsDuplicateCreated
             }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { if (client.current()) actionError = s.botsDuplicateCreated }
     }
-    val feed = remember(client, target, info?.textValue("boot")) { target?.let(::BotFeed) }
+    val feed = remember(client, target, entered, connection, info?.textValue("boot")) { target?.let(::BotFeed) }
     val activeFeed by rememberUpdatedState(feed)
     val data = team
     LaunchedEffect(alerts, data, info, handshake) {
@@ -141,6 +178,7 @@ private fun BotSession(
                 screen == BotScreen.Details -> screen = BotScreen.Chat
                 stack.isNotEmpty() -> {
                     val previous = stack.removeAt(stack.lastIndex)
+                    visit++
                     selected = previous.first
                     screen = previous.second
                 }
@@ -152,6 +190,7 @@ private fun BotSession(
     BackHandler(onBack = ::leave)
     fun acceptHello(hello: JsonObject) {
         if (info?.sameBotBoot(hello) == false) {
+            visit++
             selected = null
             screen = BotScreen.Chat
             stack.clear()
@@ -173,7 +212,7 @@ private fun BotSession(
                 return@LaunchedEffect
             }
             acceptHello(hello)
-            team = client.state(locale)
+            updateTeam(client.state(locale))
             handshake = true
             connected = alerts?.connected == true
             if (alerts != null && !connected) alerts.retry()
@@ -251,6 +290,7 @@ private fun BotSession(
                 val fresh = client.state(locale)
                 if (!handshake) continue
                 val now = selected
+                updateTeam(fresh)
                 if (now != null) {
                     val next = fresh.addressFor(now.id, now.room)
                     if (next != null && next != now && next.createdAt == now.createdAt) {
@@ -258,7 +298,6 @@ private fun BotSession(
                         if (!now.room) screen = BotScreen.Chat
                     }
                 }
-                team = fresh
                 revision++
                 problem = null
             } catch (c: CancellationException) { throw c } catch (_: Exception) { problem = s.botsTeamLoadFailed }
@@ -268,13 +307,13 @@ private fun BotSession(
     // The fresh state may belong to a newly created part even when the Bot id is unchanged.
     fun perform(action: suspend (JsonObject) -> Unit) {
         val expected = info ?: return
-        if (!client.current() || selected !== target || !writable || busy || problem != null) return
+        if (!client.current() || !ownsVisit() || !writable || busy || problem != null) return
         busy = true
         actionError = null
         scope.launch {
             try {
                 val (_, live) = client.checkedBotState(expected, target, locale) {
-                    selected === target && info?.sameBotBoot(expected) == true && problem == null && handshake
+                    ownsVisit() && info?.sameBotBoot(expected) == true && problem == null && handshake
                 }
                 action(live)
             } catch (_: BotProcessChanged) {
@@ -286,7 +325,7 @@ private fun BotSession(
                     attempt++
                 }
             } catch (c: CancellationException) { throw c } catch (_: Exception) {
-                if (active() && selected == target) actionError = s.stateSendFailed
+                if (active() && ownsVisit()) actionError = s.stateSendFailed
             } finally { busy = false; refresh() }
         }
     }
@@ -360,9 +399,9 @@ private fun BotSession(
                 }
             } else if (data.addressFor(target.id, target.room) != target) {
                 Text(if (target.room) s.botsRoomGone else s.botsBotGone, Modifier.padding(16.dp))
-            } else key(target, info?.textValue("boot")) {
+            } else key(target, entered, connection, info?.textValue("boot")) {
                 val hello = checkNotNull(info)
-                fun onTarget() = selected === target && client.current() && team?.addressFor(target.id, target.room) == target &&
+                fun onTarget() = ownsVisit() && client.current() && team?.addressFor(target.id, target.room) == target &&
                     info?.sameBotBoot(hello) == true && handshake
                 val profile = BotProfile(target, data)
                 when (screen) {
@@ -463,7 +502,7 @@ private fun BotThread(
                         refresh++
                     }
                 },
-                onQuote = if (canWrite) ({ draft.quote = it }) else null)
+                onQuote = if (canWrite) ({ if (current()) draft.quote = it }) else null)
         }
         state.speaker(address, feed.speaking)?.let { speaker ->
             val name = speaker.textValue("name") ?: "Bot"
@@ -516,16 +555,9 @@ private fun BotThread(
         }
         val keys = if (address.room) mentions.Picker(client, s, item, state, canWrite) else null
         ChatComposer(draft.field, ChatComposerLabels.from(s), onSend = {
-            val text = draft.field.text.toString()
-            val quote = draft.quote
-            if (canWrite && text.isNotBlank()) perform {
-                check(current() && text == draft.field.text.toString() && quote == draft.quote)
-                val body = botMessage(quote, text, address.room)
-                feed.send(client, body)
-                if (text == draft.field.text.toString() && draft.quote == quote) {
-                    draft.field.setTextAndPlaceCursorAtEnd("")
-                    draft.quote = null
-                }
+            val sent = draft.snapshot()
+            if (canWrite && current() && sent.text.isNotBlank()) perform {
+                draft.send(sent, address.room, current) { feed.send(client, it) }
                 refresh++
             }
         }, onStop = {
@@ -539,7 +571,7 @@ private fun BotThread(
                 if (result is DshRpcResult.Error) throw result.error
             }
         }, status = ChatComposerStatus(sessionReady = loaded, sendAllowed = canWrite, busy = busy, running = running),
-            quote = draft.quote, onRemoveQuote = { draft.quote = null },
+            quote = draft.quote, onRemoveQuote = { if (current()) draft.quote = null },
             onPreviewKey = keys,
             accessory = if (address.room) ({
                 TextButton(mentions::start, enabled = canWrite, modifier = Modifier.testTag("bot-start-mention")) { Text("@") }

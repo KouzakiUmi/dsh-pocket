@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -11,6 +12,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.LocalVisualReplyImmediate
 import io.github.kouzakiumi.dsh_pocket.chat.visualReplyChip
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -18,6 +20,56 @@ import org.junit.Test
 
 class BotCardsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun failedDraftReturnsOnlyToTheSameVisitWithNoNewTextOrQuote(): Unit = runBlocking {
+        for (room in listOf(false, true)) for (change in listOf("same", "text", "cleared", "quote", "retired", "success")) {
+            val draft = BotDraft()
+            draft.field.setTextAndPlaceCursorAtEnd(" go ")
+            draft.quote = "ask @amy"
+            val sent = draft.snapshot()
+            var active = true
+            val outcome = runCatching {
+                draft.send(sent, room, { active }) { body ->
+                    assertEquals(if (room) "> ask @\u2060amy\n\ngo" else "> ask @amy\n\ngo", body)
+                    assertEquals("", draft.field.text.toString())
+                    assertNull(draft.quote)
+                    when (change) {
+                        "text" -> draft.field.setTextAndPlaceCursorAtEnd("next")
+                        "cleared" -> {
+                            draft.field.setTextAndPlaceCursorAtEnd("next")
+                            draft.field.setTextAndPlaceCursorAtEnd("")
+                        }
+                        "quote" -> {
+                            draft.quote = "replacement"
+                            draft.quote = null
+                        }
+                        "retired" -> active = false
+                    }
+                    if (change != "success") error("rejected")
+                }
+            }
+            if (change == "success") outcome.getOrThrow()
+            else assertEquals("rejected", outcome.exceptionOrNull()?.message)
+            val restored = change == "same" || change == "cleared"
+            assertEquals(if (restored) "go" else if (change == "text") "next" else "", draft.field.text.toString())
+            assertEquals(if (restored) "ask @amy" else null, draft.quote)
+        }
+    }
+
+    @Test fun staleTapCannotDispatchAfterQuoteChangesEvenIfItLooksIdentical(): Unit = runBlocking {
+        val draft = BotDraft()
+        draft.field.setTextAndPlaceCursorAtEnd("go")
+        draft.quote = "a"
+        val sent = draft.snapshot()
+        draft.quote = null
+        draft.quote = "a"
+        var writes = 0
+        val outcome = runCatching { draft.send(sent, false, { true }) { writes++ } }
+        assertTrue(outcome.isFailure)
+        assertEquals(0, writes)
+        assertEquals("go", draft.field.text.toString())
+        assertEquals("a", draft.quote)
+    }
 
     @Test fun inlineSingleChoiceRepliesOnceOnTapAndShowsTranslatedReplyText() {
         val s = L10n.forTag("en")
