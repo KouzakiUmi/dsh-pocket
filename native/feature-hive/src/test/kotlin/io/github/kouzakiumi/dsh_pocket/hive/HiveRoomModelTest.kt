@@ -16,6 +16,35 @@ class HiveRoomModelTest {
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
 
     @Test
+    fun overviewKeepsIdleAgentsAndBusyHiddenOnesAndMergesReadOnlyCopiesForReplay() {
+        val log = HiveRoomLog().apply {
+            know(record("""{"id":"1","at":[1],"time":10,"say":"start","by":"you","open":{"title":"Work"}}"""))
+        }
+        val replica = HiveRoomLog().apply {
+            know(log.all.first())
+            know(record("""{"id":"2","at":[2],"time":20,"say":"progress","by":"s"}"""))
+        }
+        val peer = HiveHostView.empty.copy(id = "b", rooms = mapOf("work" to replica, "elsewhere" to log))
+        val owner = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"a","agents":[{"id":"codex"},{"id":"dsh"},{"id":"other"}],
+            "sessions":[{"key":"codex/open","busy":true},{"key":"codex/idle"}]}
+        """).jsonObject, rooms = mapOf("work" to log), neighbours = listOf(peer))
+        val display = owner.withNeighbourRooms()
+        val disabled = setOf("codex", "other")
+        val live = display.overview(disabled)
+        assertEquals(listOf("dsh", "codex"), live.members.map { it.agent })
+        assertEquals("codex/open", live.members.last().session?.key)
+        assertEquals(2, live.rooms.getValue("work").records.size)
+        assertEquals("progress", live.activity.first().text)
+        val replay = display.overview(disabled, until = 15)
+        assertTrue(replay.members.none { it.session != null })
+        assertEquals(1, replay.rooms.getValue("work").records.size)
+        assertTrue("elsewhere" in replay.rooms)
+        assertFalse("elsewhere" in owner.rooms)
+        assertEquals(1, owner.rooms.getValue("work").size)
+    }
+
+    @Test
     fun newRoomRosterHonoursHostOverridesAndExcludesIndirectOrDuplicateIds() {
         val roster = listOf("dsh", "codex", "other", "other", "agent@peer").map { HiveHostAgent(it, it) }
         val view = HiveHostView.empty.copy(agents = roster)

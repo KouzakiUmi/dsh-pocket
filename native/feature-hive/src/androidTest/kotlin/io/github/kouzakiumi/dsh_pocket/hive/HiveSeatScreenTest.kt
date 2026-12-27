@@ -53,7 +53,7 @@ class HiveSeatScreenTest {
                             {"id":"q","kind":"question","title":"Which?","free":true}]}]}}]
                         """
                         "node/t/r" -> """
-                            [1,{"id":"o","at":[1],"open":{"title":"Work"}}],
+                            [1,{"id":"o","at":[1],"by":"you","say":"Inspect","open":{"title":"Work"}}],
                             [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"phone","name":"Member","mode":"auto"}}],
                             [3,{"id":"d","at":[3],"seat":{"id":"d","agent":"dsh","node":"phone","name":"Idle","mode":"default"}}],
                             [4,{"id":"add","at":[4],"add":{"id":"task","title":"Read"}}],
@@ -91,14 +91,15 @@ class HiveSeatScreenTest {
         }
     }
 
-    private fun show() {
+    private fun show(enter: Boolean = true, initialRoom: String? = null) {
         val client = HiveWatchClient(host, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         rule.setContent {
             DshTheme(darkTheme = false) {
-                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) })
+                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) }, initialRoom = initialRoom)
             }
         }
         rule.waitForIdle()
+        if (enter) click(HiveRoomTags.roomItem("r"))
     }
 
     private fun node(tag: String) = rule.onNodeWithTag(tag)
@@ -109,9 +110,36 @@ class HiveSeatScreenTest {
     }
 
     @Test
+    fun homeOpensMessagesAndKeepsPerRoomDraftOnReturn() {
+        show(enter = false)
+        node("hive-home").assertExists()
+        node(HiveRoomTags.Composer).assertDoesNotExist()
+        click(HiveRoomTags.roomItem("r"))
+        node(HiveRoomTags.Timeline).assertExists()
+        node(HiveRoomTags.ComposerInput).performTextInput("Draft")
+        node(HiveRoomTags.Back).performClick()
+        node("hive-home").assertExists()
+        click(HiveRoomTags.roomItem("r"))
+        node(HiveRoomTags.ComposerInput).assertTextContains("Draft")
+        node(HiveRoomTags.ComposerSend).performClick()
+        rule.runOnIdle {
+            assertEquals("room-say", host.calls.single().first)
+            assertEquals(JsonPrimitive("r"), host.calls.single().second["room"])
+        }
+    }
+
+    @Test
+    fun missingDeepLinkCannotAddressAnotherAnnouncedRoom() {
+        show(enter = false, initialRoom = "late")
+        node(HiveRoomTags.Loading).assertExists()
+        node(HiveRoomTags.ComposerInput).performTextInput("Wrong target")
+        node(HiveRoomTags.ComposerSend).assertIsNotEnabled()
+        rule.runOnIdle { assertTrue(host.calls.isEmpty()) }
+    }
+
+    @Test
     fun orderedRoomSetupSendsConfirmedModesAndOnlyTheChosenStarters() {
-        show()
-        node("hive-actions").performClick()
+        show(enter = false)
         node("hive-create-room").performClick()
         node("hive-work-text").performTextInput("review")
         node("hive-work-title").performScrollTo().performTextInput("Check")
@@ -213,6 +241,7 @@ class HiveSeatScreenTest {
     @Test
     fun openTaskQuestionAcceptsFreeTextOnlyOnceAtTheDisplayedRevision() {
         show()
+        node(HiveRoomTags.TabBoard).performClick()
         node("hive-task-answer-task").performScrollTo().performTextInput("because")
         click("hive-task-send-task")
         node("hive-task-send-task").assertIsNotEnabled()
@@ -225,7 +254,7 @@ class HiveSeatScreenTest {
 
     @Test
     fun approveOnceSkipsQuestionsAndDisablesAnsweredOptionsUntilTheFeedCatchesUp() {
-        show()
+        show(enter = false)
         click("hive-approve-once")
         node(HiveRoomTags.askOption("a", "yes")).assertIsNotEnabled()
         node(HiveRoomTags.askOption("b", "ok")).assertIsNotEnabled()
