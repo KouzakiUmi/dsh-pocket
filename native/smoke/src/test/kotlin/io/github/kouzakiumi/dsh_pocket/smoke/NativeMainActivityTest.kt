@@ -1,10 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -40,9 +42,21 @@ class NativeMainActivityTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<NativeMainActivity>()
 
+    @Test fun dismissingTheOnlySettingsEntryKeepsFirstRunAndDoesNotStackSettingsUnderIt() {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("open-chats")).fetchSemanticsNodes().isNotEmpty() }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("notice-Welcome")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("open-chats").assertDoesNotExist()
+        compose.onNodeWithTag("engine-token").assertDoesNotExist()
+        compose.activityRule.scenario.onActivity { activity ->
+            // A pushed login would still have NavHost's callback back to the settings root.
+            assertFalse(activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        }
+    }
+
     @Test fun typedRouteCanChangeAppearanceWithoutFlutter() {
         compose.waitUntil(5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("theme-mode")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("theme-mode")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("theme-mode").performClick()
         compose.onNodeWithTag("mode-dark").performClick().assertIsSelected()

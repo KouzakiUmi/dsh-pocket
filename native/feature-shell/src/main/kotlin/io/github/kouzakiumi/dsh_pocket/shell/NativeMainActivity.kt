@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
@@ -352,21 +353,41 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 popExitTransition = { motion.exit(pop = true) },
             ) {
                 composable<Home> { entry ->
+                    fun leave() {
+                        if (nav.currentBackStackEntry !== entry) return
+                        if (nav.previousBackStackEntry != null) {
+                            nav.popBackStack()
+                        } else if (standalone) {
+                            // An unmanaged launch starts at settings. Replace that sole entry so
+                            // Back from the login or chat cannot cycle straight back into settings.
+                            nav.navigate(Conversations) { popUpTo<Home> { inclusive = true } }
+                        }
+                    }
+                    // Let NavHost handle normal pops (including predictive back). It has no
+                    // callback for a single entry, and the private preview has no chat host.
+                    val current by nav.currentBackStackEntryAsState()
+                    BackHandler(enabled = standalone && current === entry && nav.previousBackStackEntry == null) {
+                        leave()
+                    }
                     if (managed) {
-                        val previous = remember(entry) { nav.previousBackStackEntry }
-                        val host = if (previous?.destination?.hasRoute<Conversations>() == true)
-                            viewModel<ChatHostModel>(viewModelStoreOwner = previous) else null
+                        val owner = remember(entry) { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
+                        val host = if (owner != null) viewModel<ChatHostModel>(viewModelStoreOwner = owner) else null
                         SettingsHome(
                             strings, model, config, mode.label(strings), checkNotNull(engine),
                             remote = host?.remoteHost == true, host = host,
                             navigate = { if (nav.currentBackStackEntry === entry) openPage(it) },
-                            back = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                            back = ::leave,
                         )
                         return@composable
                     }
                     // The preview and smoke applications have no managed login. Keep their
                     // direct chat and theme controls available before any host is connected.
-                    DshSettingsScaffold(title = strings.commonSettings) {
+                    DshSettingsScaffold(
+                        title = strings.commonSettings,
+                        modifier = Modifier.testTag("settings-home"),
+                        onNavigateBack = if (standalone) ::leave else null,
+                        backContentDescription = strings.commonBack,
+                    ) {
                         item {
                             DshSettingsSection {
                                 DshSettingsValueRow(
@@ -533,7 +554,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             if (model.inbox.current == null) model.inbox.offer(draft)
                         }),
                         onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
-                    ) { nav.popBackStack() }
+                    ) { if (nav.currentBackStackEntry === entry) nav.popBackStack() }
                 }
                 composable<ConnectedPreferences> { entry ->
                     val owner = remember(entry) { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
@@ -577,16 +598,14 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             onSettingsSearch = { openPage(ShellPage.Search) },
                             quickPanel = model.quickPanel,
                             onEngine = { openPage(ShellPage.Engine) },
-                            onSettings = {
-                                nav.navigate(Home) { launchSingleTop = true }
-                            },
+                            onSettings = { openPage(ShellPage.Settings) },
                         )
                     }
                 }
-                composable<Appearance> {
+                composable<Appearance> { entry ->
                     DshSettingsScaffold(
                         title = strings.shellThemeMode,
-                        onNavigateBack = { nav.popBackStack() },
+                        onNavigateBack = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
                         backContentDescription = strings.commonBack,
                     ) {
                         item {
@@ -656,7 +675,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
                 when (page) {
                     in devicePages -> openPage(checkNotNull(page))
-                    ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
+                    ShellPage.Settings -> openPage(ShellPage.Settings)
                     ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
                     ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage) { launchSingleTop = true }
                         else {
