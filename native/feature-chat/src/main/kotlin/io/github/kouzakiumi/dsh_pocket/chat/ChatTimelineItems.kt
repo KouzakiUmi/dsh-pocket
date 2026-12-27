@@ -338,12 +338,13 @@ private fun ProcessCard(
             Icon(DshIcons.ChevronRight, if (expanded) labels.collapse else labels.expand,
                 Modifier.size(16.dp).rotate(if (expanded) -90f else 90f), tint = muted)
         }
-        if (expanded) {
-            BoundedMessage(content, labels) {
-                ChatMarkdown(labels = labels.markdown, text = content, modifier = Modifier.fillMaxWidth(),
+        ReasoningBody(content, active, expanded, labels.visualStrings) { display ->
+            BoundedMessage(display, labels) {
+                ChatMarkdown(labels = labels.markdown, text = display, modifier = Modifier.fillMaxWidth(),
                     onLink = onLink, onImage = onImage, secondary = true, useReadingFont = true)
             }
-        } else if (active) {
+        }
+        if (!expanded && active) {
             val preview = remember(content) { chatThinkingTail(content) }
             // Measure only the bounded tail. Place its last lines inside a clipped three-line window.
             val style = MaterialTheme.typography.bodySmall

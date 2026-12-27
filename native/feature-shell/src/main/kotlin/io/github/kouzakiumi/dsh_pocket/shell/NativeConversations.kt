@@ -1250,6 +1250,7 @@ private fun ChatListContent(
                                     liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     openPlugins = { showDetails(DetailTab.Plugins) },
+                                    translationSettings = { visit(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle")) },
                                     manageSchedule = { visit(ScheduleSettingsPage(it)) },
                                     openDetails = { if (beside) closePanels() else resumePanel() },
                                     headerActions = {
@@ -1529,7 +1530,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
                        liveJobs: Int, hostLabel: String, narrow: Boolean, front: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
-                       manageSchedule: (String) -> Unit,
+                       manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
@@ -1745,7 +1746,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
     fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
         !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY
-    CompositionLocalProvider(LocalChatTurnLayout provides turns) {
+    val openTranslation by rememberUpdatedState(translationSettings)
+    val translator = remember(chat, actions, strings.locale.tag) {
+        if (actions == null) null else ReasoningTranslator(host, chat.id, strings.locale.tag,
+            { stillCurrent() && chat.owns(actions) }, { if (stillCurrent()) openTranslation() })
+    }
+    CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
         openFile = { path -> previewFile(workspaceCwd, path) },
         revise = { text, mode ->

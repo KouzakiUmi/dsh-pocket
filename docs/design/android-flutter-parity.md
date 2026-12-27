@@ -40,6 +40,14 @@
 | 原版触感、声音和横屏 | `147aa2cb0` 的 FeelPlugin.kt、feel_patterns.dart、feel.dart、reply_feel.dart、chat_chrome.dart | Flutter 引擎与 MethodChannel 已移除，保留原马达调度及 SoundPool，读取 APK 中 14 个原 WAV。ChatReplyFeedbackTest、ManagedEngineTest、ChatScreenStateTest。待真机核对马达分级、静音、勿扰、通话与转屏。 |
 | 主题编辑和外部 Agent | `fffd0ca66` → `ed736c5cd`，`4c6c99a56`、`09236be25` → `20795ec41`，`41d8c095e` → `8a9fc0196`，`f40ebc752` → `787df0e6a` | ThemeStudioDraftTest、ThemeStudioSheetTest、AgentTimelineTest。主题素材和 JSON、禁用插件状态、切换会话与登录的草稿隔离。 |
 | 任务、背景反馈和新会话 | `10fbc4358` → `ac4534267`，`da0a4ca09` → `b48b3e653`，`9eaa1d1d1`、`db5a4f05a` | JobsPageTest、SessionTimelineTest、ChatHostModelTest、NativeChatDeviceTest。恢复任务讨论、计划收展和远程工作区默认目录。 |
+| 折叠、文件改动与回执 | `0eaf88b84` → `3b449c736` 和 `916f31890`，`1c556837d` → `6d5767689` | ChatTimelineModelTest、ChatTimelineTest、NativeSettingsSearchIndexTest。按回合合并文件改动并保留消息定位、审批与提问回执。 |
+| 终端、Agent 附件与操作 | `a83f7fdd8` → `37e0cafa5`，`2afa30d7b` → `11aeaf034`，`02b1fbcd8` → `206756d56`，`0bbc5984a` → `8675e9893`，`7c7dbe9be` → `4d475c983` | AgentOperationsTest、AgentScreenTest、AgentCommandsTest、AgentControllerTest、TerminalControllerTest。计划、登录、预算、清单与终端身份。 |
+| 主题背景与资源校验 | `fa2a8b7c5` → `71195696e`、`925b89c37`，`8a073dd6f` → `210a19725` | ThemeStudioSheetTest、LocalThemeLibraryTest。用户壁纸优先，核对图案、动图与损坏图片。 |
+| 媒体生成、查看与分享 | `01c13a7a9`、`c90dd903c`、`4b2bbed26`，`566692710` → `2c8a6ae4e` 与 `6e54c13d8` | MediaGenerationTest、WorkspaceReaderTest、WorkspaceBrowserTest、ChatTimelineModelTest。按会话和文件版本取图，模型不唯一时先让用户选择，图片回填附件、播放视频和批量分享待真机验收。 |
+| 本机账号与未发草稿升级 | `e685b9de5` → `979339081`，`1b013ca11` → `6ab1d82ca`，`6e54c13d8` | ProviderApiTest、ManagedEngineTest、ChatViewStateTest、PermissionSettingsLogicTest、PullRequestTest。仅对当前受管本机的空缺、可写且绑定匹配的模型恢复凭据，避免覆盖已有配置。Git 工具使用独立 v2 账号，沿用本机桥接。2.3.25 的 tooling/build-pocket.sh 未打开 DSH_STAR_PROMPT，保留旧 Star 记录。 |
+| 交互式回复 | `3d87f265b` → `f8cd1464d`、`5c96fa1f4` → `4c0aac7c9` | VisualReplyTest、ChatMarkdownTest。清单、填写选项、暂停与重置，后台系统提醒另验。 |
+
+52041920461（`e85166f6b`）的 verify、Android 单测、聊天、平台、无签名 APK 通过。设置组任务优先级按钮未打开 P0，冒烟组重开草稿未收到旧连接的正常关闭帧。`389d5b2c1` 按原版换行显示任务操作及分段选择，模拟服务记录 SessionTransport.dispose(false) 强制断开及空闲关闭两种路径，检查新旧连接不同、同会话共用连接，待复测。
 
 52039658090（`f59e5480f`）通过设置、平台、Android 单测和无签名 APK。全屏输入一次换行超时，自动恢复会话和重开草稿各有一条断言失败。`db5a4f05a` 区分已提交文字和输入法组词，先等主会话恢复，再打开操作面板，并在重新选择会话前检查原订阅退出。待新一轮模拟器复测。
 

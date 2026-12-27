@@ -29,7 +29,7 @@ SUITES = {
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
         "feature-relay": ("WorkspaceBackupTest", "RelayAccountTest", "RelayProtocolTest", "RelayWebTest", "RelayTransportTest", "RelayCarrierTest"),
-        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatReplyFeedbackTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest", "HostUiConfigTest"),
+        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatReplyFeedbackTest", "ReasoningTranslationTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest", "HostUiConfigTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
             "AgentCommandsTest", "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest", "HostUiSourceTest",
