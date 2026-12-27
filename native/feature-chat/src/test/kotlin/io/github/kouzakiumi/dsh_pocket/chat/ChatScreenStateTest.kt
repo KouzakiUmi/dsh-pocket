@@ -31,6 +31,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatScreenStateTest {
+    @Test fun progressiveBlurRampsOver24DpAndOnlyMasksTheScrolledEdge() {
+        assertFalse(chatEdges(0, 0, 2f).active)
+        val top = chatEdges(24, 0, 2f)
+        assertEquals(ChatEdges(.5f, 0f), top)
+        assertEquals(20f, top.bottomFeather, .001f)
+        val bottom = chatEdges(-1, 48, 2f)
+        assertEquals(ChatEdges(0f, 1f), bottom)
+        assertEquals(44f, bottom.bottomFeather, .001f)
+        assertEquals(ChatEdges(1f, 1f), chatEdges(Int.MAX_VALUE, Int.MAX_VALUE, 3f))
+        val levels = (0..6).map { edgeSigma(it, 1f) }
+        assertTrue(levels.first() in .10f..0.12f)
+        assertTrue(levels.zipWithNext().all { (a, b) -> a < b })
+        assertEquals(8f, levels.last(), .001f)
+        assertEquals(4f, edgeSigma(6, .5f), .001f)
+    }
+
     @Test fun shortLabelScramblePreservesScriptSymbolsAndSupplementaryCharacters() {
         val target = "aZ4 文…🦋β"
         val first = scrambleTextFrame(target, 0f, kotlin.random.Random(5))

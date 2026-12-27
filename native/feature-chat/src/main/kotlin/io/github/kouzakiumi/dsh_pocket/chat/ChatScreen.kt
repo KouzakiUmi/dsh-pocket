@@ -439,7 +439,8 @@ fun ChatScreen(
                         state = timelineState,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .chatScrollEdges(timelineState),
                         contentPadding = PaddingValues(
                             horizontal = DshSpace.gutter,
                             vertical = DshSpace.md,
