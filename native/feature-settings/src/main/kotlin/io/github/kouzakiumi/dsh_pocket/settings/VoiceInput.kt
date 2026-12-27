@@ -15,6 +15,9 @@ import kotlinx.serialization.json.*
 
 /** Shared app microphone and WAV capture. Only the Android host owns the recorder. */
 interface VoicePlatform {
+    /** Only the official host installs a managed local engine and owns its model cache. */
+    fun voiceRoot(context: Context): java.io.File? = null
+    fun voiceNotice(context: Context, line: String?, progress: Int?) {}
     fun liveWords(context: Context, call: Boolean, words: (String) -> Unit): AutoCloseable? = null
     /** The real host supplies a continuous capture. Single-shot dictation is never used as a call. */
     suspend fun openCall(context: Context, pause: String, bargeIn: Boolean, speaker: Boolean,
@@ -72,7 +75,10 @@ internal val voiceSelection = VoiceInputSelection()
 internal fun retryWithVoiceModel(mode: String, code: Int, listening: Boolean, partial: String) =
     mode == "auto" && listening && partial.isBlank() && code !in setOf(6, 7, 9)
 
-internal data class VoiceProvider(val id: String, val name: String, val phase: String, val cloud: Boolean = false) {
+internal data class VoiceProvider(
+    val id: String, val name: String, val phase: String, val cloud: Boolean = false,
+    val resource: String? = null, val completed: Long = 0, val failure: String? = null,
+) {
     val ready get() = phase in setOf("ready", "standby", "waking")
     val preparing get() = phase in setOf("checking", "downloading", "loading", "cancelling")
 }
@@ -99,11 +105,14 @@ internal fun parseVoiceCatalog(value: JsonObject, relay: Boolean): VoiceCatalog 
         val location = item["location"].value()
         if (location != "host-local" && !(relay && location == "cloud")) return@mapNotNull null
         val id = item["id"].value()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        val phase = (item["preparation"] as? JsonObject)?.get("phase").value() ?: "ready"
+        val preparation = item["preparation"] as? JsonObject
+        val phase = preparation?.get("phase").value() ?: "ready"
         val label = (item["name"].value() ?: id).take(120).filterNot {
             it.isISOControl() || it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR
         }
-        VoiceProvider(id, label, phase, location == "cloud")
+        VoiceProvider(id, label, phase, location == "cloud", preparation?.get("resource").value(),
+            preparation?.get("completedBytes").value()?.toLongOrNull()?.coerceAtLeast(0) ?: 0L,
+            (preparation?.get("failure") as? JsonObject)?.get("reason").value())
     }
     require(providers.distinctBy { it.id }.size == providers.size)
     return VoiceCatalog(providers, selection?.get("providerId").value(), selection?.get("language").value(), seconds)

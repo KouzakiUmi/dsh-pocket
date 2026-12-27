@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
-private fun megabytes(bytes: Long) = ((bytes + 500000L) / 1000000L).toString() + " MB"
+internal fun megabytes(bytes: Long) = ((bytes + 500000L) / 1000000L).toString() + " MB"
 
 @Composable
 internal fun VoiceCaptionSettings(s: L10n, enabled: Boolean) {

@@ -28,6 +28,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.*
 
 internal const val INPUT_KEY = "voice_recognition_mode"
@@ -61,6 +63,7 @@ fun VoiceSettings(
     val scope = rememberCoroutineScope()
     val owns by rememberUpdatedState(current)
     val host = localCarrier ?: remoteCarrier?.takeIf { it.kind == "remote-relay" }
+    val model = LocalVoiceModel.current?.takeIf { it.owns(localCarrier) }
     val relay = localCarrier == null && host != null
     val profiles = remember(context) { VoiceProfiles(context) }
     var deepVoice by remember { mutableStateOf("stella") }
@@ -86,6 +89,14 @@ fun VoiceSettings(
         visible = true
         onPauseOrDispose { visible = false }
     }
+    LaunchedEffect(model, visible, reading) {
+        if (model != null && visible && !reading) {
+            model.refresh()
+            model.state.map { it.phase }.distinctUntilChanged().collect { phase ->
+                if (phase == EngineVoicePhase.Ready || phase == EngineVoicePhase.Absent) revision++
+            }
+        }
+    }
     LaunchedEffect(visible, revision, reading, host) {
         if (!visible || !owns()) return@LaunchedEffect
         try {
@@ -109,7 +120,7 @@ fun VoiceSettings(
                     val latest = host.voiceCatalog(relay)
                     if (!owns()) return@LaunchedEffect
                     catalog = latest
-                    val preparing = latest.providers.any { it.preparing }
+                    val preparing = latest.providers.any { it.preparing && (model == null || it.id != engineVoiceProvider) }
                     if (preparing) delay(2000)
                 } while (preparing)
             } catch (cancel: CancellationException) {
@@ -231,12 +242,14 @@ fun VoiceSettings(
                     }
                 }
                 val current = catalog
-                if (current == null || current.providers.isEmpty()) item("catalog") {
+                if (model != null) item("voice-model") { VoiceEngineSettings(strings, model, enabled) }
+                if (model == null && (current == null || current.providers.isEmpty())) item("catalog") {
                     DshSettingsSection(title = voiceModelSection) {
                         DshSettingsRow(if (relay) voiceRemoteUnavailable else if (host == null) voiceModelWaiting else voiceModelUnsupported,
                             subtitle = commonRetry, onClick = { revision++ })
                     }
-                } else items(current.providers, key = { "voice-${it.id}" }, contentType = { "provider" }) { provider ->
+                } else if (current != null) items(current.providers.filterNot { model != null && it.id == engineVoiceProvider },
+                    key = { "voice-${it.id}" }, contentType = { "provider" }) { provider ->
                     DshSettingsSection(title = if (relay) "$voiceModelSection · $remotePathRelay" else voiceModelSection,
                         footer = if (relay) voiceRemoteFooter else null) {
                         val active = current.selected == provider.id && provider.ready
