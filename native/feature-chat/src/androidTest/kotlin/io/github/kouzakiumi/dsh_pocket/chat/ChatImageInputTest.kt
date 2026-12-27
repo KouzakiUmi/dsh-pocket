@@ -49,6 +49,43 @@ class ChatImageInputTest {
     private fun settle(input: ChatImageInput) = compose.waitUntil(5_000) { !input.busy }
     private fun names(input: ChatImageInput) = compose.runOnUiThread { input.attachments.map { it.name } }
 
+    @Test fun regenerateRestoresOnlyToAnEmptyChildTrayAndPreservesOriginalOrder() {
+        val input = input()
+        val recovered = ReplyImages(listOf(loaded("first"), loaded("second")))
+        ui {
+            assertTrue(!input.restoreReplyImages("parent", recovered))
+            assertTrue(input.restoreReplyImages("session", recovered))
+            assertTrue(!input.restoreReplyImages("session", recovered))
+            assertEquals(recovered.attachments, input.attachments)
+            assertEquals(listOf("first", "second"), input.images.map { it.name })
+            input.close()
+            assertTrue(!input.restoreReplyImages("session", recovered))
+        }
+    }
+
+    @Test fun withdrawalCanWinTheRaceWithItsNotificationButCannotReplaceNewPicks() {
+        val input = input()
+        val first = ReplyImages(listOf(loaded("first")))
+        ui {
+            assertTrue(input.restoreReplyImages("session", first))
+            input.retainQueued("request", input.attachments.map { it.id })
+            input.clear()
+            input.reconcileQueued(setOf("request"), emptyList())
+            assertNull(input.queuedRestore("wrong", 1))
+            assertNull(input.queuedRestore("request", 2))
+            val restore = checkNotNull(input.queuedRestore("request", 1))
+            input.reconcileQueued(emptySet(), emptyList())
+            assertNull(input.queuedRestore("request", 1))
+            assertTrue(restore())
+            assertEquals(first.attachments, input.attachments)
+            input.clear()
+            assertTrue(input.restoreReplyImages("session", ReplyImages(listOf(loaded("second")))))
+            assertTrue(!restore())
+            assertEquals("second", input.attachments.single().name)
+            input.close()
+        }
+    }
+
     @Test fun onlyContentUrisAreRead() {
         val input = input()
         ui {

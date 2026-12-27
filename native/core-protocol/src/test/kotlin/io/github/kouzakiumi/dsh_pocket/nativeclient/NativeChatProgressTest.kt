@@ -9,6 +9,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeChatProgressTest {
+    @Test fun usageAcceptsANewerSeedOnlyForKeysThatHaveNotAdvancedAndRetiresLaterCuts() {
+        val usage = UsageTracker()
+        fun block(seq: Int, values: String) = SessionProjections(seq, JSONObject(values))
+        val first = checkNotNull(usage.state.value.seed)
+        usage.baseline(block(5, """{"contextPressure":{"pressureTokens":100,"contextWindow":200}}"""))
+        assertEquals(.5, usage.state.value.usage.fraction!!, 0.0)
+        usage.change(9, listOf("tokenUsage" to JSONObject("""{"outputTokens":24,"cacheReadTokens":8}""")))
+        usage.change(7, listOf("contextPressure" to JSONObject("""{"projectedTokens":150,"contextWindow":200}""")))
+        assertEquals(.75, usage.state.value.usage.fraction!!, 0.0)
+        usage.seed(first, block(8, """{"tokenUsage":{"outputTokens":9},"contextPressure":{"projectedTokens":300,
+            "contextWindow":200},"contextBreakdown":{"systemTokens":20,"toolsTokens":15,"messageTokens":265}}"""))
+        val loaded = usage.state.value.usage
+        assertEquals(24L, loaded.output)
+        assertEquals(1.0, loaded.fraction!!, 0.0)
+        assertEquals(20L, loaded.systemTokens)
+        assertEquals(265L, loaded.messageTokens)
+        usage.baseline(null)
+        assertEquals(loaded, usage.state.value.usage)
+        val cold = checkNotNull(usage.state.value.seed)
+        usage.baseline(block(1, "{}"))
+        usage.seed(cold, block(30, """{"tokenUsage":{"outputTokens":42}}"""))
+        assertEquals(SessionUsage(), usage.state.value.usage)
+        usage.change(2, listOf("sessionStats" to JSONObject("""{"turns":10}""")))
+        assertEquals(10L, usage.state.value.usage.turns)
+        usage.retire()
+        usage.change(20, listOf("sessionStats" to JSONObject("""{"turns":25}""")))
+        assertNull(usage.state.value.usage.turns)
+    }
+
+    @Test fun failedUsageReadOffersAnExplicitFreshTicket() {
+        val tracker = UsageTracker()
+        tracker.failed(0)
+        assertTrue(tracker.state.value.failed)
+        tracker.retry()
+        assertEquals(1L, tracker.state.value.seed)
+        tracker.seed(0, SessionProjections(3, JSONObject("""{"sessionStats":{"turns":8}}""")))
+        assertNull(tracker.state.value.usage.turns)
+    }
+
     @Test(timeout = 20_000) fun timelineUsesTheSharedControlCutWithAnIndependentSequenceAndAnExplicitClear() = runBlocking {
         MockWebServer().use { server ->
             val peer = SessionPeer(server)
@@ -33,8 +72,12 @@ class NativeChatProgressTest {
                 peer.item(id, set("other", 90, "wrong"))
                 peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":25,"key":"plan","value":{}}"""))
                 peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":7,
-                    "changes":[{"key":"timeline","val":{"activeTreeId":"next"}}]}"""))
+                    "changes":[{"key":"timeline","val":{"activeTreeId":"next"}},
+                    {"key":"tokenUsage","val":{"outputTokens":111}},
+                    {"key":"contextPressure","val":{"pressureTokens":50,"contextWindow":200}}]}"""))
                 val next = withTimeout(5000) { actions.timeline.first { it?.asOfSeq == 7 } }
+                val usage = withTimeout(5000) { actions.usage.first { it.usage.output == 111L } }
+                assertEquals(.25, usage.usage.fraction!!, 0.0)
                 assertEquals("\"next\"", next?.value?.get("activeTreeId").toString())
                 peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":8,"key":"timeline","value":null}"""))
                 peer.item(id, set("s", 8, "duplicate"))
@@ -57,6 +100,7 @@ class NativeChatProgressTest {
                 assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })
                 chat.foreground(false)
                 assertNull(actions.timeline.value)
+                assertEquals(SessionUsage(), actions.usage.value.usage)
                 assertNull(chat.state.value.progress.timeline)
             }
         }

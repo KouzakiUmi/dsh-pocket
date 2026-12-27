@@ -108,7 +108,10 @@ internal class ChatViewPersistence private constructor(
     sessionId: String?,
     val hostId: String? = null,
     draftTexts: Map<String, String> = emptyMap(),
+    replies: ReplyIndex = ReplyIndex(),
+    writeReplies: (ReplyIndex) -> Boolean = { true },
 ) {
+    val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     val state = ChatViewState(
         workspace, sessionId,
@@ -149,12 +152,24 @@ internal class ChatViewPersistence private constructor(
             store: PrefsStore, scope: CoroutineScope, profile: String, kind: String = "local",
         ): ChatViewPersistence {
             val target = ChatViewPrefs(store, kind, profile)
-            val (drafts, workspace, selection) = viewPrefsLock.withLock {
+            val repliesKey = "reply.versions.$kind.$profile"
+            return viewPrefsLock.withLock {
                 withContext(Dispatchers.IO) {
-                    Triple(target.loadDrafts(), target.loadWorkspace(), target.loadSelection())
+                    val replies = try {
+                        ReplyIndex.decode(store.string(repliesKey))
+                    } catch (_: ClassCastException) {
+                        ReplyIndex()
+                    }
+                    ChatViewPersistence(target, scope, target.loadWorkspace(), target.loadSelection(),
+                        "$kind:$profile", target.loadDrafts(), replies) { index ->
+                        try {
+                            store.putString(repliesKey, index.encode())
+                        } catch (_: RuntimeException) {
+                            false
+                        }
+                    }
                 }
             }
-            return ChatViewPersistence(target, scope, workspace, selection, "$kind:$profile", drafts)
         }
     }
 

@@ -78,7 +78,7 @@ private fun tone(name: String?): Color = with(DshThemeTokens.colors) {
 }
 
 @Composable
-private fun VisualPart(part: ReplyPart, s: L10n, draft: ((String) -> Unit)?) {
+internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String) -> Unit)?) {
     val type = MaterialTheme.typography
     when (part) {
         is ReplyPart.Group -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

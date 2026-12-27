@@ -14,6 +14,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun referenceLabelsPreserveChineseSeparatorsEscapesAndUnfinishedFolders() {
+        val raw = """Hi @[a\]b](dsh-session:ImlkIg)，@folder/file.md！@"my dir/test.md" @word"""
+        assertEquals("Hi @a]b，@file.md！@test.md @word", chatMentionDisplay(raw))
+        assertEquals("a@b.example", chatMentionDisplay("a@b.example"))
+        assertEquals(emptyList<MentionSpan>(), mentionSpans("@folder/", editing = true))
+        assertEquals("folder/", mentionSpans("@folder/ ", editing = true).single().label)
+    }
+
     @Test fun onlyCompleteVoiceInstructionsAreExcludedFromTheDisplayedMessage() {
         assertEquals("question\nsecond", withoutAppNotes("<dsh-note>call</dsh-note>\nquestion\n<dsh-note>cut</dsh-note>second"))
         assertEquals("literal <dsh-note>", withoutAppNotes("literal <dsh-note>"))

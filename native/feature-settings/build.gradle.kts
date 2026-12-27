@@ -35,6 +35,7 @@ dependencies {
     api(project(":core-design"))
     api(project(":core-platform"))
     api(project(":core-protocol"))
+    implementation(project(":feature-chat"))
     implementation(libs.activity)
     implementation(libs.okhttp)
     implementation("org.bouncycastle:bcprov-jdk15to18:1.81")

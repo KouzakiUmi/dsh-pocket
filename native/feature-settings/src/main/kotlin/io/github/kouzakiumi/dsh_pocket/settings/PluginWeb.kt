@@ -21,6 +21,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.io.File
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.Base64
@@ -42,6 +43,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocketListener
 
+/** Implemented by the existing Android SelectedFileBudget. No file capability without that host policy. */
+interface PluginFileBudget {
+    fun metadata(sizes: List<Long?>)
+    fun chunkSize(handle: String): Int
+    fun accept(handle: String, bytes: Int)
+}
+
 /** Implemented by the host's existing IslandWebViews. A preview without this binding has no web entry. */
 interface PluginWebViews {
     fun setDark(webView: WebView, dark: Boolean)
@@ -50,6 +58,8 @@ interface PluginWebViews {
     fun destroy(webView: WebView)
     fun acceptedTypes(raw: List<String>): List<String> = listOf("*/*")
     fun acceptsDocument(uri: Uri): Boolean = false
+    val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
+    val pluginMedia: PluginMediaHost? get() = null
 }
 
 internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
@@ -128,6 +138,42 @@ class PluginWebHost(
             return http.newWebSocket(request, listener)
         }
 
+        fun clip(pkg: String, source: PluginMediaEffect, file: File): String {
+            require(validPluginName(pkg) && source.type == "audio" && source.op == "play")
+            val id = checkNotNull(source.resource)
+            require(id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")) && source.lease.length in 1..256)
+            val params = buildMap {
+                put("lease", source.lease)
+                source.key?.let { put("key", it) }
+            }
+            val request = request("dsh-go/v1/media/$pkg/$id", true, params).build()
+            val client = http.newBuilder().callTimeout(35, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+            check(current())
+            return client.newCall(request).execute().use { reply ->
+                check(current() && reply.code == 200)
+                val type = checkNotNull(reply.header("Content-Type")).substringBefore(';').trim().lowercase()
+                check(type in pluginClipTypes)
+                val body = checkNotNull(reply.body)
+                check(body.contentLength() <= pluginClipBytes)
+                body.byteStream().use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var total = 0
+                        while (true) {
+                            check(current())
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            total += size
+                            check(total <= pluginClipBytes)
+                            output.write(buffer, 0, size)
+                        }
+                        check(total > 0 && current())
+                    }
+                }
+                type
+            }
+        }
+
         fun invoke(body: JsonObject): JsonObject {
             val payload = body.toString().toRequestBody("application/json".toMediaType())
             val request = request("dsh-go/v1/invoke", true).post(payload).build()
@@ -153,6 +199,41 @@ class PluginWebHost(
                 check(!source.request(4L * 1024 * 1024 + 1))
                 Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
             }
+
+        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true).use {
+            check(current() && it.code == 200)
+            val source = checkNotNull(it.body).source()
+            check(!source.request(4L * 1024 * 1024 + 1))
+            source.readByteArray().also { check(current()) }
+        }
+
+        fun picked(token: String, stream: String, status: String?, file: PluginUpload?): JsonObject {
+            require(pluginRequestToken.matches(token) && stream.isNotBlank() && stream.length <= 256)
+            val query = mutableMapOf("stream" to stream)
+            val operation = if (file != null) "upload" else "complete"
+            val payload = if (file != null) {
+                require(status == null && file.bytes.size <= 8 * 1024 * 1024)
+                query["name"] = file.name
+                query["mediaType"] = file.type
+                file.bytes.toRequestBody("application/octet-stream".toMediaType())
+            } else {
+                require(status in setOf("selected", "cancelled", "error"))
+                JsonObject(mapOf("status" to JsonPrimitive(status))).toString().toRequestBody("application/json".toMediaType())
+            }
+            val request = request("dsh-go/v1/files/$token/$operation", true, query).post(payload).build()
+            val client = http.newBuilder().retryOnConnectionFailure(false)
+                .callTimeout(if (file == null) 8L else 30L, TimeUnit.SECONDS).build()
+            check(current())
+            return client.newCall(request).execute().use {
+                check(current() && it.code == 200)
+                val source = checkNotNull(it.body).source()
+                check(!source.request(if (file != null) 4097L else 96L * 1024 + 1))
+                val result = Json.parseToJsonElement(source.readUtf8()).jsonObject
+                if (file != null) check(result["v"] == JsonPrimitive(1) && result["file"] is JsonObject)
+                check(current())
+                result
+            }
+        }
 
         init {
             check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
@@ -208,6 +289,25 @@ class PluginWebHost(
     ): JsonObject = withContext(Dispatchers.IO) {
         val body = call.body()
         Reader(local, current).invoke(body).also { check(current()) }
+    }
+
+    internal suspend fun pluginClip(
+        local: Boolean, pkg: String, source: PluginMediaEffect, file: File, current: () -> Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        Reader(local, current).clip(pkg, source, file)
+    }
+
+    /** The URL is derived from the owning contribution, never from a remote image URL. */
+    internal fun pluginAssets(local: Boolean, pkg: String, current: () -> Boolean): suspend (String) -> ByteArray {
+        val reader by lazy { Reader(local, current) }
+        return { src -> withContext(Dispatchers.IO) { check(current()); reader.asset(pkg, src) } }
+    }
+
+    internal suspend fun picked(
+        local: Boolean, token: String, stream: String, status: String?, file: PluginUpload?, current: () -> Boolean,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        check(current())
+        Reader(local, current).picked(token, stream, status, file)
     }
 
     internal suspend fun pluginInventory(local: Boolean, current: () -> Boolean): JsonObject? = withContext(Dispatchers.IO) {

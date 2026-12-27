@@ -11,6 +11,15 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatContinuedInNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatOpenedInNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatOpenedInNewChatReattach
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatReadOriginalImageFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegenerateFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegeneratedInNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegenerateQueueUnknown
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineReceiptUnknown
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatForkUnavailable
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -102,6 +111,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
+        var commandList: Pair<String, List<ComposerCommand>>? = null
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
@@ -170,6 +180,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     val childDrafts get() = host?.childDrafts
+    fun lastCommands(strings: L10n) = host?.commandList?.takeIf { it.first == strings.locale.tag }?.second ?: appCommands(strings)
+    fun cacheCommands(chat: Conversation, strings: L10n, rows: List<ComposerCommand>) {
+        if (current(chat)) host?.commandList = strings.locale.tag to rows.filterNot { it.skill }
+    }
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {
         val owner = host?.takeIf { it.carrier === source } ?: return false
         if (key != null && key.isBlank()) return false
@@ -853,7 +867,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun retry(previous: Conversation) {
         if (current(previous) && previous.session.state.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
+            val recovery = previous.retryDraft()
             select(previous.id)
+            selection?.takeIf { it !== previous && current(it) }?.let(recovery::restore)
         }
     }
 
@@ -884,6 +900,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         if (draft == null && saved?.imported == true) next.importedText = saved.text
         selection = next
+        source.view.versions.select(id)
         if (!restoring) source.view.state.select(id)
         syncViewedNotificationTarget()
     }
@@ -936,15 +953,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String) {
+    fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String,
+                resolved: String? = null) {
         if (chat.busy || !current(chat, actions)) return
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
-            val line = draft.text.trim()
+            val line = resolved ?: draft.text.trim()
             val token = line.drop(1).takeWhile { !it.isWhitespace() }
             val catalog = actions.commands.commandNames()
             checkCurrent(chat, actions)
             if (token !in catalog) {
+                check(resolved == null)
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.retry.forSubmission(line, emptyList())
                 chat.retry = attempt
@@ -965,17 +984,20 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
-             choice: PromptMode? = null, generation: MediaGeneration? = null, accepted: () -> Unit) {
+             choice: PromptMode? = null, generation: MediaGeneration? = null, original: String? = null, tray: ChatImageInput? = null,
+             accepted: () -> Unit) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
         if (choice != null && (chat.stopping || !chat.session.state.value.running || chat.draft != submission.text)) return
-        val prompt = withQuote(submission.quote, submission.text)
+        val prompt = original ?: withQuote(submission.quote, submission.text)
         val text = if (generation == null) prompt else {
             generation.problem(prompt, images.size, strings)?.let { error = it; return }
             generation.header + "\n" + prompt
         }
         val ids = submission.attachments.map { it.id }
         if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
-        val attempt = chat.retry.forSubmission(text, ids)
+        val attempt = chat.retry?.takeIf { previous -> previous.original && generation == null &&
+            previous.submittedText == submission.text && previous.submittedQuote == submission.quote &&
+            previous.attachments == ids } ?: chat.retry.forSubmission(text, ids)
         chat.retry = attempt
         chat.busy = true
         chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
@@ -1001,23 +1023,57 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 error = strings.chatCommandCompactionPrevious
                 return@runOperation
             }
+            attempt.started(submission, original != null)
+            if (chat.session.state.value.running) tray?.retainQueued(attempt.requestId, ids)
+            host?.view?.versions?.dispatch(chat.id, attempt.requestId)
             try {
                 withContext(Dispatchers.Default) {
-                    actions.commands.prompt(text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
+                    actions.commands.prompt(attempt.text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
                         mode = mode, timeZone = java.util.TimeZone.getDefault().id)
                 }
-            } catch (e: DshRemoteException) {
-                if (e.code != "session/steer-unavailable") throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 checkCurrent(chat, actions)
                 // A rejection now cannot settle an earlier lost response.
-                if (!retrying) chat.retry = null
-                error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
+                val uncertain = uncertainDelivery(e, ids.isNotEmpty())
+                if (!retrying && !uncertain) {
+                    attempt.rejected()
+                    tray?.discardQueued(attempt.requestId)
+                    host?.view?.versions?.reject(chat.id, attempt.requestId)
+                }
+                if (e is DshRemoteException && e.code == "session/steer-unavailable") {
+                    if (!retrying) chat.retry = null
+                    error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
+                } else if (uncertain || retrying) error = strings.chatTimelineReceiptUnknown
+                else throw e
                 return@runOperation
             }
             checkCurrent(chat, actions)
             chat.retry = null
+            if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
             chat.accept(submission.text)
             accepted()
+        }
+    }
+
+    /** A lost reply can still be proven by its exact request id in this registration. Never re-issue it. */
+    fun reconcileReceipt(chat: Conversation, actions: SessionActions, images: ChatImageInput, strings: L10n) {
+        if (!current(chat, actions) || chat.busy) return
+        val frame = chat.session.state.value
+        chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
+        images.reconcileQueued(frame.inbox.mapNotNullTo(mutableSetOf()) { it.requestId }, frame.items)
+        val attempt = chat.retry ?: return
+        val text = attempt.submittedText ?: return
+        if (!attempt.observed(frame.items, frame.inbox)) return
+        chat.retry = null
+        if (error == strings.chatTimelineReceiptUnknown || error == strings.stateSendFailed) error = null
+        attempt.attachments.forEach(images::remove)
+        if (chat.restoredQuote == attempt.submittedQuote) chat.restoredQuote = null
+        if (chat.draft == text) {
+            chat.generation = null
+            chat.accept(text)
+            chat.draftVersion++
         }
     }
 
@@ -1127,9 +1183,106 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.runOperation(actions, failure, { chat.busy = false }) {
             val result = checkNotNull(chat.session.forkFrom(actions, seq))
             checkCurrent(chat, actions)
-            check(!result.queueStateUnknown && result.leftQueued == 0)
-            select(result.sessionId, draft.orEmpty())
-            refresh()
+            openFork(chat, result, draft.orEmpty(), shortcutStrings?.chatContinuedInNewChat)
+        }
+    }
+
+    fun editPrompt(chat: Conversation, actions: SessionActions, item: UserChatItem, strings: L10n) {
+        if (!current(chat, actions) || chat.busy || item.sourceKind != "user") return
+        if (chat.session.state.value.items.none { it is UserChatItem && it.seq == item.seq && it.messageId == item.messageId }) return
+        chat.busy = true
+        chat.runOperation(actions, strings.stateChatForkUnavailable, { chat.busy = false }) {
+            val result = checkNotNull(chat.session.forkFrom(actions, item.seq))
+            checkCurrent(chat, actions)
+            val message = if (item.images.isNotEmpty() || item.files.isNotEmpty()) strings.chatOpenedInNewChatReattach
+                else strings.chatOpenedInNewChat
+            openFork(chat, result, withoutAppNotes(item.text), message, item.seq, edited = true)
+        }
+    }
+
+    private fun openFork(
+        parent: Conversation, result: ForkOutcome, text: String, message: String?,
+        promptSeq: Int? = null, edited: Boolean = false,
+    ): Conversation? {
+        val source = host ?: return null
+        val id = result.sessionId
+        check(current(parent) && id.isNotBlank() && id != parent.id && id !in workspace?.archivedIds.orEmpty())
+        val draft = restoreChatDraft(text)
+        if (promptSeq != null) {
+            check(!source.view.versions.index.contains(id))
+            source.view.versions.record(parent.id, promptSeq, id, edited)
+        }
+        select(id, draft.text)
+        val next = selection?.takeIf { it.id == id && current(it) } ?: return null
+        next.restoredQuote = draft.quote
+        // A slash in a historical prompt is literal text, never an instruction to invoke the current app.
+        if (draft.text.trimStart().startsWith("/")) next.importedText = draft.text
+        if (message != null) next.forkNotice = ForkNotice(parent.id, message, result.leftQueued)
+        refresh()
+        return next
+    }
+
+    fun regenerate(chat: Conversation, actions: SessionActions, reply: RegenerableReply,
+                   loadImage: (suspend (ImageAttachment) -> ByteArray)?, strings: L10n) {
+        val prompt = reply.prompt
+        fun eligible(): Boolean {
+            if (!current(chat, actions) || chat.stopping || actions.pending.value.isNotEmpty()) return false
+            val frame = chat.session.state.value
+            val candidate = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.branchable.orEmpty(),
+                frame.running, frame.inbox.isNotEmpty()) ?: return false
+            return candidate.replySeq == reply.replySeq && candidate.prompt.seq == prompt.seq &&
+                candidate.prompt.messageId == prompt.messageId && candidate.prompt.text == prompt.text &&
+                candidate.prompt.images == prompt.images
+        }
+        if (chat.busy || !eligible()) return
+        chat.busy = true
+        chat.regenerating = true
+        chat.runOperation(actions, strings.chatRegenerateFailed, { chat.busy = false; chat.regenerating = false }) {
+            val images = try {
+                readReplyImages(prompt.images, loadImage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current(chat, actions)) error = strings.chatReadOriginalImageFailed
+                return@runOperation
+            }
+            check(eligible())
+            val result = checkNotNull(chat.session.forkFrom(actions, prompt.seq))
+            checkCurrent(chat, actions)
+            val sendNow = !result.queueStateUnknown && result.leftQueued == 0 && eligible()
+            val message = if (sendNow) strings.chatRegeneratedInNewChat else strings.chatRegenerateQueueUnknown
+            val child = openFork(chat, result, withoutAppNotes(prompt.text), message, prompt.seq) ?: return@runOperation
+            val prepared = ReplyTray(images)
+            child.replyTray = prepared
+            if (!sendNow) return@runOperation
+
+            // One explicit click, one send. Never resume this operation on a later foreground or connection.
+            val draft = ChatDraftSubmission(child.draft, child.restoredQuote, images.attachments)
+            child.busy = true
+            val ready = try {
+                withTimeoutOrNull(15_000) {
+                    val frame = child.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
+                    if (frame.phase != NativeChatFrame.Phase.READY) return@withTimeoutOrNull null
+                    frame.actions?.let { it to prepared.ready.await() }
+                }
+            } finally {
+                child.busy = false
+            }
+            if (!current(child)) return@runOperation
+            val now = child.session.state.value
+            val owner = ready?.first
+            val tray = ready?.second
+            if (owner == null || tray == null || !current(child, owner) || now.running || now.inbox.isNotEmpty() ||
+                owner.pending.value.isNotEmpty() || child.draft != draft.text || child.restoredQuote != draft.quote ||
+                tray.busy || tray.attachments != draft.attachments) {
+                error = strings.chatRegenerateFailed
+                return@runOperation
+            }
+            send(child, owner, draft, tray.images, emptyList(), strings, original = prompt.text) {
+                draft.attachments.forEach { tray.remove(it.id) }
+                if (child.draft.isEmpty()) child.draftVersion++
+                refresh()
+            }
         }
     }
 
@@ -1191,6 +1344,29 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
     private val confirmed = mutableMapOf<String, String>()
     var dispatched: PromptMode? = null
         private set
+    var submittedText: String? = null
+        private set
+    var submittedQuote: String? = null
+        private set
+
+    var original = false
+        private set
+
+    fun started(draft: ChatDraftSubmission, original: Boolean = false) {
+        this.original = this.original || original
+        submittedText = draft.text
+        submittedQuote = draft.quote
+    }
+
+    fun rejected() {
+        submittedText = null
+        submittedQuote = null
+        dispatched = null
+    }
+
+    fun observed(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
+        submittedText != null && (queue.any { it.requestId == requestId } ||
+            items.any { it is UserChatItem && it.requestId == requestId })
 
     // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
     fun modeForDispatch(choice: PromptMode?): PromptMode? {
@@ -1283,6 +1459,21 @@ internal class ApprovalAttempts {
     }
 }
 
+/** An explicit retry recreates the reader. Never transfer live requests, grants or a pending send. */
+internal class RetryDraft(private val chat: Conversation) {
+    private val rows = chat.queuedRecovery
+    private val images = chat.replyTray?.images
+
+    fun restore(next: Conversation) {
+        if (chat.hostKey != next.hostKey || chat.id != next.id || chat.binding != next.binding) return
+        next.inputKey = chat.inputKey
+        next.restoredQuote = chat.restoredQuote
+        next.generation = chat.generation
+        next.queuedRecovery = rows
+        next.replyTray = images?.let(::ReplyTray)
+    }
+}
+
 internal class Conversation private constructor(
     val id: String, val hostKey: String, var draft: String, var retry: Attempt?, val binding: Int,
     private val currentRun: () -> Boolean,
@@ -1311,6 +1502,13 @@ internal class Conversation private constructor(
     var commandResult by mutableStateOf<String?>(null)
     var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
     var importedText: String? = null
+    var restoredQuote by mutableStateOf<String?>(null)
+    var regenerating by mutableStateOf(false)
+    var replyTray by mutableStateOf<ReplyTray?>(null)
+    var queuedRecovery by mutableStateOf(emptyList<QueueDelivery>())
+    var movingQueue by mutableStateOf(false)
+    var forkNotice by mutableStateOf<ForkNotice?>(null)
+    var revealReply by mutableStateOf<ReplyReveal?>(null)
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     var busy by mutableStateOf(false)
@@ -1318,6 +1516,8 @@ internal class Conversation private constructor(
     var loading by mutableStateOf(false)
     var grant by mutableStateOf<AutoAllowGrant?>(null)
     val replying = mutableSetOf<PendingHostRequest>()
+
+    fun retryDraft() = RetryDraft(this)
 
     fun accept(submitted: String) {
         if (draft == submitted) {
@@ -1355,6 +1555,9 @@ internal class Conversation private constructor(
     fun close() {
         saveDraft()
         active = false
+        replyTray?.ready?.complete(null)
+        replyTray = null
+        queuedRecovery = emptyList()
         pendingEntry = null
         importedText = null
         grant = null

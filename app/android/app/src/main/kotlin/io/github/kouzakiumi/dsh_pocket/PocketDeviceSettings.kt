@@ -15,6 +15,9 @@ import io.github.kouzakiumi.dsh_pocket.runtime.LogRedactor
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceReport
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
+import io.github.kouzakiumi.dsh_pocket.shell.RemoteProtectionHost
+import io.github.kouzakiumi.dsh_pocket.shell.RemoteLocation
+import io.github.kouzakiumi.dsh_pocket.remote.RemoteBackgroundService
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
@@ -26,6 +29,25 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
 
     private val profile by lazy { DevicePerformance.read(app) }
     private val guard get() = AndroidBackgroundProtection.get(app)
+
+    override val remoteProtection = object : RemoteProtectionHost {
+        override fun active(enabled: Boolean) = RemoteBackgroundService.setRemoteActive(app, enabled)
+        override fun work(running: Boolean) = RemoteBackgroundService.setRemoteWorkActive(running)
+        override fun visible(started: Boolean) {
+            if (started) RemoteBackgroundService.onHostStarted(app)
+            else RemoteBackgroundService.onHostStopped()
+        }
+        override fun preferences(audio: Boolean, location: Boolean) {
+            RemoteBackgroundService.setRemoteAudio(audio)
+            RemoteBackgroundService.setRemoteLocation(location)
+        }
+        override fun location() = when {
+            !guard.hasCoarseLocation() -> RemoteLocation.Unknown
+            !guard.hasBackgroundLocation() -> RemoteLocation.Foreground
+            !guard.locationEnabledInSystem -> RemoteLocation.Disabled
+            else -> RemoteLocation.Ready
+        }
+    }
 
     override fun lightweight(mode: String) = PerformancePolicy.lightweight(app, profile, mode)
     override fun background() = guard.status()

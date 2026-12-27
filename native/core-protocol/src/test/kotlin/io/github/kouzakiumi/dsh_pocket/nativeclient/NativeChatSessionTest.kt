@@ -20,6 +20,25 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class NativeChatSessionTest {
+    @Test fun workFollowsOtherSessionsWithoutLettingALateSnapshotOrOldLoginReviveThem() {
+        fun row(id: String) = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary(
+            id, java.time.Instant.EPOCH, running = true, blank = false, agentAvailable = true)
+        val stale = listOf(row("chat"), row("other"))
+        val initial = HostWork()
+        assertTrue(initial.hasWork(stale, "chat"))
+        val stopped = initial.accept(SessionStatusEvent("other", false))
+        assertFalse(stopped.hasWork(stale, "chat"))
+        val child = stopped.accept(SessionStatusEvent("child", true))
+        assertTrue(child.hasWork(stale, "chat"))
+        val removed = child.accept(UnknownHostEvent("api-session/removed",
+            JSONObject().put("args", JSONArray().put("child"))))
+        assertFalse(removed.hasWork(stale, "chat"))
+        val lost = child.accept(null)
+        assertFalse(lost.accept(SessionStatusEvent("late", true)).hasWork(stale, "chat"))
+        assertFalse(lost.accept(HostReadyEvent("new", "")).hasWork(emptyList(), "chat"))
+        assertTrue(initial.hasWork(stale, "chat"))
+    }
+
     @Test fun artifactHistoryRetainsTurnStartsAndRebuildsOnReplacementWithoutChangingEarlierFrames() {
         val transcript = ChatTranscript()
         fun append(seq: Int, type: String, data: String) {

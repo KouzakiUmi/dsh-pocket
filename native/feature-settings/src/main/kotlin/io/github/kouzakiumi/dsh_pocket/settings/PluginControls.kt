@@ -13,7 +13,8 @@ internal val pluginInputTypes = setOf(
 private val controlContainers = setOf("form", "tabs", "collapsible", "accordion", "carousel", "timeline", "grid")
 internal val pluginComponents = (listOf(
     "stack", "row", "text", "metric", "keyValue", "divider", "progress", "badge", "tag", "spacer", "actions",
-    "list", "table", "codeBlock", "emptyState",
+    "list", "table", "codeBlock", "emptyState", "chart", "compare", "steps", "callout", "options", "confirm",
+    "image", "avatar", "gallery",
 ) + pluginInputTypes + controlContainers).joinToString(",")
 private val reservedRoles = setOf("system", "approval", "authorization", "permission", "dialog")
 private val fieldSegment = Regex("[A-Za-z_][A-Za-z0-9_-]{0,63}")
@@ -54,6 +55,28 @@ internal fun JsonElement?.panelNumber(default: Double = 0.0): Double =
 internal fun Double.panelNumberText() = if (this == toLong().toDouble()) toLong().toString() else toString()
 
 internal data class PluginControlAction(val id: String, val args: JsonObject)
+
+/** Resolve only read-only leaves. Never treat a value supplied by live data as another template. */
+internal fun ControlNode.displayValues(data: JsonElement): JsonObject {
+    var remaining = 32768
+    fun render(element: JsonElement, depth: Int): JsonElement {
+        check(depth <= 16 && --remaining >= 0)
+        val path = (element as? JsonObject)?.takeIf { it.size == 1 }?.field("$")
+        if (path != null) {
+            val result = data.lookupPluginValue(path) ?: JsonNull
+            remaining -= result.toString().length
+            check(remaining >= 0)
+            return result
+        }
+        return when (element) {
+            is JsonObject -> JsonObject(element.mapValues { render(it.value, depth + 1) })
+            is JsonArray -> JsonArray(element.map { render(it, depth + 1) })
+            else -> element
+        }
+    }
+    val resolved = runCatching { render(raw, 0).jsonObject }.getOrNull()
+    return JsonObject(resolved.orEmpty() + ("type" to JsonPrimitive(type)))
+}
 
 internal fun JsonElement?.controlAction(data: JsonElement): PluginControlAction? {
     val raw = this as? JsonObject
@@ -189,7 +212,8 @@ internal fun pluginTree(view: JsonObject, s: L10n): ControlNode {
         val item = ControlNode(path, type, raw)
         fun invalid(why: String) = item.copy(error = why)
         if (!section && type == "#section" || v2 && raw.field("role") in reservedRoles) return invalid(s.plugViewStyleReserved)
-        if (!v2 && (type in pluginInputTypes || type in controlContainers)) return invalid(s.plugInputUnavailable)
+        if (!v2 && (type in pluginInputTypes || type in controlContainers || type == "avatar" || type == "gallery"))
+            return invalid(s.plugInputUnavailable)
         if (type in pluginInputTypes) {
             if (++inputs > 32 || raw.field("label") == null && raw["label"] !is JsonObject) return invalid(s.plugInputInvalidValue)
             if (raw.flag("obscureText") || raw.flag("password") || raw.field("inputType") == "password" ||

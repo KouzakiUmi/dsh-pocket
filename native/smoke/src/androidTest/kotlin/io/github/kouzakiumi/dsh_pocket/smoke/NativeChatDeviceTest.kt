@@ -453,10 +453,10 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) { gone("home-sidebar") }
         openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
-        workspaceRpc("workspace-browse", "directoryPicker/list", JSONObject().put("path", "/home")
-            .put("home", "/home").put("entries", JSONArray()))
+        enabledNode("workspace-browse").performClick()
         node("folder-recent-0").assert(hasText("/recent/project"))
-        node("folder-cancel").performClick()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("folder-locations") }
         node("workspace-close").performClick()
         compose.waitUntil(10_000) { gone("workspace-manager") }
     }
@@ -701,7 +701,8 @@ class NativeChatDeviceTest {
             .put(JSONObject().put("name", "Host Home").put("path", home))
         val listing = JSONObject().put("path", home).put("home", home).put("crumbs", crumbs)
             .put("entries", JSONArray())
-        val args = workspaceRpc("workspace-browse", "directoryPicker/list", listing)
+        enabledNode("workspace-browse").performClick()
+        val args = workspaceRpc("folder-location-home", "directoryPicker/list", listing)
         assertEquals("The first listing must omit the path", 0, args.length())
         node("folder-path").assertTextEquals(home)
 

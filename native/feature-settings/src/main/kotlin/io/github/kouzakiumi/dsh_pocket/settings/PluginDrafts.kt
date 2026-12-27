@@ -11,6 +11,7 @@ import kotlinx.serialization.json.*
  * exact revisions posted, so typing during a slow save cannot lose the newer draft. */
 internal class PluginDrafts(
     initial: JsonElement, val strings: L10n, val jobs: CoroutineScope,
+    val asset: (suspend (String) -> ByteArray)? = null,
     private val invoke: suspend (PluginControlAction, Long?) -> Unit,
 ) {
     private class Edit(val value: JsonElement) { var clean = false }

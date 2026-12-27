@@ -295,6 +295,14 @@ class ChatComposerTest {
         // the focused window so a test key cannot land on the activity underneath.
         compose.waitUntil(5_000) { !view.hasWindowFocus() }
         field().assertIsFocused()
+        // Focus can be assigned before the dialog has accepted its input connection.
+        // A tap at the end of this short line also exercises re-entry from touch.
+        field().performClick().assertIsFocused()
+        compose.runOnIdle {
+            assertEquals("/mo", draft.text.toString())
+            assertEquals(3, draft.selection.start)
+            assertEquals(3, draft.selection.end)
+        }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         fun press(code: Int, meta: Int = 0) {
             val now = android.os.SystemClock.uptimeMillis()

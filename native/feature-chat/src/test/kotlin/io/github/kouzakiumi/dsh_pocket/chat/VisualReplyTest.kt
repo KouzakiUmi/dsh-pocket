@@ -4,10 +4,22 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun pluginVisualOnlyAcceptsStaticLeavesWithoutChatSideEffects() {
+        fun part(raw: String) = pluginVisual(Json.parseToJsonElement(raw).jsonObject)
+        assertTrue(part("""{"type":"chart","kind":"line","categories":["A","B"],"series":[{"values":[1,2]}]}""")
+            is ReplyPart.Chart)
+        assertTrue(part("""{"type":"steps","items":["one","two"]}""") is ReplyPart.Rows)
+        assertNull(part("""{"type":"confirm","id":"send"}"""))
+        assertNull(part("""{"type":"stack","children":[{"type":"confirm","id":"send"}]}"""))
+        assertNull(part("""{"type":"options","options":["send"]}"""))
+    }
+
     @Test fun guestExampleUsesTheClosedMarkdownFenceAndUnsupportedCardsRemainCode() {
         // Same fixed card as the Android guest instructions.
         val json = """{"type":"stack","title":"近 4 个月支出","children":[{"type":"metric","label":"月均","value":"¥4,180"},{"type":"chart","kind":"bar","categories":["5月","6月","7月","8月"],"series":[{"values":[3800,4100,4520,4300]}],"unit":"元"}]}"""

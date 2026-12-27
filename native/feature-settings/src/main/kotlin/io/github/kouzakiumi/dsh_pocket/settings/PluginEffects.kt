@@ -16,7 +16,13 @@ internal fun JsonElement?.pluginEffects(): List<JsonObject> = when (this) {
     else -> emptyList()
 }
 
-internal fun pluginActions(pkg: String, source: String, plugin: JsonObject): List<PluginActionSpec> = buildList {
+internal fun JsonObject.supportsPluginRequirements(features: Set<String>): Boolean = when (val requires = get("requires")) {
+    null -> true
+    is JsonArray -> requires.all { it.presetString() in features }
+    else -> false
+}
+
+internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, features: Set<String>): List<PluginActionSpec> = buildList {
     val wants = (plugin["wants"] as? JsonArray).orEmpty().mapNotNull { it.presetString() }.toSet()
     for (surface in extensionSurfaces) {
         val strip = surface == "composer.strip"
@@ -32,7 +38,7 @@ internal fun pluginActions(pkg: String, source: String, plugin: JsonObject): Lis
             else -> 12
         }
         val items = plugin.nested("contributes").rows(surface).filter {
-            it["ready"].presetFlag() != false && (it["requires"] == null || (it["requires"] as? JsonArray)?.isEmpty() == true)
+            it["ready"].presetFlag() != false && it.supportsPluginRequirements(features)
         }.distinctBy { it.field("id") }.take(if (strip) 1 else 2)
         for (item in items) {
             val id = item.field("id")?.takeIf(pluginActionName::matches) ?: continue
@@ -59,6 +65,11 @@ private val pluginPages = setOf(
 internal data class PluginEffect(
     val type: String, val text: String = "", val panel: String? = null, val data: JsonObject? = null,
 )
+
+/** The callback cannot inherit a tap that opened a chooser minutes ago. */
+internal fun JsonObject.fileCallbackEffect() = asPluginEffect(gesture = true)?.takeIf {
+    it.type == "patch" || it.type == "refresh" || it.type == "toast"
+}
 
 internal fun String.pluginCut(max: Int): String =
     if (codePointCount(0, length) <= max) this else substring(0, offsetByCodePoints(0, max))

@@ -153,6 +153,9 @@ data class ChatScreenCallbacks(
     val onWorkspaceFile: ((String) -> Unit)? = null,
     val showRequests: Boolean = true,
     val onEditor: ((TextFieldState?) -> Unit)? = null,
+    val onPreviewKey: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
+    val onExpand: ((Boolean) -> Unit)? = null,
+    val onPickMention: (() -> Boolean)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -271,7 +274,7 @@ fun ChatScreen(
             lastSubmittedQuote = draft.quote
         }
         val submitDraft: () -> Unit = {
-            currentDraft()?.let {
+            if (currentCallbacks.onPickMention?.invoke() != true) currentDraft()?.let {
                 submitted(it)
                 currentCallbacks.onSend(it)
             }
@@ -463,7 +466,9 @@ fun ChatScreen(
                     }
                 }
 
-                currentCallbacks.queuedPrompts?.invoke()
+                androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
+                    currentCallbacks.queuedPrompts?.invoke()
+                }
                 currentCallbacks.progressDock?.invoke()
                 Box(
                     modifier = Modifier
@@ -495,7 +500,8 @@ fun ChatScreen(
                             ) held = currentDraft()
                         }),
                         voice = callbacks.voice,
-                        onSlashQuery = callbacks.onSlashQuery,
+                        onSlashQuery = callbacks.onSlashQuery, onPreviewKey = callbacks.onPreviewKey,
+                        onExpand = callbacks.onExpand,
                         onReceiveImages = callbacks.onReceiveImages,
                         waitHint = waitHint,
                         footer = callbacks.modelPicker,

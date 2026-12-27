@@ -7,6 +7,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionDetailTest {
+    @Test fun cumulativeCostsBillCacheWritesAsInputAndCapacityUsesProjectedTokensFirst() {
+        val usage = SessionUsage(uncachedInput = 80, cacheRead = 30, cacheWrite = 10, output = 12,
+            pressureTokens = 5, projectedTokens = 95, contextWindow = 100)
+        assertEquals(120L, usage.input)
+        assertEquals(.25, usage.hitRate!!, 0.0)
+        assertEquals("95%", sessionPercent(usage.fraction!!))
+        assertEquals("<1%", sessionPercent(.003))
+        assertNull(usage.copy(contextWindow = 0).fraction)
+        assertEquals(5L, usage.copy(projectedTokens = null).contextTokens)
+        assertEquals((90 * 2 + 30 * .1 + 12 * 5) / 1e6, TokenPricing("USD", 2.0, .1, 5.0).estimate(usage), 1e-9)
+    }
+
     @Test fun readThenSuccessiveEditsUseTheUpdatedWindowAndCommandsInvalidateIt() {
         val read = ToolChatItem("r", "read", """{"file_path":"/root/workspace/test"}""", ToolStatus.SUCCEEDED,
             resultParts = listOf(TextPart("<content>\n8: A\n9: B\n10: C\n</content>")))

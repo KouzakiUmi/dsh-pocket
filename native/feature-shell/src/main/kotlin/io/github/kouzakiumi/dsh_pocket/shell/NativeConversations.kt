@@ -231,26 +231,31 @@ internal fun NativeConversations(
     }
     // Use the Activity's current visibility before connecting. A previous host might have
     // been disposed while hidden, and leaving an inner destination is not an Activity stop.
-    DisposableEffect(login, activityLifecycle) {
-        fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
-            context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-        )
-        val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
-        updateVisibility()
-        NativeShellBackgroundService.start(context)
-        activityLifecycle.addObserver(observer)
-        onDispose {
-            activityLifecycle.removeObserver(observer)
-            NativeShellBackgroundService.stop(context)
+    val settings = (context as? StandaloneChatHost)?.deviceSettings
+    val remote = settings?.remoteProtection?.takeIf { model.remoteHost && !model.safeMode }
+    if (remote != null) {
+        RemoteProtectionEffect(remote, model, activityLifecycle)
+    } else {
+        DisposableEffect(login, activityLifecycle) {
+            fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
+                context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            )
+            val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
+            updateVisibility()
+            NativeShellBackgroundService.start(context)
+            activityLifecycle.addObserver(observer)
+            onDispose {
+                activityLifecycle.removeObserver(observer)
+                NativeShellBackgroundService.stop(context)
+            }
         }
     }
     val selected = model.selection
     // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
     // background turn starts and completions keep updating the wake-lock gate while STOPPED.
-    val settings = (context as? StandaloneChatHost)?.deviceSettings
     val device = settings?.takeIf { model.managedLocal }
     val liveStrings by rememberUpdatedState(strings)
-    LaunchedEffect(selected, device, login) {
+    LaunchedEffect(selected, device, login, remote) {
         val liveOwner = Any()
         var live = false
         var active = false
@@ -273,7 +278,7 @@ internal fun NativeConversations(
                 }
                 if (frame.running != active) {
                     active = frame.running
-                    NativeShellBackgroundService.setWorkActive(active)
+                    if (remote == null) NativeShellBackgroundService.setWorkActive(active)
                     device?.localTurn(active)
                 }
                 // A refused or child transcript can still report a running turn.
@@ -287,7 +292,7 @@ internal fun NativeConversations(
         } finally {
             if (live) settings?.liveTurn(liveOwner, false, liveStrings)
             binding?.close()
-            NativeShellBackgroundService.setWorkActive(false)
+            if (remote == null) NativeShellBackgroundService.setWorkActive(false)
             if (active) device?.localTurn(false)
         }
     }
@@ -549,6 +554,8 @@ private fun HostDestinations(
                 val cwd = remember(entry) { frame.cwd }
                 io.github.kouzakiumi.dsh_pocket.settings.SessionArtifactsPage(
                     carrier, selected.id, strings, frame,
+                    artifactHost = profile ?: model.loginIdentity,
+                    local = remember(entry, model.managedLocal) { if (model.managedLocal) application?.localPermissions else null },
                     current = { model.selection === selected && model.owns(carrier) &&
                         selected.session.state.value.cwd == cwd && nav.currentBackStackEntry === entry },
                     onBack = { if (nav.currentBackStackEntry === entry) back() },
@@ -835,8 +842,8 @@ private fun ChatListContent(
             ) model.showNewChat(chat)
         }
         var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
-        var managing by remember(workspaceActions) { mutableStateOf(false) }
-        var browseFirst by remember(workspaceActions) { mutableStateOf(false) }
+        var managing by remember(model.loginIdentity) { mutableStateOf(false) }
+        var browseFirst by remember(model.loginIdentity) { mutableStateOf(false) }
         var chooseWorkspace by remember(workspaceActions) { mutableStateOf(false) }
         val timeline = key(chat) { rememberChatTimelineState() }
         val scope = rememberCoroutineScope()
@@ -971,7 +978,7 @@ private fun ChatListContent(
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         ChatHomeShell(
-            leading = botDrawer.leading,
+            leading = botDrawer.leading, collapseVersions = view.versions.index::collapse,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
             onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute) },
@@ -1135,7 +1142,7 @@ private fun ChatListContent(
                                     }
                                 }
                                 NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
-                                    openCall = { call = true },
+                                    openCall = { call = true }, openTerminal = { navigate(TerminalRoutePage) },
                                     drawer = if (shell.sidebarPersistent) null else drawer,
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
@@ -1192,9 +1199,25 @@ private fun ChatListContent(
                 }
             }
         }
+        val importHost = model.carrier ?: return@Surface
+        val importWorkspace = WorkspaceImportHost(
+            importHost, strings, managing, workspace?.workspaces,
+            current = { model.owns(importHost) },
+            onAuthRequired = { model.workspaceActions?.authenticationFailed() },
+            onImported = { model.refresh() },
+            canOpen = { id -> model.sessions.any { it.sessionId == id } },
+            onOpen = { row, id ->
+                model.workspaceActions?.let { actions ->
+                    model.filterWorkspace(actions, row.workspaceId)
+                    model.open(id)
+                    managing = false
+                    browseFirst = false
+                }
+            },
+        )
         if (managing && workspace != null && workspaceActions != null) {
             key(workspaceActions) {
-                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst) {
+                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace) {
                     managing = false
                     browseFirst = false
                 }
@@ -1215,6 +1238,7 @@ private fun WorkspaceDialogs(
     snapshot: WorkspaceSnapshot,
     strings: L10n,
     browseFirst: Boolean,
+    onImport: ((Workspace) -> Unit)?,
     dismiss: () -> Unit,
 ) {
     val carrier = model.carrier ?: return
@@ -1222,18 +1246,29 @@ private fun WorkspaceDialogs(
     var browsing by remember(actions) { mutableStateOf(browseFirst) }
     suspend fun submit(edit: WorkspaceEdit) = model.editWorkspace(actions, snapshot, edit, strings)
     if (browsing) {
+        val context = LocalContext.current.applicationContext
+        val permissions = remember(context, model.managedLocal) {
+            if (model.managedLocal) (context as? StandaloneChatHost)?.localPermissions else null
+        }
+        val storage by produceState(false, permissions) {
+            if (permissions != null) value = withContext(Dispatchers.IO) {
+                runCatching { permissions.read().let { it.phoneStorage && it.granted } }.getOrDefault(false)
+            }
+        }
         WorkspaceFolderPicker(
             carrier, strings,
             onDismiss = { if (browseFirst) dismiss() else browsing = false },
             onPick = { submit(WorkspaceEdit.Add(it)) },
             onAuthRequired = actions::authenticationFailed,
-            recent = prefs.recent,
+            recent = prefs.recent, managedLocal = model.managedLocal, phoneStorage = storage,
+            workingDir = model.selection?.session?.state?.value?.cwd, locationsFirst = true,
         )
     } else {
         WorkspaceManager(
             snapshot.workspaces, strings, enabled = true,
             onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
             prefs = prefs,
+            onImport = onImport,
             onPinWorkspace = { row, pinned -> model.pinWorkspace(actions, row, pinned) },
             onGroupWorkspace = { row, group -> model.groupWorkspace(actions, row, group) },
         )
@@ -1451,6 +1486,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val state = ChatScreenState(
         sessionKey = chat.key,
+        quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = frame.title ?: row?.title.orEmpty(),
         subtitle = when {
@@ -1484,15 +1520,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         draftClearToken = chat.clearToken,
     )
     var slash by remember(chat) { mutableStateOf<String?>(null) }
-    var catalog by remember(actions) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(actions, slash != null) {
+    val candidates = remember(chat) { ComposerPicker() }
+    var catalog by remember(chat, actions, strings) { mutableStateOf(model.lastCommands(strings)) }
+    LaunchedEffect(actions, slash != null, strings) {
         if (actions != null && slash != null) {
-            catalog = try {
-                actions.commands.commandNames()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
+            val next = host.commandCatalog(chat.id, strings)
+            if (model.selection === chat && model.owns(host) && chat.owns(actions)) {
+                model.cacheCommands(chat, strings, next)
+                catalog = next
             }
         }
     }
@@ -1522,127 +1557,140 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
                 voice.cancel()
                 voice.stopReading()
-                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation) {
+                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images) {
                     chat.generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
         }
     }
+    fun execute(command: String, draft: ChatDraftSubmission) {
+        if (actions == null || !chat.owns(actions) || chat.busy || images.busy || model.selection !== chat) return
+        voice.cancel()
+        voice.stopReading()
+        when (command.substringBefore(' ').substringBefore('\n').substringBefore('\t')) {
+            "/" -> Unit
+            "/model" -> { chat.accept(draft.text); chooseModel = true }
+            "/export" -> { chat.accept(draft.text); openExport() }
+            "/terminal" -> { chat.accept(draft.text); openTerminal() }
+            "/features" -> { chat.accept(draft.text); openFeatures() }
+            "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
+            else -> model.command(chat, actions, draft, strings.chatCommandFailed, resolved = command)
+        }
+    }
     val workspaceCwd = frame.cwd
-    ChatScreen(state, strings, ChatScreenCallbacks(
-        showRequests = !callOpen, onEditor = { editor.field = it },
-        loadImage = imageLoader,
-        workspaceCwd = workspaceCwd,
-        onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
-        voice = dictation,
-        onOpenDetails = openDetails, headerActions = headerActions,
-        onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
-        modelPicker = {
-            ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
-                chooseModel = true
-            }
-        },
-        progressDock = {
-            if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
-                host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
-                current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
-                stopping = chat.stopping, pending = manualRequests)
-        },
-        queuedPrompts = {
-            if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
-            SlashChoices(query, catalog, !chat.busy) { command ->
-                chat.draft = slashCompletion(chat.draft, command).text
-                chat.draftVersion++
-            }
-            if (actions != null && chat.grant != null) {
-                TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
-                    Text(strings.chatAllowSessionBypass + " · " + strings.commonClose)
+    WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
+        ChatScreen(state, strings, ChatScreenCallbacks(
+            showRequests = !callOpen, onEditor = { editor.field = it },
+            onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
+            loadImage = imageLoader,
+            workspaceCwd = workspaceCwd,
+            onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
+            voice = dictation,
+            onOpenDetails = openDetails, headerActions = headerActions,
+            onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
+            modelPicker = {
+                ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
+                    chooseModel = true
                 }
-            }
-            generation?.let { selected ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
-                        Text(selected.summary(strings), maxLines = 2)
-                    }
-                    TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+            },
+            progressDock = {
+                if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
+                    host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
+                    current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
+                    stopping = chat.stopping, pending = manualRequests)
+            },
+            queuedPrompts = {
+                if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
+                ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
+                    actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
+                    execute("/$name", ChatDraftSubmission(chat.draft))
                 }
-            }
-            if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
-                ChatQueue(model, chat, frame, actions, strings)
-            }
-        },
-        replyActions = { reply ->
-            val active = voice.reading && reading == reply.id
-            ChatReplyVoiceButton(active, strings) {
-                if (active) voice.stopReading() else {
-                    reading = reply.id
-                    voice.read(reply.text)
-                }
-            }
-        },
-        onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
-        onSendOptions = sendPrompt,
-        onSend = { draft ->
-            val line = draft.text.trim()
-            if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
-                draft.text != chat.importedText
-            ) {
-                if (actions != null && !images.busy && images.attachments.isEmpty()) {
-                    voice.cancel()
-                    voice.stopReading()
-                    when (line) {
-                        "/" -> Unit
-                        "/model" -> { chat.accept(draft.text); chooseModel = true }
-                        "/export" -> { chat.accept(draft.text); openExport() }
-                        "/terminal" -> { chat.accept(draft.text); openTerminal() }
-                        "/features" -> { chat.accept(draft.text); openFeatures() }
-                        "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
-                        else -> model.command(chat, actions, draft, strings.chatCommandFailed)
+                if (actions != null && chat.grant != null) {
+                    TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
+                        Text(strings.chatAllowSessionBypass + " · " + strings.commonClose)
                     }
                 }
-            } else sendPrompt(draft, null)
-        },
-        onDraftChanged = {
-            if (it != chat.importedText) chat.importedText = null
-            chat.draft = it
-        },
-        onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
-        onQuestionEdit = { ticket ->
-            if (actions != null) editScope.launch {
-                model.holdQuestion(chat, actions, ticket)
-            }
-        },
-        onHoldQuestion = actions?.let { current ->
-            { ticket -> model.holdQuestion(chat, current, ticket) }
-        },
-        onWatchQuestionTimeout = actions?.let { current ->
-            { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
-        },
-        onClaimQuestionWait = actions?.let { current ->
-            { ticket, listener -> model.claimQuestionWait(chat, current, ticket, listener) }
-        },
-        onAnswerContinued = { question, answers ->
-            if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
-        },
-        onRespond = { ticket, outcome ->
-            if (actions != null) model.reply(chat, actions, ticket, outcome,
-                if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
-        },
-        onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
-        onDismissError = { model.error = null },
-        onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
-        onOpenDrawer = drawer,
-        onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
-        onRemoveAttachment = images::remove, onReceiveImages = images::receive,
-        onFork = actions?.let { available -> { item ->
-            item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
-        } },
-        onEdit = actions?.let { available -> { item ->
-            if (item.files.isEmpty() && item.images.isEmpty()) {
-                model.fork(chat, available, item.seq, withoutAppNotes(item.text), strings.stateChatForkUnavailable)
-            } else model.error = strings.stateChatAttachmentInvalid
-        } },
-        onLink = chatLinkHandler(model, chat, inbox, strings),
-    ), Modifier.imePadding(), timeline = timeline)
+                generation?.let { selected ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
+                            Text(selected.summary(strings), maxLines = 2)
+                        }
+                        TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+                    }
+                }
+                if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
+                    ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
+                        !images.busy && images.attachments.isEmpty() && !callOpen && generation == null &&
+                            voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
+                    })
+                }
+            },
+            replyActions = { reply ->
+                val active = voice.reading && reading == reply.id
+                ChatReplyVoiceButton(active, strings) {
+                    if (active) voice.stopReading() else {
+                        reading = reply.id
+                        voice.read(reply.text)
+                    }
+                }
+            },
+            onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
+            onSendOptions = sendPrompt,
+            onSend = { draft ->
+                val line = draft.text.trim()
+                if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+                    draft.text != chat.importedText
+                ) {
+                    val command = resolveCommand(catalog, line.drop(1))
+                    when {
+                        line == "/" -> Unit
+                        command?.skill == true -> sendPrompt(draft, null)
+                        command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
+                        actions != null && !images.busy && images.attachments.isEmpty() ->
+                            model.command(chat, actions, draft, strings.chatCommandFailed)
+                    }
+                } else sendPrompt(draft, null)
+            },
+            onDraftChanged = {
+                if (it != chat.importedText) chat.importedText = null
+                chat.draft = it
+            },
+            onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
+            onQuestionEdit = { ticket ->
+                if (actions != null) editScope.launch {
+                    model.holdQuestion(chat, actions, ticket)
+                }
+            },
+            onHoldQuestion = actions?.let { current ->
+                { ticket -> model.holdQuestion(chat, current, ticket) }
+            },
+            onWatchQuestionTimeout = actions?.let { current ->
+                { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
+            },
+            onClaimQuestionWait = actions?.let { current ->
+                { ticket, listener -> model.claimQuestionWait(chat, current, ticket, listener) }
+            },
+            onAnswerContinued = { question, answers ->
+                if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
+            },
+            onRespond = { ticket, outcome ->
+                if (actions != null) model.reply(chat, actions, ticket, outcome,
+                    if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
+            },
+            onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
+            onDismissError = { model.error = null },
+            onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
+            onOpenDrawer = drawer,
+            onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
+            onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+            onFork = actions?.let { available -> { item ->
+                item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
+            } },
+            onQuote = { chat.restoredQuote = it },
+            onRemoveQuote = { chat.restoredQuote = null },
+            onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
+            onLink = chatLinkHandler(model, chat, inbox, strings),
+        ), Modifier.imePadding(), timeline = timeline)
+    }
 }

@@ -10,6 +10,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeShellBackgroundTest {
+    @Test fun remoteProtectionBalancesOnlyRealVisibilityChangesAndRetiresBeforeLastStop() {
+        val events = mutableListOf<String>()
+        val service = object : RemoteProtectionHost {
+            override fun active(enabled: Boolean) { events += "connected=$enabled" }
+            override fun visible(started: Boolean) { events += "started=$started" }
+            override fun work(running: Boolean) = error("unexpected work")
+            override fun preferences(audio: Boolean, location: Boolean) = error("unexpected change")
+            override fun location() = RemoteLocation.Unknown
+        }
+        val login = RemoteProtectionBinding(service)
+        listOf(false, true, true, false, false, true).forEach(login::visible)
+        login.close()
+        login.close()
+        login.visible(true)
+        assertEquals(listOf("connected=true", "started=true", "started=false", "started=true",
+            "connected=false", "started=false"), events)
+    }
+
+    @Test fun openingSystemSettingsNeverCountsAsGrantingBackgroundLocation() {
+        assertEquals(LocationAction.Request, RemoteLocation.Unknown.action(false, false))
+        assertEquals(LocationAction.Request, RemoteLocation.Unknown.action(true, true))
+        assertEquals(LocationAction.Details, RemoteLocation.Unknown.action(true, false))
+        assertEquals(LocationAction.Details, RemoteLocation.Foreground.action(false, false))
+        assertEquals(LocationAction.System, RemoteLocation.Disabled.action(false, false))
+        assertEquals(LocationAction.Enable, RemoteLocation.Ready.action(false, false))
+    }
+
     @Test fun backgroundRetryRequiresANewRecordInsideTheKeptSessionWindow() {
         val notice = BackgroundTransportNotice()
         val previous = NativeTransportRetry(4, 100)

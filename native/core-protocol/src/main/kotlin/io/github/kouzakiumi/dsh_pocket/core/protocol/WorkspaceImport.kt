@@ -134,31 +134,31 @@ internal suspend fun readImportOutcome(
             invalidImport()
         }
         val row = raw as? JsonObject ?: invalidImport()
-        when (row.text("type")) {
-            "export" -> progress(WorkspaceImportStep.Export(row.text("state")))
+        when (row.importField("type")) {
+            "export" -> progress(WorkspaceImportStep.Export(row.importField("state")))
             "download" -> progress(WorkspaceImportStep.Download(row.count("received"), row.optionalCount("total")))
             "progress" -> progress(WorkspaceImportStep.Write(row.count("done"), row.count("total")))
             "outcome" -> {
                 val result = row["outcome"] as? JsonObject ?: invalidImport()
                 if (!result.flag("ok")) {
                     val error = result["error"] as? JsonObject ?: invalidImport()
-                    error.text("message") // Validate, never display potentially sensitive raw Host diagnostics.
-                    return WorkspaceImportResult.Failure(error.text("reason"))
+                    error.importField("message") // Validate, never display potentially sensitive raw Host diagnostics.
+                    return WorkspaceImportResult.Failure(error.importField("reason"))
                 }
                 val value = result["value"] as? JsonObject ?: invalidImport()
-                if (value.text("workspaceId") != workspace) invalidImport()
+                if (value.importField("workspaceId") != workspace) invalidImport()
                 val sessions = value["sessionIds"] as? JsonArray ?: invalidImport()
                 val skipped = value["skipped"] as? JsonArray ?: invalidImport()
                 return WorkspaceImportResult.Done(
-                    workspace, value.text("workspacePath"),
+                    workspace, value.importField("workspacePath"),
                     sessions.map { it.importText().takeIf(String::isNotBlank) ?: invalidImport() },
                     value.count("conversationCount"), value.count("omittedByLimit"),
                     skipped.map {
                         val entry = it as? JsonObject ?: invalidImport()
                         WorkspaceImportResult.Skip(
-                            entry.text("conversationId"),
+                            entry.importField("conversationId"),
                             entry["title"]?.takeUnless { title -> title == JsonNull }?.importText(),
-                            entry.text("reason"),
+                            entry.importField("reason"),
                         )
                     },
                     result.optionalCount("reusedExportAt"),
@@ -170,7 +170,7 @@ internal suspend fun readImportOutcome(
 }
 
 private fun JsonElement.importText() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalidImport()
-private fun JsonObject.text(key: String) = this[key]?.importText() ?: invalidImport()
+private fun JsonObject.importField(key: String) = this[key]?.importText() ?: invalidImport()
 private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }
     ?.booleanOrNull ?: invalidImport()
 private fun JsonObject.count(key: String) = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }

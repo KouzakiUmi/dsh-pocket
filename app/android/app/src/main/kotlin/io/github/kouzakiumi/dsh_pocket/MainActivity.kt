@@ -50,6 +50,9 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
         if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == packageName) launcherIcons.install()
         QrRuntime.install(MlKitRuntime::initialize)
         PluginWebHost.views = object : PluginWebViews {
+            override val pluginMedia by lazy { io.github.kouzakiumi.dsh_pocket.nativemedia.PocketPluginMedia() }
+            override val pluginFileBudget: (Int, Int, Int) -> io.github.kouzakiumi.dsh_pocket.settings.PluginFileBudget =
+                { count, bytes, total -> io.github.kouzakiumi.dsh_pocket.nativefiles.SelectedFileBudget(count, bytes, total) }
             override fun acceptsDocument(uri: android.net.Uri) =
                 io.github.kouzakiumi.dsh_pocket.web.WebFilePolicy.isExternalContent(uri.toString(), packageName)
             override fun acceptedTypes(raw: List<String>) =

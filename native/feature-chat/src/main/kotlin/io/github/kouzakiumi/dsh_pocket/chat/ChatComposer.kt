@@ -80,6 +80,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -193,7 +194,7 @@ private const val AlwaysWraps = 200
  * The caller applies window insets (`imePadding()`), shows the slash palette and pickers,
  * and plays send/stop feedback.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ChatComposer(
     draft: TextFieldState,
@@ -215,6 +216,7 @@ fun ChatComposer(
     onReceiveImages: ((List<Uri>) -> Unit)? = null,
     /** Hardware keys go here first (slash or mention picker); return true to consume. */
     onPreviewKey: ((KeyEvent) -> Boolean)? = null,
+    onExpand: ((Boolean) -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     placeholder: String? = null,
     runningHint: String? = null,
@@ -285,7 +287,9 @@ fun ChatComposer(
         keys.reset()
         refocus = draft.selection
         fullscreen = open
+        onExpand?.invoke(open)
     }
+    LaunchedEffect(voiceActive) { if (voiceActive) onExpand?.invoke(false) }
     val contentResolver = LocalContext.current.contentResolver
     val receiveImages by rememberUpdatedState(onReceiveImages)
     val slashListener by rememberUpdatedState(onSlashQuery)
@@ -353,6 +357,12 @@ fun ChatComposer(
             focused = it.isFocused
             if (!it.isFocused) keys.reset()
         }
+        // A hardware key in the dialog can reach the soft keyboard before preview.
+        // Let the IME finish any active composition, otherwise own editor shortcuts
+        // in both paths (physical keyboard and forwarded/Compose key events).
+        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+            fullscreen && draft.composition?.collapsed != false && handleKey(event)
+        }
         .onPreviewKeyEvent(::handleKey)
         .focusRequester(requester)
     if (onReceiveImages != null && !controls.readOnly) {
@@ -374,6 +384,8 @@ fun ChatComposer(
             state = draft,
             modifier = if (fullscreen) fieldModifier.fillMaxSize() else fieldModifier,
             readOnly = controls.readOnly,
+            inputTransformation = if (onPreviewKey != null) referenceInput else null,
+            outputTransformation = if (onPreviewKey != null) referenceOutput else null,
             textStyle = textStyle,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             lineLimits = if (fullscreen) TextFieldLineLimits.MultiLine()
@@ -748,6 +760,7 @@ private fun AttachmentKey(labels: ChatComposerLabels, onPlus: (() -> Unit)?, onE
         shape = composerKeyShape(),
         fill = if (armed) colors.primaryContainer else colors.onSurface.copy(alpha = 0.06f),
     ) {
+        SessionContextRing(composerKeyShape(), Modifier.size(KeySize))
         Icon(
             if (armed) ChatComposerIcons.Send else ChatComposerIcons.Add,
             contentDescription = null,

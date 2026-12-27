@@ -265,7 +265,10 @@ internal fun DeviceSettingsPage(
             }
             ShellPage.SystemAccess -> item { AccessRows(strings, notificationsOnly = false, launch = ::launch) }
             ShellPage.Background -> item {
-                if (device != null) ProtectionRows(strings, device, ::launch)
+                if (device != null) {
+                    ProtectionRows(strings, device, ::launch)
+                    device.remoteProtection?.let { RemoteProtectionRows(strings, it, ::launch) }
+                }
                 else Text(strings.backgroundProtectionUnavailable, Modifier.padding(16.dp))
             }
             ShellPage.Privacy -> item {
@@ -381,7 +384,7 @@ private fun AccessRows(strings: L10n, notificationsOnly: Boolean, launch: (Inten
     }
 }
 
-private fun appInfo(context: Context) =
+internal fun appInfo(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
 
 @Composable

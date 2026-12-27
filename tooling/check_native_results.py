@@ -16,7 +16,7 @@ SUITES = {
             "WorkspaceFileHttpTest", "WorkspaceFileClientTest", "WorkspaceFileUploadTest",
             "ProviderApiTest",
             "SshForwardedLoginTest",
-            "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatProgressTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
+            "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "SessionRowsTest", "WorkspaceImportTest", "NativeChatProgressTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": (
             "ApkInstallerFailureTest", "L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest", "ChatViewPrefsTest",
@@ -28,11 +28,11 @@ SUITES = {
         "feature-ssh": ("SshBookTest", "ManagedDshTest", "SshForwardTest", "SshLocalFixtureTest"),
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
-        "feature-relay": ("RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
-        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
+        "feature-relay": ("WorkspaceBackupTest", "RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
+        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
-            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
+            "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "NativeSettingsSearchIndexTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest", "PocketReleaseTest",
         ),
@@ -49,7 +49,7 @@ SUITES = {
         "feature-phone": ("PhoneSettingsTest",),
         "feature-chat": (
             "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "SessionDetailScreenTest", "ChatTimelineTest", "ChatScreenTest",
-            "NativeComposerPaletteTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",
+            "NativeComposerPaletteTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceImportPaneTest", "WorkspaceFolderPickerTest",
         ),
         "core-platform": (
             "FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest",
@@ -71,6 +71,14 @@ def suite_modules(suite, group=None):
         return modules
     if suite == "device" and group == "conversations":
         return {name: modules[name] for name in ("core-platform", "feature-chat", "feature-agent", "feature-settings", "feature-shell")}
+    if suite == "device" and group in ("chat", "settings", "platform"):
+        def runner(name):
+            if name in ("feature-chat", "feature-agent"):
+                return "chat"
+            if name in ("feature-settings", "feature-shell"):
+                return "settings"
+            return "platform"
+        return {name: cases for name, cases in modules.items() if name != "smoke" and runner(name) == group}
     if suite != "device" or group not in ("smoke", "compose"):
         sys.exit("Unknown test group")
     return {name: cases for name, cases in modules.items() if (name == "smoke") == (group == "smoke")}
@@ -93,4 +101,7 @@ def verify(suite, group=None):
 
 
 if __name__ == "__main__":
-    verify(*sys.argv[1:])
+    if len(sys.argv) == 3 and sys.argv[1] == "tasks":
+        print(" ".join(f":{name}:connectedDebugAndroidTest" for name in suite_modules("device", sys.argv[2])))
+    else:
+        verify(*sys.argv[1:])

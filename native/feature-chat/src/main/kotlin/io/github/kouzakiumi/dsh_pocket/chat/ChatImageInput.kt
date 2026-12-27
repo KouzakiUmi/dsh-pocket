@@ -32,7 +32,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -89,6 +91,30 @@ internal sealed interface LoadedChatPart {
 /** One decoded pick, ready to show and send. */
 internal class LoadedChatImage(val image: PromptImage, override val byteCount: Int, val preview: Any?) : LoadedChatPart
 
+/** Recovered before opening the fork, using the active session's attachment reader only. */
+class ReplyImages internal constructor(internal val loaded: List<LoadedChatImage>) {
+    val attachments = loaded.map { ChatComposerAttachment(UUID.randomUUID().toString(), it.image.name ?: "image", it.preview) }
+}
+
+suspend fun readReplyImages(
+    images: List<ImageAttachment>, read: (suspend (ImageAttachment) -> ByteArray)?,
+): ReplyImages {
+    require(images.size <= MaxChatImages)
+    var remaining = MaxChatImagesTotalBytes
+    val loaded = images.mapIndexed { index, image ->
+        val bytes = checkNotNull(read)(image)
+        require(bytes.size in 1..minOf(MaxChatImageBytes, remaining))
+        remaining -= bytes.size
+        withContext(Dispatchers.Default) {
+            val type = sniffImageType(bytes) ?: image.mediaType
+            val name = image.name?.trim()?.takeIf { it.isNotEmpty() } ?: imageFileName("image-${index + 1}", type)
+            val thumbnail = try { decodeUpright(bytes, ThumbnailSide) } catch (_: OutOfMemoryError) { null }
+            LoadedChatImage(PromptImage.fromBytes(bytes, type, name), bytes.size, checkNotNull(thumbnail))
+        }
+    }
+    return ReplyImages(loaded)
+}
+
 private class LoadedChatFile(val file: IncomingShareFile) : LoadedChatPart {
     override val byteCount get() = file.bytes.size
 }
@@ -101,7 +127,17 @@ internal fun interface ChatImageLoader {
     fun load(uri: Uri): LoadedChatImage?
 }
 
-private class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatPart)
+internal class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatPart)
+
+/** Immutable, in-memory originals for a prompt the phone itself sent. A removed file needs a fresh upload. */
+class QueuedChatAttachments internal constructor(internal val entries: List<ChatInputEntry>) {
+    val attachments = entries.map { it.attachment }
+    val images = entries.mapNotNull { (it.loaded as? LoadedChatImage)?.image }
+    val files = entries.mapNotNull { entry ->
+        val file = (entry.loaded as? LoadedChatFile)?.file ?: return@mapNotNull null
+        ChatFileDraft(entry.attachment.id, file.name, file.bytes)
+    }
+}
 
 /**
  * One shared count and memory budget for the images and files of this conversation.
@@ -117,6 +153,10 @@ class ChatImageInput internal constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + main)
     private var entries by mutableStateOf(emptyList<ChatInputEntry>())
+    // Only in this session and only for this phone's own sent queue entries. A server file reference
+    // alone is never sufficient to reconstruct an upload. Reuse the tray's original attachment budget.
+    private val queued = linkedMapOf<String, List<ChatInputEntry>>()
+    private val seenQueued = mutableSetOf<String>()
     private var pending by mutableIntStateOf(0)
     private var generation = 0
     private var queue = Mutex()
@@ -184,6 +224,55 @@ class ChatImageInput internal constructor(
 
     fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
 
+    /** A late result must not append to another conversation or to the user's newer picks. */
+    fun restoreReplyImages(key: String, images: ReplyImages): Boolean {
+        if (closed || busy || key != sessionKey || entries.isNotEmpty() || cameraFile != null) return false
+        entries = images.loaded.mapIndexed { index, loaded -> ChatInputEntry(images.attachments[index], loaded) }
+        return true
+    }
+
+    fun retainQueued(requestId: String, ids: List<String>) {
+        if (closed || ids.isEmpty() || ids != entries.map { it.attachment.id }) return
+        retainQueued(requestId, QueuedChatAttachments(entries))
+    }
+
+    fun retainQueued(requestId: String, payload: QueuedChatAttachments) {
+        if (closed) return
+        queued[requestId] = payload.entries
+        while (queued.values.sumOf { parts -> parts.sumOf { it.loaded.byteCount.toLong() } } > MaxChatImagesTotalBytes ||
+            queued.size > MaxChatImages) discardQueued(queued.keys.first())
+    }
+
+    fun discardQueued(requestId: String) {
+        queued.remove(requestId)
+        seenQueued.remove(requestId)
+    }
+
+    fun queuedAttachments(requestId: String, count: Int): QueuedChatAttachments? =
+        queued[requestId]?.takeIf { !closed && it.size == count }?.let(::QueuedChatAttachments)
+
+    fun restoreQueued(payload: QueuedChatAttachments): Boolean {
+        if (closed || busy || entries.isNotEmpty() || cameraFile != null) return false
+        entries = payload.entries
+        return true
+    }
+
+    fun reconcileQueued(inbox: Set<String>, items: List<ChatItem>) {
+        if (queued.isEmpty()) return
+        for (id in queued.keys.toList()) {
+            if (id in inbox) seenQueued += id
+            else if (id in seenQueued || items.any { it is UserChatItem && it.requestId == id }) discardQueued(id)
+        }
+    }
+
+    /** Capture an immutable receipt before removeQueueItem. Its event can arrive ahead of the RPC response. */
+    fun queuedRestore(requestId: String, count: Int): (() -> Boolean)? {
+        val previous = queuedAttachments(requestId, count) ?: return null
+        return {
+            restoreQueued(previous).also { if (it) discardQueued(requestId) }
+        }
+    }
+
     private fun enqueue(uris: List<Uri>, files: Boolean, photo: File? = null) {
         if (closed || uris.isEmpty()) return
         val owner = generation
@@ -243,6 +332,8 @@ class ChatImageInput internal constructor(
 
     internal fun close() {
         closed = true
+        queued.clear()
+        seenQueued.clear()
         clear()
         scope.cancel()
     }

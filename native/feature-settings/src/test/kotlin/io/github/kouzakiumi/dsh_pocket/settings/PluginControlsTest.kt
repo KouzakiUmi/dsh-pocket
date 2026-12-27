@@ -9,6 +9,35 @@ import org.junit.Test
 class PluginControlsTest {
     private val s = L10n.forTag("en")
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    @Test fun imageSourcesStayInTheOwningPackageAndRejectUnboundedPictures(): Unit = runBlocking {
+        val reads = mutableListOf<String>()
+        val asset: suspend (String) -> ByteArray = { reads.add(it); byteArrayOf(1, 2) }
+        assertArrayEquals(byteArrayOf(1, 2), pluginImageBytes("data:image/gif;base64,AQI=", asset))
+        assertArrayEquals(byteArrayOf(1, 2), pluginImageBytes("asset:icons/a.png", asset))
+        assertEquals("dsh-go/v1/assets/@org/pkg/icons/a.png", pluginAssetPath("@org/pkg", "asset:icons/a.png"))
+        for (src in listOf("https://example.test/track.jpg", "/uploads/a.png", "data:image/svg+xml;base64,AQI=",
+            "asset:a/%2e%2e/another/x.gif", "asset:.bad/.x.jpg", "asset:x.png?token", "asset:~/../x.png",
+            "asset:x.jpeg/../x.png", "data:image/png;base64," + "a".repeat(65_536))) {
+            assertTrue(runCatching { pluginImageBytes(src, asset) }.isFailure)
+        }
+        assertEquals(listOf("asset:icons/a.png"), reads)
+        assertTrue(validPluginPicture(2000, 2000))
+        assertFalse(validPluginPicture(4097, 1))
+        assertFalse(validPluginPicture(4096, 4096))
+        assertNotNull(pluginTree(json("""{"type":"gallery","items":[]}"""), s).error)
+    }
+
+    @Test fun optionsKeepStableValuesAndVisualDataDoesNotBecomeAnotherTemplate() {
+        val node = pluginTree(json("""{"type":"options","id":"pick","options":{"$":"data.choices"}}"""), s)
+        val data = json("""{"choices":[{"label":"A","value":"1"},{"label":"duplicate","value":"1"},
+            {"label":"B","description":"second"}],"series":{"$":"data.other"},"other":42}""")
+        val resolved = node.displayValues(data)
+        assertEquals(listOf(PluginOption("A", "1", null), PluginOption("B", "B", "second")), resolved.pluginOptions())
+        val chart = pluginTree(json("""{"type":"chart","series":{"$":"data.series"}}"""), s)
+        assertEquals(json("""{"$":"data.other"}"""), chart.displayValues(data)["series"])
+        assertTrue("options" in pluginComponents.split(","))
+    }
     private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},
         "children":[{"type":"textField","bind":"data.name","label":"Name","required":true,"onChange":"changed"},
             {"type":"number","bind":"data.count","label":"Count","min":1,"max":10},

@@ -1,7 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -12,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,7 +19,6 @@ import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
-import io.github.kouzakiumi.dsh_pocket.settings.share.ORIGIN
 import io.github.kouzakiumi.dsh_pocket.settings.share.marketShareCode
 import java.time.Instant
 import java.time.ZoneId
@@ -130,7 +126,6 @@ internal fun MarketDetails(
     onSelect: (PluginChange) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     var failedShare by remember { mutableStateOf(false) }
     var shareCode by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<String?>(null) }
@@ -214,16 +209,5 @@ internal fun MarketDetails(
             AsyncImage(image, s.commonClose, Modifier.fillMaxSize().clickable { preview = null })
         }
     }
-    shareCode?.let { code ->
-        val link = if (entry.listed) "$ORIGIN/p/" + Uri.encode(entry.name) else "$ORIGIN/share/#p=$code"
-        DshBottomSheet({ shareCode = null }, title = s.pluginsPluginShareTitle, subtitle = entry.title) {
-            DshSettingsRow(s.commonCopyLink, onClick = { context.copyForumLink(link); shareCode = null })
-            DshSettingsRow(s.stateShareCode, value = s.commonCopy, onClick = { context.copyForumLink(code); shareCode = null })
-            DshSettingsRow(s.pluginsShareLink, onClick = {
-                val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
-                failedShare = runCatching { context.startActivity(Intent.createChooser(share, s.commonShare)) }.isFailure
-                shareCode = null
-            })
-        }
-    }
+    shareCode?.let { code -> MarketShareSheet(s, entry, code) { shareCode = null } }
 }

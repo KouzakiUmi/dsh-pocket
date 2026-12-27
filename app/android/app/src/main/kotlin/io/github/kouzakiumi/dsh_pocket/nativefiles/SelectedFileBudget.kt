@@ -10,7 +10,7 @@ internal class SelectedFileBudget(
      * file up to [OWN_MAX]. Plugins never get it (lib/plugins/native/native_effects.dart).
      */
     own: Boolean = false,
-) {
+) : io.github.kouzakiumi.dsh_pocket.settings.PluginFileBudget {
     private val counts = mutableMapOf<String, Int>()
     private var total = 0
 
@@ -27,16 +27,16 @@ internal class SelectedFileBudget(
         const val OWN_MAX = 30 * 1024 * 1024
     }
 
-    fun metadata(sizes: List<Long?>) {
+    override fun metadata(sizes: List<Long?>) {
         require(sizes.size in 1..maxFiles) { "too-many-files" }
         require(sizes.all { it == null || it in 0..maxBytes.toLong() }) { "too-large" }
         require(sizes.filterNotNull().sum() <= maxTotalBytes.toLong()) { "too-large" }
     }
 
     /** One extra byte is enough to detect a dishonest size even at the exact cap. */
-    fun chunkSize(handle: String): Int = minOf(64 * 1024, maxBytes - (counts[handle] ?: 0) + 1, maxTotalBytes - total + 1)
+    override fun chunkSize(handle: String): Int = minOf(64 * 1024, maxBytes - (counts[handle] ?: 0) + 1, maxTotalBytes - total + 1)
 
-    fun accept(handle: String, bytes: Int) {
+    override fun accept(handle: String, bytes: Int) {
         val next = (counts[handle] ?: 0).toLong() + bytes
         require(bytes >= 0 && next <= maxBytes && total.toLong() + bytes <= maxTotalBytes) { "too-large" }
         counts[handle] = next.toInt()
