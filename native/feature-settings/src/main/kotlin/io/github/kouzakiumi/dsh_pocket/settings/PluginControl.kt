@@ -4,15 +4,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualPart
 import kotlinx.serialization.json.*
 
 @Composable
@@ -43,6 +46,11 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
     fun array(key: String) = (drafts.resolve(raw[key]) as? JsonArray).orEmpty()
     when (node.type) {
         in pluginInputTypes -> PluginInput(node, drafts)
+        "options", "confirm" -> PluginChoices(node, drafts)
+        "chart", "compare", "steps", "callout" -> {
+            val data = drafts.data
+            PluginVisualPart(remember(node, data) { node.displayValues(data) }, s)
+        }
         "stack", "#section" -> Children(children, drafts)
         "form" -> Column(Modifier.fillMaxWidth()) {
             text("label")?.let { Text(it, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.titleMedium) }
@@ -199,5 +207,73 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             }
         }
         else -> Text(s.plugInputUnavailable, color = muted)
+    }
+}
+
+internal data class PluginOption(val label: String, val value: String, val detail: String?)
+
+internal fun JsonObject.pluginOptions(): List<PluginOption> =
+    (get("options") as? JsonArray).orEmpty().asSequence().mapNotNull { raw ->
+        val item = raw as? JsonObject
+        val text = (item?.get("label") ?: raw).panelText(80)?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+        PluginOption(text, item?.field("value")?.pluginCut(200) ?: text, item?.get("description").panelText(200))
+    }.distinctBy { it.value }.take(8).toList()
+
+@Composable
+private fun PluginChoices(node: ControlNode, drafts: PluginDrafts) {
+    val s = drafts.strings
+    // A bound id would let the data stream invent an action, even on an otherwise read-only control.
+    val action = node.raw.field("id")?.takeIf(pluginActionName::matches)
+    val enabled = action != null && drafts.busy[node.path] != true
+    val data = drafts.data
+    val body = remember(node, data) { node.displayValues(data) }
+    fun send(args: JsonObject) {
+        if (action != null) drafts.tap(node.path, buildJsonObject { put("id", action); put("args", args) })
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (node.type == "confirm") {
+            if (action != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = enabled, modifier = Modifier.weight(1f),
+                    onClick = { send(buildJsonObject { put("confirmed", false) }) }) {
+                    Text(body.field("cancelLabel")?.pluginCut(12) ?: s.commonCancel)
+                }
+                Button(enabled = enabled, modifier = Modifier.weight(1f),
+                    onClick = { send(buildJsonObject { put("confirmed", true) }) }) {
+                    Text(body.field("confirmLabel")?.pluginCut(12) ?: s.commonConfirm)
+                }
+            }
+        } else {
+            val options = remember(body) { body.pluginOptions() }
+            val multi = body.flag("multi") || body.field("multi") == "true"
+            val initial = when (val value = body["selected"]) {
+                is JsonArray -> value.take(32).mapNotNull { it.presetString() }.toSet()
+                else -> setOfNotNull(value.presetString())
+            }
+            var local by remember(body) { mutableStateOf(initial) }
+            var before by remember(body) { mutableStateOf(initial) }
+            val selected = if (drafts.errors[node.path] == null) local else before
+            for ((index, option) in options.withIndex()) {
+                val active = option.value in selected
+                val modifier = Modifier.fillMaxWidth().testTag("plugin-option:" + node.path + ":" + index)
+                    .toggleable(active, enabled, role = if (multi) Role.Checkbox else Role.RadioButton) {
+                        before = selected
+                        local = if (!multi) setOf(option.value) else if (active) selected - option.value else selected + option.value
+                        send(buildJsonObject {
+                            if (multi) putJsonArray("values") {
+                                for (row in options) if (row.value in local) add(row.value)
+                            } else put("value", option.value)
+                        })
+                    }
+                Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (multi) Checkbox(active, onCheckedChange = null)
+                    else RadioButton(active, onClick = null)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(option.label)
+                        option.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        }
+        drafts.errors[node.path]?.let { PluginError(it) }
     }
 }
