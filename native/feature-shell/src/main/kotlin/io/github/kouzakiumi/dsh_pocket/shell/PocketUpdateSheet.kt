@@ -279,6 +279,7 @@ private fun RoutePicker(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PocketUpdateSheet(
     state: PocketUpdateStatus, s: L10n, canInstall: Boolean, onPair: (() -> Unit)?,
