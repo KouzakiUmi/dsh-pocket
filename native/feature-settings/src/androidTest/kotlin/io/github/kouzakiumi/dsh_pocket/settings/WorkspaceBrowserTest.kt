@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -15,14 +16,21 @@ import androidx.compose.ui.test.*
 import androidx.core.app.ActivityOptionsCompat
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.io.ByteArrayOutputStream
+import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaEdit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewArtifactChanged
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import org.junit.Rule
@@ -71,6 +79,63 @@ class WorkspaceBrowserTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun viewerChecksThumbnailRevisionBeforeReadingAndEditingTheSelectedImage() {
+        val image = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val base64 = Base64.getEncoder().encodeToString(image)
+        val path = "out/result.png"
+        val host = Host { endpoint, args ->
+            assertEquals(path, args.getValue("path").jsonPrimitive.content)
+            assertEquals("s", args.getValue("workspaceFileScopeId").jsonPrimitive.content)
+            when (endpoint) {
+                "workspaceFiles/stat" -> """{"version":"new","bytes":${image.size}}"""
+                "workspaceFiles/readBytes" -> """{"version":"new","data":"$base64","eof":true}"""
+                else -> error(endpoint)
+            }
+        }
+        val media = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf(path))
+        val revisions = mutableMapOf(path to WorkspaceFileStat(null, "old", null))
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMediaViewer(host, "s", media, path, strings, { true }, { actions += "dismiss" },
+                    onEdit = { actions += it }, revisions = revisions)
+            }
+        }
+        awaitNode(hasText(strings.viewArtifactChanged))
+        assertEquals(listOf("workspaceFiles/stat"), host.calls.toList())
+        compose.onNodeWithText(strings.mediaEdit).assertIsNotEnabled()
+        compose.onNodeWithText(strings.commonRetry).performClick()
+        awaitNode(hasTestTag("media-image"))
+        compose.onNodeWithText(strings.mediaEdit).performClick()
+        compose.runOnIdle {
+            assertEquals("new", revisions[path]?.version)
+            assertEquals(listOf("dismiss", path), actions)
+        }
+    }
+
+    @Test fun viewerDismissesOnReconnectEvenIfBothCarriersAndSessionIdsCompareEqual() {
+        val first = Host { _, _ -> """{"version":"new"}""" }
+        val other = Host { _, _ -> error("must not load old selection on another host") }
+        val selected = mutableStateOf<DshCarrier>(first, referentialEqualityPolicy())
+        val path = "out/movie.mp4"
+        val media = ChatMediaResult(true, ToolStatus.SUCCEEDED, listOf(path))
+        val revisions = mutableMapOf(path to WorkspaceFileStat(null, "old", null))
+        val dismissed = AtomicInteger()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMediaViewer(selected.value, "same", media, path, strings, { true },
+                    { dismissed.incrementAndGet() }, revisions = revisions)
+            }
+        }
+        awaitNode(hasText(strings.viewArtifactChanged))
+        compose.runOnIdle { selected.value = other }
+        compose.waitUntil(5_000) { dismissed.get() == 1 }
+        compose.onNodeWithTag("chat-media-viewer").assertDoesNotExist()
+        assertTrue(other.calls.isEmpty())
     }
 
     @Test fun pagesPinTheFirstRevisionWhenGoingBackAndRetryStartsAtOne() {
