@@ -30,8 +30,18 @@ class NativeOnboardingTest {
     private val current = fresh.copy(phase = "installed", installed = "2")
     private val seen = FirstRun(welcomeSeen = true, channelsSeen = true)
 
-    private class SetupEngine(var snapshot: EngineReport) : ManagedEngineHost {
+    private class SetupEngine(var snapshot: EngineReport) : RootMaintenanceHost {
         val calls = mutableListOf<EngineAction>()
+        var releases = 0
+        var rejectRelease = false
+        var changedProfile = false
+        override fun openMaintenanceFiles(activity: android.app.Activity) = false
+        override suspend fun disableMaintenance(expected: EngineReport) {
+            check(snapshot == expected && expected.maintenance)
+            releases++
+            if (!rejectRelease) snapshot = expected.copy(maintenance = false)
+            if (changedProfile) snapshot = snapshot.copy(safe = !snapshot.safe)
+        }
         override fun read() = snapshot
         override fun currentRun(): ManagedEngineRun? = null
         override fun observe(onChange: () -> Unit): () -> Unit = {}
@@ -74,6 +84,37 @@ class NativeOnboardingTest {
         assertEquals(emptyList<EngineAction>(), launch(fresh).calls)
         assertEquals(emptyList<EngineAction>(), launch(current.copy(safe = true)).calls)
         assertEquals(emptyList<EngineAction>(), launch(current).calls)
+    }
+
+    @Test fun onlyExplicitMaintenanceReleaseMayUnpackAndStartAfterTheLockClears(): Unit = runBlocking {
+        suspend fun leave(engine: SetupEngine, expected: EngineReport, start: Boolean): SetupEngine {
+            coroutineScope {
+                val runtime = SetupRuntime(engine, this)
+                repeat(2) { runtime.ensure(retry = true, start = start, release = expected) }
+            }
+            return engine
+        }
+        val old = fresh.copy(installed = "1", maintenance = true)
+        val exit = leave(SetupEngine(old), old, false)
+        assertEquals(emptyList<EngineAction>(), exit.calls)
+        assertEquals(1, exit.releases)
+        assertEquals(old.copy(maintenance = false), exit.snapshot)
+        val restart = leave(SetupEngine(old), old, true)
+        assertEquals(1, restart.releases)
+        assertEquals(listOf(EngineAction.INSTALL, EngineAction.START), restart.calls)
+        val safe = current.copy(maintenance = true, safe = true)
+        val safeRestart = leave(SetupEngine(safe), safe, true)
+        assertEquals(listOf(EngineAction.START), safeRestart.calls)
+        assertEquals(true, safeRestart.snapshot.safe)
+        val refused = leave(SetupEngine(old).apply { rejectRelease = true }, old, true)
+        assertEquals(emptyList<EngineAction>(), refused.calls)
+        assertEquals(true, refused.snapshot.maintenance)
+        val changed = leave(SetupEngine(old).apply { changedProfile = true }, old, true)
+        assertEquals(emptyList<EngineAction>(), changed.calls)
+        assertEquals(1, changed.releases)
+        val stale = leave(SetupEngine(safe), old, true)
+        assertEquals(0, stale.releases)
+        assertEquals(emptyList<EngineAction>(), stale.calls)
     }
 
     @Test fun welcomeAndSourceNoticesAreIndependentAcrossLaunches() {

@@ -267,14 +267,15 @@ internal fun BeforeLocalLogin(
     }
     if (runtime == null) return
     val issue = runtime.failed || (!runtime.active && (report?.maintenance == true || report?.phase == "error"))
+    val locked = report?.maintenance == true
     val done = report?.finishedSetup == true
     val waiting = current == LaunchPage.Finishing || current == LaunchPage.Runtime && !choosing
     LaunchedEffect(report, waiting, enabled, runtime.active, issue, target, requested, model.connecting) {
-        if (busy || issue) return@LaunchedEffect
+        if (busy || issue || locked) return@LaunchedEffect
         if (done && (beside || (waiting && options.autoStart))) runtime.resumeAfterInstall()
         if (waiting && done && !runtime.active) advance(current)
         val pending = target
-        if (current == LaunchPage.Key && pending != null && report?.phase == "running" &&
+        if (current == LaunchPage.Key && pending != null && report?.phase == "running" && !report.safe &&
             !model.connecting && !requested) {
             requested = true
             model.connectManaged(configure = pending == SetupConnection.Provider, account = pending == SetupConnection.Account)
@@ -300,7 +301,7 @@ internal fun BeforeLocalLogin(
                     else -> strings.setupCapsulePreparing
                 }, Modifier.padding(horizontal = 8.dp))
                 if (issue) {
-                    TextButton(onClick = ::retry) { Text(strings.commonRetry) }
+                    if (!locked) TextButton(onClick = ::retry) { Text(strings.commonRetry) }
                     TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
                 }
             }
@@ -308,6 +309,16 @@ internal fun BeforeLocalLogin(
     })
     key(current) {
         OnboardingScaffold(setupStepIndex(current, beside, choosing), capsule = capsule) {
+            val maintenance = model.engine as? RootMaintenanceHost
+            if (maintenance != null && report != null && report.maintenance) {
+                RootMaintenanceBanner(maintenance, strings, busy || runtime.active || model.connecting, runtime.failed) { start ->
+                    if (!busy && !runtime.active && !model.connecting && report == runtime.report) {
+                        requested = false
+                        runtime.ensure(retry = true, start = start, release = report)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             when {
                 current == LaunchPage.Runtime && choosing -> RuntimeChoice(strings, footprint, options.lightweight,
                     enabled, local = { advance(current) }, remote = ::chooseRemote)
@@ -320,7 +331,7 @@ internal fun BeforeLocalLogin(
                     }, if (updating) strings.shellRuntimeFilesKept else strings.shellRuntimeFirstSetup)
                     if (!issue) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 16.dp))
                     else {
-                        SetupButton(strings.commonRetry, "setup-retry", !runtime.active, ::retry)
+                        if (!locked) SetupButton(strings.commonRetry, "setup-retry", !runtime.active, ::retry)
                         TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
                         TextButton(onClick = { onOpen(ShellPage.Diagnostics) }) { Text(strings.phoneEngineDiagnostics) }
                     }
@@ -346,7 +357,7 @@ internal fun BeforeLocalLogin(
                         else -> strings.shellRuntimePreparing
                     }, if (target == SetupConnection.Account) strings.setupAwaitSignIn else strings.setupWaitingBody)
                     if (!failure) CircularProgressIndicator()
-                    else SetupButton(strings.commonRetry, "setup-retry", !runtime.active && !model.connecting, ::retry)
+                    else if (!locked) SetupButton(strings.commonRetry, "setup-retry", !runtime.active && !model.connecting, ::retry)
                     TextButton(onClick = { target = null; requested = false }, enabled = !model.connecting) {
                         Text(strings.commonCancel)
                     }

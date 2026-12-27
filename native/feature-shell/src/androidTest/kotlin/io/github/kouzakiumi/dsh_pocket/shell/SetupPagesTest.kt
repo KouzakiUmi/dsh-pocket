@@ -18,6 +18,58 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    private class MaintenanceEngine : RootMaintenanceHost {
+        @Volatile var snapshot = EngineReport("installed", "arm64", "2", "2", true, true, true)
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        override fun read() = snapshot
+        override fun observe(onChange: () -> Unit): () -> Unit = {}
+        override fun currentRun(): ManagedEngineRun? = null
+        override fun automaticSafeMode(enabled: Boolean) = error("Never change automatic recovery")
+        override fun openMaintenanceFiles(activity: android.app.Activity): Boolean = false
+        override suspend fun disableMaintenance(expected: EngineReport) {
+            check(expected == snapshot && expected.maintenance)
+            calls.add("disable")
+            snapshot = expected.copy(maintenance = false)
+        }
+        override suspend fun perform(action: EngineAction, expected: EngineReport) {
+            check(expected == snapshot && action in expected.actions())
+            calls.add(action.name)
+            snapshot = expected.copy(phase = "running")
+        }
+    }
+
+    private fun showMaintenance(): MaintenanceEngine {
+        val engine = MaintenanceEngine()
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(engine, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("root-maintenance-banner").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        assertTrue(engine.calls.isEmpty())
+        return engine
+    }
+
+    @Test fun maintenanceExitOnlyKeepsSafeModeAndBothManualActions() {
+        val engine = showMaintenance()
+        click("root-maintenance-banner-exit-only")
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-start").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("engine-start").assertIsEnabled()
+        compose.onNodeWithTag("engine-normal").assertIsEnabled()
+        compose.onNodeWithTag("root-maintenance-banner").assertDoesNotExist()
+        assertEquals(listOf("disable"), engine.calls.toList())
+        assertTrue(engine.snapshot.safe)
+    }
+
+    @Test fun maintenanceRestartKeepsTheSafeProfileAndWaitsForTheLockToClear() {
+        val engine = showMaintenance()
+        click("root-maintenance-banner-exit")
+        compose.waitUntil(5_000L) { engine.calls.size == 2 }
+        assertEquals(listOf("disable", "START"), engine.calls.toList())
+        assertTrue(engine.snapshot.safe)
+    }
+
     @Test fun confirmedSetupResumesOnlyAfterDisclosureAndDoesNotApplyAnUnselectedMode() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "test-setup-" + java.util.UUID.randomUUID()
