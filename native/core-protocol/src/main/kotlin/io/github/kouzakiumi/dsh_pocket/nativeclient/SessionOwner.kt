@@ -51,6 +51,7 @@ class SessionOwner(
 
     private var controls: SessionControls? = null
     internal var onFrame: ((NativeChatFrame) -> Unit)? = null
+    internal var onHostWork: ((HostEvent?) -> Unit)? = null
     internal var onInterrupted: (() -> Unit)? = null
 
     /** Passive plugin owners have no writer. Require a fresh snapshot on every socket. */
@@ -555,6 +556,7 @@ class SessionOwner(
         reader.onHostEvent = { event, unary, opener ->
             synchronized(this) {
                 if (live(life, source) && foreground && !paused && connectionEpoch == epoch) {
+                    onHostWork?.invoke(event)
                     control.host(event, unary, opener) { it in sessions }
                     if (event == null) onInterrupted?.invoke()
                     if (event is HostReadyEvent) sessions.values.forEach { it.activation = null }

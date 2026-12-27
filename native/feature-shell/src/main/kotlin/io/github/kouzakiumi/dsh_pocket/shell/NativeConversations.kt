@@ -231,26 +231,31 @@ internal fun NativeConversations(
     }
     // Use the Activity's current visibility before connecting. A previous host might have
     // been disposed while hidden, and leaving an inner destination is not an Activity stop.
-    DisposableEffect(login, activityLifecycle) {
-        fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
-            context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-        )
-        val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
-        updateVisibility()
-        NativeShellBackgroundService.start(context)
-        activityLifecycle.addObserver(observer)
-        onDispose {
-            activityLifecycle.removeObserver(observer)
-            NativeShellBackgroundService.stop(context)
+    val settings = (context as? StandaloneChatHost)?.deviceSettings
+    val remote = settings?.remoteProtection?.takeIf { model.remoteHost && !model.safeMode }
+    if (remote != null) {
+        RemoteProtectionEffect(remote, model, activityLifecycle)
+    } else {
+        DisposableEffect(login, activityLifecycle) {
+            fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
+                context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            )
+            val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
+            updateVisibility()
+            NativeShellBackgroundService.start(context)
+            activityLifecycle.addObserver(observer)
+            onDispose {
+                activityLifecycle.removeObserver(observer)
+                NativeShellBackgroundService.stop(context)
+            }
         }
     }
     val selected = model.selection
     // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
     // background turn starts and completions keep updating the wake-lock gate while STOPPED.
-    val settings = (context as? StandaloneChatHost)?.deviceSettings
     val device = settings?.takeIf { model.managedLocal }
     val liveStrings by rememberUpdatedState(strings)
-    LaunchedEffect(selected, device, login) {
+    LaunchedEffect(selected, device, login, remote) {
         val liveOwner = Any()
         var live = false
         var active = false
@@ -273,7 +278,7 @@ internal fun NativeConversations(
                 }
                 if (frame.running != active) {
                     active = frame.running
-                    NativeShellBackgroundService.setWorkActive(active)
+                    if (remote == null) NativeShellBackgroundService.setWorkActive(active)
                     device?.localTurn(active)
                 }
                 // A refused or child transcript can still report a running turn.
@@ -287,7 +292,7 @@ internal fun NativeConversations(
         } finally {
             if (live) settings?.liveTurn(liveOwner, false, liveStrings)
             binding?.close()
-            NativeShellBackgroundService.setWorkActive(false)
+            if (remote == null) NativeShellBackgroundService.setWorkActive(false)
             if (active) device?.localTurn(false)
         }
     }

@@ -207,6 +207,14 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <service
+            android:name=".remote.RemoteBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|location">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Helps keep the user's active remote host connection running in the background" />
+        </service>
+        <service
             android:name=".speech.VoiceCallService"
             android:exported="false"
             android:foregroundServiceType="microphone" />

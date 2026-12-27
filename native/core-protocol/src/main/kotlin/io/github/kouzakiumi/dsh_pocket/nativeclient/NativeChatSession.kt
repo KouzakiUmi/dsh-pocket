@@ -3,9 +3,36 @@ package io.github.kouzakiumi.dsh_pocket.nativeclient
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import java.io.Closeable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** A single mux generation owns these edges. Its live updates win over a late session/list. */
+class HostWork internal constructor(
+    private val connected: Boolean = true,
+    private val updates: Map<String, Boolean> = emptyMap(),
+) {
+    internal fun accept(event: HostEvent?): HostWork {
+        val (id, running) = when (event) {
+            null -> return HostWork(false)
+            is HostReadyEvent -> return HostWork()
+            is SessionStatusEvent -> event.sessionId to event.running
+            is UnknownHostEvent -> {
+                if (event.event != "api-session/removed") return this
+                val args = jsonObject(event.raw)?.optJSONArray("args")
+                (args?.opt(0) as? String ?: return this) to false
+            }
+            else -> return this
+        }
+        if (!connected || id.isEmpty() || updates[id] == running) return this
+        return HostWork(true, updates + (id to running))
+    }
+
+    fun hasWork(snapshot: List<SessionSummary>, selected: String): Boolean = connected && (
+        updates.any { (id, running) -> id != selected && running } ||
+            snapshot.any { it.sessionId != selected && it.running && it.sessionId !in updates })
+}
 
 /** A typed render snapshot, never encoded for a method channel. Drafts share the durable list. */
 class NativeChatFrame internal constructor(
@@ -73,6 +100,8 @@ class NativeChatSession private constructor(
         NativeChatFrame(session, null, emptyList(), false, null, false, null, NativeChatFrame.Phase.LOADING),
     )
     val state = frames.asStateFlow()
+    private val work = MutableStateFlow(HostWork())
+    val hostWork = work.asStateFlow()
     private val owner = SessionOwner.interactive(
         eligible = eligible,
         onPublish = {},
@@ -87,6 +116,7 @@ class NativeChatSession private constructor(
     init {
         require(binding > 0) { "binding must be positive" }
         require(eligible(session)) { "Session is not eligible for a native owner" }
+        owner.onHostWork = { edge -> if (!closed && !background) work.value = work.value.accept(edge) }
         owner.onFrame = { frame -> if (!closed && !background) frames.value = frame }
         owner.onInterrupted = {
             if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)

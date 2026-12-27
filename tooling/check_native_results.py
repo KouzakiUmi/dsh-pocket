@@ -28,7 +28,7 @@ SUITES = {
         "feature-ssh": ("SshBookTest", "ManagedDshTest", "SshForwardTest", "SshLocalFixtureTest"),
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
-        "feature-relay": ("RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
+        "feature-relay": ("WorkspaceBackupTest", "RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
         "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (

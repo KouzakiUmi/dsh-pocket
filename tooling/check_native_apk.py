@@ -18,7 +18,7 @@ NATIVE = {
     APP + path + ";" for path in (
         "MainActivity", "PocketApplication", "shell/NativeMainActivity", "shell/ChatHostModel",
         "shell/ShellShortcutActivity", "shell/ShellShortcutTileService", "shell/NativeShellBackgroundService",
-        "speech/VoiceCallService", "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
+        "speech/VoiceCallService", "remote/RemoteBackgroundService", "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
         "files/DshDocumentsProvider", "phone/a11y/PhoneA11yService", "notify/TimerAlarm$Receiver",
         "tile/NewChatTileService", "PocketLauncherIcons", "ssh/SshConnector",
         "computer/ComputerAgentCarrier", "relay/RelayCarrier",

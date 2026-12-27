@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 
 /** Implemented only by the application that owns Android's local runtime. */
 interface DeviceSettingsHost {
+    val remoteProtection: RemoteProtectionHost? get() = null
     /** Called on a worker. Hardware and thermal readings must not block composition. */
     fun lightweight(mode: String): Boolean
     /** Background protection belongs to DshService and is controlled on the main thread. */
