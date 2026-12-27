@@ -1,22 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualPart
 import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualTable
+import io.github.kouzakiumi.dsh_pocket.chat.VisualContainer
+import io.github.kouzakiumi.dsh_pocket.chat.VisualControlDisplay
 import kotlinx.serialization.json.*
 
 @Composable
@@ -65,53 +63,21 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 Text(if (busy) s.plugslotsWorking else text("submitLabel", 80) ?: s.plugInputSubmit)
             }
         }
-        "row", "grid" -> {
-            val grid = node.type == "grid"
-            val count = if (grid) raw["columns"].panelNumber(2.0).toInt().coerceIn(1, 4) else children.size.coerceIn(1, 4)
+        "row" -> {
+            val count = children.size.coerceIn(1, 4)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (row in children.chunked(count)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (child in row) {
-                        if (grid) OutlinedCard(Modifier.weight(1f)) {
-                            Box(Modifier.padding(10.dp)) { PluginControl(child, drafts) }
-                        } else Box(Modifier.weight(1f)) { PluginControl(child, drafts) }
-                    }
+                    for (child in row) Box(Modifier.weight(1f)) { PluginControl(child, drafts) }
                     repeat(count - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
-        "tabs", "carousel" -> if (children.isNotEmpty()) {
-            var selected by remember { mutableIntStateOf(0) }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (node.type == "tabs") {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        children.forEachIndexed { index, item ->
-                            FilterChip(selected = selected == index, onClick = { selected = index }, label = { Text(label(item)) })
-                        }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { selected-- }, enabled = selected > 0) { Text(s.plugInputPrevious) }
-                        Text(label(children[selected]), Modifier.weight(1f))
-                        TextButton(onClick = { selected++ }, enabled = selected < children.lastIndex) { Text(s.plugInputNext) }
-                    }
-                }
-                key(selected) { PluginControl(children[selected], drafts) }
-            }
-        }
-        "collapsible", "accordion", "timeline" -> {
+        "grid", "tabs", "carousel", "collapsible", "accordion", "timeline" -> {
             val sections = if (node.type == "collapsible") listOf(node) else children
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((index, item) in sections.withIndex()) {
-                    val timeline = node.type == "timeline"
-                    var open by remember { mutableStateOf(timeline || index == 0 && raw.flag("expanded")) }
-                    val toggle = if (timeline) Modifier else Modifier.clickable { open = !open }
-                    Row(Modifier.fillMaxWidth().then(toggle).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (timeline) Text("●  ", color = MaterialTheme.colorScheme.primary)
-                        Text(label(item), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        if (!timeline) Text(if (open) "⌃" else "⌄")
-                    }
-                    if (open) Children(item.children, drafts)
-                }
+            VisualContainer(node.type, sections.map(::label), s, raw.flag("expanded"),
+                raw["columns"].panelNumber(2.0).toInt()) { index ->
+                if (node.type == "collapsible") Children(children, drafts)
+                else PluginControl(sections[index], drafts)
             }
         }
         "text" -> Text(text("text", 2000) ?: "—", color = if (raw.field("tone") in setOf("muted", "secondary"))
@@ -123,40 +89,9 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             Text(display, style = MaterialTheme.typography.titleLarge)
             text("caption")?.let { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
         }
-        "keyValue" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (entry in array("items").take(24)) {
-                val pair = entry as? JsonArray
-                val obj = entry as? JsonObject
-                val title = drafts.resolve(pair?.getOrNull(0) ?: obj?.get("label") ?: obj?.get("name")).panelText(200) ?: continue
-                val value = drafts.resolve(pair?.getOrNull(1) ?: obj?.get("value")).panelText(200)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, Modifier.weight(1f), color = muted)
-                    Text(value ?: "—")
-                }
-            }
-        }
-        "progress" -> {
-            val max = drafts.resolve(raw["max"]).panelNumber(100.0).takeIf { it > 0 } ?: 100.0
-            val value = drafts.resolve(raw["value"])
-            val fraction = (value.panelNumber() / max).toFloat().coerceIn(0f, 1f)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row {
-                    Text(text("label").orEmpty(), Modifier.weight(1f))
-                    Text(text("caption") ?: if (value == null) "—" else (fraction * 100).toInt().toString() + "%")
-                }
-                if (raw.field("shape") == "ring") CircularProgressIndicator(progress = { fraction })
-                else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-            }
-        }
-        "tag", "badge" -> Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
-            Text(text("text") ?: text("label") ?: "—", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium)
-        }
-        "divider" -> HorizontalDivider()
-        "spacer" -> Spacer(Modifier.height(raw["size"].panelNumber(8.0).toInt().coerceIn(0, 48).dp))
-        "codeBlock" -> SelectionContainer {
-            Text(text("code", 8000).orEmpty(), Modifier.horizontalScroll(rememberScrollState()),
-                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        "keyValue", "progress", "tag", "badge", "divider", "spacer", "codeBlock" -> {
+            val data = drafts.data
+            VisualControlDisplay(node.type, remember(node, data) { node.displayValues(data) }, s)
         }
         "table" -> {
             // One extra row and column let the shared renderer disclose truncation.

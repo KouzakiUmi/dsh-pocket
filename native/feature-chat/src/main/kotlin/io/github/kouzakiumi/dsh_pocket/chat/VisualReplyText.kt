@@ -32,6 +32,15 @@ private fun VisualReply.summary(s: L10n): String {
         if (parts.size >= 8) return
         val part = when (node) {
             is ReplyInput -> node.label
+            is ReplyLayout -> {
+                node.items.forEach { visit(it) }
+                return
+            }
+            is ReplyDisplay -> when (node.kind) {
+                "badge", "tag" -> node.raw.firstValue("text", "label").panelText()
+                "progress" -> node.raw["label"].panelText()
+                else -> null
+            } ?: return
             is ReplyForm -> node.fields.joinToString("/") { it.label }
             is ReplyPart.Group -> {
                 if (node.items.all { it is ReplyPart.Rows && it.title != null }) {

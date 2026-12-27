@@ -536,7 +536,7 @@ private fun AnnotatedString.Builder.appendInlines(
 }
 
 @Composable
-private fun MarkdownCodeBlock(
+internal fun MarkdownCodeBlock(
     block: MarkdownBlock.CodeBlock,
     labels: ChatMarkdownLabels,
 ) {

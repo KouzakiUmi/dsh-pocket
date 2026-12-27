@@ -53,11 +53,11 @@ internal fun VisualReplyCard(
 }
 
 @Composable
-private fun tone(name: String?): Color = with(DshThemeTokens.colors) {
+internal fun tone(name: String?): Color = with(DshThemeTokens.colors) {
     when (name) {
-        "good" -> success
-        "warn" -> warning
-        "bad" -> danger
+        "good", "positive", "success", "tip" -> success
+        "warn", "warning", "caution" -> warning
+        "bad", "negative", "danger", "error" -> danger
         "info" -> info
         "muted" -> textTertiary
         else -> MaterialTheme.colorScheme.onSurface
@@ -70,6 +70,11 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
     when (part) {
         is ReplyInput -> LiveInput(part, s)
         is ReplyForm -> LiveForm(part, s, draft, title)
+        is ReplyDisplay -> VisualControlDisplay(part.kind, part.raw, s)
+        is ReplyLayout -> Column(Modifier.fillMaxWidth()) {
+            VisualContainer(part.kind, part.labels, s, part.expanded, part.columns) { i -> VisualPart(part.items[i], s, draft, title) }
+            if (part.hidden > 0) Text(s.viewUiHiddenItems(part.hidden.toLong()), style = type.labelSmall)
+        }
         is ReplyPart.Group -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val comparison = part.row && part.items.all { it is ReplyPart.Rows && it.title != null }
             if (comparison) ReplyCompare(part, s)

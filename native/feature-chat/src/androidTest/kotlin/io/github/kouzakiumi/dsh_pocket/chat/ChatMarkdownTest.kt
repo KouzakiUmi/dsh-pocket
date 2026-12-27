@@ -254,6 +254,28 @@ class ChatMarkdownTest {
         rule.onNodeWithText("new").assertIsDisplayed()
     }
 
+    @Test fun tabChangesKeepTheDraftAndOnlyTheFormButtonCanSubmit() {
+        val s = L10n.forTag("en")
+        val raw = """{"v":2,"type":"form","children":[{"type":"tabs","items":[
+            {"label":"Amount","children":[{"type":"stepper","bind":"n","label":"Qty","value":20}]},
+            {"label":"Details","children":[{"type":"progress","label":"Progress","value":{"=":"n"}}]}
+        ]}]}"""
+        val sent = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s, onVisualDraft = { sent += it })
+            }
+        }
+        rule.onNodeWithContentDescription(s.plugInputIncrease("Qty")).performClick()
+        rule.onNodeWithText("Details").performClick()
+        rule.onNodeWithText("21%").assertExists()
+        rule.onNodeWithText("Amount").performClick()
+        rule.onNodeWithText("21").assertExists()
+        rule.runOnIdle { assertTrue(sent.isEmpty()) }
+        rule.onNodeWithTag("dsh-ui-form-submit").performClick()
+        rule.runOnIdle { assertEquals(listOf("[dsh-ui reply]\nSubmit: Qty=21"), sent) }
+    }
+
     @Test fun looseModelCardRendersComparisonAndStepProgressWithoutOpeningNestedActions() {
         val s = L10n.forTag("en")
         val raw = """[
