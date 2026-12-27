@@ -58,6 +58,8 @@ internal fun ColumnScope.TerminalWorkspace(
     tab: TerminalTab,
     strings: L10n,
     actions: TerminalScreenActions,
+    command: TabInput? = null,
+    consumed: () -> Unit = {},
 ) {
     val enabled = tab.writable && tab.phase == TerminalPhase.LIVE
     val context = LocalContext.current
@@ -166,6 +168,14 @@ internal fun ColumnScope.TerminalWorkspace(
         }
     }
 
+    LaunchedEffect(command) {
+        if (command != null) {
+            consumed()
+            if (enabled && command.id == tab.id && command.generation == state.generation) {
+                if (command.paste) paste() else showKeyboard()
+            }
+        }
+    }
     LaunchedEffect(direct) {
         if (direct) {
             inputFocus.requestFocus()

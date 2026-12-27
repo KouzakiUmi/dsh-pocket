@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -99,6 +100,10 @@ private fun TerminalContent(
         }
     }
     key(controller) {
+        LifecycleResumeEffect(controller) {
+            controller.resume()
+            onPauseOrDispose {}
+        }
         val state by controller.state.collectAsState()
         val generation = state.generation
         val leave = {
@@ -116,6 +121,7 @@ private fun TerminalContent(
                 onCreate = controller::create,
                 onLoadShells = controller::loadShells,
                 onClose = controller::closeTerminal,
+                onRename = controller::rename,
                 onReconnect = controller::reconnect,
                 onInput = { controller.accepts(generation) && controller.input(it) },
                 onPaste = { controller.accepts(generation) && controller.paste(it) },

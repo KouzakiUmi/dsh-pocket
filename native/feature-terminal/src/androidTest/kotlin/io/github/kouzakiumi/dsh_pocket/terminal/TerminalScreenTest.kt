@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -53,6 +56,50 @@ class TerminalScreenTest {
     }
 
     private fun recorded() = compose.runOnIdle { events.toList() }
+
+    @Test fun longPressRenamesOnlyTheTargetAndDoesNotGiveItKeyboardControl() {
+        val tabs = listOf(
+            TerminalTab("one", "sh", TerminalInfo("one", "sh", cwd = "/home/app"), TerminalPhase.LIVE, true),
+            TerminalTab("two", "logs", TerminalInfo("two", "logs"), TerminalPhase.LIVE, false),
+        )
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                TerminalScreen(TerminalUiState(loading = false, tabs = tabs, selected = "one"), strings,
+                    TerminalScreenActions(onSelect = { events += "select:" + it }, onRename = { id, title ->
+                        events += "rename:" + id + ":" + title
+                        true
+                    }))
+            }
+        }
+        compose.onNodeWithText("app").assertIsDisplayed()
+        compose.onNodeWithTag(TerminalTags.tab("two")).performTouchInput { longClick() }
+        compose.onNodeWithTag("terminal-menu-keyboard").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-menu-paste").assertDoesNotExist()
+        compose.onNodeWithTag("terminal-menu-rename").performClick()
+        compose.onNodeWithTag("terminal-rename-title").performTextReplacement("build")
+        compose.onNodeWithTag("terminal-rename-save").performClick()
+        assertEquals(listOf("rename:two:build"), recorded())
+        compose.onNodeWithTag(TerminalTags.tab("two")).performClick()
+        assertEquals(listOf("rename:two:build", "select:two"), recorded())
+    }
+
+    @Test fun plusStartsImmediatelyWhileMoreOffersInstalledShellsAndInput() {
+        val tab = TerminalTab("one", "sh", TerminalInfo("one", "sh"), TerminalPhase.LIVE, true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                TerminalScreen(TerminalUiState(loading = false, tabs = listOf(tab), selected = tab.id,
+                    shells = listOf(TerminalShell("/bin/zsh", "zsh"))), strings,
+                    TerminalScreenActions(onCreate = { events += it ?: "default" }, onLoadShells = { events += "read" }))
+            }
+        }
+        compose.onNodeWithTag(TerminalTags.New).performClick()
+        compose.onNodeWithTag("terminal-more").performClick()
+        compose.onNodeWithTag("terminal-menu-keyboard").assertExists()
+        compose.onNodeWithTag("terminal-menu-paste").assertExists()
+        compose.onNodeWithTag("terminal-menu-shell").performScrollTo().performClick()
+        compose.onNodeWithText("zsh").performClick()
+        assertEquals(listOf("default", "read", "/bin/zsh"), recorded())
+    }
 
     @Test fun refusedInputStaysInTheBoxAndKeysAreReported() {
         show()

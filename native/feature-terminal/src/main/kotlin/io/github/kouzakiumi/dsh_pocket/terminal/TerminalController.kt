@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +54,7 @@ data class TerminalUiState(
     val fontSize: Double = 13.0,
     val loadingShells: Boolean = false,
     val shellsFailed: Boolean = false,
+    val cwd: String = "",
 ) {
     val current: TerminalTab? get() = tabs.firstOrNull { it.id == selected }
 }
@@ -130,7 +132,7 @@ class TerminalController(
                 val liveIds = listed.mapTo(mutableSetOf()) { it.id }
                 holds.keys.filterNot { it in liveIds }.forEach(::release)
                 val tabs = listed.map { TerminalTab(it.id, it.title, it) }
-                mutable.update { it.copy(loading = false, tabs = tabs, selected = null) }
+                mutable.update { it.copy(loading = false, tabs = tabs, selected = null, cwd = limits.cwd) }
                 tabs.forEach { hold(it.id) }
                 val text = origin?.takeInput()
                 val folder = origin?.cwd
@@ -213,6 +215,21 @@ class TerminalController(
         start(id, input)
     }
 
+    /** Resume the existing foreground tab only. Hidden tabs are retained without taking input
+     * control, and a failed start still requires explicit retry. */
+    fun resume() {
+        val state = mutable.value
+        if (!scope.isActive || state.loading || state.unsupported || !api.supports(owner)) return
+        if (state.tabs.isEmpty() && state.failure != null) {
+            load()
+            return
+        }
+        for (tab in state.tabs) {
+            if (tab.id == state.selected && tab.phase == TerminalPhase.DISCONNECTED) connect(tab.id)
+            else if (tab.id != state.selected && tab.info != null && tab.phase != TerminalPhase.MISSING) hold(tab.id)
+        }
+    }
+
     /** Retries a failed start with the same id (create is idempotent), else attaches again. */
     fun reconnect() {
         val tab = mutable.value.current ?: return
@@ -228,6 +245,19 @@ class TerminalController(
         if (mutable.value.selected == id && attached?.id == id) return
         mutable.update { it.copy(selected = id, lines = emptyList()) }
         if (tab.phase == TerminalPhase.STARTING || tab.phase == TerminalPhase.FAILED) detach() else connect(id)
+    }
+
+    /** A long press can target an unselected tab. A later attachment must never redirect it. */
+    suspend fun rename(id: String, name: String): Boolean {
+        val read = epoch
+        val tab = mutable.value.tabs.singleOrNull { it.id == id } ?: return false
+        val title = terminalTitle(name)
+        if (!scope.isActive || title.isBlank() || tab.title == title || tab.info == null || mutable.value.loading ||
+            !api.supports(owner)) return false
+        val renamed = optional { api.rename(owner, id, title); true } ?: false
+        if (!renamed || read != epoch || !api.supports(owner) || mutable.value.tabs.none { it.id == id }) return false
+        update(id) { it.copy(title = title, info = it.info?.copy(title = title)) }
+        return true
     }
 
     /** Ends the terminal and its processes on the Host. */
