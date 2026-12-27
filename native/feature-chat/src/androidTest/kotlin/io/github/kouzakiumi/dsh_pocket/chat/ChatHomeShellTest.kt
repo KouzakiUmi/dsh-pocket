@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatArchived
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
@@ -249,6 +251,38 @@ class ChatHomeShellTest {
         tag("leading").performClick()
         tag("leading").assertIsNotDisplayed()
         assertEquals(listOf("leading"), recorded())
+    }
+
+    @Test fun archiveCanBeUndoneFromTheChatAfterClosingTheDrawer() {
+        val actions = drawerActions()
+        compose.setContent { Shell(host = true, actions = actions) }
+        openDrawer()
+        row("a").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("session-archive").performScrollTo().performClick()
+        row("a").assertDoesNotExist()
+        compose.onNodeWithText(actions.strings.shellChatArchived("Alpha")).assertIsDisplayed()
+        back()
+        tag(ChatHomeTags.Sidebar).assertDoesNotExist()
+        tag("home-undo").assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(4500)
+        openDrawer()
+        row("a").assertIsDisplayed()
+        assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun cancelledMenuCannotActOnASecondMenuForTheSameChat() {
+        val actions = drawerActions()
+        compose.setContent { Shell(host = true, actions = actions) }
+        openDrawer()
+        row("a").performSemanticsAction(SemanticsActions.OnLongClick)
+        val archive = checkNotNull(tag("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val pin = checkNotNull(tag("session-pin").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        tag("session-cancel").performScrollTo().performClick()
+        row("a").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.runOnIdle { archive(); pin() }
+        compose.mainClock.advanceTimeBy(4500)
+        tag("session-cancel").assertExists()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun backClosesTheDrawer() {

@@ -176,10 +176,11 @@ internal fun DrawerSheets(
                         val id = row.sessionId
                         val ids = setOf(id)
                         val valid = enabled && rows.any { it.sessionId == id }
+                        val currentPins by rememberUpdatedState(pins)
                         val pinned = index.group(id) in index.pinned
                         DrawerAction(if (pinned) s.shellUnpin else s.commonPin, if (pinned) 0xe046 else 0xe045,
                             if (pinned) "session-unpin" else "session-pin", valid) {
-                            controller.pin(index.pinTargets(ids), pins)
+                            if (controller.sheet === dialog && pins == currentPins) controller.pin(index.pinTargets(ids), pins)
                         }
                         if (edit != null) DrawerAction(s.commonRename, 0xe025, "home-rename", valid) {
                             if (controller.live()) { dismiss(); edit(row) }
@@ -194,7 +195,7 @@ internal fun DrawerSheets(
                             dismiss()
                         }
                         DrawerAction(s.shellArchive, 0xe043, "session-archive", valid, s.shellArchiveStopsTurn) {
-                            controller.archive(ids, rows)
+                            if (controller.sheet === dialog) controller.archive(ids, rows)
                         }
                         val reason = controller.disabledReason(ids, rows)
                         DrawerAction(s.shellDeletePermanently, 0xe035, "session-delete-action", valid && reason == null,
