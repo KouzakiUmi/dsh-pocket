@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HostUiStatus(prefs: HostUiPreferences, strings: L10n) {
     val config = prefs.latest ?: return

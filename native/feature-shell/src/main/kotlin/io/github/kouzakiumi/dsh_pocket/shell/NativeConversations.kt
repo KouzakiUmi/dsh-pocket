@@ -73,6 +73,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -983,6 +984,16 @@ private fun ChatListContent(
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         ChatHomeShell(
+            drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
+                onArchived = { navigate(LibraryRoute) }),
+            onShare = { row ->
+                val owner = model.carrier
+                if (owner != null && model.drawer === shell && model.owns(owner) &&
+                    model.sessions.any { it.sessionId == row.sessionId && !it.isSubagent }) {
+                    inbox.offer(ShellEntry.Share(conversation = chat?.takeIf { it.id == row.sessionId },
+                        source = owner, sessionId = row.sessionId))
+                }
+            },
             leading = botDrawer.leading, collapseVersions = view.versions.index::collapse,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
@@ -1646,6 +1657,13 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 }
             },
             replyActions = { reply ->
+                if (reply.text.isNotBlank() && reply.settledReply) IconButton(onClick = {
+                    if (chat === model.selection && model.owns(host)) {
+                        inbox.offer(ShellEntry.Share(conversation = chat, replyKey = reply.key))
+                    }
+                }, modifier = Modifier.size(36.dp).testTag("chat-reply-share")) {
+                    ChatGlyph(0xe020, strings.commonShare, 20, DshThemeTokens.colors.textTertiary)
+                }
                 val active = voice.reading && reading == reply.id
                 ChatReplyVoiceButton(active, strings) {
                     if (active) voice.stopReading() else {

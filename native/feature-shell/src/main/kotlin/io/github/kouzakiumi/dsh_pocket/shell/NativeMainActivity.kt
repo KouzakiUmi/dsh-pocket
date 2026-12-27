@@ -287,7 +287,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
             }
         }
-        HostUiBox(ui) {
+        HostUiBox(ui, model.hostUi.restored) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
                 exitTransition = { if (options.animations) fadeOut() else ExitTransition.None },

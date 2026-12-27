@@ -174,7 +174,7 @@ private fun flat(text: String) = text.replace(Regex("[\\r\\n\\t\\u2028\\u2029]+"
 internal fun VisualReply.answer(text: String): String =
     REPLY + (title?.let { " " + flat(it) } ?: "") + "\n" + flat(text)
 
-internal val AssistantChatItem.settledReply: Boolean
+val AssistantChatItem.settledReply: Boolean
     get() = seq != null && !streaming && !interrupted && !screenLine
 
 internal fun ChatScreenState.answerableReply(): AssistantChatItem? {

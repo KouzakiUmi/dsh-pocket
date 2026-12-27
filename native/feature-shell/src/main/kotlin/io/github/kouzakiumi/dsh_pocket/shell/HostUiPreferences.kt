@@ -29,6 +29,8 @@ internal class HostUiPreferences(private val app: Application, private val scope
         private set
     private var owner: Any? = null
     private var good = false
+    var restored by mutableStateOf(false)
+        private set
     var failed by mutableStateOf(false)
         private set
 
@@ -38,10 +40,20 @@ internal class HostUiPreferences(private val app: Application, private val scope
         latest = null
         failed = false
         good = false
+        restored = false
         active = HostUiConfig(host.orEmpty())
     }
 
     suspend fun restore(login: Any, host: String, strings: L10n) {
+        try {
+            loadCache(login, host, strings)
+        } finally {
+            currentCoroutineContext().ensureActive()
+            if (login === owner && host == active.host) restored = true
+        }
+    }
+
+    private suspend fun loadCache(login: Any, host: String, strings: L10n) {
         val parsed = withContext(Dispatchers.IO) {
             val raw = store.string("ui_config.cache.$host") ?: return@withContext null
             parseHostUiConfig(raw, host, store.string(IGNORES), strings)
@@ -159,8 +171,8 @@ internal fun ObserveHostUi(prefs: HostUiPreferences, model: ChatHostModel, strin
 }
 
 @Composable
-internal fun HostUiBox(ui: HostUiConfig, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    CompositionLocalProvider(LocalHostUiConfig provides ui) {
+internal fun HostUiBox(ui: HostUiConfig, restored: Boolean, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    CompositionLocalProvider(LocalHostUiConfig provides ui, LocalHostUiReady provides restored) {
         androidx.compose.foundation.layout.Box(content = content)
     }
 }

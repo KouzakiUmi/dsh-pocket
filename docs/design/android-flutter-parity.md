@@ -20,8 +20,12 @@
 | 文件、交付物、上下文 | `745130ea7`、`fbc4bec0e` → `273227970`、`0a85e7624`、`167774a26`。`27a3ef5bd` → `f1a987754` | SessionOutputTextTest、SessionArtifactsTest、SessionDetailScreenTest、NativeChatProgressTest。检查同工具多文件、授权后下载扫描、图片快照、容量和原版空价格表。 |
 | 子代理、团队和 DS Bot | `cb89c0a36` 至 `7e156a6ec` → `daf2638c3`、`0a238a478`。`a4fdd55a2`、`77b764c72` → `810748a70`、`e3b268b77` | 子会话补页和草稿、团队刷新、Bot 详情、记忆、文件和审批。BotDetailsPageTest、BotCardsTest、AgentTimelineTest、ChildPromptTest。房间切换、流式呈现和真实附件待验。 |
 | 插件、Cordis、社区、论坛 | `8d4be82b7` 至 `b9ac2beb9` → `fa3ce5e57`、`83a5f34c3`、`0a238a478`。`b12f4a751` → `c21ea0f58`。`ae8794b33`、`835b679ff`、`8e37c01ab` → `80a0f051e`。`d0fcb7acd`、`34825db4d`、`1203485e1` → `b4d637bfb`、`b79e01738`、`92a821bbb` | PluginBridgeTest、PluginExtensionsTest、PluginControlsComposeTest、MarketEngagementTest、ForumSettingsTest。核对启用、撤销、流重连、音频、语音和悬浮层。 |
+| 运行信息与轨迹 | `55dc5c182` → `7f689b8cd`，`bb376edfa` → `08d9dfa8d`，`4ee93775b` → `eb651bbdf`，`5b78c1dcd` → `ba869a1d2`、`5d1cbe1ce` | NativeChatProgressTest、SessionDetailTest、SessionProgressDockLogicTest。接入工具重试、主机时间、用量与回合尾注跳转。待核对复杂轮次及压缩期间的估算。 |
+| 回放、分享 | `1474dc0c7`、`3f5108876` → `d66557f1b`、`988aa1252`。`b1e61c374`、`a59e9343f` → `cf3dd4a35`、`dc8e4cf9e` | ShareHostedTest、ShareCodecTest、ShareSelectionTest、ShareStoredSessionTest、ShareScreenTest。托管撤销、只读快照、附件、导出及续聊。待验证升级后的分享文件关联、换主机与跨页选择。 |
+| 主机界面配置、插件席位 | `56fcc9078`、`9d2a4cab7`、`496dd7988`、`f69c34ce3` → `b3b8ff117`、`5ebc66083`、`368f6328d`、`f583f553b`，宿主接线 `8945f1c2a` | HostUiConfigTest 采用原版 27 组 JSON 样例，另有 HostUiSourceTest、ConversationPluginsLogicTest、PluginIslandTest。需要验证恢复顺序、快捷键、远端文件更新与插件浮层。 |
+| 会话抽屉和批量操作 | `db0afea53`、`a41a2a283` → `9363aed03`、`3546e2c21` | ChatHomeShellTest、ChatHomeShellModelTest、WorkspaceActionsTest、HttpWsCarrierTest。文件夹、筛选、归档与撤销、删除限制、分享。仍需验证权限撤销和未读恢复。 |
 
-前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
+前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 
 ## 2.3.26 早期接线记录（截至 1694e7153）
 
