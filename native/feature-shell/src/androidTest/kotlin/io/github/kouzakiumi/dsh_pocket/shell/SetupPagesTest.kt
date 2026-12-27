@@ -3,9 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
 import org.junit.Rule
@@ -15,6 +17,35 @@ class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun confirmedSetupResumesOnlyAfterDisclosureAndDoesNotApplyAnUnselectedMode() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "test-setup-" + java.util.UUID.randomUUID()
+        try {
+            val store = FlutterSharedPrefsStore(app, name)
+            val first = OnboardingPrefs(store)
+            val walk = AccessWalk(setOf(AccessFeature.voice, AccessFeature.phone), setOf(AccessItem.mic))
+            assertTrue(first.saveStep(SetupStep.Access))
+            assertTrue(store.putString(AccessWalk.key, walk.record()))
+            assertNull(first.resumeAccess())
+            assertTrue(runCatching { first.chooseAccess(walk, Confirmation.Always) }.isFailure)
+            assertTrue(store.putBoolean("phone_disclosure_v1", true))
+            assertTrue(runCatching { first.chooseAccess(walk, null) }.isFailure)
+            assertFalse(store.contains("phone_confirm_pending"))
+            assertFalse(store.contains("onboarding_wants_voice"))
+            first.chooseAccess(walk, Confirmation.Ask)
+            val again = OnboardingPrefs(FlutterSharedPrefsStore(app, name))
+            assertEquals(walk, again.resumeAccess())
+            assertEquals(Confirmation.Ask.wire, store.string("phone_confirm_pending"))
+            assertEquals(true, store.boolean("onboarding_wants_voice"))
+            again.finishAccess()
+            assertNull(first.resumeAccess())
+            assertEquals(SetupStep.Connect, first.read().step)
+            assertFalse(store.contains("phone_storage"))
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
 
     @Test fun bothNoticesAndTheOptionalSlimSelectionRequireConfirmation() {
         var saved: Boolean? = null
