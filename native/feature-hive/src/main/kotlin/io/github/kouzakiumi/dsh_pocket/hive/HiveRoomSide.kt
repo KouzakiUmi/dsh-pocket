@@ -94,7 +94,8 @@ internal fun HiveRoomFrame(
                     if (wide && id != null && view != null) {
                         Box(Modifier.width(360.dp).fillMaxHeight().systemBarsPadding()) {
                             HiveTaskBoardContent(id, view, strings, callbacks.onAnswerTask, callbacks.onAssign,
-                                state.inactiveTasks, onAddTask = callbacks.onAddTask)
+                                state.inactiveTasks, onAddTask = callbacks.onAddTask,
+                                state = state, onAction = callbacks.onTaskAction)
                         }
                     }
                 }
