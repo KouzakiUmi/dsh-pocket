@@ -999,7 +999,11 @@ private fun ChatListContent(
                 archivedIds = workspace.archivedIds, local = model.managedLocal)
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
+        val unread = rememberDrawerUnread(model, shell, chat,
+            covered = editing != null || managing || chooseWorkspace || features || expanded || shortcuts ||
+                call || details != null || selectedTurn != null)
         ChatHomeShell(
+            unreadIds = unread,
             drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
                 onArchived = { navigate(LibraryRoute(archivedOnly = true)) }),
             onShare = { row ->

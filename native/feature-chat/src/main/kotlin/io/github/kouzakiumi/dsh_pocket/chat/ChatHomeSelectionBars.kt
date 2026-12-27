@@ -114,7 +114,8 @@ internal fun DrawerFolderRow(folder: ChatFolder, count: Int, controller: DrawerS
         Text(folder.name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1,
             overflow = TextOverflow.Ellipsis, fontSize = 15.sp, fontWeight = FontWeight.Normal)
         val muted = DshThemeTokens.colors.textTertiary
-        Text(count.toString(), Modifier.padding(end = 6.dp), color = muted, style = MaterialTheme.typography.bodySmall)
+        if (count > 0) Text(count.toString(), Modifier.padding(end = 6.dp), color = muted,
+            style = MaterialTheme.typography.bodySmall)
         ChatGlyph(if (folder.collapsed) 0xe006 else 0xe007, size = 16, color = muted)
     }
 }
