@@ -16,6 +16,7 @@ internal class NewConversation(initial: String = "") {
     val key = UUID.randomUUID().toString()
     val field = TextFieldState(initialText = initial)
     var question by mutableStateOf<ShellEntry.Guide?>(null)
+    var repair by mutableStateOf<ShellEntry.Repair?>(null)
     var guideNote by mutableStateOf<String?>(null)
     var generation by mutableStateOf<MediaGeneration?>(null)
     var model by mutableStateOf<ModelSelection?>(null)

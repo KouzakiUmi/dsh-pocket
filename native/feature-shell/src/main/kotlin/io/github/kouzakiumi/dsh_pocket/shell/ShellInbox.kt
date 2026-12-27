@@ -125,6 +125,11 @@ internal sealed interface ShellEntry {
         val replay: IncomingShareFile? = null,
     ) : ShellEntry
     class Guide(val topic: GuideTopic, val question: String) : ShellEntry
+    /** Only the existing safe-mode login can consume this in-memory editor request. */
+    class Repair(private val owner: String, val text: String) : ShellEntry {
+        fun accepts(identity: String?, managed: Boolean, safe: Boolean) =
+            owner == identity && managed && safe
+    }
     class Recent(val host: String, val sessionId: String) : ShellEntry
 }
 
@@ -144,7 +149,7 @@ internal class ShellInbox {
     private val queue = mutableStateListOf<ShellDelivery>()
     val current: ShellDelivery? get() = queue.firstOrNull()
     val awaitingSelection get() = when (current?.entry) {
-        ShellEntry.Loading, is ShellEntry.Compose, is ShellEntry.Guide, is ShellEntry.Recent -> true
+        ShellEntry.Loading, is ShellEntry.Compose, is ShellEntry.Guide, is ShellEntry.Repair, is ShellEntry.Recent -> true
         else -> false
     }
 

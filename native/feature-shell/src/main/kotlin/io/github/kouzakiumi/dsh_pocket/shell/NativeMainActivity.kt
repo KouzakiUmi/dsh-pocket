@@ -503,6 +503,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     if (engine != null) EngineStatus(engine, strings,
                         sessionOwner = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
                         onReset = ::showChat,
+                        onRepairDraft = if (options.webHome || model.inbox.current != null) null else ({ draft ->
+                            if (model.inbox.current == null) model.inbox.offer(draft)
+                        }),
                         onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
                     ) { nav.popBackStack() }
                 }

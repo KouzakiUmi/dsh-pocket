@@ -75,6 +75,25 @@ data class EngineRepairPlan(
         else -> s.phoneFailureFatal
     }
 
+    internal fun draft(s: L10n): String {
+        val what = when (failure) {
+            null -> s.stateSafeManualEntry
+            EngineFailureKind.Startup -> s.stateSafeStartupFailed
+            EngineFailureKind.Early -> s.stateSafeCrashedEarly
+            EngineFailureKind.Late -> s.stateSafeCrashedLate
+            EngineFailureKind.Killed -> s.stateSafeKilled
+            EngineFailureKind.Launch -> s.phoneFailureLaunch
+            EngineFailureKind.Full -> s.commonStorageFull
+        }
+        val issue = when {
+            failure == null || failure == EngineFailureKind.Launch -> what
+            suspects.isNotEmpty() -> s.stateSafeSuspectPlugins(what, suspects.take(3).joinToString(s.stateListSeparator))
+            requires.isNotEmpty() -> s.stateSafePreflightFailed(what, requires.take(3).joinToString(s.stateListSeparator))
+            else -> what
+        }
+        return s.stateSafeRepairPrompt(issue)
+    }
+
     companion object {
         fun from(raw: Map<String, Any?>, plugins: List<String>, hazards: List<EngineHazard>,
                  restore: EngineRestorePlan?): EngineRepairPlan {
