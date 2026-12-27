@@ -335,10 +335,11 @@ class PluginWebHost(
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
-        session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, current: () -> Boolean,
+        session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?, current: () -> Boolean,
         theme: () -> JsonObject, onReady: (Boolean) -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
+        val destination = landing?.also { check(name == null && session == null && page.island == null) }?.openTarget()
         val target = session?.takeIf { name == null && it.isNotBlank() }
         val island = page.island
         val fragment = island?.spec?.fragment.orEmpty()
@@ -413,6 +414,7 @@ class PluginWebHost(
                 if (!current() || !matches(url)) return fail()
                 val open = when {
                     island != null -> island.script(++load, theme())
+                    destination != null && !opened -> "window.__dshAppOpen(" + destination + ");"
                     name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
@@ -469,7 +471,7 @@ fun SessionWeb(
 internal fun AuthenticatedWeb(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
-    place: PluginWebPlace? = null,
+    place: PluginWebPlace? = null, landing: PluginIsland? = null,
 ) {
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -477,7 +479,7 @@ internal fun AuthenticatedWeb(
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(name ?: strings.commonWeb, maxLines = 1)
         }
-        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar, place = place)
+        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar, place = place, landing = landing)
     }
 }
 
@@ -486,7 +488,7 @@ internal fun PluginWebFrame(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
     island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
-    place: PluginWebPlace? = null,
+    place: PluginWebPlace? = null, landing: PluginIsland? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -502,7 +504,7 @@ internal fun PluginWebFrame(
         onDispose { foregroundPluginViews.remove(ticket) }
     }
     Column(Modifier.fillMaxSize()) {
-        key(host, name, session, cordis, sidebar, island, place, retry) {
+        key(host, name, session, cordis, sidebar, island, place, landing, retry) {
             var failed by remember { mutableStateOf(false) }
             var visible by remember { mutableStateOf(island == null) }
             var ready by remember { mutableStateOf<WebView?>(null) }
@@ -547,7 +549,7 @@ internal fun PluginWebFrame(
                             return true
                         }
                     }
-                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place,
+                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing,
                         { live.get() && owner() && !failed }, { theme }, { visible = it }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {

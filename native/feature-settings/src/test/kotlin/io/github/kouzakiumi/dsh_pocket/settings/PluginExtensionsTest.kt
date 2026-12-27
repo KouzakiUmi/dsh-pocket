@@ -196,6 +196,43 @@ class PluginExtensionsTest {
         assertEquals(PluginWebPlace.SettingsPlugins, remaining.first().place)
     }
 
+    @Test fun featuresUseRootPanelsAndSettingsKeepAllPagesWithinOnlyTheHighestPriorityLevel() {
+        val bundles = listOf("tools", "meter", "extra").map { PluginBundle(it, enabled = true, installed = true) }
+        val inventory = json("""{"v":1,"slots":{
+            "main":[{"package":"tools","cell":"report"}],
+            "sidebar.panellist":[{"package":"tools","cell":"report","label":"Report"}],
+            "sidebar.right.pane.tab":[{"package":"tools","cell":"inspector"}],
+            "settings.section":[{"package":"tools","cell":"one","label":"Tools"}],
+            "settings.general.item":[{"package":"tools","cell":"two","label":"More"}],
+            "plugins.bundle.config":[{"package":"tools","cell":"tools"},{"package":"meter","cell":"meter"}],
+            "plugins.row.config":[{"package":"meter","cell":"meter#read"}]
+        }}""")
+        val contributions = json("""{"v":1,"plugins":[{"pkg":"tools","contributes":{"panels":[
+            {"id":"report","title":"Native","placement":["features","chat.panel"]}
+        ]}}]}""")
+        val panes = conversationPluginsFrom(bundles, inventory, contributions, "en")
+        val forms = bundles.map { PluginConfigEntrySummary(it.name, it.name, configurable = true) }
+        val catalog = PluginHostCatalog(bundles, panes, forms)
+        val s = L10n.forTag("en")
+        val panel = catalog.rows(true, PluginSeats(), s, true).single()
+        assertEquals("Native", panel.title)
+        assertFalse(checkNotNull(panel.panel).sessionScoped)
+        val web = catalog.rows(true, PluginSeats(mapOf("main" to mapOf("tools" to "web"))), s, true).single()
+        assertEquals("Report", web.title)
+        val root = checkNotNull(web.seam)
+        assertTrue(root.webOnly)
+        assertEquals(json("""{"sidebar":true}"""), root.spec.openTarget())
+        val settings = catalog.rows(false, PluginSeats(), s, true)
+        assertEquals(listOf("Tools", "More", "meter", "extra"), settings.map { it.title })
+        assertEquals(json("""{"settings":"one","settingsPackage":"tools","settingsLabels":["Tools"]}"""),
+            settings.first().seam?.spec?.openTarget())
+        assertEquals("extra", settings.single { it.config != null }.config?.entryId)
+        val hidden = PluginSeats(mapOf(SETTINGS_SECTION to mapOf("tools" to "hidden"), GENERAL_ITEM to mapOf("tools" to "hidden")))
+        assertEquals(listOf("meter", "extra"), catalog.rows(false, hidden, s, true).map { it.title })
+        val native = PluginSeats(mapOf("plugins.bundle.config" to mapOf("meter" to "native")))
+        assertEquals(listOf("meter", "extra"), catalog.rows(false, native, s, true).mapNotNull { it.config?.entryId })
+    }
+
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val native = json("""{"v":1,"plugins":[
