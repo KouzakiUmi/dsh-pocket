@@ -27,6 +27,66 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginSettingsLogicTest {
+    @Test fun installedAndOfficialGroupsMatchAcrossNamesAndTranslatedDescriptions() {
+        val delayed = PluginBundle("later", official = true, availability = "missing", installTargetSpec = "later@1.0.0")
+        val installed = PluginBundle("search-team", installed = true, meta = PluginDisplayMeta(
+            description = LocalizedPluginText.fromJson(Json.parseToJsonElement("""{"zh":"查找文档","en":"Find text"}"""))))
+        val official = PluginBundle("base", installed = true, official = true)
+        val broken = PluginBundle("repair", enabled = true, error = PluginManagerError("invalid"))
+        val state = PluginSettingsState(bundles = listOf(delayed, PluginBundle("unused"), official, installed, broken))
+        assertEquals(listOf(installed, broken, official, delayed), state.filteredBundles("zh"))
+        assertEquals(listOf(installed), state.copy(query = "  文档  TEAM ").filteredBundles("en"))
+        assertTrue(state.copy(query = "TEAM absent").filteredBundles("zh").isEmpty())
+    }
+
+    @Test fun localArchiveNeverReplacesAnInstalledOrOfficialPluginOrReplaysALostReply() = runBlocking {
+        val files = java.nio.file.Files.createTempDirectory("plugin-host").toFile()
+        try {
+            val staged = testPluginArchive(files)
+            var inventory = "[]"
+            var live = false
+            val writes = mutableListOf<String>()
+            val carrier = object : DshCarrier {
+                override val kind = "local"
+                override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+                override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                    if (endpoint == "pluginManager/listBundles") return DshRpcResult.Ok(Json.parseToJsonElement(inventory))
+                    writes += endpoint
+                    if (endpoint == "pluginManager/installBundle") {
+                        assertEquals(staged.specFor(true), args.getValue("spec").jsonPrimitive.content)
+                        val options = args.getValue("options").jsonObject
+                        assertEquals("job", options.getValue("requestId").jsonPrimitive.content)
+                        assertTrue(options.getValue("saveExact").jsonPrimitive.boolean)
+                        assertTrue(options.getValue("enabled").jsonPrimitive.boolean)
+                        throw DshTransportException("lost reply")
+                    }
+                    assertEquals("pluginManager/waitForInstall", endpoint)
+                    assertEquals("job", args.getValue("requestId").jsonPrimitive.content)
+                    return DshRpcResult.Ok(Json.parseToJsonElement("""{"application":"applied"}"""))
+                }
+            }
+            val gateway = CarrierPluginSettingsGateway(carrier)
+            val source = LocalPluginInstall(staged, direct = true) { live }
+            val action = PluginChange(null, null, source)
+            assertFalse(action.removing)
+            assertTrue(runCatching { action.apply(gateway, emptyList(), "job") }.isFailure)
+            live = true
+            for (fields in listOf(""""installed":true""", """"availability":"missing","official":true""", """"availability":"profile"""")) {
+                inventory = """[{"name":"${staged.name}",$fields}]"""
+                val failure = runCatching { action.apply(gateway, emptyList(), "job") }.exceptionOrNull()
+                assertTrue(failure is AlreadyInstalled)
+            }
+            assertFalse(source.retain)
+            assertTrue(writes.isEmpty())
+            inventory = "[]"
+            assertTrue(action.apply(gateway, emptyList(), "job").succeeded)
+            assertTrue(source.retain)
+            assertEquals(listOf("pluginManager/installBundle", "pluginManager/waitForInstall"), writes)
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
     @Test fun installedArtworkDoesNotReplaceAQueryErrorOrBrokenThirdPartySelection() {
         val official = PluginBundle("builtin", official = true, installed = true)
         val ready = PluginSettingsState(PluginHostCapabilities(canListBundles = true), bundles = listOf(official))

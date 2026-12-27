@@ -544,7 +544,10 @@ private fun HostDestinations(
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
                 local = model.managedLocal, web = web, safeMode = model.safeMode,
                 linked = entry.toRoute<PluginSettingsPage>().plugin, preferenceHost = model.pluginPreferenceHost,
-                sessionId = model.selection?.id)
+                sessionId = model.selection?.id, localDirect = model.localDirect,
+                onConnectors = {
+                    if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(McpSettingsPage)
+                })
         }
         composable<MediaSettingsPage> { entry ->
             MediaSettings(carrier, strings, back, current = { model.owns(carrier) }, onPlugins = {
@@ -1931,7 +1934,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val artifactCards = io.github.kouzakiumi.dsh_pocket.settings.rememberTurnArtifactCards(
         host, frame, chat.id, strings, model.chatView?.hostId ?: model.loginIdentity, localFiles,
-        active = front && actions != null, current = {
+        active = front && actions != null && frame.inbox.isEmpty(), current = {
             front && actions != null && stillCurrent() && chat.owns(actions) &&
                 chat.session.state.value.cwd == workspaceCwd && chat.session.state.value.inbox.isEmpty()
         },

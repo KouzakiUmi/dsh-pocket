@@ -17,6 +17,7 @@ class ManagedEngineRun(
     private val token: String,
     val safeMode: Boolean = false,
     private val readNetworkBlock: (() -> Long?)? = null,
+    val direct: Boolean = false,
     private val ownsProcess: () -> Boolean,
 ) {
     internal val port = parseManagedPort(baseUrl)

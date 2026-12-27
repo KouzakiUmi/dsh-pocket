@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideButton
+import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -27,7 +29,7 @@ private const val COMMUNITY = "market.community.source"
 @Composable
 internal fun PluginMarket(
     strings: L10n, state: PluginSettingsState, onBack: () -> Unit, reload: () -> Unit,
-    linked: String?, onSelect: (PluginChange) -> Unit,
+    linked: String?, onInstalled: () -> Unit, onSelect: (PluginChange) -> Unit,
 ) = with(strings) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -63,7 +65,7 @@ internal fun PluginMarket(
                 accepted = true
                 scope.launch(Dispatchers.IO) { runCatching { prefs.putBoolean(ACCEPTED, true) } }
             },
-            onDismiss = onBack,
+            onDismiss = if (linked == null) onInstalled else onBack,
         )
     }
     LaunchedEffect(accepted, source, refresh, locale.tag) {
@@ -122,13 +124,15 @@ internal fun PluginMarket(
         )
     }
     DshSettingsScaffold(
-        title = if (linked == null) pluginsMarketTitle else pluginsDetailsTitle,
+        title = if (linked == null) pluginsTitle else pluginsDetailsTitle,
         onNavigateBack = onBack, backContentDescription = commonBack,
         actions = {
+            if (linked == null) AskGuideButton(GuideTopic.Plugins, askAiTooltip, enabled = state.busyKeys.isEmpty())
             TextButton(enabled = accepted == true, onClick = { refresh++; reload() }) { Text(pluginsRefresh) }
         },
     ) {
         if (accepted != true) return@DshSettingsScaffold
+        if (linked == null) item { PluginTabs(strings, market = true, onInstalled) }
         if (linked == null) item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,6 +234,21 @@ internal fun MarketFilterRows(
             FilterChip(selected, {
                 change(filter.copy(tags = if (selected) filter.tags - tag.id else filter.tags + tag.id))
             }, { Text(tag.text) })
+        }
+    }
+}
+
+@Composable
+internal fun PluginTabs(strings: L10n, market: Boolean, onSwitch: () -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        listOf(strings.commonInstalled, strings.pluginsMarketTitle).forEachIndexed { index, label ->
+            val selected = market == (index == 1)
+            SegmentedButton(
+                selected = selected, onClick = { if (!selected) onSwitch() },
+                shape = SegmentedButtonDefaults.itemShape(index, 2),
+                modifier = Modifier.testTag(if (index == 0) "plugins-installed" else "plugins-market"),
+                icon = {},
+            ) { Text(label) }
         }
     }
 }

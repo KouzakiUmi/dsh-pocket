@@ -133,6 +133,17 @@ data class PluginBundleRow(
     }
 }
 
+internal enum class BundleGroup { Installed, Official, OnDemand, Hidden }
+
+// Same order as installed_plugins.dart. A selected, broken package must remain repairable.
+internal val PluginBundle.group: BundleGroup get() = when {
+    installed -> if (official) BundleGroup.Official else BundleGroup.Installed
+    optional -> BundleGroup.Official
+    official && availability == "missing" && installTargetSpec != null -> BundleGroup.OnDemand
+    error != null && enabled && !official -> BundleGroup.Installed
+    else -> BundleGroup.Hidden
+}
+
 data class PluginBundle(
     val name: String,
     val official: Boolean = false,
@@ -630,30 +641,36 @@ data class PluginSettingsState(
     override fun toString(): String =
         "PluginSettingsState(page=$page, bundles=${bundles.size}, plugins=${plugins.size}, draftKeys=${configDraft.size})"
 
-    fun filteredBundles(locale: String): List<PluginBundle> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return bundles
-        return bundles.filter { bundle ->
-            bundle.name.lowercase().contains(q) ||
-                bundle.title(locale).lowercase().contains(q) ||
-                bundle.summary(locale)?.lowercase()?.contains(q) == true
-        }
+    private fun matches(fields: List<String>): Boolean {
+        if (query.isBlank()) return true
+        val text = fields.joinToString(" ").lowercase()
+        return query.trim().lowercase().split(Regex("\\s+")).all { it in text }
     }
 
-    fun filteredPlugins(locale: String): List<PluginEntry> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return plugins
-        return plugins.filter { entry ->
-            entry.entryId.lowercase().contains(q) ||
-                entry.moduleName.lowercase().contains(q) ||
-                entry.title(locale).lowercase().contains(q)
-        }
+    fun filteredBundles(locale: String): List<PluginBundle> = bundles.filter { bundle ->
+        bundle.group != BundleGroup.Hidden && matches(buildList {
+            add(bundle.name)
+            add(bundle.title(locale))
+            bundle.description?.let(::add)
+            bundle.meta?.title?.all?.let(::addAll)
+            bundle.meta?.description?.all?.let(::addAll)
+        })
+    }.sortedBy { it.group }
+
+    fun filteredPlugins(locale: String): List<PluginEntry> = plugins.filter { entry ->
+        matches(buildList {
+            add(entry.entryId)
+            add(entry.moduleName)
+            add(entry.title(locale))
+            entry.meta?.title?.all?.let(::addAll)
+            entry.meta?.description?.all?.let(::addAll)
+        })
     }
 
     /** Optional/official rows do not fill the installed section. Selected broken third-party rows still do. */
     internal fun showEmptyInstalled(): Boolean =
         capabilities.canListBundles && !loading && error == null && query.isBlank() &&
-            bundles.none { !it.official && (it.installed || (!it.optional && it.enabled && it.error != null)) }
+            bundles.none { it.group == BundleGroup.Installed }
 }
 
 /**

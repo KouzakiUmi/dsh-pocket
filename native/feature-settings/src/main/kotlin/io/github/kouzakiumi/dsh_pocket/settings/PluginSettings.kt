@@ -143,7 +143,9 @@ fun PluginSettings(
     preferenceHost: String? = if (local) "local:local" else null,
     sessionId: String? = null,
     initialBundle: String? = null,
-) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle) {
+    localDirect: Boolean? = null,
+    onConnectors: (() -> Unit)? = null,
+) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle, localDirect) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
@@ -170,13 +172,17 @@ fun PluginSettings(
         state.loading || state.busyKeys.isNotEmpty() -> strings.stateLoading
         else -> null
     }
+    val pickArchive = if (local && localDirect != null && !safeMode && gateway.canInstall()) {
+        rememberPluginImport(strings, localDirect, { current() && gateway.canInstall() }, { change = it })
+    } else null
     val views = PluginWebHost.views
     val page = island
     val selected = seam
     val place = webPlace
     change?.let { selection ->
+        selection.imported?.let { ReleasePluginImport(it) }
         PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
-            if (selection.entry == null && state.bundles.none { it.name == selection.name }) controller.navigateBack()
+            if (selection.removing && state.bundles.none { it.name == selection.name }) controller.navigateBack()
             change = null
         }
     }
@@ -191,7 +197,7 @@ fun PluginSettings(
             onBack = { seam = null },
             onWeb = { if (it == PluginWebPlace.Plugins) island = selected.spec.pkg else webPlace = it })
     } else if (market || linked != null) {
-        PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
+        PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
             reload = controller::load, linked = linked) { change = it }
     } else {
         val closeDetail = initialBundle != null && state.page is PluginScreenPage.Detail
@@ -201,6 +207,12 @@ fun PluginSettings(
         PluginSettingsContent(
             state = state,
             onMarket = { market = true },
+            localImport = if (pickArchive == null) null else {
+                { PluginImportButton(strings, pickArchive, enabled = blocked == null && change == null) }
+            },
+            onConnectors = onConnectors?.takeIf {
+                carrier.allowsEndpoint("connectorAccounts/watch") || carrier.allowsEndpoint("mcpManager/watch")
+            },
             onChange = if (blocked == null) { next -> change = next } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = { bundle ->
@@ -247,6 +259,8 @@ internal fun PluginSettingsContent(
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
     onMarket: (() -> Unit)? = null,
+    onConnectors: (() -> Unit)? = null,
+    localImport: (@Composable () -> Unit)? = null,
     onChange: ((PluginChange) -> Unit)? = null,
     onWeb: ((String) -> Unit)? = null,
     pluginDetails: (@Composable (PluginBundle) -> Unit)? = null,
@@ -293,8 +307,9 @@ internal fun PluginSettingsContent(
         when (val page = state.page) {
             PluginScreenPage.List -> {
                 if (onMarket != null) item(key = "market") {
-                    DshSettingsRow(strings.pluginsMarketTitle, onClick = onMarket, enabled = state.busyKeys.isEmpty())
+                    PluginTabs(strings, market = false, onMarket)
                 }
+                if (localImport != null) item(key = "local-import") { localImport() }
                 if (!state.capabilities.canManagePlugins) {
                     item(key = "unsupported") {
                         PluginStatusBox(
@@ -375,6 +390,13 @@ internal fun PluginSettingsContent(
                         else -> {
                             val bundles = state.filteredBundles(locale)
                             val plugins = state.filteredPlugins(locale)
+                            if (state.query.isBlank() && !state.loading && state.error == null && onConnectors != null) {
+                                item(key = "connectors") {
+                                    DshSettingsRow(strings.connectorsTitle, Modifier.testTag("plugins-connectors"),
+                                        subtitle = strings.connectorsEntrySubtitle, leading = { DshGlyph(0xe0a0) },
+                                        onClick = onConnectors)
+                                }
+                            }
                             val showBrowse = onMarket != null && state.showEmptyInstalled()
                             if (showBrowse && onMarket != null) item(key = "third-party-empty") {
                                 FeatureEmptyView(FeatureKind.plugins, strings.pluginsNoThirdParty,
@@ -394,10 +416,10 @@ internal fun PluginSettingsContent(
                                     )
                                 }
                             } else {
-                                if (bundles.isNotEmpty()) {
-                                    item(key = "bundles") {
-                                        DshSettingsSection(title = strings.pluginsTitle) {
-                                            bundles.forEachIndexed { index, bundle ->
+                                for ((installed, rows) in bundles.groupBy { it.group == BundleGroup.Installed }) {
+                                    item(key = if (installed) "installed" else "official") {
+                                        DshSettingsSection(title = if (installed) strings.commonInstalled else strings.pluginsDshOfficial) {
+                                            rows.forEachIndexed { index, bundle ->
                                                 if (index > 0) DshSettingsDivider()
                                                 BundleListRow(
                                                     bundle = bundle,

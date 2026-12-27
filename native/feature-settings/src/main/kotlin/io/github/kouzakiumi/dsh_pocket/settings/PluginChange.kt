@@ -15,11 +15,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
-/** Null entry removes an installed plugin. The exact inventory row belongs to the user's confirmation. */
-internal data class PluginChange(val before: PluginBundle?, val entry: MarketEntry?) {
-    val name = entry?.name ?: requireNotNull(before).name
+/** The source and the inventory row belong to the user's confirmation. */
+internal data class PluginChange(
+    val before: PluginBundle?, val entry: MarketEntry?, val imported: LocalPluginInstall? = null,
+) {
+    init { require(imported == null || (entry == null && before == null)) }
+    val name = imported?.archive?.name ?: entry?.name ?: requireNotNull(before).name
     val updating = before?.installed == true && entry != null
-    val allowed = entry?.allowsInstall(before) ?: (before?.canRemove == true && validPluginName(name))
+    val removing = entry == null && imported == null
+    val allowed = imported != null || (entry?.allowsInstall(before) ?: (before?.canRemove == true && validPluginName(name)))
 
     suspend fun apply(
         gateway: CarrierPluginSettingsGateway, approved: List<String>, requestId: String,
@@ -36,7 +40,12 @@ internal data class PluginChange(val before: PluginBundle?, val entry: MarketEnt
             if (reported != expected) throw VerificationFailed(reported != null)
         }
         val active = gateway.listBundles().singleOrNull { it.name == name }
-        if (before != active) throw InventoryChanged()
+        if (imported != null) {
+            if (active != null && (active.installed || active.availability != "missing" || active.official)) {
+                throw AlreadyInstalled()
+            }
+            check(imported.current())
+        } else if (before != active) throw InventoryChanged()
         if (active?.installed == true) {
             val removed = PluginOperationResult.fromJson(gateway.call(
                 CarrierPluginSettingsGateway.EP_REMOVE,
@@ -44,7 +53,8 @@ internal data class PluginChange(val before: PluginBundle?, val entry: MarketEnt
             ))
             if (entry == null || !removed.succeeded) return removed
         }
-        val pin = requireNotNull(entry).target
+        val pin = imported?.let { MarketTarget(it.archive.version, it.archive.specFor(it.direct)) }
+            ?: requireNotNull(entry).target
         val options = buildJsonObject {
             put("spec", pin.spec)
             putJsonObject("options") {
@@ -56,6 +66,8 @@ internal data class PluginChange(val before: PluginBundle?, val entry: MarketEnt
             }
         }
         installing(requestId)
+        // A lost response or a cancelled UI cannot prove pnpm no longer needs the archive.
+        imported?.retain = true
         val value = try {
             gateway.call(CarrierPluginSettingsGateway.EP_INSTALL, options, 30.minutes)
         } catch (e: DshException) {
@@ -63,12 +75,18 @@ internal data class PluginChange(val before: PluginBundle?, val entry: MarketEnt
             // A lost reply must never replay an install.
             gateway.call("pluginManager/waitForInstall", buildJsonObject { put("requestId", requestId) }, 30.minutes)
         }
-        return PluginOperationResult.fromJson(value)
+        val result = PluginOperationResult.fromJson(value)
+        if (imported != null && value is JsonObject) {
+            imported.retain = result.succeeded || result.application == PluginApplication.Unknown ||
+                value["bundle"]?.let { it != JsonNull } == true || result.pendingBuilds.isNotEmpty()
+        }
+        return result
     }
 }
 
 private class VerificationFailed(val mismatch: Boolean) : Exception()
 private class InventoryChanged : Exception()
+internal class AlreadyInstalled : Exception()
 
 internal fun L10n.flagDescription(flag: String) = when (flag) {
     "install-scripts" -> marketFlagInstallScriptsBody
@@ -119,16 +137,19 @@ internal fun PluginChangeDialog(
     var outcome by remember { mutableStateOf<String?>(null) }
     var builds by remember { mutableStateOf(emptyList<String>()) }
     val approving = builds.isNotEmpty()
-    val writable = change.allowed && blocked == null
+    val archive = change.imported?.archive
+    val writable = change.allowed && blocked == null && (archive == null || local && change.imported?.current?.invoke() == true)
     val label = when {
-        plugin == null -> pluginsUninstall
+        change.removing -> pluginsUninstall
+        plugin == null -> commonInstall
         change.updating -> commonUpdate
         plugin.risk == "high" || plugin.risk == "medium" -> marketRiskConfirmAction
         else -> commonInstall
     }
     val confirmation = when {
-        plugin == null -> pluginsUninstallExplanation(host)
         approving -> "$pluginsBuildScriptPackages\n${builds.joinToString("\n")}\n\n${pluginsBuildScriptWarning(host)}"
+        archive != null -> pluginsImportLocalConfirm(archive.name, archive.version)
+        plugin == null -> pluginsUninstallExplanation(host)
         else -> buildList {
             add(pluginsInstallHost(host) + " · " + commonEnable)
             add("$pluginsSource · ${plugin.target.registry ?: if (plugin.target.spec.startsWith("git+")) "Git" else "npm"}")
@@ -152,6 +173,7 @@ internal fun PluginChangeDialog(
     PluginPrompt(
         title = when {
             approving -> pluginsAllowBuildScripts
+            archive != null -> pluginsImportLocal
             plugin == null -> pluginsUninstallNamed(change.name)
             change.updating && change.allowed -> pluginsUpdateNamed(change.name)
             else -> change.name
@@ -159,7 +181,7 @@ internal fun PluginChangeDialog(
         message = outcome ?: when {
             !busy -> confirmation
             stopping -> statePluginCancelling
-            plugin == null -> statePluginRemoving
+            change.removing -> statePluginRemoving
             else -> pluginsInstalling
         },
         confirm = when {
@@ -199,11 +221,11 @@ internal fun PluginChangeDialog(
                         val result = action.apply(gateway, approved, UUID.randomUUID().toString(), installing = { running = it })
                         outcome = when {
                             result.succeeded -> {
-                                val done = if (plugin == null) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
+                                val done = if (change.removing) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
                                 if (result.needsRestart || change.updating) "$done\n$pluginsRestartRequired" else done
                             }
                             result.application == PluginApplication.Cancelled -> pluginsInstallCancelled
-                            plugin == null -> pluginsUninstallFailed
+                            change.removing -> pluginsUninstallFailed
                             !approving && result.pendingBuilds.isNotEmpty() &&
                                 result.pendingBuilds.all(::validPluginName) -> {
                                 builds = result.pendingBuilds
@@ -215,10 +237,12 @@ internal fun PluginChangeDialog(
                         throw cancel
                     } catch (e: VerificationFailed) {
                         outcome = if (e.mismatch) marketMismatchMessage(plugin?.version.orEmpty()) else marketVerificationUnavailableBody
+                    } catch (_: AlreadyInstalled) {
+                        outcome = "$statePluginAlreadyInstalled\n$statePluginUninstallFirst"
                     } catch (_: InventoryChanged) {
                         outcome = pluginsReloadChanged
                     } catch (_: Exception) {
-                        outcome = if (plugin == null) pluginsUninstallFailed else pluginsInstallFailed
+                        outcome = if (change.removing) pluginsUninstallFailed else pluginsInstallFailed
                     } finally {
                         running = null
                         busy = false

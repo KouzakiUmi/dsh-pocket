@@ -221,6 +221,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
     val defaultCwd get() = host?.connection?.defaultCwd
+    val localDirect get() = host?.run?.takeIf { it.current() }?.direct
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
     val remoteProfile get() = host?.connection?.remote
     val remoteHost get() = remoteProfile != null

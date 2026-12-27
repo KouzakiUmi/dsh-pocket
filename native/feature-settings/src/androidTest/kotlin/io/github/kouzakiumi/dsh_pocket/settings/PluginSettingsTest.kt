@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -68,9 +70,33 @@ class PluginSettingsTest {
     }
 
     @Test
+    fun installedTabOpensManagerOnlyConnectorsAndLimitsFileImportsToLocalRuntime() {
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint in setOf(
+                "mcpManager/watch", "pluginManager/listBundles", "pluginManager/installBundle", "pluginManager/removeBundle",
+            )
+        }
+        var opened = 0
+        var local by mutableStateOf(true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginSettings(carrier, en, {}, local = local, localDirect = if (local) false else null,
+                    onConnectors = { opened++ })
+            }
+        }
+        rule.onNodeWithTag("plugins-installed").assertIsSelected()
+        rule.onNodeWithTag("plugins-import-local").assertIsDisplayed()
+        rule.onNodeWithTag("plugins-connectors").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(1, opened); local = false }
+        rule.onNodeWithTag("plugins-import-local").assertDoesNotExist()
+        rule.onNodeWithTag("plugins-connectors").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun listSearchToggleDetailAndRedactedConfigFlow() {
         val toggles = mutableListOf<Pair<String, Boolean>>()
         var saved = 0
+        var connectors = 0
         val detail = PluginConfigEntryDetail.fromJson(
             Json.parseToJsonElement(
                 """
@@ -103,8 +129,8 @@ class PluginSettingsTest {
                     canConfigure = true,
                 ),
                 bundles = listOf(
-                    PluginBundle(name = "bundle-a", version = "1.0.0", enabled = true),
-                    PluginBundle(name = "bundle-b", version = "2.0.0", enabled = false),
+                    PluginBundle(name = "bundle-a", installed = true, version = "1.0.0", enabled = true),
+                    PluginBundle(name = "bundle-b", installed = true, version = "2.0.0", enabled = false),
                 ),
                 plugins = listOf(
                     PluginEntry(entryId = "search", moduleName = "search", enabled = true),
@@ -122,6 +148,7 @@ class PluginSettingsTest {
                     strings = en,
                     onBack = { state = state.copy(page = PluginScreenPage.List) },
                     onRefresh = {},
+                    onConnectors = { connectors++ },
                     onQueryChange = { q -> state = state.copy(query = q) },
                     onOpenDetail = { name -> state = state.copy(page = PluginScreenPage.Detail(name)) },
                     onOpenConfig = { id ->
@@ -138,6 +165,8 @@ class PluginSettingsTest {
             }
         }
 
+        rule.onNodeWithTag("plugins-connectors").assertIsDisplayed().performClick()
+        assertEquals(1, connectors)
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-a")).assertIsDisplayed()
         rule.onNodeWithTag(PluginSettingsTags.bundleToggle("bundle-a")).performClick()
         assertEquals(listOf("bundle-a" to false), toggles)
@@ -145,6 +174,7 @@ class PluginSettingsTest {
         // Search narrows list.
         rule.onNodeWithTag(PluginSettingsTags.Search).performTextInput("search")
         rule.waitForIdle()
+        rule.onNodeWithTag("plugins-connectors").assertDoesNotExist()
         rule.onNodeWithTag(PluginSettingsTags.pluginRow("search")).assertIsDisplayed()
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-a")).assertDoesNotExist()
 

@@ -32,7 +32,7 @@ internal class PocketEngineSettings(context: android.content.Context) : RootMain
                     val live = controller.statusSnapshot()
                     (live["networkBlockedAt"] as? Long)?.takeIf { live["networkRunId"] == runId }
                 }
-            }, ownsProcess = current)
+            }, direct = status["directEngineActive"] == true, ownsProcess = current)
         }
     }
 
