@@ -161,6 +161,7 @@ internal fun SettingsHome(
                         tag = "open-engine", navigate = navigate)
                 }
             }
+            model.localGit?.let { git -> item(key = "git-tools") { git.Banner(strings) } }
             if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error) }
             if (plugins != null) item(key = "host-plugins") { plugins() }

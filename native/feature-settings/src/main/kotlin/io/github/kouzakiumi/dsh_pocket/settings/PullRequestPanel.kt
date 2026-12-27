@@ -234,7 +234,10 @@ private fun PullChecks(pull: PullStatus, s: L10n, open: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PullSignIn(account: PullAccount, s: L10n, current: () -> Boolean, close: () -> Unit) {
+internal fun PullSignIn(
+    account: PullAccount, s: L10n, current: () -> Boolean,
+    headline: String = s.pullRequestSignInTitle, lead: String = s.pullRequestSignInLead, close: () -> Unit,
+) {
     var attempt by remember { mutableIntStateOf(0) }
     var challenge by remember { mutableStateOf<PullUserCode?>(null) }
     var error by remember { mutableStateOf<PullLoginIssue?>(null) }
@@ -251,11 +254,11 @@ private fun PullSignIn(account: PullAccount, s: L10n, current: () -> Boolean, cl
             challenge = null
         }
     }
-    DshBottomSheet(onDismissRequest = close, title = s.pullRequestSignInTitle) {
+    DshBottomSheet(onDismissRequest = close, title = headline) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(s.pullRequestSignInLead, style = MaterialTheme.typography.bodyMedium)
+            Text(lead, style = MaterialTheme.typography.bodyMedium)
             val code = challenge
             val issue = error
             if (code != null) {

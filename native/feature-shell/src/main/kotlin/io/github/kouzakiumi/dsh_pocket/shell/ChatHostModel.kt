@@ -45,6 +45,7 @@ interface StandaloneChatHost {
     fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String): java.io.File =
         throw UnsupportedOperationException("Legacy downloads unavailable")
     val managedEngine: ManagedEngineHost? get() = null
+    val localGit: io.github.kouzakiumi.dsh_pocket.settings.PocketGitBinding? get() = null
     val setupAccess: SetupAccessHost? get() = null
     val deviceSettings: DeviceSettingsHost? get() = null
     val launcherIcons: LauncherIconHost? get() = null

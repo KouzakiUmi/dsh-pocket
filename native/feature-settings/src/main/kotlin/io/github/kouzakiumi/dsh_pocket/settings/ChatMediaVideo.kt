@@ -133,7 +133,7 @@ internal fun ChatMediaVideo(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(problem)
                     if (problem != strings.mediaVideoUnsupported) {
-                        FilledButton(onClick = {
+                        Button(onClick = {
                             error = null
                             autoplay = true
                             speed = 1f

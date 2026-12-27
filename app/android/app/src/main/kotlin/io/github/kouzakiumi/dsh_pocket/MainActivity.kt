@@ -32,6 +32,11 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
 
     override val workOnly = BuildConfig.ROOT_RELEASE
     override val setupAccess: io.github.kouzakiumi.dsh_pocket.shell.SetupAccessHost by lazy { PocketSetupAccess(this) }
+    override val localGit by lazy {
+        io.github.kouzakiumi.dsh_pocket.settings.PocketGitBinding(this) { credential ->
+            io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController.get(this).pocketGithub.setAccount(credential)
+        }
+    }
     override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
     override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
     override val launcherIcons: LauncherIconHost by lazy { PocketLauncherIcons(this) }

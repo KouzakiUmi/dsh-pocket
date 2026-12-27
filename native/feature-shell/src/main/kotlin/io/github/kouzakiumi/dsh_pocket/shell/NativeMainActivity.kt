@@ -129,6 +129,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
         sessionPublisher?.consumeBotTap(source)
         if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
     }
+    val localGit = (app as? StandaloneChatHost)?.localGit
     val device = (app as? StandaloneChatHost)?.deviceSettings
     val launcherIcons = (app as? StandaloneChatHost)?.launcherIcons
     private val store = FlutterSharedPrefsStore(app)
@@ -259,6 +260,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
         }
         return
     }
+    model.localGit?.Observe()
     val ui = model.hostUi.active
     val mode = (overrideMode ?: ui.themeMode)?.let { Mode.parse(it) } ?: settings.themeMode
     val options = config.options

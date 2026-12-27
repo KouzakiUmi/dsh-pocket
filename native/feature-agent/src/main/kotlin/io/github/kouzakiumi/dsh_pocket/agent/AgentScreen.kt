@@ -140,6 +140,7 @@ object AgentTags {
 }
 
 /** The stateless pages of [AgentRoute]. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AgentScreen(
     state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier,

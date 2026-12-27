@@ -309,7 +309,7 @@ private fun ViewerPage(
         when {
             problem != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(problem)
-                FilledButton(enabled = enabled, onClick = {
+                Button(enabled = enabled, onClick = {
                     if (live()) {
                         if (changed) pinned.remove(path)
                         retry++

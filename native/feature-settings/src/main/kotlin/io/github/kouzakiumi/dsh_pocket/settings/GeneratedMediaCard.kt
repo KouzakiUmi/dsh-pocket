@@ -42,7 +42,7 @@ fun WithGeneratedMedia(
     revise: (String, MediaGeneration?) -> Unit, regenerate: (String) -> Unit,
     reuse: (MediaGeneration) -> Unit, content: @Composable () -> Unit,
 ) {
-    val files = remember(carrier, sessionId) { WorkspaceFileClient(carrier, sessionId) }
+    val files = remember(WorkspaceFileOwner(carrier, sessionId)) { WorkspaceFileClient(carrier, sessionId) }
     val scope = rememberCoroutineScope()
     var models by remember(files) { mutableStateOf<List<GenerationModel>?>(null) }
     var loading by remember(files) { mutableStateOf(false) }
@@ -88,6 +88,7 @@ private fun GeneratedMediaCard(
     val revisions = remember { mutableMapOf<String, WorkspaceFileStat>() }
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<String?>(null) }
+    var viewer by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     val description = card.description(s)
@@ -185,7 +186,7 @@ private fun GeneratedMediaCard(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(card.files, key = { it }) { path ->
                     MediaPreview(path, files, s, { live() }, { revisions[path] = it }) {
-                        if (live()) { openFile(path) }
+                        if (live()) { viewer = path; refresh() }
                     }
                 }
             }
@@ -223,6 +224,11 @@ private fun GeneratedMediaCard(
             }
             DshSettingsRow(s.commonDetails, onClick = { menu = false; details = card.files.firstOrNull().orEmpty() })
         }
+    }
+    viewer?.let { path ->
+        ChatMediaViewer(carrier, sessionId, card, path, s, { live() }, onDismiss = { viewer = null },
+            onEdit = if (editableImage && canCompose()) ({ image -> viewer = null; modify(image, false) }) else null,
+            onDetails = { file -> details = file }, revisions = revisions)
     }
     details?.let { selected ->
         DshBottomSheet({ details = null }, title = s.commonDetails, closeContentDescription = s.commonClose) {

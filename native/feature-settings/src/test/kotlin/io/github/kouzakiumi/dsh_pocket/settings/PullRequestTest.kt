@@ -57,6 +57,46 @@ class PullRequestTest {
 
     private val code = """{"verification_uri":"https://github.com/login/device","device_code":"device","user_code":"A-B","expires_in":900}"""
 
+    @Test fun localGitRestoresOnlyItsToolsBindingAndClearsOnRevocation(): Unit = runBlocking {
+        val key = "github.pocket.tools.account.v2"
+        val saved = mutableMapOf(
+            key to """{"id":7,"login":"octo","token":"tools"}""",
+            "github.pocket.tools.account.v1" to "old",
+            "github.pulls.account.v1" to "pr",
+            "workshop.github.account.v1" to "star",
+        )
+        val store = object : SecretStore {
+            override suspend fun read(key: String): String? {
+                assertEquals("github.pocket.tools.account.v2", key)
+                return saved[key]
+            }
+            override suspend fun write(key: String, value: String) { saved[key] = value }
+            override suspend fun delete(key: String) { saved.remove(key) }
+            override suspend fun readAll(): Map<String, String> = error("no enumeration")
+            override suspend fun deleteAll(): Unit = error("no shared logout")
+            override suspend fun contains(key: String): Boolean = error("unexpected access")
+        }
+        var status = 200
+        val account = PullAccount(store, PullTransport { request ->
+            assertEquals("https://api.github.com/user", request.url.toString())
+            assertEquals("Bearer tools", request.header("Authorization"))
+            reply(status, """{"id":7,"login":"octo"}""")
+        }, binding = GithubBinding.Tools)
+        val grants = mutableListOf<String?>()
+        val bridge = PocketGitBinding(account) { grants.add(it) }
+        bridge.sync(false)
+        bridge.sync(false)
+        assertEquals(listOf("tools"), grants)
+        status = 503
+        bridge.sync(true)
+        assertEquals(listOf("tools"), grants)
+        status = 401
+        bridge.sync(true)
+        assertNull(account.grant)
+        assertEquals(listOf("tools", null), grants)
+        assertEquals(mapOf("github.pulls.account.v1" to "pr", "workshop.github.account.v1" to "star"), saved)
+    }
+
     @Test fun deviceGrantIsExplicitAndPrivateSlowDownAndSignOutMatchOriginal(): Unit = runBlocking {
         val secrets = PrSecrets()
         var polls = 0
