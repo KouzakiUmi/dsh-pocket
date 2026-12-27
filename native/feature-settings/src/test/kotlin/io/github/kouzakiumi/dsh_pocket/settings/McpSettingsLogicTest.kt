@@ -140,6 +140,61 @@ class McpSettingsLogicTest {
         assertFalse(result.toString().contains("SECRET"))
     }
 
+    @Test(timeout = 10_000) fun importsRequireThisLoginsExactPreviewAndOnlySendIdsAndDigests(): Unit = runBlocking {
+        val source = Json.parseToJsonElement(
+            """[
+              {"kind":"codex","path":"/home/config.toml","state":"read","servers":[
+                {"id":"a","digest":"da","name":"DOC-S","disabled":false},
+                {"id":"b","digest":"db","name":"disabled","disabled":true}]},
+              {"kind":"claude-code","path":"/home/.claude.json","state":"read","servers":[
+                {"id":"c","digest":"dc","name":"local","command":"node server.mjs","disabled":false,"project":"/work/app"},
+                {"id":"d","digest":"dd","name":"doc_s","disabled":false},
+                {"id":"e","digest":"de","name":"blocked","disabled":false,"blocked":{"kind":"transport","detail":"sse"}}]}
+            ]"""
+        )
+        val calls = mutableListOf<String>()
+        val carrier = Watch(Json.parseToJsonElement("""{"available":true,"revision":"1","servers":[]}""")) { method, args ->
+            calls.add(method)
+            when (method) {
+                "connectors/scanImports" -> DshRpcResult.Ok(source)
+                "connectors/importServers" -> {
+                    assertEquals(Json.parseToJsonElement("""{"picks":[{"id":"c","digest":"dc"},{"id":"d","digest":"dd"}]}"""), args)
+                    DshRpcResult.Ok(Json.parseToJsonElement("""[{"id":"c","status":"imported"},{"id":"d","status":"skipped"}]"""))
+                }
+                else -> error("unexpected call")
+            }
+        }
+        var current = true
+        val gateway = CarrierMcpSettingsGateway(carrier) { current }
+        val plan = gateway.scanImports()
+        assertEquals(setOf("a"), plan.defaults)
+        val byId = plan.all.associateBy { it.id }
+        val first = plan.toggle(plan.defaults, byId.getValue("d"))
+        assertEquals(setOf("d"), first)
+        assertEquals(first, plan.toggle(first, byId.getValue("e")))
+        val picked = plan.toggle(first, byId.getValue("c"))
+        assertTrue(runCatching { gateway.importServers(plan, picked + "a") }.isFailure)
+        assertTrue(runCatching { gateway.importServers(plan, picked + "e") }.isFailure)
+        assertTrue(runCatching { CarrierMcpSettingsGateway(carrier).importServers(plan, picked) }.isFailure)
+        assertEquals("skipped", gateway.importServers(plan, picked)["d"])
+        assertTrue(runCatching { gateway.importServers(plan, picked) }.isFailure)
+        val second = gateway.scanImports()
+        current = false
+        assertTrue(runCatching { gateway.importServers(second, picked) }.isFailure)
+        assertEquals(listOf("connectors/scanImports", "connectors/importServers", "connectors/scanImports"), calls)
+    }
+
+    @Test fun importRejectsAmbiguousSourceAndMismatchedOutcomes() {
+        val item = """{"id":"a","digest":"d","name":"work","disabled":false}"""
+        fun plan(rows: String) = McpImportPlan.fromJson(Json.parseToJsonElement(
+            """[{"kind":"codex","path":"cfg","state":"read","servers":[$rows]}]"""
+        ))
+        assertTrue(runCatching { plan("$item,$item") }.exceptionOrNull() is DshProtocolException)
+        val valid = plan(item)
+        val wrong = Json.parseToJsonElement("""[{"id":"another","status":"imported"}]""")
+        assertTrue(runCatching { valid.results(valid.defaults, wrong) }.exceptionOrNull() is DshProtocolException)
+    }
+
     @Test(timeout = 10_000) fun anEditorCannotOverwriteChangesEvenWhenTheListRefreshed(): Unit = runBlocking {
         val old = CustomMcpServer("i", "work", false, "on",
             Json.parseToJsonElement("""{"transport":"stdio","command":"one"}""").jsonObject)

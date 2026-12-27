@@ -19,9 +19,9 @@ private const val MANAGER = "mcpManager/watch"
 private const val PROBE = "mcpManager/probe"
 private const val RESTART = CarrierMcpSettingsGateway.EP_RESTART_MANAGED
 
-private fun invalidMcp(): Nothing = throw DshProtocolException("Invalid MCP result")
-private fun JsonElement?.textValue() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
-private fun JsonElement?.boolValue() = (this as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+internal fun invalidMcp(): Nothing = throw DshProtocolException("Invalid MCP result")
+internal fun JsonElement?.textValue() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonElement?.boolValue() = (this as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
 internal class McpProbe(
     val name: String, val ok: Boolean, val duration: Long,
