@@ -1,4 +1,4 @@
-package io.github.kouzakiumi.dsh_pocket.settings
+package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.Box
@@ -33,14 +33,24 @@ internal data class MediaZoom(val scale: Float = 1f, val offset: Offset = Offset
 
 /** Leave a one-finger drag to HorizontalPager until a picture has been enlarged. */
 @Composable
-internal fun ZoomableMediaImage(onTap: () -> Unit, content: @Composable () -> Unit) {
+fun ZoomableMediaImage(
+    onTap: () -> Unit, tapWhenZoomed: Boolean = true, onLongPress: (() -> Unit)? = null,
+    onZoomChanged: (Boolean) -> Unit = {}, content: @Composable () -> Unit,
+) {
     var zoom by remember { mutableStateOf(MediaZoom()) }
     val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onLongPress)
+    val changed by rememberUpdatedState(onZoomChanged)
+    LaunchedEffect(zoom.zoomed) { changed(zoom.zoomed) }
     Box(
         Modifier.fillMaxSize().clipToBounds()
             .onSizeChanged { zoom = zoom.bounded(it) }
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { tap() }, onDoubleTap = { zoom = zoom.toggle(size, it) })
+            .pointerInput(tapWhenZoomed, onLongPress != null) {
+                detectTapGestures(
+                    onTap = { if (!zoom.zoomed || tapWhenZoomed) tap() },
+                    onDoubleTap = { zoom = zoom.toggle(size, it) },
+                    onLongPress = if (hold != null) ({ _: Offset -> hold?.invoke() }) else null,
+                )
             }
             .pointerInput(Unit) {
                 awaitEachGesture {

@@ -1,7 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.IntSize
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -31,20 +29,6 @@ class WorkspaceReaderTest {
         assertEquals("0:00", mediaVideoTime(-1))
         assertEquals("1:05", mediaVideoTime(65_999))
         assertEquals("60:01", mediaVideoTime(3_601_000))
-    }
-
-    @Test fun imageDoubleTapKeepsItsFocalPointAndResizeClampsTheOldPan() {
-        val size = IntSize(100, 200)
-        val focus = Offset(20f, 100f)
-        val enlarged = MediaZoom().toggle(size, focus)
-        assertEquals(2.5f, enlarged.scale, 0f)
-        assertEquals(focus, focus * enlarged.scale + enlarged.offset)
-        assertEquals(MediaZoom(), enlarged.toggle(size, Offset.Zero))
-        val panned = enlarged.move(size, focus, Offset(500f, -2500f), 10f)
-        assertEquals(8f, panned.scale, 0f)
-        assertEquals(Offset(0f, -1400f), panned.offset)
-        assertEquals(Offset(0f, -700f), panned.bounded(IntSize(200, 100)).offset)
-        assertEquals(MediaZoom(), panned.move(size, focus, Offset.Zero, .01f))
     }
 
     @Test fun pathsStayInScopeAndNextWindowRequiresSameRevision(): Unit = runBlocking {

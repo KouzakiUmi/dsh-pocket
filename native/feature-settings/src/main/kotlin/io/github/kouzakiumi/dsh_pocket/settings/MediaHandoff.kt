@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.chat.VisualImageActions
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPicture
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileStat
@@ -71,6 +72,8 @@ internal suspend fun deliverMedia(
     check(saved.bytes != 0L)
 }
 
+private class ImageExport(val bitmap: ImageBitmap, val name: String? = null, val original: ByteArray? = null)
+
 /** A user-initiated export from the visual reader. Never read arbitrary device paths or host URLs. */
 @Composable
 fun rememberVisualImageActions(strings: L10n, current: () -> Boolean): VisualImageActions {
@@ -78,14 +81,16 @@ fun rememberVisualImageActions(strings: L10n, current: () -> Boolean): VisualIma
     val scope = rememberCoroutineScope()
     val live by rememberUpdatedState(current)
     var busy by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<ImageBitmap?>(null) }
+    var pending by remember { mutableStateOf<ImageExport?>(null) }
     fun notice(line: String) {
         if (live()) Toast.makeText(context, line, Toast.LENGTH_SHORT).show()
     }
-    suspend fun send(image: ImageBitmap, save: Boolean) {
+    suspend fun send(image: ImageExport, save: Boolean) {
         val destination = if (save) MediaDestination.Gallery else MediaDestination.Share
-        deliverFiles(context, listOf("DSH-${System.currentTimeMillis()}.png"), destination, strings.commonShare, { live() }) { _, out ->
-            check(image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out))
+        val name = image.name ?: "DSH-${System.currentTimeMillis()}.png"
+        deliverFiles(context, listOf(name), destination, strings.commonShare, { live() }) { _, out ->
+            if (image.original != null) out.write(image.original)
+            else check(image.bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out))
         }
         if (save) notice(strings.chatImageSavedToPhotos)
     }
@@ -112,17 +117,23 @@ fun rememberVisualImageActions(strings: L10n, current: () -> Boolean): VisualIma
             else notice(strings.chatImageStorageDenied)
         }
     }
+    fun request(save: Boolean, capture: suspend () -> ImageExport) {
+        if (pending == null) work(save) {
+            val image = capture()
+            if (live()) {
+                val access = Manifest.permission.WRITE_EXTERNAL_STORAGE
+                if (save && Build.VERSION.SDK_INT < 29 && context.checkSelfPermission(access) != PackageManager.PERMISSION_GRANTED) {
+                    pending = image
+                    permission.launch(access)
+                } else send(image, save)
+            }
+        }
+    }
     return remember(context, strings, scope, permission) {
-        VisualImageActions { save, capture ->
-            if (pending == null) work(save) {
-                val image = capture()
-                if (live()) {
-                    val access = Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    if (save && Build.VERSION.SDK_INT < 29 && context.checkSelfPermission(access) != PackageManager.PERMISSION_GRANTED) {
-                        pending = image
-                        permission.launch(access)
-                    } else send(image, save)
-                }
+        object : VisualImageActions {
+            override fun deliver(save: Boolean, capture: suspend () -> ImageBitmap) = request(save) { ImageExport(capture()) }
+            override fun original(save: Boolean, picture: ChatPicture) = request(save) {
+                ImageExport(picture.bitmap, picture.fileName, picture.original)
             }
         }
     }

@@ -42,7 +42,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -639,39 +638,41 @@ private fun ImageAttachments(
     onClick: ((ImageAttachment) -> Unit)?,
 ) {
     if (images.isEmpty()) return
+    val gallery = LocalChatPictures.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(images.size) { index ->
             val image = images[index]
-            ImageAttachmentTile(image, label, loadImage, onClick?.let { callback -> { callback(image) } })
+            val open: (() -> Unit)? = when {
+                onClick != null -> ({ onClick(image) })
+                loadImage != null && gallery != null -> ({
+                    gallery(ChatPictureSelection(images.map { part ->
+                        ChatPictureSource(part.name ?: label) { loadImage(part) }
+                    }, index))
+                })
+                else -> null
+            }
+            ImageAttachmentTile(index, image, label, loadImage, open)
         }
     }
 }
 
 @Composable
 private fun ImageAttachmentTile(
+    index: Int,
     image: ImageAttachment,
     label: String,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     onClick: (() -> Unit)?,
 ): Unit = key(loadImage, image.attachmentId) {
-    var preview by remember { mutableStateOf(false) }
     val thumbnail = attachmentBitmap(image, loadImage, 320)
-    val open: (() -> Unit)? = onClick ?: if (thumbnail != null) ({ preview = true }) else null
     val modifier = Modifier
         .size(96.dp)
         .clip(RoundedCornerShape(12.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
-        .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
+        .testTag("attachment-thumb-$index")
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     if (thumbnail != null) {
         Image(thumbnail.asImageBitmap(), label, modifier, contentScale = ContentScale.Crop)
-        if (preview) Dialog(onDismissRequest = { preview = false }) {
-            val large = attachmentBitmap(image, loadImage, 1600)
-            Image(
-                (large ?: thumbnail).asImageBitmap(), image.name ?: label,
-                Modifier.fillMaxWidth().clickable { preview = false },
-                contentScale = ContentScale.Fit,
-            )
-        }
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(text = label, style = MaterialTheme.typography.labelMedium)

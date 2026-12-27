@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 /** A picture of a rendered node. It cannot name an external resource or select a file. */
 fun interface VisualImageActions {
     fun deliver(save: Boolean, capture: suspend () -> ImageBitmap)
+    fun original(save: Boolean, picture: ChatPicture) = deliver(save) { picture.bitmap }
 }
 
 val LocalVisualImageActions = compositionLocalOf<VisualImageActions?> { null }

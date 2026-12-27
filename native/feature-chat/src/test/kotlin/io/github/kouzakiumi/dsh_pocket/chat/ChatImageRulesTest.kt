@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -7,7 +9,27 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatImageRulesTest {
+    @Test fun pictureExportUsesTheDecodedKindAndRemovesDirectoriesAndBidiText() {
+        assertEquals("img.jpg", pictureFileName("""D:\docs\img.apk""", "image/jpeg"))
+        assertEquals("img.webp", pictureFileName("tmp/\u202eimg.png", "image/webp"))
+        assertEquals("image.png", pictureFileName("../..", "image/png"))
+    }
+
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+
+    @Test fun imageDoubleTapKeepsItsFocalPointAndResizeClampsTheOldPan() {
+        val size = IntSize(100, 200)
+        val focus = Offset(20f, 100f)
+        val enlarged = MediaZoom().toggle(size, focus)
+        assertEquals(2.5f, enlarged.scale, 0f)
+        assertEquals(focus, focus * enlarged.scale + enlarged.offset)
+        assertEquals(MediaZoom(), enlarged.toggle(size, Offset.Zero))
+        val panned = enlarged.move(size, focus, Offset(500f, -2500f), 10f)
+        assertEquals(8f, panned.scale, 0f)
+        assertEquals(Offset(0f, -1400f), panned.offset)
+        assertEquals(Offset(0f, -700f), panned.bounded(IntSize(200, 100)).offset)
+        assertEquals(MediaZoom(), panned.move(size, focus, Offset.Zero, .01f))
+    }
 
     @Test fun typeComesFromTheBytes() {
         assertEquals("image/png", sniffImageType(bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)))
