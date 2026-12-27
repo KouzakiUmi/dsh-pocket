@@ -127,6 +127,8 @@ class LocalPluginArchiveTest {
         rejects(packed(Member(), Member("package/file", badChecksum = true)))
         rejects(byteArrayOf(0x1f, 0x8b.toByte(), 0x08))
         val valid = packed(Member())
+        rejects(valid.clone().also { it[2] = 7 })
+        rejects(valid.clone().also { it[3] = 32 })
         rejects(valid.copyOf(valid.size - 2))
         rejects(valid + valid)
         valid[valid.size - 8] = (valid[valid.size - 8].toInt() xor 1).toByte()
