@@ -9,7 +9,7 @@ SUITES = {
         # The Flutter plugin fixture still runs in the standalone Gradle root.
         ".": ("NativeSessionPluginTest",),
         "core-protocol": (
-            "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest", "NativeTurnTrackerTest",
+            "SessionOwnerTest", "SessionAutoResumeTest", "SessionWhitelistTest", "SessionSyncTest", "NativeTurnTrackerTest",
             "SessionTransportTest", "SessionTransportAuthTest",
             "SessionTransportHistoryTest", "SessionTransportPingTest", "CarrierSessionTest",
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest", "DirectoryPickerTest", "DeviceHubTest",
@@ -32,7 +32,7 @@ SUITES = {
         "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "GenerateHeaderTest", "NativeChatReaderTest", "NativeChatSearchTest", "NativeChatScrollStateTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatReplyFeedbackTest", "ReasoningTranslationTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest", "HostUiConfigTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
-            "AgentCommandsTest", "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "HostActionCardsTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "PhoneTraceReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest", "HostUiSourceTest",
+            "AgentCommandsTest", "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "HostActionCardsTest", "AutomaticDiagnosticsTest", "DiagnosticSessionSenderTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "PhoneTraceReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest", "HostUiSourceTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "NativeSettingsSearchIndexTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "LocalThemeLibraryTest", "ThemeStudioDraftTest", "WebHomeTransferTest", "ChatConnectionTest", "PocketReleaseTest",
         ),
@@ -48,7 +48,7 @@ SUITES = {
         "feature-relay": ("RelaySettingsTest", "WorkspaceBackupPageTest"),
         "feature-phone": ("PhoneSettingsTest",),
         "feature-chat": (
-            "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "SessionDetailScreenTest", "ChatTimelineTest", "ChatScreenTest",
+            "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "SessionDetailScreenTest", "ChatTimelineTest", "AutoResumeBannerTest", "ChatScreenTest",
             "NativeComposerPaletteTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceImportPaneTest", "WorkspaceFolderPickerTest",
         ),
         "core-platform": (
@@ -57,7 +57,7 @@ SUITES = {
         ),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("DevicesPageTest", "SessionTimelineTest", "PluginControlsComposeTest", "MarketEngagementComposeTest", "VoiceCallPageTest", "ShareScreenTest", "WebHomePageTest", "PullRequestPanelTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "PluginRemovalComposeTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest"),
-        "feature-shell": ("BotCardsTest", "HostActionCardTest", "BotDetailsPageTest", "SetupPagesTest", "PocketUpdateSheetTest", "RelayWebPageTest", "ThemeStudioSheetTest",),
+        "feature-shell": ("BotCardsTest", "HostActionCardTest", "AutomaticDiagnosticRowsTest", "BotDetailsPageTest", "SetupPagesTest", "PocketUpdateSheetTest", "RelayWebPageTest", "ThemeStudioSheetTest",),
         "feature-agent": ("ChildPromptScreenTest", "AgentScreenTest", "AgentActivityScreenTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),

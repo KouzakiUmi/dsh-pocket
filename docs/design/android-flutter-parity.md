@@ -105,6 +105,19 @@
 | 空状态、回底和输入菜单 | `8628d1e79` → `632001bc3` 按图标偏好显示九处空状态。`7154fa1ca` → `819092a19`、`c09e77934` → `d39f202ce` 接回错峰入场、未读数、待确认项和 Esc。`c6a9260e3` → `1687b593a` 为可续写子会话接入发送菜单，保持被动订阅。 |
 | 工具步骤、输出结尾 | `3a151c0a2` 依据 tool_glyph.dart 合并动作标题和图标，只剔除指定的搜索附注。ChatTimelineModelTest 使用多行实际输出并保留权限错误。 |
 | 主机 MCP 授权 | `5f8a29284` 快进合入。McpHostForm 读回同名账号与服务端授权。只有原主机、当前尝试、可打开的地址才提供手动继续，未开启账号订阅也可用。McpSettingsLogicTest、McpSettingsTest 覆盖状态变更。 |
+| 插件管理和本机导入 | `030439f5d` 快进后由 `5b2a2f66b` 接入已安装与市场、主机连接器入口、多语言检索和本机 .tgz 确认。源 `ff28f5637` → `338c4fbe9`，`e328607b1` → `cb1cd8024`，`19bb9a3dd` → `b1552320b`。压缩、展开、清单依次限制在 32 MiB、128 MiB、128 KiB，按引擎启动方式使用对应路径。LocalPluginArchiveTest、PluginSettingsLogicTest、PluginSettingsTest。|
+| 直接保存与取消 | `13609810a` → `7f1c3b7bd`。文件和产物复用分区存储与旧系统下载接口，保存前核对文件版本和会话。WorkspaceReaderTest、SessionArtifactsLogicTest、SessionArtifactsTest、LegacyDownloadsTest。|
+| 卸载确认后撤销 | `157af2f76` → `f29a8c15d`，`f6b68a7d4` 接入 PluginChange 并公开下载宿主依赖。4 秒内撤销、关闭页面、主机变化都不发送卸载。PluginRemovalTest、PluginRemovalComposeTest。|
+| 外部 Agent 权限 | `3091c6f93` → `77311075d`，`e4f2ef01f` → `6745d378f`。按 callId 显示命令、目标路径和原因，对话级放行二次确认，拒绝推断未知权限，参数变化后旧确认失效。AgentControllerTest、AgentTimelineTest、AgentScreenTest。|
+| 阅读器 | `b3dab5c92` 在 setContentView 后设置系统栏，修正 Android 11 首次加载时的空指针。ChatTimelineTest 同时覆盖引用、再次打开、出现审批和切换所有者。|
+| 插件清单和操作卡 | `34b35f322`。引擎页、搜索及 plugin-inventory 链接进入同一只读清单。启用、构建、页面创建必须命中 session/projections 的持久消息 ID，响应不明不重发。PluginInventoryTest、EngineSettingsTest、ShellInboxTest、HostActionCardsTest、HostActionCardTest。|
+| 宿主重启后选择恢复 | `3a03365af` → `f1f6047f9`。抽屉复用工作区现有连接，决策绑定当前报告。SessionAutoResumeTest、AutoResumeBannerTest。|
+| 余额和用量 | `d67d4ae33`、`b74025c1c` → `c8decbc8f`。按个人版规则显示余额提醒与上下文用量，Root 构建不查询 OAuth 订阅额度。AccountSettingsLogicTest、AccountSettingsTest、SessionDetailScreenTest。|
+| 自动诊断 | `15ec3a71d` → `8d819d77b`。沿用已授权的本机前台条件、报告会话、故障指纹和持久化检查点，二次校验禁工具预设。AutomaticDiagnosticsTest、DiagnosticSessionSenderTest、AutomaticDiagnosticRowsTest。|
+
+[52057180685](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52057180685) 在 `0d2d4147d` 暴露阅读器的系统栏崩溃。后续 [52059305692](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52059305692) 在 `6745d378f` 的聊天、设置、平台、综合设备测试和 Android 宿主、独立包验证均已通过。以上运行没有覆盖 `34b35f322` 之后的补充入口。
+
+复核样图时使用 2.3.25 的实际代码和个人版资源。旧样图中有蓝色鲸尾和默认显示的通话键。个人版的 `whale_tail.dart` 从 `assets/pocket/activity.json` 取图，静态时使用第 1 组第 0 帧，`speech_settings.dart` 则只在用户启用 `showInChatHeader` 后显示通话键。不同设备的字体、状态栏高度、主题、问候时间和会话数据均会影响截图，按实际条件校验。
 
 ## 2.3.26 早期接线记录（截至 1694e7153）
 
