@@ -261,7 +261,7 @@ class PluginWebHost(
         val reader = Reader(local, current)
         val inventory = reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
         val query = panelQuery(locale, version = version).toMutableMap()
-        if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin")).joinToString(",")
+        if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin", TURN_NOTE)).joinToString(",")
         val path = "dsh-go/v1/contributions"
         val initial = reader.document(path, query, optional = true)
         val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet())

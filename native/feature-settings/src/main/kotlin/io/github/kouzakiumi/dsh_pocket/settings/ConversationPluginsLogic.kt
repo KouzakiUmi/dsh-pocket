@@ -51,6 +51,7 @@ internal data class ConversationPlugins(
     val media: Map<String, PluginCapabilities> = emptyMap(),
     val offered: Set<String> = emptySet(),
     val revision: Long = pluginSurfaceRevision.longValue,
+    val turnNotes: Map<String, String> = emptyMap(),
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -117,6 +118,7 @@ internal fun conversationPluginsFrom(
     val actions = mutableListOf<PluginActionSpec>()
     val files = mutableSetOf<String>()
     val media = mutableMapOf<String, PluginCapabilities>()
+    val notes = linkedMapOf<String, String>()
     val available = if (supportsFiles) mediaFeatures + "files" else mediaFeatures - "files"
     if (native != null) {
         check(native["v"].presetNumber() == 1L && native["plugins"] is JsonArray)
@@ -129,6 +131,9 @@ internal fun conversationPluginsFrom(
             if (!plugin.supportsPluginRequirements(caps.features)) continue
             if ("files" in caps.features) files.add(pkg)
             if (caps.features.any { it != "files" }) media[pkg] = caps
+            plugin.nested("contributes").rows(TURN_NOTE).firstNotNullOfOrNull { note ->
+                note.field("id")?.takeIf { note.flag("ready") && panelId.matches(it) }
+            }?.let { id -> notes[pkg] = id }
             actions.addAll(pluginActions(pkg, source, plugin, caps.features))
             for (panel in plugin.nested("contributes").rows("panels").filter {
                 it["ready"].presetFlag() != false && it.supportsPluginRequirements(caps.features)
@@ -150,7 +155,7 @@ internal fun conversationPluginsFrom(
         }
     }
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
-        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available)
+        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available, turnNotes = notes)
     if (inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared

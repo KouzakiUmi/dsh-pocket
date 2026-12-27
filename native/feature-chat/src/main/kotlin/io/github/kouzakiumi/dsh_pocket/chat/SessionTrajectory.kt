@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,30 +35,38 @@ import java.util.Locale
 @Composable
 fun TrajectoryTab(
     frame: NativeChatFrame, strings: L10n, loadingOlder: Boolean, onLoadOlder: () -> Unit,
-    onOpen: (Int) -> Unit, modifier: Modifier = Modifier,
+    onOpen: (Int) -> Unit, modifier: Modifier = Modifier, initialTurn: Int? = null,
 ) {
     key(frame.session) {
         val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
         // Live text chunks leave the durable marker unchanged. Never rebuild the index for a token.
         val durable = remember(frame.artifactLog) { frame.items }
-        SessionTrajectory(turns, durable, strings, frame.hasMore, loadingOlder, onLoadOlder, onOpen, modifier)
+        SessionTrajectory(turns, durable, strings, frame.hasMore, loadingOlder, onLoadOlder, onOpen, modifier, initialTurn)
     }
 }
 
 @Composable
 internal fun SessionTrajectory(
     turns: List<SessionTurn>, items: List<ChatItem>, s: L10n, hasMore: Boolean, loadingOlder: Boolean,
-    onLoadOlder: () -> Unit, onOpen: (Int) -> Unit, modifier: Modifier = Modifier,
+    onLoadOlder: () -> Unit, onOpen: (Int) -> Unit, modifier: Modifier = Modifier, initialTurn: Int? = null,
 ) {
     val rows = remember(items) { SessionRows(items) }
-    LazyColumn(modifier.fillMaxSize().testTag("session-trajectory"),
+    val list = rememberLazyListState()
+    val target = remember(initialTurn, turns) {
+        initialTurn?.let { id -> turns.indexOfLast { it.turn == id }.takeIf { it >= 0 } }
+    }
+    // Jump once, including a late initial snapshot. Newer turns must not drag a reader back.
+    LaunchedEffect(initialTurn, target != null) {
+        if (target != null) list.scrollToItem(turns.lastIndex - target)
+    }
+    LazyColumn(modifier.fillMaxSize().testTag("session-trajectory"), state = list,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (turns.isEmpty() && !hasMore) item { SessionEmpty(0xe0b0, s.hubSessionNoTurns, s.hubSessionTrajectoryHint) }
         items(turns.size, key = { turns[turns.lastIndex - it].startSeq }) { index ->
             val i = turns.lastIndex - index
             val turn = turns[i]
-            SessionTurnCard(turn, rows, rows.prompt(turn, turns.getOrNull(i + 1)?.startSeq), s, onOpen)
+            SessionTurnCard(turn, rows, rows.prompt(turn, turns.getOrNull(i + 1)?.startSeq), s, onOpen, target == i)
         }
         if (hasMore) item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -92,8 +101,9 @@ internal fun sessionWhen(ms: Long, s: L10n): String {
 @Composable
 private fun SessionTurnCard(
     turn: SessionTurn, rows: SessionRows, prompt: UserChatItem?, s: L10n, onOpen: (Int) -> Unit,
+    selectedTurn: Boolean,
 ) {
-    var expanded by rememberSaveable(turn.startSeq) { mutableStateOf(turn.end == null) }
+    var expanded by rememberSaveable(turn.startSeq, selectedTurn) { mutableStateOf(selectedTurn || turn.end == null) }
     var selected by remember { mutableStateOf<SessionSpan?>(null) }
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "turn")
     val elapsed = sessionElapsed(turn.start, turn.end)
