@@ -2,7 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
-import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentImageLimits
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
+import io.github.kouzakiumi.dsh_pocket.chat.fitAgentImages
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
@@ -47,6 +48,10 @@ sealed interface AgentNotice {
 
     /** The pictures exceed what this session admits; nothing was sent. */
     data object ImagesTooLarge : AgentNotice
+    data object ImageReadFailed : AgentNotice
+    data class ImagesUnsupported(val backend: String) : AgentNotice
+    data class ImageLimit(val count: Int) : AgentNotice
+    data object UploadFailed : AgentNotice
 
     /** A handoff no longer identifies one live session on this connection. */
     data object SessionChanged : AgentNotice
@@ -296,25 +301,26 @@ class AgentController(
     internal fun sendWithMode(turn: AgentWorkId, steer: Boolean, text: String, images: List<PromptImage>) =
         submit(text, images, retry = null, selectedTurn = turn, steer = steer)
 
+    internal fun sendAttachments(
+        turn: AgentWorkId?, steer: Boolean, text: String, images: List<PromptImage>, files: List<ChatFileDraft>,
+    ) = submit(text, images, retry = null, selectedTurn = turn, steer = steer, files = files)
+
     private fun submit(
         text: String,
         images: List<PromptImage>,
         retry: AgentQueued?,
         selectedTurn: AgentWorkId? = null,
         steer: Boolean = false,
+        files: List<ChatFileDraft> = emptyList(),
     ) {
         val chat = mutable.value.chat ?: return
         if (selectedTurn != null && selectedTurn !== chat.sendModeOwner) return
         // A message must not overtake a switch of the model it should run on.
-        if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty())) return
+        if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
         if (!ended && !chat.takesInputNow) {
             mutable.update { it.copy(notice = AgentNotice.Busy) }
-            return
-        }
-        if (images.isNotEmpty() && !admits(chat.capabilities.imageLimits, images)) {
-            mutable.update { it.copy(notice = AgentNotice.ImagesTooLarge) }
             return
         }
         val owner = generation
@@ -338,13 +344,63 @@ class AgentController(
                 // An ended session is picked up again first; the person asked for this message now.
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
                 if (key == null || !currentSubmission()) return@launch
+                val source = mutable.value.chat ?: return@launch
+                fun attached(): Boolean {
+                    val live = mutable.value.chat ?: return false
+                    return currentSubmission() && live.key == key && live.connection == AgentConnection.Connected &&
+                        live.activity.attachment === source.activity.attachment && live.capabilities == source.capabilities &&
+                        (selectedTurn == null || live.activity.inputTurn === selectedTurn)
+                }
+                if (!attached()) return@launch
+                val pictures = if (images.isEmpty()) images else {
+                    val limits = source.capabilities.imageLimits
+                    if (limits == null) {
+                        val name = mutable.value.backends.firstOrNull { it.id == source.backendId }?.label ?: source.backendId
+                        notice(AgentNotice.ImagesUnsupported(name))
+                        return@launch
+                    }
+                    if (images.size > limits.maxImagesPerMessage) {
+                        notice(AgentNotice.ImageLimit(limits.maxImagesPerMessage))
+                        return@launch
+                    }
+                    val resized = try {
+                        fitAgentImages(images, limits)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (attached()) notice(AgentNotice.ImageReadFailed)
+                        return@launch
+                    }
+                    if (!attached()) return@launch
+                    if (resized == null) {
+                        notice(AgentNotice.ImagesTooLarge)
+                        return@launch
+                    }
+                    resized
+                }
+                val paths = try {
+                    files.map { file -> operations.putFile(key, file.name, file.bytes, ::attached) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    if (attached()) notice(AgentNotice.UploadFailed)
+                    return@launch
+                }
+                if (!attached()) return@launch
                 val current = mutable.value.chat ?: return@launch
                 if (current.connection != AgentConnection.Connected || current.key != key) return@launch
-                if (selectedTurn != null && current.activity.inputTurn !== selectedTurn) return@launch
+                if (!current.takesInputNow) {
+                    notice(AgentNotice.Busy)
+                    return@launch
+                }
                 val placement = if ((steer || retry?.steer == true) && current.timeline.running && current.steers) {
                     AgentPlacement.STEER
                 } else current.placement
-                val receipt = operations.submit(key, text, newId(), placement, images)
+                val message = if (paths.isEmpty()) text else buildList {
+                    if (text.isNotBlank()) add(text.trim() + "\n")
+                    paths.forEach { add("Attached file: $it") }
+                }.joinToString("\n")
+                val receipt = operations.submit(key, message, newId(), placement, pictures)
                 if (!currentSubmission()) return@launch
                 if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
@@ -506,16 +562,6 @@ class AgentController(
                 }
             }
         }
-    }
-
-    private fun admits(limits: AgentImageLimits?, images: List<PromptImage>): Boolean {
-        if (limits == null || images.size > limits.maxImagesPerMessage) return false
-        val sizes = images.map { image ->
-            val data = image.base64Data
-            data.length / 4L * 3 - data.takeLast(2).count { it == '=' }
-        }
-        return images.all { it.mediaType in limits.mediaTypes } &&
-            sizes.all { it <= limits.maxImageBytes } && sizes.sum() <= limits.maxMessageImageBytes
     }
 
     private fun answer(

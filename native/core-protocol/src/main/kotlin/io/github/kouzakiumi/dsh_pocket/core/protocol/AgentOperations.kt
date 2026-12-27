@@ -363,11 +363,12 @@ class AgentOperations(private val channel: AgentChannel) {
      * Uploads a file into the session's folder in chunks the channel carries, and returns its
      * path on the Host.
      */
-    suspend fun putFile(key: String, name: String, bytes: ByteArray): String {
+    suspend fun putFile(key: String, name: String, bytes: ByteArray, current: () -> Boolean = { true }): String {
         requireText(name, "name")
         var upload: String? = null
         var at = 0
         while (true) {
+            check(current())
             val end = minOf(at + UPLOAD_CHUNK, bytes.size)
             val more = end < bytes.size
             val reply = session("put-file", key) {
@@ -376,8 +377,11 @@ class AgentOperations(private val channel: AgentChannel) {
                 upload?.let { put("upload", it) }
                 if (more) put("more", true)
             }.agentObjectOrEmpty()
+            check(current())
             if (!more) {
-                return reply.agentString("path") ?: throw DshProtocolException("agent-backends: upload without path")
+                return reply.agentString("path")?.takeIf { path ->
+                    path.isNotBlank() && path.none { it == '\n' || it == '\r' || it == '\u0000' }
+                } ?: throw DshProtocolException("agent-backends: upload without path")
             }
             // Without the id the next chunk would start a second, truncated file.
             upload = reply.agentString("upload") ?: throw DshProtocolException("agent-backends: upload without id")

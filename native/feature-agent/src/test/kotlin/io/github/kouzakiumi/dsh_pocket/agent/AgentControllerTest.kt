@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -79,6 +81,39 @@ class AgentControllerTest {
     private fun open(backend: String = "claude") {
         replies["open"] = { attachment(backend) }
         controller.startNew(backend)
+    }
+
+    @Test fun fileOnlyMessagesAndMixedPromptsUseThePathsFromTheLiveAgent() {
+        open()
+        val file = ChatFileDraft("i", "notes.txt", byteArrayOf(1, 2))
+        replies["put-file"] = { """{"path":"/work/upload/notes.txt"}""" }
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.sendAttachments(null, false, "", emptyList(), listOf(file))
+        val first = sent.last { it.first == "submit" }.second
+        assertEquals("Attached file: /work/upload/notes.txt", first["input"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals(1, chat.acceptedCount)
+        controller.sendAttachments(null, false, "review", emptyList(), listOf(file))
+        val second = sent.last { it.first == "submit" }.second
+        assertEquals("review\n\nAttached file: /work/upload/notes.txt",
+            second["input"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals(2, chat.acceptedCount)
+    }
+
+    @Test fun aFailedUploadOrChangedVisitNeverSubmitsOrAcknowledgesTheDraft() {
+        open()
+        val file = ChatFileDraft("i", "notes.txt", byteArrayOf(1, 2))
+        replies["put-file"] = { "{}" }
+        controller.sendAttachments(null, false, "", emptyList(), listOf(file))
+        assertEquals(AgentNotice.UploadFailed, controller.state.value.notice)
+        assertEquals(0, chat.acceptedCount)
+        val receipt = CompletableDeferred<String>()
+        replies["put-file"] = { receipt.await() }
+        controller.sendAttachments(null, false, "text", emptyList(), listOf(file))
+        controller.leaveChat()
+        open()
+        receipt.complete("""{"path":"/work/upload/notes.txt"}""")
+        assertEquals(0, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
     }
 
     @Test fun handoffChecksTheLiveVisitAndEligibilityAndNeverSubmitsThePreview() = runBlocking {

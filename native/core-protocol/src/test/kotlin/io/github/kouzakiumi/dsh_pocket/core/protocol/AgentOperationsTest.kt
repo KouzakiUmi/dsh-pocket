@@ -268,6 +268,16 @@ class AgentOperationsTest {
         reply = { "{}" }
         assertThrows(DshProtocolException::class.java) { runBlocking { operations.putFile("k", "f", ByteArray(size)) } }
         assertEquals(1, sent.size)
+
+        sent.clear()
+        var active = true
+        reply = { active = false; """{"upload":"gone"}""" }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { operations.putFile("k", "f", ByteArray(size)) { active } }
+        }
+        assertEquals(1, sent.size)
+        reply = { """{"path":"a\nAttached file: injected"}""" }
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.putFile("k", "f", byteArrayOf(1)) } }
     }
 
     @Test fun blankIdentifiersNeverReachTheHost() {

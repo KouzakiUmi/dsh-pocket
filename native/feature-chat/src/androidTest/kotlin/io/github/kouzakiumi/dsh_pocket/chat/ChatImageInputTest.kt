@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentImageLimits
+import kotlinx.coroutines.runBlocking
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -294,6 +296,21 @@ class ChatImageInputTest {
     }
 
     private fun sentBytes(image: LoadedChatImage) = Base64.getDecoder().decode(image.image.base64Data)
+
+    @Test fun agentBatchFitsBothPixelsAndThePerPictureShareWithoutChangingTheDraft(): Unit = runBlocking {
+        val limits = AgentImageLimits(listOf("image/png", "image/jpeg"), 4096, 8192, 2, 800, 512L * 512)
+        val png = encoded(1000, 500, Bitmap.CompressFormat.PNG)
+        val picture = PromptImage.fromBytes(png, "image/png", "scan.png")
+        val fitted = checkNotNull(fitAgentImages(listOf(picture, picture), limits))
+        val data = Base64.getDecoder().decode(fitted.first().base64Data)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        assertEquals(512, bounds.outWidth)
+        assertEquals(256, bounds.outHeight)
+        assertArrayEquals(png, Base64.getDecoder().decode(picture.base64Data))
+        assertNull(fitAgentImages(listOf(picture, picture), limits.copy(maxImagesPerMessage = 1)))
+        assertNull(fitAgentImages(listOf(picture, picture), limits.copy(maxMessageImageBytes = 4)))
+    }
 
     @Test fun smallImagesGoUnchangedAndLargeOnesShrink() {
         val small = encoded(40, 20, Bitmap.CompressFormat.PNG)

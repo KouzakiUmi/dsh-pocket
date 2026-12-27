@@ -154,6 +154,7 @@ internal fun AgentController.actions(
     onReconnect = this::reconnect,
     onSend = this::send,
     onSendMode = this::sendWithMode,
+    onSendAttachments = this::sendAttachments,
     onStop = this::stop,
     onRespond = this::respond,
     onAnswer = this::answerQuestion,
