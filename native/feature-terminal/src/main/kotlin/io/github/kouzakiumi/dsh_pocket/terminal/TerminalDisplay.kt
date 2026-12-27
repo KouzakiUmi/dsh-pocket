@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -139,13 +141,39 @@ internal fun TerminalDisplay(
     modifier: Modifier,
 ) {
     val density = LocalDensity.current
-    val grid = remember(density) { Grid(with(density) { 12.sp.toPx() }) }
+    val grid = remember(density, state.fontSize) { Grid(with(density) { state.fontSize.sp.toPx() }) }
     val currentTap by rememberUpdatedState(onTap)
     val currentSelection by rememberUpdatedState(onSelection)
+    val currentFont by rememberUpdatedState(state.fontSize)
+    val onFontSize by rememberUpdatedState(actions.onFontSize)
     val lines = selection?.lines ?: state.lines
     val latestLines by rememberUpdatedState(lines)
     BoxWithConstraints(
-        modifier.background(Background).testTag(TerminalTags.Surface).padding(horizontal = 8.dp),
+        modifier.background(Background).testTag(TerminalTags.Surface)
+            .pointerInput(state.generation) {
+                // Observe before the scroll/selection handlers. Leave single-finger input
+                // alone. Once pinching, the remaining finger may not trigger a keyboard tap.
+                awaitEachGesture {
+                    val minimum = 16.dp.toPx()
+                    var initial = 0f
+                    var font = 0.0
+                    var pinched = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.filter { it.pressed }
+                        if (down.size >= 2) {
+                            val span = (down[0].position - down[1].position).getDistance()
+                            if (font == 0.0) {
+                                currentSelection(null)
+                                pinched = true
+                                initial = span
+                                font = currentFont
+                            } else if (initial >= minimum) onFontSize(terminalPinchSize(font * span / initial))
+                        } else font = 0.0
+                        if (pinched) event.changes.forEach { it.consume() }
+                    } while (down.isNotEmpty())
+                }
+            }.padding(horizontal = 8.dp),
     ) {
         val columns = (constraints.maxWidth / grid.width).toInt()
         val rows = (constraints.maxHeight / grid.height).toInt()
@@ -174,7 +202,7 @@ internal fun TerminalDisplay(
                 }
             }
             val available = constraints.maxWidth
-            LaunchedEffect(cursor?.column, available, follow, selection == null) {
+            LaunchedEffect(cursor?.column, available, grid, follow, selection == null) {
                 if (cursor == null || !follow || selection != null || scroll.isScrollInProgress) return@LaunchedEffect
                 val left = (cursor.column * grid.width).toInt()
                 val right = ceil((cursor.column + 1) * grid.width).toInt()

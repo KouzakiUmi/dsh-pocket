@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,11 +21,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -68,6 +72,7 @@ class TerminalInteractionTest {
                             onPaste = { events += "paste:$it"; true },
                             onKey = { events += "key:${it.name}" },
                             onResize = { cols, rows -> resizes += cols to rows },
+                            onFontSize = { state = state.copy(fontSize = it) },
                         ),
                     )
                 }
@@ -136,6 +141,43 @@ class TerminalInteractionTest {
         }
         compose.onNodeWithTag(TerminalTags.Direct).assertDoesNotExist()
         compose.onNodeWithText("unsent").assertDoesNotExist()
+    }
+
+    @Test fun preferencesUseTheExistingFlutterNamesAndNumberEncoding(): Unit = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "terminal-test-" + java.util.UUID.randomUUID()
+        try {
+            val wire = FlutterSharedPrefsStore(app, file)
+            assertTrue(wire.putString("terminal.shell", "/bin/zsh"))
+            assertTrue(wire.putDouble("terminal.fontSize", 14.5))
+            val first = TerminalPreferenceStore(wire)
+            assertEquals("/bin/zsh", first.shell())
+            assertEquals(14.5, requireNotNull(first.fontSize()), 0.0)
+            first.rememberShell("/bin/bash")
+            first.rememberSize(16.5)
+            assertEquals("/bin/bash", wire.string("terminal.shell"))
+            assertEquals(16.5, requireNotNull(wire.double("terminal.fontSize")), 0.0)
+        } finally { app.deleteSharedPreferences(file) }
+    }
+
+    @Test fun pinchResizesInHalfPointsWithoutTypingOrTakingOver() {
+        show()
+        compose.mainClock.advanceTimeBy(250)
+        val initial = compose.runOnIdle { resizes.last() }
+        compose.onNodeWithTag(TerminalTags.Surface).performTouchInput {
+            down(0, Offset(center.x * .6f, center.y))
+            down(1, Offset(center.x * 1.4f, center.y))
+            moveTo(0, Offset(center.x * .2f, center.y))
+            moveTo(1, Offset(center.x * 1.8f, center.y))
+            up(0)
+            up(1)
+        }
+        compose.mainClock.advanceTimeBy(250)
+        compose.runOnIdle {
+            assertEquals(24.0, state.fontSize, 0.0)
+            assertTrue(resizes.last().first < initial.first)
+            assertTrue(events.isEmpty())
+        }
     }
 
     @Test fun cursorAndResizeFollowTheVisibleGrid() {
