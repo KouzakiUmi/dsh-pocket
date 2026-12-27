@@ -40,7 +40,7 @@ internal class SignedDevice(
         }.joinToString(" · ")
 }
 
-private fun lastSeen(s: L10n, login: Long, now: Long): String {
+internal fun lastSeen(s: L10n, login: Long, now: Long): String {
     val instant = Instant.ofEpochMilli(login)
     val today = Instant.ofEpochMilli(now)
     val minutes = java.time.Duration.between(instant, today).toMinutes()

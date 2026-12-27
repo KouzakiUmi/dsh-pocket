@@ -34,6 +34,41 @@ class SessionTimelineTest {
         rule.setContent { DshTheme(darkTheme = false) { TimelinePill(s, progress, stacked = false) } }
     }
 
+    @Test fun anExpandedOverviewOpensATaskAndItsInlineReplySurvivesBackNavigation() {
+        show()
+        rule.onNodeWithTag("timeline-pill").performClick()
+        rule.onNodeWithTag("timeline-fact-build").assertDoesNotExist()
+        rule.onNodeWithTag("timeline-facts").performScrollTo().performClick()
+        rule.onNodeWithTag("timeline-fact-build").performScrollTo().performClick()
+        rule.onNodeWithText("Build details").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription(s.commonBack).performClick()
+        rule.onNodeWithTag("timeline-fact-build").assertExists()
+        rule.onNodeWithTag("timeline-task-build").performScrollTo().performClick()
+        rule.onNodeWithText("Build details", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Answered here", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun theLastTwoPlanNotesAreSeparateFromTaskExpansionAndFromOtherPlans() {
+        val notes = Json.parseToJsonElement("""[
+            {"id":"1","target":{"kind":"tree","tree":"t"},"text":"first","createdAt":1},
+            {"id":"2","target":{"kind":"tree","tree":"t"},"text":"second","createdAt":2},
+            {"id":"3","target":{"kind":"tree","tree":"t"},"text":"third","createdAt":3},
+            {"id":"4","target":{"kind":"tree","tree":"other"},"text":"foreign","createdAt":4}
+        ]""")
+        progress = NativeChatProgress(timeline = NativeTimelineProjection(6, JsonObject(payload + ("annotations" to notes))))
+        show()
+        rule.onNodeWithTag("timeline-pill").performClick()
+        rule.onNodeWithText("first").assertDoesNotExist()
+        rule.onNodeWithText("second").assertExists()
+        rule.onNodeWithText("third").assertExists()
+        rule.onNodeWithTag("timeline-toggle-notes").performScrollTo().performClick()
+        rule.onNodeWithText("first").assertExists()
+        rule.onNodeWithText("foreign").assertDoesNotExist()
+        rule.onNodeWithTag("timeline-fact-build").assertDoesNotExist()
+        rule.onNodeWithTag("timeline-toggle-notes").performScrollTo().performClick()
+        rule.onNodeWithText("first").assertDoesNotExist()
+    }
+
     @Test fun currentLeafOpensThePlanAndAControlClearDismissesTheSheet() {
         show()
         rule.onNodeWithContentDescription(s.chatTimelineSemantics("Build", "25%")).performClick()
