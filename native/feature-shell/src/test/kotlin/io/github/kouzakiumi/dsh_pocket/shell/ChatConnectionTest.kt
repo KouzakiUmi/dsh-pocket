@@ -13,6 +13,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatConnectionTest {
+    @Test fun executionChannelRequiresTheOriginalLiveManagedProcess(): Unit = runBlocking {
+        var live = true
+        val run = ManagedEngineRun("http://127.0.0.1:3080/", "engine") { live }
+        val local = ChatConnection.local(3080, "dsh-auth-3080=spec", run)
+        val manual = ChatConnection.local(3080, "dsh-auth-3080=spec", null)
+        try {
+            assertNull(manual.localExecCarrier())
+            assertSame(local.carrier, local.localExecCarrier())
+            live = false
+            assertNull(local.localExecCarrier())
+        } finally {
+            local.close()
+            manual.close()
+        }
+        live = true
+        assertNull(local.localExecCarrier())
+    }
+
     @Test(timeout = 20_000) fun sessionReaderUsesTheLoginAuthorityAndCookieUntilThePortIsRetired(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -21,6 +39,7 @@ class ChatConnectionTest {
             val login = ChatConnection.forwarded(RemoteProfile("ssh", "box"), server.port, 3080,
                 "dsh-auth-3080=spec", lost, { true }, { releases++ })
             assertNull(login.run)
+            assertNull(login.localExecCarrier())
             assertNull(login.defaultCwd)
             assertFalse(login.toString().contains("spec"))
             server.enqueue(MockResponse().setResponseCode(403))

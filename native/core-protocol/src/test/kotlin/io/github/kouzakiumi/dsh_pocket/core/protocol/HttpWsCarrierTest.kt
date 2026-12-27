@@ -30,6 +30,39 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test(timeout = 10_000) fun executionSocketRejectsForwardsOtherPortsAndUnsignedLogins(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val port = server.port
+            val base = "http://127.0.0.1:$port/"
+            val credential = "dsh-auth-$port=test"
+            val local = HttpWsCarrier(base, credential)
+            val forwarded = HttpWsCarrier(base, credential, "127.0.0.1:3080")
+            val manual = HttpWsCarrier(base)
+            try {
+                for ((candidate, target) in listOf(local to port + 1, forwarded to port, manual to port)) {
+                    val error = runCatching { candidate.withExecHostChannel(target, { true }) { fail() } }.exceptionOrNull()
+                    assertTrue(error is IllegalArgumentException)
+                }
+                assertTrue(runCatching { local.withExecHostChannel(port, { false }) { fail() } }
+                    .exceptionOrNull() is DshClosedException)
+                assertEquals(0, server.requestCount)
+                server.enqueue(MockResponse().setResponseCode(403))
+                val failed = runCatching { local.withExecHostChannel(port, { true }) { it.receive() } }.exceptionOrNull()
+                assertEquals(403, (failed as DshHttpException).statusCode)
+                val upgrade = server.takeRequest()
+                assertEquals("/dsh-go/v1/exec-hosts/channel", upgrade.path)
+                assertEquals(credential, upgrade.getHeader("Cookie"))
+                assertNull(upgrade.getHeader("Origin"))
+                assertEquals(1, server.requestCount)
+            } finally {
+                local.close()
+                forwarded.close()
+                manual.close()
+            }
+        }
+    }
+
     @Test fun permanentDeletionChecksTheBridgeAndNeverReplaysAnInconclusiveWrite(): Unit = runBlocking {
         MockWebServer().use { server ->
             fun json(body: String) = MockResponse().addHeader("Content-Type", "application/json; charset=utf-8").setBody(body)

@@ -26,6 +26,13 @@ internal class ChatConnection private constructor(
     val defaultCwd: String? get() = if (remote == null) LOCAL_WORKSPACE else remote.workingDirectory
 
     fun current(): Boolean = !retired.get() && lost?.value != true && owns()
+    /** A raw HTTP loopback login or forwarded socket does not confer execution-host privileges. */
+    fun localExecCarrier(): HttpWsCarrier? {
+        val engine = run ?: return null
+        if (!current() || remote != null || http == null || http.remotePort != null || http.port != engine.port) return null
+        return carrier as? HttpWsCarrier
+    }
+
     fun voiceAccount(): VoiceAccount? {
         if (!current() || run == null || remote != null) return null
         return http?.takeIf { it.remotePort == null }?.let { VoiceAccount(it.port, it.cookie) }
