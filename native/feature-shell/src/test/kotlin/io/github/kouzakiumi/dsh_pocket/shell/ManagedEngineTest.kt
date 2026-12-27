@@ -72,6 +72,24 @@ class ManagedEngineTest {
         assertEquals(shipped, offline.cached())
     }
 
+    @Test fun interfacePersistsTheFlutterHomeAndIndependentWebLayoutBeforeRendering() {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = ShellPreferences(store, null)
+        assertFalse(prefs.read().webHome)
+        assertTrue(prefs.read().webPhoneLayout)
+        assertTrue(store.putString("ui.mode", "web"))
+        assertTrue(prefs.read().webHome)
+        assertTrue(prefs.phoneLayout(false))
+        assertTrue(prefs.interfaceMode(false))
+        assertEquals("native", store.string("ui.mode"))
+        assertEquals(false, store.boolean("web_phone_layout"))
+        assertTrue(prefs.interfaceMode(true))
+        assertTrue(ShellPreferences(store, null).read().webHome)
+        assertFalse(ShellPreferences(store, null).read().webPhoneLayout)
+        assertTrue(store.putString("ui.mode", "unknown"))
+        assertFalse(prefs.read().webHome)
+    }
+
     @Test fun settingsEditorsPreserveFlutterTextScaleAndRecentSearchStorage() {
         val store = FlutterSharedPrefsStore(app)
         assertTrue(store.putDouble("chat_text_scale", 17.5 / 16))

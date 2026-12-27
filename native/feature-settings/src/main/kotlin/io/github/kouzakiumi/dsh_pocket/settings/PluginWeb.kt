@@ -335,7 +335,8 @@ class PluginWebHost(
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
-        session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?, current: () -> Boolean,
+        session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?,
+        home: WebHomeBridge?, current: () -> Boolean,
         theme: () -> JsonObject, onReady: (Boolean) -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
@@ -346,6 +347,10 @@ class PluginWebHost(
         fun withoutFragment(url: String) = if (fragment.isEmpty()) url else url.removeSuffix(fragment)
         fun matches(url: String) = withoutFragment(url) == root || (target != null && webSessionHop(root, withoutFragment(url)))
         var load = 0
+        if (home != null) {
+            check(island == null && name == null && destination == null)
+            home.attach(view, root, current)
+        }
         if (island != null) {
             check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
             view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -425,6 +430,7 @@ class PluginWebHost(
                 }
                 opened = true
                 view.evaluateJavascript(page.opener + "\n" + open, null)
+                home?.finished(view)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -488,7 +494,7 @@ internal fun PluginWebFrame(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
     island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
-    place: PluginWebPlace? = null, landing: PluginIsland? = null,
+    place: PluginWebPlace? = null, landing: PluginIsland? = null, home: WebHomeBridge? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -525,6 +531,7 @@ internal fun PluginWebFrame(
                 var cookies: CookieManager? = null
                 try {
                     check(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+                    home?.prepare(context)
                     val page = host.prepare(context, local, { live.get() && owner() }, island)
                     val view = if (overlay) PluginOverlayView(context) else WebView(context)
                     ready = view
@@ -549,7 +556,7 @@ internal fun PluginWebFrame(
                             return true
                         }
                     }
-                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing,
+                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing, home,
                         { live.get() && owner() && !failed }, { theme }, { visible = it }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {
@@ -562,6 +569,7 @@ internal fun PluginWebFrame(
                     // Never clear the default profile if isolation was unavailable or setup failed.
                     runCatching { cookies?.removeAllCookies(null) }
                     ready?.let { view ->
+                        home?.detach(view)
                         runCatching { views.destroy(view) }
                         runCatching { ProfileStore.getInstance().deleteProfile(profile) }
                         ready = null

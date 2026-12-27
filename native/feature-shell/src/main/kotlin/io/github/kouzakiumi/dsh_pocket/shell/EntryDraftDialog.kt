@@ -37,6 +37,7 @@ internal fun EntryDraftDialog(
     strings: L10n,
     status: ChatHomeStatus,
     actions: WorkspaceActions?,
+    webDraft: (() -> Unit)? = null,
 ) {
     val share = entry.share
     val total = (share?.let { it.images.size + it.files.size } ?: 0) + if (entry.replay != null) 1 else 0
@@ -45,7 +46,8 @@ internal fun EntryDraftDialog(
         return
     }
     val busy = delivery.creating || status == ChatHomeStatus.Loading
-    val workspace = model.workspace?.workspaces?.firstOrNull { it.workspaceId == model.drawer?.workspaceId }
+    val workspace = if (webDraft != null) null else
+        model.workspace?.workspaces?.firstOrNull { it.workspaceId == model.drawer?.workspaceId }
     fun dismiss() {
         if (!delivery.creating) model.finishEntry(delivery)
     }
@@ -76,7 +78,8 @@ internal fun EntryDraftDialog(
                 if (status == ChatHomeStatus.Failed && (delivery.createdId == null || actions == null)) {
                     if (model.status == ChatHomeStatus.Failed) model.refresh()
                     if (model.workspaceFailed) model.followWorkspace()
-                } else if (actions != null) model.composeEntry(delivery, actions)
+                } else if (webDraft != null) webDraft()
+                else if (actions != null) model.composeEntry(delivery, actions)
             }, enabled = !busy, modifier = Modifier.testTag("entry-confirm")) {
                 Text(if (status == ChatHomeStatus.Failed || delivery.failure) strings.commonRetry else strings.commonNewChat)
             }

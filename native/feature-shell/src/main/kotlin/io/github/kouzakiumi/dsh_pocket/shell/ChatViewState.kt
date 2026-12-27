@@ -60,6 +60,11 @@ internal class ChatViewState(
         resumeAllowed = false
     }
 
+    /** A web-to-native handoff still passes through the fresh list and workspace baseline. */
+    fun resumeFromWeb() {
+        resumeAllowed = true
+    }
+
     fun select(id: String?) {
         cancelRestore()
         val previous = selected

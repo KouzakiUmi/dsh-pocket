@@ -304,7 +304,7 @@ internal fun NativeConversations(
     key(login) {
         val quick by quickPanel.state.collectAsStateWithLifecycle()
         HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-            onEngine, onSettings, onSettingsSearch, quick, onSetupPage)
+            onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
     }
 }
 
@@ -314,7 +314,7 @@ private fun HostDestinations(
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
     onEngine: () -> Unit, onSettings: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
-    onSetupPage: (ShellPage) -> Unit,
+    onSetupPage: (ShellPage) -> Unit, shell: ShellModel,
 ) {
     val context = LocalContext.current.applicationContext
     val application = context as? StandaloneChatHost
@@ -379,9 +379,9 @@ private fun HostDestinations(
                 AgentOnlyHome(strings, model, carrier, request, onSettings, ::openDestination)
                 return@composable
             }
-            LifecycleStartEffect(model) {
+            LifecycleStartEffect(model, options.webHome) {
                 routeLeaving = false
-                model.foreground(true)
+                model.foreground(true, web = options.webHome)
                 onStopOrDispose {
                     // Use the real Activity lifecycle (not NavBackStackEntry's) so route changes
                     // and pops pause the session, while an actual Activity stop keeps it alive.
@@ -394,7 +394,16 @@ private fun HostDestinations(
                     model.foreground(false, keepSession = keepSession)
                 }
             }
-            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+            if (options.webHome && model.status != ChatHomeStatus.SignInRequired) {
+                WebHomeRoute(strings, model, carrier, shell, options, request, ::openDestination,
+                    onSettings = {
+                        routeLeaving = true
+                        model.foreground(false)
+                        onSettings()
+                    }, workspace = { actions, registry, dismiss ->
+                        WorkspaceDialogs(model, actions, registry, strings, false, null, null, dismiss)
+                    })
+            } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations)) {
                     ChatListContent(
                         botAlerts = botAlerts,
@@ -952,23 +961,10 @@ private fun ChatListContent(
                         model.openRecent(delivery, strings.shellChatGone)
                     }
                     is ShellEntry.Page -> {
-                        when (entry.page) {
-                            ShellPage.Workspaces -> {
-                                if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
-                                managing = true
-                            }
-                            ShellPage.Plugins -> navigate(PluginSettingsPage(entry.plugin))
-                            ShellPage.Agents -> navigate(AgentSettingsPage)
-                            ShellPage.Media -> navigate(MediaSettingsPage)
-                            ShellPage.Channels -> navigate(ChannelSettingsPage)
-                            ShellPage.Providers -> navigate(ProviderSettingsPage)
-                            ShellPage.Schedules -> navigate(ScheduleSettingsPage())
-                            ShellPage.Permissions, ShellPage.Presets, ShellPage.Account,
-                            ShellPage.Personalization, ShellPage.ReplyPrefs -> navigate(HostSettingsPage(entry.page))
-                            ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
-                            ShellPage.AgentLoop, ShellPage.Shell -> navigate(EngineSettingsPage(entry.page.engineNamespace))
-                            else -> Unit
-                        }
+                        if (entry.page == ShellPage.Workspaces) {
+                            if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
+                            managing = true
+                        } else entry.hostRoute()?.let(navigate)
                         model.finishEntry(delivery)
                     }
                     else -> Unit

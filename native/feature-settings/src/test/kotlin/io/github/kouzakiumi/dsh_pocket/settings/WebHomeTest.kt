@@ -1,0 +1,59 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class WebHomeTest {
+    @Test fun onlyAReportedMainFrameOfTheLiveIsolatedLoginCanAffectSelection() {
+        val origin = "http://127.0.0.1:9999"
+        val root = "$origin/"
+        val hop = root + "?dsh-go-hop=123"
+        assertTrue(webMessageAllowed(root, origin, root, true, true))
+        assertTrue(webMessageAllowed(root, origin, hop, true, true))
+        assertFalse(webMessageAllowed(root, origin, root, false, true))
+        assertFalse(webMessageAllowed(root, origin, root, true, false))
+        assertFalse(webMessageAllowed(root, "$origin.bad", root, true, true))
+        assertFalse(webMessageAllowed(root, "http://127.0.0.1:9998", root, true, true))
+        for (url in listOf(null, "about:blank", "$hop&more=1", root + "nested", "$root#other"))
+            assertFalse(webMessageAllowed(root, origin, url, true, true))
+    }
+
+    @Test fun flutterDrawerChromeFitsCompactLandscapeAndOfficialLeadingSeat() {
+        assertEquals(WebChrome.Seat, webChrome(767f, 800f, false, false))
+        assertEquals(WebChrome.Bar, webChrome(768f, 800f, false, false))
+        assertEquals(WebChrome.Drawer, webChrome(1023f, 800f, true, false))
+        assertEquals(WebChrome.Desktop, webChrome(1024f, 800f, true, false))
+        assertEquals(WebChrome.Drawer, webChrome(1280f, 479f, true, false))
+        assertEquals(WebChrome.Compact, webChrome(916f, 299f, true, true))
+        assertTrue(WebChrome.Drawer.layout().contains("--dsh-app-lead:108px"))
+        assertTrue(WebChrome.Seat.layout().contains("--dsh-frame-leading-clearance:84px"))
+        assertFalse(WebChrome.Compact.layout().contains("--dsh-app-lead:108px"))
+        for (step in listOf("layer", "popup", "drawer", "panel", "page", "chat"))
+            assertTrue(webTookBack(JsonPrimitive(step).toString()))
+        for (step in listOf(null, "\"none\"", "true", "\"unsupported\"")) assertFalse(webTookBack(step))
+    }
+
+    @Test fun aSharedDraftRequiresItsOwnReceiptAndNeverSubmitsOrReplays() {
+        val s = L10n.forTag("en")
+        val text = "\");alert('blocked');\n"
+        val item = WebHomeDraft(text, listOf(IncomingShareFile("notes.md", "text/markdown", "abc".toByteArray())))
+        assertTrue(item.claim())
+        assertFalse(item.claim())
+        val message = item.paste()
+        assertTrue(message.contains("confirmNewSession:true"))
+        assertTrue(message.contains("\"requireOpenedTarget\":true"))
+        assertTrue(message.contains(JsonPrimitive(text).toString()))
+        assertTrue(message.contains("YWJj"))
+        assertFalse(message.contains("submit"))
+        assertEquals(s.webTargetNotLoaded, item.result(null, s))
+        val reply = buildJsonObject { put("text", true); put("files", 1) }
+        assertEquals(s.webTargetNotLoaded, item.result(reply, s))
+        assertEquals(s.webAttachmentFailed, item.result(buildJsonObject {
+            put("requestId", item.id); put("text", true); put("files", 0)
+        }, s))
+        assertNull(item.result(JsonObject(reply + ("requestId" to JsonPrimitive(item.id))), s))
+    }
+}

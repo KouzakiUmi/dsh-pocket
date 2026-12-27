@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -18,6 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -201,6 +205,23 @@ internal fun DeviceSettingsPage(
         }
         when (page) {
             ShellPage.Interface -> item {
+                DshSettingsSection(Modifier.selectableGroup(), title = strings.hubInterfaceHome) {
+                    for (web in listOf(false, true)) {
+                        val active = web == options.webHome
+                        val choose = { if (!saving && !active) model.change { interfaceMode(web) } }
+                        DshSettingsRow(if (web) strings.stateUiWeb else strings.stateUiNative,
+                            modifier = Modifier.testTag(if (web) "ui-mode-web" else "ui-mode-native")
+                                .semantics { selected = active },
+                            subtitle = if (web) strings.hubInterfaceWebHint else null,
+                            role = Role.RadioButton, enabled = !saving, onClick = choose,
+                            trailing = { RadioButton(active, onClick = null, enabled = !saving) })
+                    }
+                }
+                DshSettingsSection {
+                    DshSettingsSwitchRow(strings.hubSettingsWebPhoneLayout, options.webPhoneLayout,
+                        { value -> model.change { phoneLayout(value) } }, enabled = !saving,
+                        subtitle = strings.hubSettingsWebPhoneLayoutHint)
+                }
                 DshSettingsSection(title = strings.hubSettingsChat) {
                     DshSettingsSwitchRow(strings.slimTitle, options.simple,
                         { value -> model.change { simple(value) } }, subtitle = strings.slimStepMessage, enabled = !saving)
