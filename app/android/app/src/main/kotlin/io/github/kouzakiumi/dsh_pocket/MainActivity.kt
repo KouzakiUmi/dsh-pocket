@@ -30,6 +30,13 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
     override fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String) =
         io.github.kouzakiumi.dsh_pocket.files.LegacyDownloads.copy(input, directory, name)
 
+    override fun visualTimer(id: String, at: Long?, channel: String, title: String, text: String,
+                             publicText: String, sessionId: String, host: String?) {
+        val alarms = io.github.kouzakiumi.dsh_pocket.notify.TimerAlarm
+        if (at == null) alarms.cancel(this, id)
+        else alarms.schedule(this, id, at, channel, title, text, publicText, sessionId, host)
+    }
+
     override val workOnly = BuildConfig.ROOT_RELEASE
     override val setupAccess: io.github.kouzakiumi.dsh_pocket.shell.SetupAccessHost by lazy { PocketSetupAccess(this) }
     override val localGit by lazy {

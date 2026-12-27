@@ -15,6 +15,15 @@ class ShellShortcutPolicyTest {
     private val strings = L10n.forTag("en")
     private val first = ShellRecent("local.local", "same", "A  short\n title")
 
+    @Test fun timerRestoresTheOriginalHostAndNeverAssumesLocalAfterAnUpgrade() {
+        val old = """{"kind":"ssh","id":"work","name":"office"}"""
+        assertEquals(ShellShortcut.Recent("ssh:work", "chat"), ShellShortcutPolicy.timerRecent(old, "chat"))
+        assertEquals(ShellShortcutPolicy.timerRecent(old, "chat"), ShellShortcutPolicy.timerRecent("ssh:work", "chat"))
+        assertNull(ShellShortcutPolicy.timerRecent(null, "chat"))
+        assertNull(ShellShortcutPolicy.timerRecent("{malformed", "chat"))
+        assertNull(ShellShortcutPolicy.timerRecent("ssh:work", " "))
+    }
+
     @Test fun defaultsStayFirstAndOnlyThreeValidDistinctRecentsFit() {
         val items = listOf(
             first.copy(title = " "), first, first.copy(title = "duplicate"),

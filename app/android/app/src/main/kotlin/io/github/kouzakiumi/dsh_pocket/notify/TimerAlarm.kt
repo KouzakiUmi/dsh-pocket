@@ -67,13 +67,10 @@ internal object TimerAlarm {
             val host = intent.getStringExtra("host")
             val code = tag(id).hashCode()
             // A tap opens the card's conversation, as a chat notification's does; else just the app.
-            val open = if (!session.isNullOrEmpty() && host != null) {
-                ChatNotifier(context).sessionIntent(session, host, "timer", null, code)
-            } else {
-                PendingIntent.getActivity(context, code,
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            }
+            val route = io.github.kouzakiumi.dsh_pocket.shell.nativeTimerIntent(context, host, session)
+                ?: Intent(context, MainActivity::class.java)
+            val open = PendingIntent.getActivity(context, code, route.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val public = Notification.Builder(context, CHANNEL)
                 .umiIcons(context)
                 .setColor(ThemeAccent.notificationColor(context))
@@ -92,7 +89,11 @@ internal object TimerAlarm {
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .build()
-            context.getSystemService(NotificationManager::class.java).notify(tag(id), 0, notification)
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.areNotificationsEnabled()) {
+                try { manager.notify(tag(id), 0, notification) }
+                catch (_: SecurityException) { /* Permission revoked while the alarm fired. */ }
+            }
         }
     }
 }

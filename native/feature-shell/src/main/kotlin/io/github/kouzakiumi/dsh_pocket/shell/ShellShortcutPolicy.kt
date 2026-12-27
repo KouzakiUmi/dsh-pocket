@@ -44,6 +44,9 @@ internal object ShellShortcutPolicy {
         return ShellShortcut.Recent(host, sessionId)
     }
 
+    fun timerRecent(host: String?, sessionId: String?): ShellShortcut.Recent? =
+        if (host?.startsWith("{") == true) legacyRecent(host, sessionId) else validatedRecent(host, sessionId)
+
     /** Older chat shortcuts stored HostRef.encode() JSON. A missing host never implies local. */
     fun legacyRecent(encoded: String?, sessionId: String?): ShellShortcut.Recent? {
         if (encoded == null || encoded.length > 4096) return null

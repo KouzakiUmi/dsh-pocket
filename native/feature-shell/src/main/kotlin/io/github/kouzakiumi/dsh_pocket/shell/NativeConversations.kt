@@ -1751,7 +1751,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (actions == null) null else ReasoningTranslator(host, chat.id, strings.locale.tag,
             { stillCurrent() && chat.owns(actions) }, { if (stillCurrent()) openTranslation() })
     }
-    CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator) {
+    val timer = rememberChatTimer(chat, model.chatView?.hostId, strings)
+    CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
+        LocalVisualTimerAlarm provides timer) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
         openFile = { path -> previewFile(workspaceCwd, path) },
         revise = { text, mode ->

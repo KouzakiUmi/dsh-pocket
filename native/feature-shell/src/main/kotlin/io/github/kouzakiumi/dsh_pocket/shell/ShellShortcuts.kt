@@ -202,6 +202,10 @@ internal object ShellShortcuts {
 fun nativeChatIntent(context: Context, host: String, sessionId: String): Intent? =
     ShellShortcutPolicy.validatedRecent(host, sessionId)?.let { ShellShortcuts.entry(context, it) }
 
+/** Alarms survive a process switch and may have been scheduled before upgrading. */
+fun nativeTimerIntent(context: Context, host: String?, sessionId: String?): Intent? =
+    ShellShortcutPolicy.timerRecent(host, sessionId)?.let { ShellShortcuts.entry(context, it) }
+
 /** Non-exported and no-history. Only an app-issued activation can issue a handoff. */
 class ShellShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
