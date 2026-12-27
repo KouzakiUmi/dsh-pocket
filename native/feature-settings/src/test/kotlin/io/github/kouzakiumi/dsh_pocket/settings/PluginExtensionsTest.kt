@@ -8,6 +8,43 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun fileRequirementsNeedThePlatformAndTheSameEnabledPackageDeclaration() {
+        val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
+        val raw = """{"v":1,"plugins":[{"pkg":"tools","capabilities":["files"],"contributes":{
+            "composer.tools":[{"id":"choose","label":"Pick","requires":["files"]},
+              {"id":"unknown","label":"Unknown","requires":["files","micro"]}],
+            "panels":[{"id":"doc","requires":["files"]},{"id":"hidden","requires":"files"}]}}]}"""
+        val unavailable = conversationPluginsFrom(bundles, null, json(raw), "en", supportsFiles = false)
+        assertTrue(unavailable.actions.isEmpty() && unavailable.panels.isEmpty() && unavailable.filePlugins.isEmpty())
+        val undeclared = conversationPluginsFrom(bundles, null,
+            json(raw.replace(""""capabilities":["files"]""", """"capabilities":[]""")), "en", supportsFiles = true)
+        assertTrue(undeclared.actions.isEmpty() && undeclared.panels.isEmpty() && undeclared.filePlugins.isEmpty())
+        val active = conversationPluginsFrom(bundles, null, json(raw), "en", supportsFiles = true)
+        assertEquals(setOf("tools"), active.filePlugins)
+        assertEquals("doc", active.panels.single().id)
+        assertEquals("choose", active.actions.single().id)
+    }
+
+    @Test fun fileCallbacksOnlyAcceptDataAndNoticesAndNeverRenewTheTap() {
+        val request = "a".repeat(32)
+        val raw = """{"type":"pickImage","request":"$request","action":"receive",
+            "maxFiles":4,"maxBytes":8388608,"maxTotalBytes":16777216}"""
+        assertTrue(checkNotNull(json(raw).pluginPick()).images)
+        assertNull(json(raw).asPluginEffect(true, static = true))
+        assertNull(json(raw).asPluginEffect(true, deferred = true))
+        assertNull(json(raw).fileCallbackEffect())
+        for ((key, bad) in listOf(request to "../bad", "8388608" to "8388609",
+            "16777216" to "16777217", "4," to "5,", "receive" to "bad/path", "8388608" to "\"100\"")) {
+            assertNull(json(raw.replace(key, bad)).pluginPick())
+        }
+        for (action in listOf("command", "open", "insert", "copy", "link")) {
+            assertNull(json("""{"$action":"test"}""").fileCallbackEffect())
+        }
+        assertEquals("toast", json("""{"toast":"sent"}""").fileCallbackEffect()?.type)
+        assertEquals("patch", json("""{"patch":{"count":1}}""").fileCallbackEffect()?.type)
+        assertEquals("refresh", json("""{"refresh":"summary"}""").fileCallbackEffect()?.type)
+    }
+
     @Test fun surfacePreferencesShareFlutterKeysAndPreserveOtherHosts() {
         val raw = """{"ssh:1|tools":["future"],"ssh:2|tools":["message.actions"]}"""
         val changed = updatePluginSurface(raw, "ssh:1", "tools", "composer.actions", false)

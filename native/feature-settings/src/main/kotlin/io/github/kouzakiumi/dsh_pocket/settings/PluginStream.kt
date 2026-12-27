@@ -28,6 +28,14 @@ internal class PluginStream(
     private var socket: WebSocket? = null
     private val watches = mutableMapOf<String, Watch>()
     private val connection = MutableStateFlow<String?>(null)
+    @Volatile private var fileSession: Any? = null
+    private val files = PluginWebHost.views?.pluginFileBudget != null
+
+    /** Membership in one negotiated welcome, revoked on changed or reconnect even if an id is reused. */
+    fun fileOwner(stream: String?): () -> Boolean {
+        val token = fileSession
+        return { stream != null && token != null && fileSession === token && connection.value == stream }
+    }
     private val waiting = mutableMapOf<String, CompletableDeferred<JsonObject?>>()
     private val early = linkedMapOf<String, Pair<Long, JsonObject>>()
 
@@ -54,6 +62,7 @@ internal class PluginStream(
     private fun reset() {
         socket?.close(1000, null)
         socket = null
+        fileSession = null
         connection.value = null
         early.clear()
         val pending = waiting.values.toList()
@@ -129,6 +138,7 @@ internal class PluginStream(
                 socket = client
                 client.send(buildJsonObject {
                     put("t", "hello"); putJsonArray("v") { add(1) }; put("locale", locale)
+                    if (files) putJsonArray("features") { add("files") }
                 }.toString())
                 for (watch in watches.values) {
                     if (watch.current()) watch.target?.let { client.send(it.subscribe().toString()) }
@@ -158,11 +168,18 @@ internal class PluginStream(
 
     private fun receive(frame: JsonObject) {
         when (frame.field("t")) {
-            "welcome" -> if (frame["v"].presetNumber() == 1L) connection.value = frame.field("conn")
+            "welcome" -> {
+                val id = frame.field("conn")?.takeIf { frame["v"].presetNumber() == 1L }
+                fileSession = if (files && id != null && JsonPrimitive("files") in (frame["features"] as? JsonArray).orEmpty()) Any() else null
+                connection.value = id
+            }
             "ping" -> socket?.send(buildJsonObject {
                 put("t", "pong"); frame["at"]?.let { put("at", it) }
             }.toString())
-            "changed" -> watches.values.toList().forEach { if (it.current()) it.onChanged() }
+            "changed" -> {
+                if (fileSession != null) fileSession = Any()
+                watches.values.toList().forEach { if (it.current()) it.onChanged() }
+            }
             "done", "void" -> {
                 val id = frame.field("pending") ?: return
                 if (waiting[id]?.complete(frame) == null && connection.value != null) {
