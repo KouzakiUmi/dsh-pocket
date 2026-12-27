@@ -115,6 +115,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal data class ProviderSetupPage(val enterKey: Boolean)
 @Serializable internal object SkillSettingsPage
 @Serializable internal object SessionWebRoute
+@Serializable internal data class CatalogWebRoute(val voiceInput: Boolean)
 @Serializable internal object TeamRoute
 @Serializable internal object ArtifactsRoute
 @Serializable internal object ProgressRoute
@@ -659,6 +660,14 @@ private fun HostDestinations(
             ScheduleSettings(carrier, strings, back, initialSession = model.selection?.id,
                 initialTask = entry.toRoute<ScheduleSettingsPage>().task, queue = model::queueSchedule)
         }
+        composable<CatalogWebRoute> { entry ->
+            val host = remember(entry) { model.pluginWeb(carrier) }
+            val voiceInput = entry.toRoute<CatalogWebRoute>().voiceInput
+            io.github.kouzakiumi.dsh_pocket.settings.SessionWeb(
+                host, null, model.managedLocal, model.relayHost, strings,
+                current = { model.owns(carrier) && nav.currentBackStackEntry === entry },
+                onClose = back, voiceInput = voiceInput)
+        }
         composable<SessionWebRoute> { entry ->
             val selected = remember(entry) { model.selection }
             val host = remember(entry) { model.pluginWeb(carrier) }
@@ -1027,12 +1036,13 @@ private fun ChatListContent(
         var resumeDetails by remember(chat) { mutableStateOf(false) }
         var expanded by remember(chat) { mutableStateOf(false) }
         var shortcuts by remember(chat) { mutableStateOf(false) }
-        var features by remember(chat) { mutableStateOf(false) }
+        val catalogVisit = remember(view, chat) { view.featuresFor(chat?.id) }
+        var features by catalogVisit::visible
         fun closePanels() {
             features = false; expanded = false; shortcuts = false
             details = null; selectedTurn = null; resumeDetails = false
         }
-        fun showFeatures() { closePanels(); features = true }
+        fun showFeatures() { closePanels(); catalogVisit.show() }
         fun showMore() { closePanels(); expanded = true }
         fun showDetails(tab: DetailTab) {
             if (chat != null && model.selection === chat) { closePanels(); details = tab }
@@ -1096,7 +1106,8 @@ private fun ChatListContent(
                 "share-profile" -> inbox.offer(ShellEntry.Share())
                 "search" -> navigate(LibraryRoute())
                 "workspaces" -> manage?.invoke()
-                "web" -> navigate(SessionWebRoute)
+                "web" -> navigate(CatalogWebRoute(voiceInput = false))
+                "voice-input-web" -> navigate(CatalogWebRoute(voiceInput = true))
                 "models" -> navigate(ProviderSettingsPage)
                 "permission" -> navigate(HostSettingsPage(ShellPage.Permissions))
                 "phone" -> onSetupPage(ShellPage.Phone)
@@ -1232,15 +1243,24 @@ private fun ChatListContent(
             },
             modifier = Modifier.safeDrawingPadding(),
         ) { drawer ->
-            if (features) androidx.compose.ui.window.Dialog(
+            if (features && details == null && !managing) androidx.compose.ui.window.Dialog(
                 onDismissRequest = { features = false },
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
             ) {
                 AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
-                    simple, back = { features = false }, more = ::showMore, host = model) { id ->
-                    if (model.drawer !== shell || model.selection !== chat) return@AllFeaturesPage
-                    features = false
-                    openFeature(id)
+                    simple, back = { features = false }, host = model, botUnread = botAlerts?.inbox?.total ?: 0,
+                    connectionMenu = if (!model.managedLocal && !model.remoteHost) ::showMore else null,
+                    scroll = catalogVisit.scroll) { id ->
+                    if (model.drawer !== shell || model.selection !== chat || !features) return@AllFeaturesPage
+                    if (id == "settings-search") {
+                        // Flutter pushed the settings hub, then search above it.
+                        onSettings()
+                        onSettingsSearch()
+                    } else {
+                        openFeature(id)
+                        // Only the two explicit _backToChat actions pop the catalogue.
+                        if (id != "reference" && id != "voice-input") features = true
+                    }
                 }
             }
             if (expanded) ChatSidePanel(chat, strings, onClose = { expanded = false }) {
@@ -1413,7 +1433,11 @@ private fun ChatListContent(
                         val initial = details
                         if (initial != null && chat != null && active()) {
                             ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn, sharedJobs = jobs, resume = resumeDetails,
-                                current = { active() && details != null }, back = ::closePanels, more = ::showMore,
+                                current = { active() && details != null }, back = {
+                                    details = null
+                                    selectedTurn = null
+                                    resumeDetails = false
+                                }, more = ::showMore,
                                 terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
                                 renderMarkdown = { text ->
                                     ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),

@@ -151,6 +151,10 @@ internal class ChatViewPersistence private constructor(
     var pendingFolder by mutableStateOf<String?>(null)
     val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
     val attachmentDrafts = io.github.kouzakiumi.dsh_pocket.chat.ChatDraftMedia()
+    private var featureVisit: FeatureVisit? = null
+    fun featuresFor(id: String?): FeatureVisit = featureVisit?.takeIf { it.conversation == id }
+        ?: FeatureVisit(id).also { featureVisit = it }
+
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     // Creation moves the first prompt before the first frame arrives. The user may
     // have kept the defaults or the host may already have applied the initial picks.

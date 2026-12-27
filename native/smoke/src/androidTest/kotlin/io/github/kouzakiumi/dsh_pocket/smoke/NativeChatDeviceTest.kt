@@ -793,6 +793,22 @@ class NativeChatDeviceTest {
         node("chat-more").performClick()
     }
 
+    @Test fun androidCatalogueKeepsItsPlaceOnReturnAndExplicitEditorActionsPopIt() = withMainChat(1) {
+        node("composer-field").performTextInput("before opening features")
+        node("open-session-list").performClick()
+        node("home-features").performClick()
+        node("feature-conversation").assertIsEnabled()
+        node("feature-session-detail").performScrollTo().performClick()
+        node("session-detail").assertExists()
+        node("detail-back").performClick()
+        node("feature-list").performScrollToNode(hasTestTag("feature-voice-input-web"))
+        node("feature-voice-input-web").performScrollTo().assertHasClickAction()
+        node("feature-voice-input").performScrollTo().performClick()
+        compose.waitUntil(10_000) { gone("all-features") }
+        node("composer-field").assert(hasText("before opening features"))
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun scheduleClockUsesOnlyTheVisibleConversationAndKeepsItsDraftAndReader() {
         withSchedule.set(true)
         withMainChat(1) {

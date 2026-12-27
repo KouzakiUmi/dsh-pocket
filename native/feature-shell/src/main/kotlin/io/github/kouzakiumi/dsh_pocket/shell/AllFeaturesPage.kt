@@ -1,17 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import io.github.kouzakiumi.dsh_pocket.core.design.FeatureTile
-
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** Original feature_catalog.dart order, labels, session requirements and AppIcons from 147aa2cb0. */
@@ -60,65 +59,74 @@ internal fun featureGroups(s: L10n, simple: Boolean): List<Pair<String, List<Poc
     ),
 )
 
+/** Retain the pushed catalogue and scroll position only for its own login and conversation. */
+internal class FeatureVisit(val conversation: String?) {
+    var visible by mutableStateOf(false)
+    var scroll = LazyListState()
+    fun show() {
+        scroll = LazyListState()
+        visible = true
+    }
+}
+
+internal fun featureLabel(feature: PocketFeature, botUnread: Int): String =
+    if (feature.id != "ds-bot" || botUnread <= 0) feature.title
+    else feature.title + " · " + if (botUnread > 99) "99+" else botUnread.toString()
+
+// Android in 2.3.25 selected nativeActionsProvider and rendered grouped settings rows.
 @Composable
 internal fun AllFeaturesPage(
-    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit, more: () -> Unit,
-    host: ChatHostModel? = null, open: (String) -> Unit,
+    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit,
+    host: ChatHostModel? = null, botUnread: Int = 0, connectionMenu: (() -> Unit)? = null,
+    scroll: LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    open: (String) -> Unit,
 ) {
     val plugins = rememberPluginEntries(host, strings, features = true)
     val sections = remember(strings, simple) { featureGroups(strings, simple) }
-    val colors = MaterialTheme.colorScheme
     SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            item {
-                Text(strings.catalogAllFeaturesSubtitle, Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                Surface(onClick = back, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerLow) {
-                    ListItem(
-                        headlineContent = { Text(if (hasChat) title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat
-                            else strings.catalogNoOpenChat) },
-                        supportingContent = { Text(if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat) },
-                        leadingContent = { ChatGlyph(0xe0c5, color = colors.primary) },
-                        trailingContent = {
-                            IconButton(more, Modifier.testTag("chat-more")) { ChatGlyph(0xe004, strings.commonMore) }
-                        },
+        LazyColumn(Modifier.fillMaxWidth().testTag("feature-list"), state = scroll,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            item(key = "conversation") {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(strings.catalogAllFeaturesSubtitle, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    // A standalone manual login has no engine page for disconnecting.
+                    if (connectionMenu != null) IconButton(connectionMenu, Modifier.testTag("chat-more")) {
+                        ChatGlyph(0xe004, strings.commonMore)
+                    }
+                }
+                DshSettingsSection {
+                    DshSettingsRow(
+                        if (hasChat) title?.trim()?.ifEmpty { null } ?: strings.commonUntitledChat else strings.catalogNoOpenChat,
+                        Modifier.testTag("feature-conversation"),
+                        subtitle = if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat,
+                        enabled = hasChat, leading = { ChatGlyph(if (hasChat) 0xe0ca else 0xe0c5) },
+                        onClick = if (hasChat) back else null,
                     )
                 }
             }
             sections.forEach { (heading, features) ->
-                item { Text(heading, Modifier.padding(start = 8.dp, top = 24.dp, bottom = 8.dp),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.titleSmall) }
-                features.chunked(2).forEach { row ->
-                    item(key = row.first().id) {
-                        Row(Modifier.padding(bottom = 12.dp).height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEach { feature ->
-                                val enabled = !feature.needsSession || hasChat
-                                Surface(onClick = { open(feature.id) }, enabled = enabled,
-                                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("feature-" + feature.id),
-                                    shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerLow) {
-                                    Column(Modifier.padding(14.dp)) {
-                                        val kind = featureKind(feature.id)
-                                        if (kind != null) FeatureTile(kind, 36.dp)
-                                        else ChatGlyph(feature.icon, color = if (enabled) colors.primary else colors.outline)
-                                        Spacer(Modifier.height(12.dp))
-                                        Text(feature.title, fontWeight = FontWeight.Medium,
-                                            color = if (enabled) colors.onSurface else colors.outline)
-                                        Text(if (enabled) feature.hint else strings.catalogOpenChatFirst,
-                                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                    }
-                                }
+                item(key = "group-" + features.first().id) {
+                    DshSettingsSection(title = heading) {
+                        for (feature in features) {
+                            val enabled = !feature.needsSession || hasChat
+                            DshSettingsRow(featureLabel(feature, botUnread), Modifier.testTag("feature-" + feature.id),
+                                subtitle = if (enabled) feature.hint else strings.catalogOpenChatFirst,
+                                leading = { ChatGlyph(feature.icon) }, enabled = enabled,
+                                onClick = if (enabled) ({ open(feature.id) }) else null)
+                            if (feature.id == "voice-input") {
+                                DshSettingsRow(feature.title + " · " + strings.commonOpenInWeb,
+                                    Modifier.testTag("feature-voice-input-web"), leading = { ChatGlyph(0xe07c) },
+                                    onClick = { open("voice-input-web") })
                             }
-                            if (row.size < 2) Spacer(Modifier.weight(1f))
+                        }
+                        if (features.any { it.id == "models" }) {
+                            DshSettingsRow(strings.catalogAllSettings, Modifier.testTag("all-settings"),
+                                leading = { ChatGlyph(0xe03a) }, onClick = { open("settings-search") })
                         }
                     }
                 }
-            }
-            if (plugins != null) item(key = "feature-plugins") { plugins() }
-            item {
-                TextButton(onClick = { open("settings-search") }, modifier = Modifier.fillMaxWidth().testTag("all-settings")) {
-                    Text(strings.catalogAllSettings)
-                }
+                if (features.any { it.id == "plugins" } && plugins != null) item(key = "plugin-host-entries") { plugins() }
             }
         }
     }

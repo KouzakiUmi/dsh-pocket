@@ -31,7 +31,7 @@ internal fun updatePluginSurface(raw: String?, host: String, pkg: String, surfac
 
 internal enum class PluginWebPlace(val scoped: Boolean = false) {
     Composer(true), Header(true), Messages(true), Overlay, Sidebar, RightBar(true), Files(true), Settings, Plugins,
-    NewChat, Elsewhere, SettingsPlugins;
+    NewChat, Elsewhere, SettingsPlugins, VoiceInput;
 
     fun title(s: L10n) = when (this) {
         Composer -> s.plugslotsPlaceBesideComposer
@@ -46,6 +46,7 @@ internal enum class PluginWebPlace(val scoped: Boolean = false) {
         NewChat -> s.plugslotsPlaceNewChat
         Elsewhere -> s.plugslotsPlaceElsewhere
         SettingsPlugins -> s.seamsSettingsPage
+        VoiceInput -> s.catalogVoiceInput
     }
 }
 

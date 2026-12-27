@@ -423,6 +423,8 @@ class PluginWebHost(
                     name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
+                    place == PluginWebPlace.VoiceInput && !opened ->
+                        """window.__dshAppOpen({pluginItem:["语音输入","Voice input"]});"""
                     place == PluginWebPlace.Settings && !opened -> "window.__dshAppOpen({settings:'general'});"
                     place == PluginWebPlace.SettingsPlugins && !opened -> "window.__dshAppOpen({settings:'plugins'});"
                     place == PluginWebPlace.NewChat && !opened -> "window.__dshAppOpen({newSession:true});"
@@ -464,6 +466,7 @@ val LocalRelayWeb = staticCompositionLocalOf<(@Composable (() -> Boolean, (() ->
 fun SessionWeb(
     host: PluginWebHost?, session: String?, local: Boolean, relay: Boolean, strings: L10n,
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
+    voiceInput: Boolean = false,
 ) {
     val remote = LocalRelayWeb.current
     if (relay && remote != null) {
@@ -478,7 +481,8 @@ fun SessionWeb(
         }
         return
     }
-    AuthenticatedWeb(host, platform, null, session, local, strings, current, onClose, cordis, sidebar)
+    AuthenticatedWeb(host, platform, null, session, local, strings, current, onClose, cordis, sidebar,
+        place = if (voiceInput) PluginWebPlace.VoiceInput else null)
 }
 
 @Composable
