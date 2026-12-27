@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,6 +77,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMermaidChart
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatPreview
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiUnavailablePart
@@ -83,6 +86,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Base64
+
+/** An explicit preview action. Reading or copying a fence never needs a renderer or network. */
+val LocalMermaidPreview = compositionLocalOf<((String) -> Unit)?> { null }
 
 /**
  * Caller-supplied copy for Chrome elements inside [ChatMarkdown].
@@ -533,6 +539,7 @@ private fun MarkdownCodeBlock(
     }
     val diff = block.language.equals("diff", true) || block.language.equals("patch", true)
     val feedback = LocalDshFeedback.current
+    val preview = LocalMermaidPreview.current?.takeIf { block.closed && block.isMermaid && labels.strings != null }
     val codeTextStyle = style.codeTextStyle(
         TextStyle(
             fontSize = 13.sp,
@@ -560,14 +567,22 @@ private fun MarkdownCodeBlock(
                     .padding(start = DshSpace.md, end = DshSpace.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (block.isMermaid) ChatGlyph(0xe09c, size = 14, color = colors.textTertiary)
                 Text(
-                    text = block.language.ifBlank { "text" },
+                    text = if (block.isMermaid) labels.strings?.chatMermaidChart ?: block.language
+                        else block.language.ifBlank { "text" },
                     style = codeTextStyle.copy(fontSize = 12.sp, color = colors.textTertiary),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
+                if (preview != null) {
+                    TextButton(onClick = { preview(block.code) }, modifier = Modifier.testTag("markdown_mermaid_preview")) {
+                        ChatGlyph(0xe02e, size = 18, color = colors.textTertiary)
+                        Text(checkNotNull(labels.strings).chatPreview, Modifier.padding(start = 4.dp),
+                            style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+                    }
+                } else IconButton(
                     onClick = {
                         feedback.emit(DshBeat.Tap)
                         wrap = !wrap

@@ -33,6 +33,26 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun mermaidRequiresAnExplicitPreviewOfAClosedFence() {
+        val strings = L10n.forTag("en")
+        val source = "graph LR\nA-->B"
+        val text = mutableStateOf("~~~mermaid\n$source")
+        val previews = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalMermaidPreview provides { code: String -> previews += code }) {
+                    ChatMarkdown(text.value, labels = ChatMarkdownLabels.fromL10n(strings))
+                }
+            }
+        }
+        rule.onNodeWithTag("markdown_mermaid_preview").assertDoesNotExist()
+        rule.runOnIdle { text.value += "\n~~~" }
+        rule.onNodeWithTag("markdown_code_copy").performClick()
+        rule.runOnIdle { assertTrue(previews.isEmpty()) }
+        rule.onNodeWithTag("markdown_mermaid_preview").performClick()
+        rule.runOnIdle { assertEquals(listOf(source), previews) }
+    }
+
     @Test fun patchFencesKeepOneSelectableBlockWhenTogglingWrap() {
         val patch = "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new"
         rule.setContent {

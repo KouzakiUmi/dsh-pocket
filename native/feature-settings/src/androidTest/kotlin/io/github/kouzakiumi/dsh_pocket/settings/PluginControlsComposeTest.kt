@@ -18,6 +18,24 @@ class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
 
+    @Test fun unavailableMermaidRendererCanBeReopenedAndRetiresWithItsSession() {
+        var open: (String) -> Unit = { error("not composed") }
+        val live = mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                open = rememberMermaidPreview(strings, current = { live.value }, platform = null)
+            }
+        }
+        compose.runOnIdle { open("graph LR\nA-->B") }
+        compose.onNodeWithText(strings.chatChartClosed).assertIsDisplayed()
+        compose.onNodeWithText(strings.webReopen).performClick()
+        compose.onNodeWithText(strings.chatChartClosed).assertIsDisplayed()
+        compose.runOnIdle { live.value = false }
+        compose.onNodeWithText(strings.chatChartPreview).assertDoesNotExist()
+        compose.runOnIdle { live.value = true }
+        compose.onNodeWithText(strings.chatChartPreview).assertDoesNotExist()
+    }
+
     @Test fun disabledTeamCanOnlyBeEnabledByTapOutsideSafeMode() {
         var writes = 0
         var refreshes = 0
