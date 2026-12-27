@@ -231,10 +231,7 @@ internal fun BeforeLocalLogin(
                 choosing = asks
                 beside = besideNow
                 page = next
-                if (besideNow || (next == LaunchPage.Runtime && !asks)) {
-                    if (snapshot.phase != "installing" && !snapshot.safe && !state.localDeclined)
-                        runtime.ensure(start = besideNow || options.autoStart)
-                }
+                runtime.resumeSetup(snapshot, next, asks, besideNow, state.localDeclined, options.autoStart)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -274,7 +271,7 @@ internal fun BeforeLocalLogin(
     val waiting = current == LaunchPage.Finishing || current == LaunchPage.Runtime && !choosing
     LaunchedEffect(report, waiting, enabled, runtime.active, issue, target, requested, model.connecting) {
         if (busy || issue) return@LaunchedEffect
-        if (beside && done) runtime.resumeAfterInstall()
+        if (done && (beside || (waiting && options.autoStart))) runtime.resumeAfterInstall()
         if (waiting && done && !runtime.active) advance(current)
         val pending = target
         if (current == LaunchPage.Key && pending != null && report?.phase == "running" &&
