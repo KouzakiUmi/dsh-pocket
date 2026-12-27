@@ -331,6 +331,11 @@ class NativeNotificationStartupTest {
                 compose.onNodeWithTag("settings-query").performTextInput("Conversation backups")
                 compose.onNodeWithTag("result-Remote/sessionBackup").performScrollTo().performClick()
                 awaitTag("notice-Welcome")
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag("settings-query")
+                compose.onNodeWithTag("settings-query").assert(hasText("Conversation backups"))
+                compose.onNodeWithTag("result-Remote/sessionBackup").performScrollTo().performClick()
+                awaitTag("notice-Welcome")
                 compose.onNodeWithTag("notice-Welcome").performScrollTo().performClick()
                 awaitTag("notice-Channels")
                 compose.onNodeWithTag("notice-Channels").performScrollTo().performClick()
