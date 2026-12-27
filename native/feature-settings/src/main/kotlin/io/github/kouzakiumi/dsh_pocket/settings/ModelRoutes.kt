@@ -8,6 +8,9 @@ import java.net.URI
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
 internal data class ChannelSummary(
@@ -26,6 +29,7 @@ internal data class ChannelSummary(
     val mapping: ChannelMapping = ChannelMapping(),
     val headerNames: Set<String> = emptySet(),
     val envNames: Set<String> = emptySet(),
+    val dshRoute: String? = null,
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
@@ -33,7 +37,7 @@ internal data class ChannelGateway(val running: Boolean, val host: String, val p
 internal data class ChannelProbe(val ok: Boolean, val method: String?, val latencyMs: Long?, val modelCount: Long?)
 
 internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean,
-    val live: Int = 0) {
+    val live: Int = 0, val installed: Boolean = false, val nativeProtocol: String = "multi") {
     // Single-route hosts may report only the active channel. Multi-route agents use each row's membership.
     fun uses(backend: String, row: ChannelSummary): Boolean =
         if (!many && active != null) active == row.id else backend in row.uses
@@ -43,6 +47,8 @@ internal data class ChannelDirectory(
     val rows: List<ChannelSummary>,
     val targets: Map<String, ChannelTarget>,
     val gateway: ChannelGateway? = null,
+    val failedTargets: List<String> = emptyList(),
+    val restartRequired: Boolean = false,
 ) {
     fun forBackend(id: String): List<ChannelSummary> {
         val target = targets[id] ?: return emptyList()
@@ -63,7 +69,21 @@ private fun JsonObject.names(key: String) = (this[key] as? JsonArray).orEmpty().
 }
 
 /** Never bind a credential or a raw backend payload to the screen state. */
-internal class ModelRoutes(private val channel: AgentChannel) {
+internal class ModelRoutes(
+    private val channel: AgentChannel,
+    private val credentials: ChannelCredentialIssuer? = null,
+    private val providers: ChannelProviderLink? = null,
+    private val current: () -> Boolean = { true },
+) {
+    val canImport get() = credentials != null
+    val canLink get() = providers != null
+    suspend fun credentialNames(): List<String> {
+        check(current())
+        val names = checkNotNull(credentials).names()
+        check(current())
+        return names.filter { it.isNotBlank() }.distinct()
+    }
+
     private fun invalid(): Nothing = throw DshProtocolException("Unexpected channel response")
 
     private suspend fun snapshot() = channel.request("channels", buildJsonObject {}) as? JsonObject ?: invalid()
@@ -95,6 +115,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
                 value != null && value !is JsonNull && (value !is JsonObject || value.isNotEmpty())
             },
             linkedToDsh = !row.textField("dsh").isNullOrBlank(),
+            dshRoute = row.textField("dsh")?.takeIf { it.isNotBlank() },
             headerNames = (row["headers"] as? JsonObject)?.keys.orEmpty().toSet(),
             envNames = (row["extraEnv"] as? JsonObject)?.keys.orEmpty().toSet(),
             mapping = ChannelMapping(
@@ -125,6 +146,14 @@ internal class ModelRoutes(private val channel: AgentChannel) {
                         active = target.textField("active")?.takeIf { it.isNotBlank() },
                         many = target.textField("mode") == "many",
                         live = (target["liveCount"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
+                        installed = (target["installed"] as? JsonPrimitive)?.booleanOrNull == true,
+                        nativeProtocol = target.textField("nativeProtocol") ?: when (backend) {
+                            "claude" -> "anthropic"
+                            "codex" -> "responses"
+                            "acp:agy" -> "gemini"
+                            "acp:qwen" -> "openai"
+                            else -> "multi"
+                        },
                     ))
                 }
             }
@@ -141,7 +170,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
 
     suspend fun assign(
         row: ChannelSummary, backend: String, enabled: Boolean,
-        before: ChannelDirectory? = null, current: () -> Boolean = { true },
+        before: ChannelDirectory? = null, current: () -> Boolean = this.current,
     ): ChannelChange {
         require(backend !in setOf("acp:gemini", "dsh", "acp:dsh") && backend.isNotBlank())
         val assigned = before?.targets?.get(backend)?.uses(backend, row) ?: (backend in row.uses)
@@ -173,21 +202,25 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         // The DSH provider has its own credential store and needs a separate removal.
         require(!row.linkedToDsh)
         currentRow(row)
+        check(current())
         channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
         val result = load()
         if (result.rows.any { it.id == row.id }) invalid()
         return result
     }
 
-    private fun checkSource(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String) {
+    private fun checkSource(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String,
+        importing: Boolean = false) {
         require(endpoints.isNotEmpty() && authHeader in authHeaders)
-        require(key.isNotBlank() || (old?.hasKey == true && old.endpoints == endpoints))
+        if (importing) require(old == null && key.isEmpty() && canImport)
+        else require(key.isNotBlank() || (old?.hasKey == true && old.endpoints == endpoints))
         for ((protocol, url) in endpoints) {
             require(protocol in setOf("openai", "anthropic", "responses", "gemini"))
             if (protocol == "gemini" && url.isEmpty()) continue
             val uri = URI(url)
             require(uri.host != null && uri.userInfo == null && uri.fragment == null && uri.query == null)
-            require(uri.scheme == "https" || (uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost", "[::1]")))
+            require(uri.scheme == "https" || (!importing && uri.scheme == "http" &&
+                uri.host in setOf("127.0.0.1", "localhost", "[::1]")))
         }
     }
 
@@ -207,6 +240,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         checkSource(old, source, key, authHeader)
         val saved = old?.takeIf { it.endpoints == source }
         val supplied = requestHeaders(saved, headers, key)
+        check(current())
         val data = channel.request("channel-models", buildJsonObject {
             // A channelId also inherits custom headers. Never combine it with a new destination.
             if (saved != null) put("channelId", saved.id)
@@ -229,6 +263,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         val saved = old?.takeIf { it.endpoints == endpoints }
         val (protocol, address) = endpoints.entries.first()
         val supplied = requestHeaders(saved, headers, key)
+        check(current())
         val reply = channel.request("channel-test", buildJsonObject {
             // A saved channel is resolved on its Host. Never override its URL using a stale draft.
             if (saved == null) put("baseUrl", address) else put("channelId", saved.id)
@@ -263,11 +298,18 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         authHeader: String = old?.authHeader ?: "auto",
         mapping: ChannelMapping = old?.mapping ?: ChannelMapping(),
         options: ChannelOptions = ChannelOptions(old),
+        users: ChannelUsers = ChannelUsers(),
     ): ChannelDirectory {
+        check(current())
         val ids = models.map { it.trim() }.distinct()
         require(name.isNotBlank() && (ids.isNotEmpty() || channelPreset(endpoints) != null) && ids.none { it.isBlank() })
         require(note.trim().length <= 500 && transport in setOf("direct", "gateway"))
-        checkSource(old, endpoints, key, authHeader)
+        checkSource(old, endpoints, key, authHeader, importing = users.credential != null)
+        if (users.giveToDsh == true) {
+            require(canLink && users.credential == null && key.isNotBlank() && channelFitsDsh(endpoints, ids))
+            require(io.github.kouzakiumi.dsh_pocket.core.protocol.normalizeProviderKey(key, true) == key)
+        }
+        if (users.giveToDsh == false) require(canLink && old?.dshRoute != null)
         require(old == null || !old.hasPrivateOptions || old.endpoints == endpoints)
         val mapped = mapping.forSave(old, endpoints, ids)
         // The Host replaces the whole record. Preserve advanced fields only in this request.
@@ -277,8 +319,25 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             "headers" to options.headers.resolve(prior?.get("headers"), header = true),
             "extraEnv" to options.environment.resolve(prior?.get("extraEnv"), header = false),
         )
+        if (users.selected.isNotEmpty()) {
+            require(old == null)
+            val latest = load()
+            check(current())
+            users.selected.forEach { (backend, shown) ->
+                require(latest.targets[backend] == shown && shown.installed && shown.accepts(endpoints, transport, ids, mapped))
+            }
+        }
+        val ticket = users.credential?.let { ref ->
+            require(ref.isNotBlank() && users.selected.isNotEmpty() && users.giveToDsh == null)
+            val issued = checkNotNull(credentials).approve(ref, name.trim(), endpoints)
+            currentCoroutineContext().ensureActive()
+            check(current() && issued.matches(Regex("[a-f0-9]{32}")))
+            issued
+        }
+        check(current())
         val data = channel.request("channel-save", buildJsonObject {
             if (old != null) put("channelId", old.id)
+            if (ticket != null) put("dshImport", ticket)
             put("name", name.trim())
             putJsonObject("endpoints") { endpoints.forEach { (k, v) -> put(k, v) } }
             putJsonArray("models") { ids.forEach { add(it) } }
@@ -310,8 +369,62 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         // The Host removes a trailing slash from each endpoint.
         val normalized = endpoints.mapValues { it.value.removeSuffix("/") }
         if (stored.name != name.trim() || stored.models != ids || stored.mapping != mapped ||
+            stored.dshRoute != old?.dshRoute || !stored.hasKey ||
             (stored.endpoints != endpoints && stored.endpoints != normalized) ||
             stored.note != note.trim() || stored.transport != transport || stored.authHeader != authHeader) invalid()
-        return result
+        check(current())
+        return applyUsers(old, stored, key, users, result)
+    }
+
+    private suspend fun applyUsers(
+        old: ChannelSummary?, saved: ChannelSummary, key: String, users: ChannelUsers, initial: ChannelDirectory,
+    ): ChannelDirectory {
+        var directory = initial
+        val failures = mutableListOf<String>()
+        var restart = false
+        suspend fun attempt(label: String, operation: suspend () -> Unit) {
+            currentCoroutineContext().ensureActive()
+            check(current())
+            try {
+                operation()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The channel was committed. Keep the successful save visible and never resend it.
+                failures += label
+            }
+        }
+        for ((backend, reviewed) in users.selected) {
+            attempt(reviewed.label) {
+                val target = checkNotNull(directory.targets[backend])
+                val row = directory.rows.single { it.id == saved.id }
+                check(target.installed && target == reviewed && backend in row.fits)
+                if (!target.uses(backend, row)) {
+                    val result = assign(row, backend, true, directory, current)
+                    directory = result.directory
+                    restart = restart || result.restartRequired
+                }
+            }
+        }
+        val give = users.giveToDsh
+        if (give != null) attempt("DSH") {
+            val row = directory.rows.single { it.id == saved.id }
+            suspend fun verify() {
+                val fresh = load()
+                check(current() && row in fresh.rows && (row.dshRoute == null ||
+                    fresh.rows.count { it.dshRoute == row.dshRoute } == 1))
+            }
+            verify()
+            val route = checkNotNull(providers).change(old, row, key.takeIf { give }, ::verify)
+            check(if (give) !route.isNullOrBlank() else route == null)
+            verify()
+            channel.request("channel-dsh", buildJsonObject {
+                put("channelId", row.id)
+                if (route != null) put("route", route) else put("route", JsonNull)
+            })
+            directory = load()
+            check(current() && directory.rows.single { it.id == row.id }.dshRoute == route)
+        }
+        return directory.copy(failedTargets = failures, restartRequired = restart)
     }
 }

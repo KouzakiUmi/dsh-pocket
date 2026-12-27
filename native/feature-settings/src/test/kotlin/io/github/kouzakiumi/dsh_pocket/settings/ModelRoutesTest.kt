@@ -257,6 +257,95 @@ class ModelRoutesTest {
         assertEquals(JsonObject(emptyMap()), request["extraEnv"])
     }
 
+    @Test fun localImportOnlyApprovesSecureNewChannelsForInstalledReviewedAgents(): Unit = runBlocking {
+        val target = ChannelTarget("Test", null, null, false, installed = true)
+        val reviewed = ChannelUsers(mapOf("test" to target), "EXAMPLE_KEY")
+        val endpoints = mapOf("openai" to "https://example.test")
+        var owns = true
+        var approved = 0
+        val issued = "c".repeat(32)
+        val issuer = object : ChannelCredentialIssuer {
+            override suspend fun names() = listOf("", "EXAMPLE_KEY", "EXAMPLE_KEY")
+            override suspend fun approve(ref: String, name: String, endpoints: Map<String, String>): String {
+                approved++
+                assertEquals("EXAMPLE_KEY", ref)
+                // A replacement login between local approval and the Agent RPC retires that approval.
+                owns = false
+                return issued
+            }
+        }
+        val agent = object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                calls += op to args
+                check(op == "channels")
+                return Json.parseToJsonElement("""{"channels":[],"targets":[{"backend":"test","installed":true,"label":"Test"}]}""")
+            }
+        }
+        val linked = ModelRoutes(agent, issuer, current = { owns })
+        assertEquals(listOf("EXAMPLE_KEY"), linked.credentialNames())
+        assertTrue(runCatching { ModelRoutes(agent).credentialNames() }.isFailure)
+        assertTrue(runCatching {
+            linked.save(null, "Test", endpoints, listOf("m"), "", users = ChannelUsers(credential = "EXAMPLE_KEY"))
+        }.isFailure)
+        for (bad in listOf("http://127.0.0.1:9000", "https://test@host", "https://host?auth=secret")) {
+            assertTrue(runCatching {
+                linked.save(null, "Test", mapOf("openai" to bad), listOf("m"), "", users = reviewed)
+            }.isFailure)
+        }
+        assertTrue(runCatching { linked.save(null, "Test", endpoints, listOf("m"), "key", users = reviewed) }.isFailure)
+        val stale = ChannelUsers(mapOf("test" to target.copy(installed = false)), "EXAMPLE_KEY")
+        assertTrue(runCatching { linked.save(null, "Test", endpoints, listOf("m"), "", users = stale) }.isFailure)
+        assertEquals(0, approved)
+        assertTrue(runCatching { linked.save(null, "Test", endpoints, listOf("m"), "", users = reviewed) }.isFailure)
+        assertEquals(1, approved)
+        assertTrue(calls.none { it.first == "channel-save" })
+    }
+
+    @Test fun channelToDshRequiresCustomEndpointsAndStripsOnlyTrailingContextTags(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        val custom = old.copy(endpoints = mapOf("anthropic" to "https://example.test/anthropic",
+            "openai" to "https://example.test/v1/chat/completions"), models = listOf("large[1m]", "small", "large"))
+        val draft = custom.providerDraft("test-only")
+        assertEquals(ProviderProtocol.Completions, draft.protocol)
+        assertEquals("https://example.test/v1", draft.baseUrl)
+        assertEquals(listOf("large", "small"), draft.models.map { it.id })
+        assertFalse(draft.toString().contains("test-only"))
+        assertTrue(runCatching { custom.providerDraft("") }.isFailure)
+        assertFalse(channelFitsDsh(channelPresets.first().endpoints, listOf("one")))
+        assertFalse(channelFitsDsh(mapOf("gemini" to ""), listOf("one")))
+        val many = ChannelTarget("Pi", null, null, many = true)
+        assertFalse(many.accepts(custom.endpoints, "gateway", emptyList(), ChannelMapping()))
+        assertTrue(many.accepts(custom.endpoints, "gateway", emptyList(), ChannelMapping(mapOf("default" to "a"))))
+        assertFalse(many.copy(many = false, nativeProtocol = "responses").accepts(
+            custom.endpoints, "direct", custom.models, ChannelMapping()))
+    }
+
+    @Test fun failedDshWriteNeverResendsChannelSaveOrClaimsItIsLinked(): Unit = runBlocking {
+        val source = object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                calls += op to args
+                return when (op) {
+                    "channels" -> Json.parseToJsonElement(directory)
+                    "channel-save" -> Json.parseToJsonElement("""{"channel":{"id":"a"}}""")
+                    else -> error(op)
+                }
+            }
+        }
+        var attempts = 0
+        val linked = ModelRoutes(source, providers = ChannelProviderLink { _, _, _, verify ->
+            verify()
+            attempts++
+            error("refused")
+        })
+        val row = linked.load().rows.single()
+        val returned = linked.save(row, row.name, row.endpoints, row.models, "fixture", users = ChannelUsers(giveToDsh = true))
+        assertEquals(1, attempts)
+        assertEquals(listOf("DSH"), returned.failedTargets)
+        assertFalse(returned.rows.single().linkedToDsh)
+        assertEquals(1, calls.count { it.first == "channel-save" })
+        assertTrue(calls.none { it.first == "channel-dsh" })
+    }
+
     @Test fun ignoredSettingsAreNotReportedAsSaved(): Unit = runBlocking {
         val old = routes.load().rows.single()
         for ((note, transport, auth) in listOf(Triple("note", "direct", "auto"),

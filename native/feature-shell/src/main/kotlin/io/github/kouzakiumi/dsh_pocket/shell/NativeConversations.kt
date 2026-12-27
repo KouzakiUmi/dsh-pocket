@@ -791,9 +791,23 @@ private fun HostDestinations(
                     ) back()
                 })
         }
-        composable<ChannelSettingsPage> { ChannelSettings(agentHost, strings, back) }
+        @Composable fun HostChannels(entry: androidx.navigation.NavBackStackEntry, backend: String?) {
+            val engine = carrier.takeUnless { model.safeMode || model.agentOnly }
+            val local = remember(model, engine) { engine?.let(model::providerStore) }
+            fun owns() = nav.currentBackStackEntry === entry && model.owns(carrier) &&
+                model.agentCarrier === agentHost && (engine == null || (!model.safeMode && !model.agentOnly)) &&
+                (local == null || model.managedLocal)
+            ChannelSettings(agentHost, strings, backend, back,
+                engine = engine, localKeys = local, workOnly = model.workOnly, current = ::owns,
+                onConfigurationChanged = {
+                    if (owns()) {
+                        if (local != null) model.credentialsChanged(carrier) else model.refresh()
+                    }
+                })
+        }
+        composable<ChannelSettingsPage> { entry -> HostChannels(entry, null) }
         composable<AgentChannelsPage> { entry ->
-            ChannelSettings(agentHost, strings, entry.toRoute<AgentChannelsPage>().backend, back)
+            HostChannels(entry, entry.toRoute<AgentChannelsPage>().backend)
         }
         @Composable fun Providers(entry: androidx.navigation.NavBackStackEntry, action: ProviderEntry) {
             val local = remember(model, carrier) { model.providerStore(carrier) }

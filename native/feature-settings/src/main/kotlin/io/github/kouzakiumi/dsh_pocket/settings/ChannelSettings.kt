@@ -13,9 +13,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -23,6 +25,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -37,13 +40,31 @@ fun ChannelSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) =
     ChannelSettings(carrier, strings, null, onBack)
 
 @Composable
-fun ChannelSettings(carrier: DshCarrier, strings: L10n, backend: String?, onBack: () -> Unit) {
-    key(EngineOwner(carrier), backend) {
+fun ChannelSettings(carrier: DshCarrier, strings: L10n, backend: String?, onBack: () -> Unit) =
+    ChannelSettings(carrier, strings, backend, onBack, engine = null)
+
+@Composable
+fun ChannelSettings(
+    carrier: DshCarrier, strings: L10n, backend: String?, onBack: () -> Unit,
+    engine: DshCarrier?, localKeys: SecretStore? = null, workOnly: Boolean = false,
+    current: () -> Boolean = { true }, onConfigurationChanged: () -> Unit = {},
+) {
+    key(EngineOwner(carrier), backend, engine?.let(::EngineOwner), localKeys, workOnly) {
+        val live by rememberUpdatedState(current)
+        val changed by rememberUpdatedState(onConfigurationChanged)
+        val context = LocalContext.current.applicationContext
         val channel = remember { AgentSocketChannel(carrier) }
         DisposableEffect(channel) {
             onDispose { CoroutineScope(Dispatchers.Default).launch { channel.close() } }
         }
-        ModelRouteList(remember(channel) { ModelRoutes(channel) }, strings, backend, onBack)
+        val routes = remember(channel) {
+            val links = engine?.takeIf { host ->
+                listOf("settings/describe", "settings/mutate", "credentials/describe", "credentials/set").all(host::allowsEndpoint)
+            }?.let { ChannelProviders(it, localKeys?.let(::DeviceProviderKeys), workOnly, { live() }, { changed() }) }
+            val issuer = if (localKeys != null && engine != null) LocalChannelCredentials(context.filesDir) else null
+            ModelRoutes(channel, issuer, links, current = { live() })
+        }
+        ModelRouteList(routes, strings, backend, onBack)
     }
 }
 
@@ -97,6 +118,10 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
         item {
             DshSettingsSection {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                data?.failedTargets?.takeIf { it.isNotEmpty() }?.let {
+                    DshSettingsRow(strings.modelChannelGiveFailed(it.joinToString()), Modifier.testTag("channel-give-failed"))
+                }
+                if (data?.restartRequired == true) DshSettingsRow(strings.channelSavedRestartHint)
                 error?.let { message ->
                     DshSettingsRow(strings.commonRetry, subtitle = message, onClick = ::reload)
                 }
@@ -226,24 +251,26 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
             ChannelSettingsForm(
                 old = old,
                 others = data?.rows.orEmpty().filter { it.id != old?.id },
+                targets = data?.targets.orEmpty(),
                 routes = routes,
                 strings = strings,
                 busy = busy,
                 error = error,
                 onDismiss = { if (!busy) editor = false },
-                onSave = { name, endpoints, models, key, note, transport, authHeader, mapping, options ->
+                onSave = { draft ->
                     execute(strings.commonSaveFailed, closeEditor = true) {
                         routes.save(
                             old = old,
-                            name = name,
-                            endpoints = endpoints,
-                            models = models,
-                            key = key,
-                            note = note,
-                            transport = transport,
-                            authHeader = authHeader,
-                            mapping = mapping,
-                            options = options,
+                            name = draft.name,
+                            endpoints = draft.endpoints,
+                            models = draft.models,
+                            key = draft.key,
+                            note = draft.note,
+                            transport = draft.transport,
+                            authHeader = draft.authHeader,
+                            mapping = draft.mapping,
+                            options = draft.options,
+                            users = draft.users,
                         )
                     }
                 },

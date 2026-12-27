@@ -419,6 +419,80 @@ class ChannelSettingsTest {
         assertTrue(removed.jsonObject("headers").isEmpty() && removed.jsonObject("extraEnv").isEmpty())
     }
 
+    @Test fun localImportShowsNamesAndDestinationsAndRequiresAnExplicitOneTimeApproval() {
+        val channel = FakeAgentChannel(hasChannel = false)
+        var approvals = 0
+        val token = "a".repeat(32)
+        val issuer = object : ChannelCredentialIssuer {
+            override suspend fun names() = listOf("FIXTURE_KEY")
+            override suspend fun approve(ref: String, name: String, endpoints: Map<String, String>): String {
+                approvals++
+                assertEquals("FIXTURE_KEY", ref)
+                assertEquals(channelPresets.first().endpoints, endpoints)
+                return token
+            }
+        }
+        val routes = ModelRoutes(channel, credentials = issuer)
+        compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, strings) {} } }
+        tap("channel-add")
+        tapEditor("channel-import")
+        choosePicker("channel-import-ref-0")
+        choosePicker("channel-import-service-deepseek")
+        compose.onNodeWithTag("channel-secret").assertDoesNotExist()
+        saveButton().assertIsNotEnabled()
+        tapEditor("channel-user-claude")
+        saveButton().performClick()
+        compose.onNodeWithTag("channel-confirm-ref").assertTextContains("FIXTURE_KEY")
+        compose.onNodeWithTag("channel-confirm-endpoints")
+            .assertTextContains("https://api.deepseek.com/anthropic", substring = true)
+            .assertTextContains("https://api.deepseek.com", substring = true)
+        compose.onNodeWithTag("channel-confirm-agents").assertTextContains("Claude")
+        choosePicker("channel-confirm-cancel")
+        assertEquals(0, approvals)
+        assertTrue(channel.requests.none { it.op == "channel-save" })
+        saveButton().performClick()
+        choosePicker("channel-confirm-import")
+        awaitRequest(channel, "channel-use")
+        assertEquals(1, approvals)
+        val saved = channel.requests.single { it.op == "channel-save" }.args
+        assertEquals(token, saved.text("dshImport"))
+        assertTrue("key" !in saved && "channelId" !in saved && "FIXTURE_KEY" !in saved.toString())
+        assertEquals("claude", channel.requests.single { it.op == "channel-use" }.args.text("backend"))
+        compose.onNodeWithText(token, substring = true).assertDoesNotExist()
+    }
+
+    @Test fun dshLinkRequiresAFreshKeyAndConfirmedRemovalRechecksTheHost() {
+        val channel = FakeAgentChannel()
+        val actions = mutableListOf<Boolean>()
+        val routes = ModelRoutes(channel, providers = ChannelProviderLink { _, _, key, verify ->
+            verify()
+            actions += key != null
+            if (key != null) "custom-work" else null
+        })
+        compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, strings) {} } }
+        tap("channel-edit-c1")
+        tapEditor("channel-user-dsh")
+        saveButton().assertIsNotEnabled()
+        enter("channel-secret", "fixture")
+        saveButton().performClick()
+        awaitRequest(channel, "channel-dsh")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("channel-secret")).fetchSemanticsNodes().isEmpty() }
+        assertEquals("custom-work", channel.requests.single { it.op == "channel-dsh" }.args.text("route"))
+        await("channel-delete-c1")
+        compose.onNodeWithTag("channel-delete-c1").assertIsNotEnabled()
+        tap("channel-edit-c1")
+        scrollToItem("channel-user-dsh").assertIsSelected()
+        tapEditor("channel-user-dsh")
+        saveButton().performClick()
+        choosePicker("channel-unlink-cancel")
+        assertEquals(listOf(true), actions)
+        saveButton().performClick()
+        choosePicker("channel-unlink-confirm")
+        compose.waitUntil(5_000) { channel.requests.count { it.op == "channel-dsh" } == 2 }
+        assertEquals(JsonNull, channel.requests.last { it.op == "channel-dsh" }.args["route"])
+        assertEquals(listOf(true, false), actions)
+    }
+
     @Test fun dshLinkedChannelCannotBeDeleted() {
         val channel = FakeAgentChannel(dsh = "dsh-work")
         show(channel)
@@ -528,6 +602,7 @@ class ChannelSettingsTest {
                             .ifBlank { "direct" },
                         authHeader = args.text("authHeader") ?: old?.text("authHeader").orEmpty()
                             .ifBlank { "auto" },
+                        dsh = old?.text("dsh"),
                     )
                     val mapping = args.filterKeys {
                         it in setOf("modelSlots", "piProvider", "piReasoningModels", "fallbackIds", "headers", "extraEnv")
@@ -559,6 +634,10 @@ class ChannelSettingsTest {
                         )
                     }
                     snapshot(row)
+                }
+                "channel-dsh" -> {
+                    row = JsonObject(checkNotNull(row) + ("dsh" to args.getValue("route")))
+                    buildJsonObject { put("channel", checkNotNull(row)) }
                 }
                 "channel-remove" -> {
                     row = null
