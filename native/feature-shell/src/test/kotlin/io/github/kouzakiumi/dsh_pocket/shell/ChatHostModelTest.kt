@@ -50,6 +50,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun autosaveCoalescesEditsAndRechecksTheCurrentOwnerAndText(): Unit = runBlocking {
+        val writes = mutableListOf<String>()
+        var draft = "partial"
+        val save = DraftAutosave()
+        save.schedule(this, { true }) { writes.add("stale") }
+        save.schedule(this, { true }) { writes.add(draft) }
+        save.schedule(this, { false }) { fail("retired editor") }
+        var owner = true
+        DraftAutosave().schedule(this, { owner }) { fail("switched host") }
+        owner = false
+        draft = "latest"
+        coroutineContext[kotlinx.coroutines.Job]!!.children.toList().forEach { it.join() }
+        assertEquals(listOf("latest"), writes)
+    }
+
     @Test fun hiveHeaderOnlyAppearsWithSeveralAgentsOrARoom() {
         val empty = io.github.kouzakiumi.dsh_pocket.hive.HiveHostView.empty
         val dsh = io.github.kouzakiumi.dsh_pocket.hive.HiveHostAgent("dsh", "DSH")

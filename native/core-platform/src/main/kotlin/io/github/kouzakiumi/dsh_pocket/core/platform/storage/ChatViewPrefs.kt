@@ -139,7 +139,14 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
     // Retire the source globally, even on a mismatch, so later selections cannot claim it.
     private fun migrateLegacyDraft(): Boolean {
         if (!draftMigrationPending(store)) return true
-        val previous = safely(null) { legacyView() }
+        val previous = safely(null) {
+            val saved = legacyView()
+            // Flutter kept the preferred remote when automatic connection was off.
+            // Only an explicitly bound local selection proves the local exception.
+            if (saved != null && saved.kind != "local" && readObject(SELECTION)?.opt("host") == "local:local" &&
+                store.boolean("remote_auto_connect_on_startup") == false
+            ) ChatViewPrefs(store, "local", "local") else saved
+        }
         val session = previous?.loadSelection()
         if (previous != null && session != null && session != "new" && session.validDraftId() &&
             !store.contains(previous.draftKey)

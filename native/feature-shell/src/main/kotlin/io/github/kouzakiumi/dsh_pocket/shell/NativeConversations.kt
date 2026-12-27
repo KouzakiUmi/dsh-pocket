@@ -2109,6 +2109,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onDraftChanged = {
                 if (it != chat.importedText) chat.importedText = null
                 chat.draft = it
+                model.scheduleDraft(chat)
             },
             onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
             onDraftAnswer = { ticket, draft ->

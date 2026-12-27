@@ -44,6 +44,9 @@ internal fun NewChatPage(
     val candidates = remember(draft) { ComposerPicker() }
     var slash by remember(draft) { mutableStateOf<String?>(null) }
     fun current() = model.newChat === draft && model.selection == null && model.owns(host)
+    LaunchedEffect(draft, host) {
+        snapshotFlow { draft.field.text.toString() }.collect { if (current()) model.scheduleDraft(draft) }
+    }
     fun insert(text: String) {
         if (!current() || draft.busy) return
         draft.field.setTextAndPlaceCursorAtEnd(text)

@@ -119,6 +119,29 @@ class ChatViewPrefsTest {
         assertEquals(legacy, store.values["chat_drafts_v1"])
     }
 
+    @Test fun disabledRemoteStartupRespectsTheExplicitLocalSelectionOnly() {
+        for (auto in listOf("false", "true", null)) {
+            for (selection in listOf("local:local", "local:engine-a", "ssh:another", null)) {
+                store.values.clear()
+                if (auto != null) store.values["remote_auto_connect_on_startup"] = auto
+                store.values["active_host"] = """{"kind":"relay","id":"mac"}"""
+                store.values["chat_drafts_v1"] = """{"s":{"t":"unsent","at":2}}"""
+                if (selection != null) store.values["last_session_selection"] = """{"host":"$selection","sessionId":"s"}"""
+                assertTrue(remote.loadDrafts().isEmpty())
+                val eligible = selection == "local:local" && auto == "false"
+                assertEquals(if (eligible) "unsent" else null, local.loadDrafts()["s"])
+                assertTrue(engine.loadDrafts().isEmpty())
+            }
+        }
+        store.values.clear()
+        store.values["remote_auto_connect_on_startup"] = "false"
+        store.values["active_host"] = """{"kind":"ssh","id":"mac"}"""
+        store.values["last_session_selection"] = """{"host":"local:local","sessionId":"s"}"""
+        store.values["chat_drafts_v1"] = """{"s":{"t":"old","at":1}}"""
+        store.values["chat_drafts_v2.local:local"] = """[["s","newer"]]"""
+        assertEquals("newer", local.loadDrafts()["s"])
+    }
+
     @Test fun aHostMismatchOrExistingDraftsRetireTheLegacySource() {
         for (existing in listOf(null, "[]", """[["s","edited"]]""")) {
             store.values.clear()
@@ -230,7 +253,7 @@ class ChatViewPrefsTest {
         override fun keys(): Set<String> = error("unexpected enumeration")
         override fun value(key: String): PrefsValue? = error("unexpected read")
         override fun snapshot(): Map<String, PrefsValue> = error("unexpected snapshot")
-        override fun boolean(key: String): Boolean? = error("unexpected read")
+        override fun boolean(key: String): Boolean? = values[key]?.toBooleanStrictOrNull()
         override fun long(key: String): Long? = error("unexpected read")
         override fun double(key: String): Double? = error("unexpected read")
         override fun stringList(key: String): List<String>? = error("unexpected read")

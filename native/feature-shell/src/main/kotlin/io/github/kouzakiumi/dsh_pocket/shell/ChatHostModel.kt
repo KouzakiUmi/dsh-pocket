@@ -244,6 +244,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
     val drawer get() = host?.drawer
     val newChat get() = host?.newChat
+    private val autosave = DraftAutosave()
+
+    fun scheduleDraft(draft: NewConversation) {
+        val source = host ?: return
+        autosave.schedule(viewModelScope, {
+            host === source && source.current() && source.newChat === draft && selection == null
+        }) {
+            source.view.drafts.save(NEW_DRAFT, draft.field.text.toString(), null)
+        }
+    }
+
+    fun scheduleDraft(chat: Conversation) {
+        autosave.schedule(viewModelScope, { current(chat) && host?.current() == true }) { chat.saveDraft() }
+    }
+
     val hostKind get() = host?.connection?.remote?.kind ?: "local"
     val pluginPreferenceHost: String? get() = host?.connection?.let { connection ->
         connection.remote?.let { it.kind + ":" + it.id } ?: "local:local".takeIf { managedLocal }
@@ -1820,6 +1835,20 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
 
+/** Read from the active editor at flush time. Never replay captured text after a send. */
+internal class DraftAutosave {
+    private var pending: Job? = null
+
+    fun schedule(scope: CoroutineScope, current: () -> Boolean, save: () -> Unit) {
+        if (!current()) return
+        pending?.cancel()
+        pending = scope.launch {
+            delay(400)
+            if (current()) save()
+        }
+    }
+}
+
 /** Retry identity and unedited share text stay in this login. Only ordinary draft text can survive a restart. */
 internal class SessionDrafts(
     initial: Map<String, String> = emptyMap(),
@@ -1971,7 +2000,7 @@ internal class Conversation private constructor(
         clearToken++
     }
 
-    private fun saveDraft() {
+    fun saveDraft() {
         if (active) drafts?.save(id, draft, retry, imported = draft.isNotEmpty() && draft == importedText)
     }
 
