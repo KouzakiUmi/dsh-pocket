@@ -297,7 +297,7 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
                 }
             }
             if (long && !expanded) Text(headline, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            else if (inline && to != null) Text("@" + to.displayName + "  " + line.text.trim())
+            else if (inline) Text("@" + to.displayName + "  " + line.text.trim())
             else ChatMarkdown(line.text, labels = ChatMarkdownLabels.fromL10n(strings), selectable = false)
             if (long) TextButton({ expanded = !expanded }, Modifier.testTag("hive-expand-" + line.id)) {
                 Text(if (expanded) strings.roomLess else strings.roomWhole(line.text.length.toLong()))

@@ -195,14 +195,21 @@ internal fun HiveDocumentChip(document: HiveDocument, s: L10n) {
     }
     val loaded = file
     val name = document.name.substringAfterLast('/').substringAfterLast('\\')
-    if (picture && available && loaded != null && loaded.mime.startsWith("image/")) {
-        val ratio = (document as HiveDocument.Said).file.let { f ->
+    if (picture && available) {
+        // Reserve the final image bounds while the Host is reading it. The list keeps its scroll anchor.
+        val ratio = document.file.let { f ->
             val w = f.width ?: 0
             val h = f.height ?: 0
             if (w > 0 && h > 0) (w.toFloat() / h).coerceIn(.5f, 3f) else 1.33f
         }
-        AsyncImage(loaded.bytes, name, Modifier.width(minOf(240.dp, 180.dp * ratio)).aspectRatio(ratio)
-            .testTag("hive-document-$name").clickable { preview = true })
+        Box(Modifier.width(minOf(240.dp, 180.dp * ratio)).aspectRatio(ratio)
+            .testTag("hive-document-$name").clickable { preview = true }, contentAlignment = Alignment.Center) {
+            when {
+                loaded != null && loaded.mime.startsWith("image/") -> AsyncImage(loaded.bytes, name, Modifier.fillMaxSize())
+                failed || loaded != null -> Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                else -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        }
     } else {
         AssistChip(
             onClick = { preview = true }, enabled = available || document is HiveDocument.Made,
@@ -258,7 +265,7 @@ private fun HiveFilePreview(
                     !available -> Text(s.hiveFilesElsewhere)
                     failed -> {
                         Text(if (document is HiveDocument.Made) s.roomMadeGone else s.hiveFilesFailed)
-                        TextButton(retry) { Text(s.commonRetry) }
+                        TextButton(retry, Modifier.testTag("hive-file-retry")) { Text(s.commonRetry) }
                     }
                     file == null -> CircularProgressIndicator()
                     kind == HivePreview.Text || kind == HivePreview.Markdown -> {
