@@ -8,6 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -90,7 +95,8 @@ internal fun AgentChannelChoices(
         title = target?.let { s.channelSheetTitleOf(it.label) } ?: s.channelSheetTitle,
         closeContentDescription = s.commonClose,
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)) {
             val message = error
             if (busy || snapshot == null && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message != null) DshSettingsRow(s.commonRetry, subtitle = message, onClick = {
@@ -99,17 +105,19 @@ internal fun AgentChannelChoices(
             if (snapshot != null && target == null) Text(s.modelChannelsUnsupported)
             if (snapshot != null && target != null) {
                 val choices = snapshot.forBackend(backend)
-                val selected = choices.singleOrNull { backend in it.uses }
+                val assigned = choices.singleOrNull { backend in it.uses }
+                val official = !target.many && assigned == null && target.active == null
                 DshSettingsSection(title = s.channelOfficialGroup) {
                     val status = when (target.oauth) {
                         "ok" -> s.channelOauthSignedIn
                         "missing" -> s.channelOauthMissing
                         else -> s.channelOauthUnknown
                     }
-                    DshSettingsRow(s.channelOfficialTitle, Modifier.testTag("channel-official"), subtitle = status,
-                        value = if (!target.many && selected == null && target.active == null) s.channelInUse else null,
+                    DshSettingsRow(s.channelOfficialTitle, Modifier.testTag("channel-official")
+                        .semantics { if (!target.many) selected = official }, subtitle = status,
+                        value = if (official) s.channelInUse else null,
                         enabled = !busy, onClick = when {
-                            !target.many && selected != null -> ({ choose(selected) })
+                            !target.many && assigned != null -> ({ choose(assigned) })
                             onLogin != null && (target.many || target.oauth == "missing") ->
                                 ({ if (!busy && active()) onLogin() })
                             else -> null
@@ -119,7 +127,9 @@ internal fun AgentChannelChoices(
                     choices.forEach { row ->
                         val used = backend in row.uses
                         val transport = if (row.transport == "gateway") s.channelTransportGateway else s.channelTransportDirect
-                        DshSettingsRow(row.name, Modifier.testTag("channel-choice-${row.id}"),
+                        DshSettingsRow(row.name, Modifier.testTag("channel-choice-${row.id}").semantics {
+                            if (target.many) toggleableState = ToggleableState(used) else selected = used
+                        }, role = if (target.many) Role.Switch else Role.RadioButton,
                             subtitle = listOf(transport, row.note).filter { it.isNotBlank() }.joinToString(" · "),
                             enabled = !busy && (!used || target.many),
                             trailing = {
