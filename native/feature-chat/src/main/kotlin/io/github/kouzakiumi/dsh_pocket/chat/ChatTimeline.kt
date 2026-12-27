@@ -125,11 +125,25 @@ fun ChatTimeline(
     val questions = remember(tools) { peerQuestions(tools) }
     val running = layout?.running ?: reader?.running ?: false
     val history = remember(items, running) { VisualReplyHistory(items, running) }
+    val partitions = remember(state) { java.util.WeakHashMap<AssistantChatItem, List<ReplySlice>>() }
+    val slices = remember(items, source) {
+        buildMap<Int, List<ReplySlice>> {
+            items.forEachIndexed { index, item ->
+                if (item is AssistantChatItem && item.text.length >= 96) {
+                    val key = source[index]
+                    val cached = partitions[item]
+                    val parts = if (cached != null && (cached.isEmpty() || cached.first().owner == key)) cached
+                        else replySlices(key, item.text).also { partitions[item] = it }
+                    if (parts.isNotEmpty()) put(index, parts)
+                }
+            }
+        }
+    }
     val artifacts = LocalTurnArtifactCards.current
     val ends = artifacts?.ends.orEmpty()
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, historyHeader != null) {
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, historyHeader != null, slices) {
         timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value, ends, cards, withHistory = historyHeader != null)
+            expanded.toSet(), batch.value, ends, cards, withHistory = historyHeader != null, slices = slices)
     }
     val keys = display.keys
     val arrivals = remember(state, source, display) {
@@ -227,6 +241,7 @@ fun ChatTimeline(
                             pluginCard = if (item is ToolChatItem) cards[item] else null,
                             brokenCard = item is ToolChatItem && item in cards && cards[item] == null,
                             cardOutside = row.cardOutside,
+                            slice = row.slice,
                             timeline = state,
                             showActions = item is AssistantChatItem && items.endsReply(index),
                             labels = labels,
@@ -245,7 +260,7 @@ fun ChatTimeline(
                             loadImage = loadImage,
                             replyActions = replyActions,
                             replyMenu = replyMenu,
-                            footnote = turnFootnotes?.forItem(item),
+                            footnote = if (row.slice?.end == null) turnFootnotes?.forItem(item) else null,
                             onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                         )
                     }

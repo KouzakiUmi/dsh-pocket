@@ -792,6 +792,37 @@ class ChatTimelineTest {
         rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
     }
 
+    @Test fun aLongReplyGrowingPastTheReaderLimitKeepsTheVisiblePieceAndOneActionBar() {
+        var body by mutableStateOf("line\n".repeat(245))
+        var streaming by mutableStateOf(true)
+        lateinit var timeline: ChatTimelineState
+        var fork: String? = null
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(AssistantChatItem("answer", body, "", seq = 2, streaming = streaming)), labels(),
+                    Modifier.height(280.dp), state = timeline, onFork = { fork = it.text })
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(1, 27) }
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            body += "next\n".repeat(450)
+        }
+        rule.runOnIdle {
+            assertEquals(1, timeline.listState.firstVisibleItemIndex)
+            assertEquals(27, timeline.listState.firstVisibleItemScrollOffset)
+            assertEquals(0, timeline.unreadRows)
+            assertTrue(timeline.listState.layoutInfo.totalItemsCount > 5)
+            assertTrue(timeline.listState.layoutInfo.visibleItemsInfo.size < 5)
+            streaming = false
+        }
+        val last = rule.runOnIdle { timeline.listState.layoutInfo.totalItemsCount - 1 }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(last)
+        rule.onNodeWithTag("chat_item-answer-fork").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(body, fork) }
+    }
+
     @Test fun historyHeaderScrollsWithRowsAndPrependPreservesTheFirstRealMessageTop() {
         var start by mutableStateOf(21)
         lateinit var timeline: ChatTimelineState

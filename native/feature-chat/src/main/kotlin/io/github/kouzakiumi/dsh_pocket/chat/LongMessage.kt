@@ -42,6 +42,33 @@ internal fun needsMessageReader(text: String): Boolean {
     return false
 }
 
+internal data class ReplySlice(val owner: String, val start: Int, val end: Int?, val fullReader: Boolean)
+
+/** Plain text needn't keep thousands of lines measured in one LazyColumn item.
+ * Rich replies keep their one parser, table scrollers, gallery and two-card budget.
+ * Beyond its existing safety cap the reader was already literal. Use the same
+ * literal text inline, retaining the separate lazy reader for very large records. */
+internal fun replySlices(owner: String, text: String): List<ReplySlice> {
+    if (text.length < 96 || text.length > ChatMarkdownParser.MAX_INPUT_CHARS) return emptyList()
+    val fullReader = needsMessageReader(text)
+    if (!fullReader && text.any { it in "[<|>$*~_#`" }) return emptyList()
+    val result = ArrayList<ReplySlice>()
+    var start = 0
+    var lines = 0
+    for (i in text.indices) {
+        val c = text[i]
+        if (c == '\r' || c == '\n' && text.getOrNull(i - 1) != '\r') lines++
+        if (i + 1 == text.length || lines < 96 && i + 1 - start < ChatMarkdownParser.MAX_CHUNK_CHARS) continue
+        if (c.isHighSurrogate() || c == '\r' && text[i + 1] == '\n') continue
+        result.add(ReplySlice(owner, start, i + 1, fullReader))
+        start = i + 1
+        lines = 0
+    }
+    if (result.isEmpty()) return emptyList()
+    result.add(ReplySlice(owner, start, null, fullReader))
+    return result
+}
+
 /** Keep the timeline row small while preserving the original text for reading, edits and quotes. */
 @Composable
 internal fun BoundedMessage(
@@ -54,10 +81,18 @@ internal fun BoundedMessage(
         render()
         return
     }
+    val preview = remember(text, maskPreview) {
+        val first = MessageChunks(text)[0]
+        if (maskPreview) chatMaskedText(first) else first
+    }
+    Text(preview, maxLines = 12, overflow = TextOverflow.Ellipsis)
+    LongMessageReader(text, labels)
+}
+
+@Composable
+internal fun LongMessageReader(text: String, labels: ChatTimelineLabels) {
     val chunks = remember(text) { MessageChunks(text) }
     var open by remember { mutableStateOf(false) }
-    val preview = remember(chunks, maskPreview) { if (maskPreview) chatMaskedText(chunks[0]) else chunks[0] }
-    Text(preview, maxLines = 12, overflow = TextOverflow.Ellipsis)
     TextButton(onClick = { open = true }, modifier = Modifier.testTag("message-show-full")) {
         Text(labels.fullText)
     }
