@@ -55,9 +55,30 @@ import kotlinx.coroutines.withContext
 /** Directory metadata only. The pairing offer and installation identity stay out of shell state. */
 data class ComputerBookmark(val id: String, val name: String, val address: String?)
 
-suspend fun computerBookmarks(context: Context): List<ComputerBookmark> = withContext(Dispatchers.IO) {
+private fun computerStore(context: Context): ComputerStore {
     val app = context.applicationContext
-    ComputerStore(FlutterSharedPrefsStore(app), FlutterSecureSecretStore(app)).all().map {
+    return ComputerStore(FlutterSharedPrefsStore(app), FlutterSecureSecretStore(app))
+}
+
+private fun computerConnector(store: ComputerStore) =
+    ComputerConnector(store, computerLabel(Build.MODEL.orEmpty()).take(64).ifEmpty { "DSH Pocket" })
+
+/**
+ * Connect only to the Agent Host of a saved Desktop. A missing bookmark or a declined
+ * handoff returns false. If accepted, the caller owns the forward, observes [ComputerForward.lost]
+ * and must close it after retiring its [agentCarrier]. Failure before the handoff releases it here.
+ */
+suspend fun connectHiveComputer(
+    context: Context,
+    id: String,
+    onConnected: (ComputerForward) -> Boolean,
+): Boolean {
+    val connector = withContext(Dispatchers.IO) { computerConnector(computerStore(context)) }
+    return connector.connectHive(id, onConnected)
+}
+
+suspend fun computerBookmarks(context: Context): List<ComputerBookmark> = withContext(Dispatchers.IO) {
+    computerStore(context).all().map {
         ComputerBookmark(it.id, it.name, it.addresses.firstOrNull())
     }
 }
@@ -78,12 +99,8 @@ fun ComputerSettings(
     onConnected: (ComputerForward) -> Boolean,
 ) {
     val context = LocalContext.current.applicationContext
-    val store = remember(context) {
-        ComputerStore(FlutterSharedPrefsStore(context), FlutterSecureSecretStore(context))
-    }
-    val connector = remember(store) {
-        ComputerConnector(store, computerLabel(Build.MODEL.orEmpty()).take(64).ifEmpty { "DSH Pocket" })
-    }
+    val store = remember(context) { computerStore(context) }
+    val connector = remember(store) { computerConnector(store) }
     ComputerPanel(strings, initialLink, store, onBack, initialHost, editOnly) { computer, pair ->
         connector.connect(computer, pair, onConnected)
     }
