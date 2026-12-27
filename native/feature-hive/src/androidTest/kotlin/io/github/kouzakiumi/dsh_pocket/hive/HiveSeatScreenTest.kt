@@ -125,6 +125,9 @@ class HiveSeatScreenTest {
         node(HiveRoomTags.RoomList).performScrollTo().assertIsDisplayed()
         node(HiveRoomTags.roomItem("r")).assertIsDisplayed().performClick()
         node(HiveRoomTags.Timeline).assertExists()
+        if (rule.onAllNodesWithTag("hive-dock-folded").fetchSemanticsNodes().isNotEmpty()) {
+            node("hive-dock-folded").performClick()
+        }
     }
 
     private fun node(tag: String) = rule.onNodeWithTag(tag)
@@ -352,8 +355,8 @@ class HiveSeatScreenTest {
     @Test
     fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
         show()
-        node("hive-live-toggle").performClick()
-        click(HiveRoomTags.manage("d"))
+        node("hive-members-key").performClick()
+        click("hive-side-seat-d")
         rule.onNodeWithText(strings.sessionModelDormant).assertExists()
         node("hive-member-chat").assertDoesNotExist()
         sheet("hive-member-mode").performClick()
@@ -364,7 +367,8 @@ class HiveSeatScreenTest {
         node(HiveRoomTags.ComposerInput).performTextInput("for one")
         node(HiveRoomTags.ComposerSend).performClick()
         node("hive-recipient-clear").assertDoesNotExist()
-        click(HiveRoomTags.manage("d"))
+        node("hive-members-key").performClick()
+        click("hive-side-seat-d")
         sheet("hive-member-task").performClick()
         node("hive-seat-d").assertIsSelected()
         node("hive-work-text").performTextInput("own task")

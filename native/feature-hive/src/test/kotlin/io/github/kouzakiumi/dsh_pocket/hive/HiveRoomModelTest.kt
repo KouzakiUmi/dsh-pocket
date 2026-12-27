@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.hive
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveStill
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import kotlinx.serialization.json.Json
@@ -27,6 +28,22 @@ class HiveRoomModelTest {
         assertNull(ask.copy(options = listOf(always)).allowOnce)
         assertNull(ask.copy(options = listOf(always.copy(kind = "allow"))).allowOnce)
         assertNull(ask.copy(options = listOf(once.copy(id = ""))).allowOnce)
+    }
+
+    @Test
+    fun toolStatusUsesSharedLabelsBasenamesRetriesAndStillPrecedence() {
+        val s = L10n.of(L10nLocale.En)
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"phone","sessions":[
+                {"key":"dsh/a","doing":{"name":"edit","args":{"path":"C:/work/only.kt"}}},
+                {"key":"dsh/b","doing":{"name":"peer.retry","args":{"attempt":2,"limit":5}}}
+            ]}
+        """).jsonObject)
+        val first = host.sessions.first()
+        assertTrue(s.hiveNowText(first)!!.endsWith(" only.kt"))
+        assertFalse(s.hiveNowText(first)!!.contains("C:/work"))
+        assertTrue(s.hiveNowText(host.sessions.last())!!.endsWith(" 2/5"))
+        assertEquals(s.hiveStill(2), s.hiveNowText(first.copy(still = 1L), now = 120_001L))
     }
 
     @Test
