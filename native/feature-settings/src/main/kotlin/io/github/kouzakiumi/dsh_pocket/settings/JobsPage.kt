@@ -77,16 +77,17 @@ fun rememberSessionJobs(
 }
 
 @Composable
-fun SessionJobsTab(state: SessionJobs, strings: L10n, onBack: () -> Unit) {
+fun SessionJobsTab(state: SessionJobs, strings: L10n, onBack: () -> Unit, embedded: Boolean = false) {
     if (!state.host.live()) return
     key(state) {
         var selected by remember { mutableStateOf<BackgroundJob?>(null) }
         val job = selected
-        if (job != null) {
+        if (job != null && !embedded) {
             BackHandler { selected = null }
             JobOutputPage(state.client, job, strings) { selected = null }
         } else {
-            JobsList(state, strings, onBack) { if (state.host.live()) selected = it }
+            JobsList(state, strings, onBack, embedded) { if (state.host.live()) selected = it }
+            if (job != null) JobOutputDialog(state, job, strings) { selected = null }
         }
     }
 }
@@ -113,19 +114,22 @@ fun SessionJobsOverview(state: SessionJobs, s: L10n, openList: () -> Unit) {
         }
     }
     val job = selected
-    if (job != null) Dialog(onDismissRequest = { selected = null },
+    if (job != null) JobOutputDialog(state, job, s) { selected = null }
+}
+
+@Composable
+private fun JobOutputDialog(state: SessionJobs, job: BackgroundJob, s: L10n, close: () -> Unit) {
+    Dialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        JobOutputPage(state.client, job, s) { selected = null }
+        JobOutputPage(state.client, job, s, close)
     }
 }
 
 @Composable
-private fun JobsList(state: SessionJobs, s: L10n, back: () -> Unit, open: (BackgroundJob) -> Unit) {
+private fun JobsList(state: SessionJobs, s: L10n, back: () -> Unit, embedded: Boolean, open: (BackgroundJob) -> Unit) {
     val error = state.error
-    DshSettingsScaffold(
-        s.featuresJobs, Modifier.testTag("jobs-page"), onNavigateBack = back, backContentDescription = s.commonBack,
-    ) {
-        item {
+    SessionDetailList(s.featuresJobs, Modifier.testTag("jobs-page"), back, s.commonBack, embedded) {
+        if (!embedded) item {
             Text(s.featuresJobsSubtitle, Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
         }
@@ -148,6 +152,10 @@ private fun JobsList(state: SessionJobs, s: L10n, back: () -> Unit, open: (Backg
                 val (live, ended) = rows.partition { it.live }
                 if (live.isNotEmpty()) item { JobGroup(s.commonInProgress, live, s, open) }
                 if (ended.isNotEmpty()) item { JobGroup(s.featuresJobsEndedCount(ended.size.toLong()), ended, s, open) }
+                if (embedded) item {
+                    Text(s.featuresJobsSubtitle, Modifier.padding(horizontal = 24.dp),
+                        style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
+                }
             }
         }
     }

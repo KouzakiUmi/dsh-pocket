@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonInProgress
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonStop
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresJobsEndedCount
@@ -23,6 +24,22 @@ import org.junit.Test
 class JobsPageTest {
     @get:Rule val rule = createComposeRule()
     private val strings = L10n.of(L10nLocale.En)
+
+    @Test fun embeddedOutputReturnsToTheSameListWithoutASecondJobWatch() {
+        val host = JobsPageCarrier()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val jobs = rememberSessionJobs(host, "s", strings) { true }
+                SessionJobsTab(jobs, strings, onBack = { error("Closed the detail") }, embedded = true)
+            }
+        }
+        rule.onNodeWithContentDescription(strings.commonBack).assertDoesNotExist()
+        rule.onNodeWithText("watch build").performScrollTo().performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithText("ready").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription(strings.commonBack).performClick()
+        rule.onNodeWithText("watch build").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(listOf("job/list", "job/follow"), host.streams) }
+    }
 
     @Test fun renderLiveAndEndedJobsFollowOutputAndStopOnlyAfterConfirmation() {
         val host = JobsPageCarrier()
@@ -89,6 +106,7 @@ class JobsPageTest {
 
 private class JobsPageCarrier : DshCarrier {
     val calls = mutableListOf<JsonObject>()
+    val streams = mutableListOf<String>()
     override val kind = "fixture"
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
@@ -101,6 +119,7 @@ private class JobsPageCarrier : DshCarrier {
         private lateinit var deliver: DshMuxFrameHandler
         override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { deliver = onFrame }
         override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+            streams.add(endpoint)
             val current = buildJsonObject {
                 put("id", "j")
                 put("label", "watch build")

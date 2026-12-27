@@ -174,8 +174,13 @@ internal fun ConversationDetails(
                                     DetailTab.Changes -> ChangesTab(frame, strings)
                                     DetailTab.Files -> WorkspaceBrowser(carrier, chat.id, strings, back, renderMarkdown,
                                         sessionFiles = { chatWorkspaceFiles(chat.session.state.value) })
-                                    DetailTab.Progress -> SessionProgressPage(carrier, chat.id, strings, back, frame.running) {
-                                        current() && pager.settledPage == index
+                                    DetailTab.Progress -> key(frame.actions) {
+                                        val registration = frame.actions
+                                        SessionProgressPage(carrier, chat.id, strings, back, frame.running,
+                                            embedded = frame.progress, activation = frame.goalActivation) {
+                                            current() && pager.settledPage == index &&
+                                                chat.session.state.value.actions === registration
+                                        }
                                     }
                                     DetailTab.Context -> SessionContextTab(frame, strings,
                                         chat.chosenModel ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.projections?.nextModel)
@@ -186,7 +191,7 @@ internal fun ConversationDetails(
                                                 chat.session.state.value.actions === registration
                                         })
                                     }
-                                    DetailTab.Jobs -> SessionJobsTab(jobs, strings, back)
+                                    DetailTab.Jobs -> SessionJobsTab(jobs, strings, back, embedded = true)
                                     DetailTab.Plugins -> ConversationPluginsPane(carrier, chat.id, strings,
                                         current = { current() && pager.settledPage == index }, onPlugins = plugins,
                                         local = model.managedLocal, web = web, safeMode = model.safeMode,

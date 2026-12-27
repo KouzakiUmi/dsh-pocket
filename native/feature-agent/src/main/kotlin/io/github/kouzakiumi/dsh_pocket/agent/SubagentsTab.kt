@@ -106,7 +106,7 @@ fun SubagentsTab(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
     strings: L10n, current: () -> Boolean, drafts: ChildDrafts? = null,
 ) {
-    var preview by remember(TeamConnection(carrier), frame.session) {
+    var preview by remember(TeamConnection(carrier), frame.session, frame.actions) {
         mutableStateOf<SubagentNode?>(null, referentialEqualityPolicy())
     }
     val address = preview
