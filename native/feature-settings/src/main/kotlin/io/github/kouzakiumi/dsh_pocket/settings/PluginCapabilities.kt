@@ -23,9 +23,16 @@ internal fun pluginCapabilityEvent(
     }
 }
 
-internal fun pluginFeatures() = buildSet {
-    val platform = PluginWebHost.views ?: return@buildSet
-    if (platform.pluginFileBudget != null) add("files")
+/** Discover on a v1.1 request first. A plugin must declare media before we even probe a microphone. */
+internal fun pluginFeatures(
+    native: JsonObject?, enabled: Set<String>, platform: PluginWebViews? = PluginWebHost.views,
+): Set<String> = buildSet {
+    if (native == null || platform == null || native["v"].presetNumber() != 1L) return@buildSet
+    val declarations = native.rows("plugins").filter {
+        it.field("pkg") in enabled && (it.field("state") ?: "ok") == "ok" && it["native"].presetFlag() != false
+    }.flatMap { plugin -> (plugin["capabilities"] as? JsonArray).orEmpty().mapNotNull { it.presetString() } }
+    if ("files" in declarations && platform.pluginFileBudget != null) add("files")
+    if (declarations.none { it in setOf("micro", "overlay", "voice", "audio") }) return@buildSet
     add("micro")
     val media = platform.pluginMedia?.takeIf { it.available } ?: return@buildSet
     add("audio")

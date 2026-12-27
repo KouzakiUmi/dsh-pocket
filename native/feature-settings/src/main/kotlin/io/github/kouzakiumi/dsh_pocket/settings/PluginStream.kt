@@ -33,6 +33,23 @@ internal class PluginStream(
     var negotiated: Set<String> = emptySet()
         private set
     private var offered = emptySet<String>()
+    private val surfaces = mutableMapOf<Any, Set<String>>()
+    private var requested = emptySet<String>()
+
+    fun declare(runtime: Any, features: Set<String>?) {
+        if (surfaces[runtime] == features) return
+        if (features.isNullOrEmpty()) surfaces.remove(runtime) else surfaces[runtime] = features
+        val next = surfaces.values.flatten().toSet()
+        if (requested == next) return
+        requested = next
+        // Features are part of hello, not a mutable grant on an existing socket.
+        if (socket != null && offered != requested) {
+            epoch = null
+            connection.value = null
+            watches.values.toList().forEach { it.lost() }
+            socket?.cancel()
+        }
+    }
 
     private class Micro(val channel: PluginMicroChannel, val current: () -> Boolean) {
         val pending = Channel<Pair<Any, JsonObject>>(Channel.CONFLATED)
@@ -188,7 +205,7 @@ internal class PluginStream(
                 val owners = watches.values.toList()
                 val client = connect(listener) { driver.isActive && owners.any { it.current() } }
                 socket = client
-                offered = pluginFeatures()
+                offered = requested
                 client.send(buildJsonObject {
                     put("t", "hello"); putJsonArray("v") { add(1) }; put("locale", locale)
                     if (offered.isNotEmpty()) putJsonArray("features") { offered.sorted().forEach { add(it) } }

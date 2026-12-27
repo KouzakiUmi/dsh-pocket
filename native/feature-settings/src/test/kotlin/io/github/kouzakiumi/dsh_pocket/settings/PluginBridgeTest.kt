@@ -11,6 +11,50 @@ import org.junit.Test
 class PluginBridgeTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun firstDeclarationProbesThePlatformAndReloadsReadyActionsWithoutAnotherResume(): Unit = runBlocking {
+        var probes = 0
+        val previous = PluginWebHost.views
+        PluginWebHost.views = object : PluginWebViews {
+            override fun setDark(webView: android.webkit.WebView, dark: Boolean) = Unit
+            override fun setTextZoom(webView: android.webkit.WebView, percent: Int) = Unit
+            override fun guard(webView: android.webkit.WebView, onGone: (Boolean) -> Unit) = Unit
+            override fun destroy(webView: android.webkit.WebView) = Unit
+            override val pluginMedia: PluginMediaHost get() {
+                probes++
+                return object : PluginMediaHost {
+                    override val available = true
+                    override val microphone = false
+                    override fun activate(activity: android.app.Activity, owner: String, pluginTitle: String, topDp: Float,
+                        event: (String, String?, Boolean) -> Unit): PluginMediaDevice? = error("unexpected activation")
+                }
+            }
+        }
+        try {
+            val disabled = json("""{"v":1,"plugins":[{"pkg":"other","capabilities":["voice"]},
+                {"pkg":"tools","capabilities":["micro"],"native":false}]}""")
+            assertTrue(pluginFeatures(disabled, setOf("tools")).isEmpty())
+            assertEquals(0, probes)
+            MockWebServer().use { server ->
+                server.start()
+                val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+                val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
+                server.enqueue(MockResponse().setBody("""{"v":1}"""))
+                for (ready in listOf(false, true)) {
+                    server.enqueue(MockResponse().setBody("""{"v":1,"plugins":[{"pkg":"tools",
+                        "capabilities":["voice","audio"], "contributes":{"composer.actions":[
+                        {"id":"read","label":"Read","ready":$ready,"requires":["audio"]},
+                        {"id":"mic","label":"Listen","ready":true,"requires":["voice"]}]}}]}"""))
+                }
+                val result = web.conversationPlugins(false, "en", bundles, extensions = true) { true }
+                assertEquals("read", result.actions.single().id)
+                assertEquals(1, probes)
+                assertEquals("/dsh-go/v1/inventory", server.takeRequest(2, TimeUnit.SECONDS)?.path)
+                assertNull(server.takeRequest(2, TimeUnit.SECONDS)?.requestUrl?.queryParameter("features"))
+                assertEquals("audio,micro,overlay", server.takeRequest(2, TimeUnit.SECONDS)?.requestUrl?.queryParameter("features"))
+            }
+        } finally { PluginWebHost.views = previous }
+    }
+
     @Test fun mediaIsRestrictedToTheAuthenticatedClipRouteWithoutRedirectsOrUnknownTypes(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()

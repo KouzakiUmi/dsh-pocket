@@ -23,6 +23,7 @@ internal data class ConversationPanelEntry(
     val sheet: Boolean = false,
     val live: Boolean = false,
     val micro: String? = null,
+    val offered: Set<String> = emptySet(),
 ) {
     val key = "native|$pkg|$id"
 
@@ -48,6 +49,7 @@ internal data class ConversationPlugins(
     val webSlots: JsonObject? = null,
     val filePlugins: Set<String> = emptySet(),
     val media: Map<String, PluginCapabilities> = emptyMap(),
+    val offered: Set<String> = emptySet(),
     val revision: Long = pluginSurfaceRevision.longValue,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
@@ -60,7 +62,7 @@ internal data class ConversationPlugins(
         val detail = if (tabs) panels.filter { it.sessionTab }
             else panels.filter { it.features }.map { it.copy(sessionScoped = false) }
         return ConversationPlugins(detail, pages = pages.filter { !tabs || !it.global }, filePlugins = filePlugins,
-            media = media, revision = revision)
+            media = media, offered = offered, revision = revision)
     }
 }
 
@@ -74,7 +76,9 @@ internal fun hiddenConversationPanels(raw: String?, host: String?, surface: Stri
     }.toSet()
 }
 
-internal fun panelQuery(locale: String, session: String? = null, version: String? = null): Map<String, String> = buildMap {
+internal fun panelQuery(
+    locale: String, session: String? = null, version: String? = null, features: Set<String> = emptySet(),
+): Map<String, String> = buildMap {
     put("v", "1")
     version?.substringBefore('+')?.substringBefore('-')?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
         ?.let { put("app", it) }
@@ -82,7 +86,6 @@ internal fun panelQuery(locale: String, session: String? = null, version: String
     // Without "plugin" the bridge moves settings-only panels to session.tab for legacy clients.
     put("surfaces", "panels,plugin")
     put("components", pluginComponents)
-    val features = pluginFeatures()
     if (features.isNotEmpty()) put("features", features.sorted().joinToString(","))
     if (session != null) {
         require(session.isNotBlank() && session.none(Char::isISOControl))
@@ -106,7 +109,7 @@ internal fun conversationPluginsFrom(
     native: JsonObject?,
     locale: String,
     supportsFiles: Boolean = PluginWebHost.views?.pluginFileBudget != null,
-    mediaFeatures: Set<String> = pluginFeatures() - "files",
+    mediaFeatures: Set<String> = emptySet(),
 ): ConversationPlugins {
     val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
     val panels = linkedMapOf<String, ConversationPanelEntry>()
@@ -140,14 +143,14 @@ internal fun conversationPluginsFrom(
                 if (!scoped && "features" !in placements && "plugin" !in placements) continue
                 val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
                     "session.tab" in placements, "features" in placements, panel.field("presentation") == "sheet",
-                    panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels })
+                    panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels }, available)
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
                 if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }
         }
     }
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
-        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media)
+        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available)
     if (inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared
