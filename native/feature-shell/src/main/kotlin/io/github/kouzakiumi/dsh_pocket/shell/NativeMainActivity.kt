@@ -42,6 +42,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
@@ -401,7 +402,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         val selected = remember(route) { host?.selection }
                         fun current() = model.inbox.current === request && (carrier == null ||
                             (host?.owns(carrier) == true && host.selection === selected)) &&
-                            (chat == null || (carrier != null && chat === selected))
+                            (chat == null || (carrier != null && chat === selected &&
+                                host?.status != ChatHomeStatus.SignInRequired)) &&
+                            (share.sessionId == null || (share.source != null && share.source === carrier &&
+                                host != null && !host.agentOnly && host.status != ChatHomeStatus.SignInRequired &&
+                                (chat == null || chat.id == share.sessionId)))
                         val frame = remember(route) { chat?.session?.state?.value }
                         val profile = remember(route) {
                             if (host?.managedLocal == true && !host.safeMode)
@@ -411,6 +416,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         else strings.ShareScreen(
                             ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
                             session = chat?.session, replyKey = share.replyKey,
+                            sourceCarrier = if (chat == null) share.source else null,
+                            sourceSession = if (chat == null) share.sessionId else null,
                             publish = { document, mime ->
                                 model.getApplication<Application>().publishDownload(document, mime, ::current)
                             },

@@ -12,6 +12,7 @@ import io.github.kouzakiumi.dsh_pocket.phoneui.PhonePage
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.settings.isForumLink
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
 import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
@@ -115,6 +116,8 @@ internal sealed interface ShellEntry {
         val link: String? = null, val file: Uri? = null, val conversation: Conversation? = null,
         val hostedOnly: Boolean = false,
         val replyKey: String? = null,
+        val source: DshCarrier? = null,
+        val sessionId: String? = null,
     ) : ShellEntry
     class Compose(
         val share: IncomingShare? = null, val voice: Boolean = false,
