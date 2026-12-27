@@ -265,6 +265,49 @@ class AgentTimelineTest {
         assertTrue(view.permissions.isEmpty())
     }
 
+    @Test fun permissionPreviewUsesOnlyTheLinkedToolAndShowsTheWholeCommandAndReason() {
+        val command = "echo " + "target".repeat(90) + " --last"
+        apply(
+            """{"type":"tool.call","callId":"target","name":"Bash","argsJson":"{\"cmd\":\"$command\",\"description\":\"Run checks\"}"}""",
+            """{"type":"tool.call","callId":"other","name":"Write","argsJson":"{\"path\":\"private.txt\"}"}""",
+            """{"type":"permission.request","request":{"requestId":"r","callId":"target","reason":"Needs permission","displayReason":{"zh":"需要授权"}}}""",
+        )
+        val request = timeline.snapshot().permissions.single()
+        assertEquals("bash", request.title)
+        assertEquals(command, request.detail)
+        assertEquals("Run checks", request.description)
+        assertEquals("Needs permission", request.reason)
+        assertEquals("需要授权", request.displayReason["zh"])
+    }
+
+    @Test fun aLateCommandReplacesAnOpenTicketButAnIdenticalReplayDoesNot() {
+        apply("""{"type":"permission.request","request":{"requestId":"r","callId":"c","toolName":"shell"}}""")
+        val original = timeline.snapshot().permissions.single()
+        val call = """{"type":"tool.call","callId":"c","name":"shell","argsJson":"{\"command\":[\"git\",\"status\"]}"}"""
+        apply(call)
+        val shown = timeline.snapshot().permissions.single()
+        assertTrue(shown.ticket !== original.ticket)
+        assertEquals("git status", shown.detail)
+        apply(call)
+        assertTrue(shown === timeline.snapshot().permissions.single())
+        apply("""{"type":"permission.request","request":{"requestId":"r","toolName":"NotebookEdit","input":{"notebook_path":"notes.ipynb"}}}""")
+        val next = timeline.snapshot().permissions.single()
+        assertEquals("edit", next.title)
+        assertEquals("notes.ipynb", next.detail)
+        apply(call)
+        assertTrue(next === timeline.snapshot().permissions.single())
+    }
+
+    @Test fun patchApprovalListsProposedPathsWithoutTreatingThePatchAsApplied() {
+        apply(
+            """{"type":"permission.request","request":{"requestId":"p","toolName":"apply_patch",
+                "input":{"input":"*** Begin Patch\n*** Add File: one.txt\n+secret\n*** Delete File: two.txt\n*** End Patch"}}}""",
+        )
+        val view = timeline.snapshot()
+        assertEquals("one.txt\ntwo.txt", view.permissions.single().detail)
+        assertTrue(view.items.isEmpty())
+    }
+
     @Test fun subagentOutputStaysOutOfTheMainConversation() {
         apply(
             """{"type":"assistant.delta","attemptId":"s","parentCallId":"task","delta":{"kind":"text","text":"inner"}}""",

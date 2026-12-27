@@ -445,6 +445,9 @@ private fun String.patchName() = removePrefix("/root/workspace/").removePrefix("
 
 private data class PatchFile(val operation: String, val path: String)
 
+/** Paths proposed for approval, without implying the tool has run or changed any files. */
+fun chatPatchPaths(input: String): List<String> = parsePatchFiles(input).map { it.path }.distinct()
+
 private fun parsePatchFiles(input: String): List<PatchFile> = REGEX_PATCH_PATH.findAll(input)
     .map { PatchFile(it.groupValues[1], it.groupValues[2].trim()) }
     .filter { it.path.isNotEmpty() }

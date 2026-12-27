@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +70,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatRequestLogic
 import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
@@ -84,6 +89,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideLink
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import io.github.kouzakiumi.dsh_pocket.chat.withChatQuote
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
@@ -95,6 +101,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 
 /** Switches of the open session's model, effort and permission mode. */
@@ -828,10 +835,43 @@ private fun PermissionCard(
     enabled: Boolean,
     actions: AgentScreenActions,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(request.title, style = MaterialTheme.typography.titleSmall)
-            request.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    val colors = DshThemeTokens.colors
+    val style = DshThemeTokens.style
+    val approval = remember(request) {
+        ApprovalRequest(request.requestId, "", request.title,
+            reason = request.reason, displayReason = request.displayReason)
+    }
+    val reason = ChatRequestLogic.approvalReason(approval, strings.locale.tag)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = style.cardShape(),
+        color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
+        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.65f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChatGlyph(0xe082, size = 20, color = colors.warning)
+                Text(ChatRequestLogic.approvalTitle(approval, strings), style = MaterialTheme.typography.titleMedium)
+            }
+            request.description?.takeIf { it.isNotBlank() && it != reason && it != request.detail }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            request.detail?.takeIf(String::isNotBlank)?.let { detail ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = DshShapeTokens.radiusSm, color = colors.codeWellBg,
+                    border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+                ) {
+                    SelectionContainer(Modifier.heightIn(max = 148.dp).verticalScroll(rememberScrollState())) {
+                        Text(detail, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            color = colors.codeWellFg, style = style.codeTextStyle(MaterialTheme.typography.bodySmall))
+                    }
+                }
+            }
+            if (reason != null && reason != request.detail) {
+                Text(reason, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
             val choices = permissionChoices(request)
             fun respond(choice: Pair<AgentPermissionDecision, String?>) {
                 if (enabled && actions.ownsRequest(request.ticket)) {
