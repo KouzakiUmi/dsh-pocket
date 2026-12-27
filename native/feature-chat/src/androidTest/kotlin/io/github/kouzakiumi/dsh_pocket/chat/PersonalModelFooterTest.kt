@@ -1,0 +1,189 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class PersonalModelFooterTest {
+    @get:Rule val rule = createComposeRule()
+    private val en = L10n.of(L10nLocale.En)
+    private val model = ModelInfo("p", "m", "Model")
+    private val host = object : ChatModelExtras {
+        override var local = true
+        var window = PersonalWindow(272_000, true, listOf(WindowChoice("fixed", 272_000),
+            WindowChoice("extended", 500_000), WindowChoice("default", 272_000)),
+            current = "fixed", revision = "r1", scope = "paired-routes")
+        var mode: ModelTeamMode? = ModelTeamMode(true, false)
+        val windowReads = mutableListOf<String>()
+        val teamReads = mutableListOf<String>()
+        val windowWrites = mutableListOf<String>()
+        val teamWrites = mutableListOf<Boolean>()
+        var holdWrite: CompletableDeferred<Unit>? = null
+        var holdTeam: CompletableDeferred<Unit>? = null
+        var failWindow = false
+        var ignoreTeam = false
+
+        override suspend fun readWindow(provider: String, model: String): PersonalWindow {
+            windowReads += model
+            return if (model == "m") window else PersonalWindow(tokens = 1_000_000, image = false)
+        }
+
+        override suspend fun chooseWindow(provider: String, model: String, shown: PersonalWindow, id: String): PersonalWindow {
+            windowWrites += id
+            assertEquals(window, shown)
+            holdWrite?.let { withContext(NonCancellable) { it.await() } }
+            check(!failWindow)
+            window = shown.copy(current = id, tokens = shown.choices.single { it.id == id }.tokens, revision = "r2")
+            return window
+        }
+
+        override suspend fun readTeam(sessionId: String): ModelTeamMode? {
+            teamReads += sessionId
+            holdTeam?.let { withContext(NonCancellable) { it.await() } }
+            return mode.takeIf { sessionId == "root" }
+        }
+
+        override suspend fun setTeam(sessionId: String, shown: ModelTeamMode, enabled: Boolean): ModelTeamMode {
+            assertEquals("root", sessionId)
+            assertEquals(mode, shown)
+            teamWrites += enabled
+            if (!ignoreTeam) mode = shown.copy(enabled = enabled)
+            return checkNotNull(mode)
+        }
+    }
+    private var session by mutableStateOf<String?>("root")
+    private var active by mutableStateOf(model)
+    private var enabled by mutableStateOf(true)
+    private fun open() {
+        rule.setContent {
+            DshTheme(darkTheme = false) { PersonalModelFooter(host, session, active, en, enabled) }
+        }
+    }
+    private fun chip(id: String) = rule.onNodeWithTag(ChatModelSheetTags.window(id))
+    private fun team() = rule.onNodeWithTag(ChatModelSheetTags.Team)
+    private fun verify() = rule.onNodeWithTag(ChatModelSheetTags.VerifyAgain)
+
+    @Test fun equalFixedSizeRestoresDefaultOnceAndReadOnlyRefreshDoesNotInterruptAWrite() {
+        open()
+        rule.onNodeWithText(en.pickerSupportsImage, substring = true).assertExists()
+        rule.onNodeWithText(en.pickerPairedRoutes).assertExists()
+        chip("fixed").assertDoesNotExist()
+        chip("default").assertIsSelected().performClick()
+        chip("default").assertIsSelected().performClick()
+        val hold = CompletableDeferred<Unit>()
+        host.holdWrite = hold
+        val action = checkNotNull(chip("extended").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle { action(); action(); enabled = false }
+        chip("extended").assertIsNotSelected().assertIsNotEnabled()
+        chip("default").assertIsSelected()
+        rule.runOnIdle { hold.complete(Unit) }
+        chip("extended").assertIsSelected().assertIsNotEnabled()
+        enabled = true
+        chip("extended").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(listOf("default", "extended"), host.windowWrites)
+            assertEquals(listOf("m"), host.windowReads)
+            assertEquals(listOf("root"), host.teamReads)
+        }
+    }
+
+    @Test fun failedSaveKeepsLastConfirmedSizeUntilExplicitReadAndNeverReplaysTheWrite() {
+        host.failWindow = true
+        open()
+        chip("extended").performClick()
+        chip("default").assertIsSelected().assertIsNotEnabled()
+        chip("extended").assertIsNotSelected().assertIsNotEnabled()
+        host.window = host.window.copy(tokens = 500_000, current = "extended", revision = "r2")
+        verify().performClick()
+        chip("extended").assertIsSelected().assertIsEnabled()
+        verify().assertDoesNotExist()
+        assertEquals(listOf("extended"), host.windowWrites)
+        assertEquals(listOf("m", "m"), host.windowReads)
+        assertEquals(listOf("root"), host.teamReads)
+    }
+
+    @Test fun oldConfirmationCannotReplaceTheNewModelsCapabilities() {
+        val hold = CompletableDeferred<Unit>()
+        host.holdWrite = hold
+        open()
+        chip("extended").performClick().assertIsNotEnabled()
+        active = model.copy(id = "other")
+        chip("extended").assertDoesNotExist()
+        rule.runOnIdle { hold.complete(Unit) }
+        rule.onNodeWithText(en.pickerContextWindow("1M") + " · " + en.pickerTextInput).assertExists()
+        chip("default").assertDoesNotExist()
+        verify().assertDoesNotExist()
+        assertEquals(listOf("m", "other"), host.windowReads)
+    }
+
+    @Test fun remoteWindowIsInformationalAndNewChatHasNoTeamControl() {
+        host.local = false
+        session = null
+        open()
+        rule.onNodeWithText(en.pickerContextWindow("272K"), substring = true).assertExists()
+        chip("default").assertDoesNotExist()
+        team().assertDoesNotExist()
+        assertEquals(emptyList<String>(), host.teamReads)
+        assertEquals(emptyList<String>(), host.windowWrites)
+    }
+
+    @Test fun oneDistinctSizeIsInformationOnlyAndUnverifiedHistoryDisablesTheSwitch() {
+        host.window = host.window.copy(choices = host.window.choices.filter { it.id != "extended" })
+        host.mode = ModelTeamMode(true, null)
+        open()
+        chip("default").assertDoesNotExist()
+        rule.onNodeWithText(en.pickerContextWindow("272K"), substring = true).assertExists()
+        team().assertIsNotEnabled()
+    }
+
+    @Test fun disableUsesFreshHistoryAndWaitsForExplicitConfirmation() {
+        open()
+        team().assertIsOn()
+        host.mode = ModelTeamMode(true, true)
+        team().performClick()
+        rule.onNodeWithText(en.pickerTeamDisableNote).assertExists()
+        rule.onNodeWithText(en.commonCancel).performClick()
+        team().assertIsOn().assertIsEnabled()
+        assertEquals(emptyList<Boolean>(), host.teamWrites)
+        team().performClick()
+        rule.onNode(hasText(en.pickerTeamDisable) and hasClickAction()).performClick()
+        team().assertIsOff().performClick()
+        team().assertIsOn()
+        assertEquals(listOf(false, true), host.teamWrites)
+    }
+
+    @Test fun ignoredTeamWriteLeavesTheOriginalValueAndRequiresManualRead() {
+        host.ignoreTeam = true
+        open()
+        team().performClick()
+        team().assertIsOn().assertIsNotEnabled()
+        verify().performClick()
+        team().assertIsOn().assertIsEnabled()
+        verify().assertDoesNotExist()
+        assertEquals(listOf(false), host.teamWrites)
+    }
+
+    @Test fun leavingDuringPreflightDoesNotWriteToTheOldRootOrOfferAToggleForAChild() {
+        open()
+        team().assertIsOn()
+        val hold = CompletableDeferred<Unit>()
+        host.holdTeam = hold
+        team().performClick().assertIsNotEnabled()
+        rule.runOnIdle { host.holdTeam = null; session = "child" }
+        team().assertDoesNotExist()
+        rule.runOnIdle { hold.complete(Unit) }
+        team().assertDoesNotExist()
+        verify().assertDoesNotExist()
+        assertEquals(emptyList<Boolean>(), host.teamWrites)
+    }
+}
