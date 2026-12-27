@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.chatPatchPaths
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -12,6 +13,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,7 +31,54 @@ data class AgentPermissionRequest(
     val ticket: AgentWorkId = AgentWorkId(),
     /** Older Hosts omit options. An unreadable list must not acquire those default grants. */
     val defaultChoices: Boolean = choices.isEmpty(),
+    val description: String? = null,
+    val reason: String? = null,
+    val displayReason: Map<String, String> = emptyMap(),
 )
+
+private fun permissionToolName(name: String) = when (name) {
+    "Bash", "PowerShell", "execute", "shell", "user_shell" -> "bash"
+    "Write" -> "write"
+    "Read" -> "read"
+    "Edit", "MultiEdit", "NotebookEdit" -> "edit"
+    "WebSearch" -> "web_search"
+    "WebFetch", "fetch" -> "web_fetch"
+    else -> name
+}
+
+/** Never use the truncated one-line tool summary as the command a person is authorizing. */
+private fun JsonObject.permissionDetail(name: String): String? {
+    if (name == "apply_patch") {
+        text("input")?.let { patch ->
+            val paths = chatPatchPaths(patch)
+            if (paths.isNotEmpty()) return paths.joinToString("\n")
+        }
+    }
+    val command = this["command"] as? JsonArray
+    if (command != null && command.isNotEmpty() && command.all { it is JsonPrimitive && it.isString }) {
+        return command.joinToString(" ") { (it as JsonPrimitive).content }
+    }
+    return listOf("command", "cmd", "file_path", "notebook_path", "path", "url", "query", "pattern")
+        .firstNotNullOfOrNull { text(it)?.takeIf(String::isNotBlank) }
+}
+
+private fun AgentPermissionRequest.withToolContext(
+    tool: ToolChatItem,
+    previous: AgentPermissionRequest = this,
+): AgentPermissionRequest {
+    val args = if (tool.arguments.trimEnd().endsWith('}')) {
+        runCatching { Json.parseToJsonElement(tool.arguments) as? JsonObject }.getOrNull()
+    } else null
+    val next = copy(
+        title = permissionToolName(tool.name.ifBlank { title }),
+        detail = args?.permissionDetail(tool.name) ?: detail,
+        description = args?.text("description")?.takeIf(String::isNotBlank) ?: description,
+        ticket = previous.ticket,
+    )
+    // A late tool.call can reveal the command while the confirmation is showing. Require
+    // a fresh tap if what is being approved changed, but keep the ticket on identical replays.
+    return if (next == previous) previous else next.copy(ticket = AgentWorkId())
+}
 
 /** Only unambiguous backend choices are actionable. Refusal remains possible on malformed requests. */
 internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
@@ -100,7 +149,8 @@ class AgentTimeline(private val lane: Boolean = false) {
     private var activity = if (lane) null else AgentActivityLog()
     private val rows = LinkedHashMap<String, ChatItem>()
     private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
-    private val permissionCalls = HashMap<String, String>()
+    private data class PermissionCall(val id: String, val prompt: AgentPermissionRequest)
+    private val permissionCalls = HashMap<String, PermissionCall>()
     private val questions = LinkedHashMap<String, AgentQuestionRequest>()
     private var title: String? = null
     private var status = "idle"
@@ -191,7 +241,7 @@ class AgentTimeline(private val lane: Boolean = false) {
                 val id = event.text("requestId") ?: return
                 permissions.remove(id)
                 val rejected = event.text("outcome").let { it == "rejected" || it == "cancelled" }
-                updateTool(permissionCalls.remove(id)) { tool ->
+                updateTool(permissionCalls.remove(id)?.id) { tool ->
                     if (tool.status != ToolStatus.AWAITING_APPROVAL) {
                         tool
                     } else {
@@ -315,19 +365,23 @@ class AgentTimeline(private val lane: Boolean = false) {
     private fun toolCall(event: JsonObject) {
         markRunning()
         val callId = event.text("callId") ?: return
-        val awaiting = permissionCalls.containsValue(callId)
+        val awaiting = permissionCalls.values.any { it.id == callId }
         // ACP can expose the host's MCP tool only as a presentation title.
         val name = event.text("name").orEmpty()
         val title = (event["presentation"] as? JsonObject)?.text("title")
         val peer = listOfNotNull(name, title).firstOrNull { it.startsWith("mcp__peers__") }
             ?.removePrefix("mcp__peers__")?.takeIf { it.isNotBlank() }
-        rows["tool:$callId"] = ToolChatItem(
+        val tool = ToolChatItem(
             callId = callId,
             name = when (peer) { null -> name; "peers" -> peer; else -> "peers_$peer" },
             arguments = event.text("argsJson") ?: "{}",
             status = if (awaiting) ToolStatus.AWAITING_APPROVAL else ToolStatus.RUNNING,
             seq = ++cursor,
         )
+        rows["tool:$callId"] = tool
+        if (awaiting) for ((id, target) in permissionCalls) {
+            if (target.id == callId) permissions[id]?.let { permissions[id] = target.prompt.withToolContext(tool, it) }
+        }
     }
 
     private fun toolResult(event: JsonObject) {
@@ -353,15 +407,18 @@ class AgentTimeline(private val lane: Boolean = false) {
     private fun permission(request: JsonObject) {
         val id = request.text("requestId")?.takeIf { it.isNotEmpty() } ?: return
         val input = request["input"] as? JsonObject
-        val detail = request.text("command")
-            ?: listOf("command", "file_path", "path", "url", "query").firstNotNullOfOrNull { input?.text(it) }
-            ?: request.text("blockedPath")
-            ?: request.text("description")
-            ?: request.text("reason")
-        permissions[id] = AgentPermissionRequest(
+        val name = request.text("toolName")?.takeIf(String::isNotBlank)
+        val label = request.text("title") ?: request.text("displayName")
+        val title = permissionToolName(name ?: label ?: "tool")
+        val prompt = AgentPermissionRequest(
             requestId = id,
-            title = request.text("title") ?: request.text("displayName") ?: request.text("toolName") ?: "Permission",
-            detail = detail,
+            title = title,
+            detail = request.permissionDetail(title) ?: input?.permissionDetail(title) ?: request.text("blockedPath"),
+            description = input?.text("description") ?: label?.takeIf { name != null && it != name },
+            reason = request.text("description") ?: request.text("reason"),
+            displayReason = (request["displayReason"] as? JsonObject).orEmpty().mapNotNull { (language, value) ->
+                (value as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.let { language to it.content }
+            }.toMap(),
             choices = (request["options"] as? JsonArray).orEmpty().mapNotNull { element ->
                 val option = element as? JsonObject ?: return@mapNotNull null
                 val optionId = option.text("id") ?: return@mapNotNull null
@@ -369,8 +426,12 @@ class AgentTimeline(private val lane: Boolean = false) {
             },
             defaultChoices = "options" !in request || (request["options"] as? JsonArray)?.isEmpty() == true,
         )
-        val callId = request.text("callId") ?: return
-        permissionCalls[id] = callId
+        permissionCalls.remove(id)
+        permissions[id] = prompt
+        val callId = request.text("callId")?.takeIf(String::isNotBlank) ?: return
+        permissionCalls[id] = PermissionCall(callId, prompt)
+        val tool = rows["tool:$callId"] as? ToolChatItem
+        if (tool != null) permissions[id] = prompt.withToolContext(tool)
         updateTool(callId) { it.with(status = ToolStatus.AWAITING_APPROVAL) }
     }
 

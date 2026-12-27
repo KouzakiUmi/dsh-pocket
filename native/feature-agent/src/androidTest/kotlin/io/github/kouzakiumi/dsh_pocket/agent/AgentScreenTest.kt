@@ -24,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
@@ -149,13 +150,17 @@ class AgentScreenTest {
     }
 
     @Test fun sessionPermissionIsSeparateFromTheBackendRuleAndConfirmationBelongsToOneCard() {
-        val prompt = AgentPermissionRequest("r", "shell", "npm test", listOf(
+        val prompt = AgentPermissionRequest("r", "bash", "npm test", listOf(
             AgentPermissionChoice("once", "allow-once", "Once"),
             AgentPermissionChoice("always", "allow-always", "Always allow: npm test"),
-        ))
+        ), displayReason = mapOf("zh" to "需要授权"), description = "Run checks")
         fun showing(request: AgentPermissionRequest) = AgentUiState(
             chat = chat(AgentTimelineSnapshot(permissions = listOf(request))))
         show(showing(prompt))
+        compose.onNodeWithText(strings.chatApproveCommand).assertExists()
+        compose.onNodeWithText("npm test").assertExists()
+        compose.onNodeWithText("Run checks").assertExists()
+        compose.onNodeWithText("需要授权").assertExists()
         compose.onNodeWithTag("approval-allow-always").performScrollTo().performClick()
         compose.onNodeWithTag("approval-allow-session").performScrollTo().performClick()
         compose.onNodeWithText(strings.riskAllowForChatBody).assertExists()
