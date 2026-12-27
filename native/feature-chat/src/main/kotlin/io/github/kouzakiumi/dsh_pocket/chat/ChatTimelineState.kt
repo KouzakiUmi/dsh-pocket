@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -24,6 +25,18 @@ class ChatTimelineState internal constructor(
     /** True while new content should keep the latest row at the bottom. */
     var pinned by following
         private set
+    var unreadRows by mutableStateOf(0)
+        private set
+    var hasNewContent by mutableStateOf(false)
+        private set
+    private var lastTail: ChatItem? = null
+
+    private fun pin() {
+        unreadRows = 0
+        hasNewContent = false
+        pinned = true
+    }
+
     internal var touching by mutableStateOf(false)
     internal var stamp by mutableStateOf<String?>(null)
         private set
@@ -40,8 +53,16 @@ class ChatTimelineState internal constructor(
 
     /** When a just-finished turn folds away the current reading row, anchor its new header.
      * Unchanged keys, including a prepend, are handled by LazyColumn itself. */
-    internal fun updateRows(keys: List<String>, next: TimelineRows) {
+    internal fun updateRows(keys: List<String>, next: TimelineRows, fresh: Int, tail: ChatItem?) {
+        if (!pinned && !hasNewContent && tailAdvanced(lastTail, tail)) hasNewContent = true
+        lastTail = tail
         if (sourceToRow === next.sourceToRow) return
+        if (!pinned && sourceKeys.isNotEmpty()) {
+            if (fresh > 0) {
+                unreadRows += fresh
+                hasNewContent = true
+            } else if (keys.lastOrNull() != sourceKeys.last() && sourceKeys.last() in keys) hasNewContent = true
+        }
         if (!pinned && !touching && !listState.isScrollInProgress && visibleKeys != next.keys) {
             val first = listState.firstVisibleItemIndex
             val old = visibleKeys.getOrNull(first)
@@ -79,7 +100,7 @@ class ChatTimelineState internal constructor(
 
     /** Re-evaluates pinning after a gesture or fling settles. */
     fun refreshPinned() {
-        pinned = !listState.canScrollForward
+        if (!listState.canScrollForward) pin() else pinned = false
     }
 
     private fun position() = TimelinePosition(
@@ -101,7 +122,7 @@ class ChatTimelineState internal constructor(
                 if (layout.totalItemsCount == 0) {
                     expandingFrom = null
                     stamp = null
-                    if (previous != null) pinned = true
+                    if (previous != null) pin()
                     previous = null
                     return@collect
                 }
@@ -111,7 +132,7 @@ class ChatTimelineState internal constructor(
                     expandingFrom = null
                     refreshPinned()
                 } else if (!listState.canScrollForward) {
-                    pinned = true
+                    pin()
                 } else if (current.movedUpFrom(previous)) {
                     // Includes accessibility and requestScrollToItem, which can skip a drag.
                     onUserScroll()
@@ -137,7 +158,7 @@ class ChatTimelineState internal constructor(
             val gap = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
             if (gap > 0) listState.scrollBy(gap.toFloat())
         }
-        pinned = true
+        pin()
     }
 }
 

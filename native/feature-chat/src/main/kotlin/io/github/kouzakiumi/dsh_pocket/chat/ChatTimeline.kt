@@ -119,11 +119,14 @@ fun ChatTimeline(
             expanded.toSet(), batch.value, ends)
     }
     val keys = display.keys
+    val arrivals = remember(state, source, display) {
+        TimelineArrivals(newTimelineRows(previousSource, previousKeys, source, display))
+    }
     val footers = remember(display, turnFootnotes) { display.hiddenFooters(items, turnFootnotes) }
     SideEffect {
         previousSource = source
         batch.value = display.liveBatch
-        state.updateRows(source, display)
+        state.updateRows(source, display, arrivals.order.size, items.lastOrNull())
     }
 
     LaunchedEffect(state) { state.followLayouts() }
@@ -193,49 +196,51 @@ fun ChatTimeline(
                 val index = row.source
                 val item = items[index]
                 val summary = row.disclosure
-                if (row.peerTalk != null) {
-                    Column {
-                        PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
-                        footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
+                TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
+                    if (row.peerTalk != null) {
+                        Column {
+                            PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
+                            footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
+                        }
+                    } else if (row.artifactEnd != null) {
+                        artifacts?.render?.invoke(row.artifactEnd)
+                    } else if (row.changes != null) {
+                        TimelineChanges(row.key, row.changes, labels, onFileChange)
+                    } else if (summary != null) {
+                        val open = row.key in expanded
+                        TimelineDisclosureRow(summary, row.key, open, labels, footers[position]) {
+                            if (!open) state.holdExpansion()
+                            expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
+                        }
+                    } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
+                        ChatTimelineItem(
+                            item = item,
+                            peerQuestions = questions,
+                            itemKey = row.key,
+                            hideReasoning = row.hideReasoning,
+                            groupedEdit = row.groupedEdit,
+                            timeline = state,
+                            showActions = item is AssistantChatItem && items.endsReply(index),
+                            labels = labels,
+                            onFork = onFork,
+                            onEdit = onEdit,
+                            onQuote = onQuote,
+                            onLink = onLink,
+                            onImage = onImage,
+                            onTool = onTool,
+                            onNotice = onNotice,
+                            onFileChange = onFileChange,
+                            workspaceCwd = workspaceCwd,
+                            onWorkspaceFile = onWorkspaceFile,
+                            onImageAttachment = onImageAttachment,
+                            onFileAttachment = onFileAttachment,
+                            loadImage = loadImage,
+                            replyActions = replyActions,
+                            replyMenu = replyMenu,
+                            footnote = turnFootnotes?.forItem(item),
+                            onVisualDraft = if (item === visualOwner) onVisualDraft else null,
+                        )
                     }
-                } else if (row.artifactEnd != null) {
-                    artifacts?.render?.invoke(row.artifactEnd)
-                } else if (row.changes != null) {
-                    TimelineChanges(row.key, row.changes, labels, onFileChange)
-                } else if (summary != null) {
-                    val open = row.key in expanded
-                    TimelineDisclosureRow(summary, row.key, open, labels, footers[position]) {
-                        if (!open) state.holdExpansion()
-                        expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
-                    }
-                } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
-                    ChatTimelineItem(
-                        item = item,
-                        peerQuestions = questions,
-                        itemKey = row.key,
-                        hideReasoning = row.hideReasoning,
-                        groupedEdit = row.groupedEdit,
-                        timeline = state,
-                        showActions = item is AssistantChatItem && items.endsReply(index),
-                        labels = labels,
-                        onFork = onFork,
-                        onEdit = onEdit,
-                        onQuote = onQuote,
-                        onLink = onLink,
-                        onImage = onImage,
-                        onTool = onTool,
-                        onNotice = onNotice,
-                        onFileChange = onFileChange,
-                        workspaceCwd = workspaceCwd,
-                        onWorkspaceFile = onWorkspaceFile,
-                        onImageAttachment = onImageAttachment,
-                        onFileAttachment = onFileAttachment,
-                        loadImage = loadImage,
-                        replyActions = replyActions,
-                        replyMenu = replyMenu,
-                        footnote = turnFootnotes?.forItem(item),
-                        onVisualDraft = if (item === visualOwner) onVisualDraft else null,
-                    )
                 }
             }
         }
