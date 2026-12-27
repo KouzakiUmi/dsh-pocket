@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -17,6 +19,8 @@ import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeGoalActivation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -28,6 +32,8 @@ fun SessionProgressPage(
     strings: L10n,
     onBack: () -> Unit,
     running: Boolean,
+    embedded: NativeChatProgress? = null,
+    activation: NativeGoalActivation? = null,
     current: () -> Boolean,
 ) {
     key(PresetOwnerKey(carrier), sessionId) {
@@ -36,14 +42,28 @@ fun SessionProgressPage(
         val client = remember { SessionProgressClient(host, sessionId) }
         DisposableEffect(host) { onDispose { host.retire() } }
         // The shell also invalidates current when this route is already leaving.
-        if (host.live()) ProgressContent(client, strings, onBack, running)
+        if (host.live()) ProgressContent(client, strings, onBack, running, embedded, activation)
     }
 }
 
 internal enum class GoalDialog { Actions, Edit, Clear }
 
+/** A detail tab already has the session bar and its back action. */
 @Composable
-private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> Unit, running: Boolean) {
+internal fun SessionDetailList(
+    title: String, modifier: Modifier, back: () -> Unit, backLabel: String, embedded: Boolean,
+    content: LazyListScope.() -> Unit,
+) {
+    if (embedded) LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap), content = content)
+    else DshSettingsScaffold(title, modifier, onNavigateBack = back, backContentDescription = backLabel, content = content)
+}
+
+@Composable
+private fun ProgressContent(
+    client: SessionProgressClient, s: L10n, back: () -> Unit, running: Boolean,
+    embedded: NativeChatProgress?, activation: NativeGoalActivation?,
+) {
     val scope = rememberCoroutineScope()
     val reads = remember { Channel<Unit>(Channel.CONFLATED) }
     var state by remember { mutableStateOf<SessionProgress?>(null) }
@@ -55,8 +75,10 @@ private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> 
     var dialog by remember { mutableStateOf<GoalDialog?>(null) }
     var opened by remember { mutableStateOf<ProgressGoal?>(null) }
 
-    LaunchedEffect(running, attempt) { reads.trySend(Unit) }
-    LaunchedEffect(attempt) {
+    // The standalone page suspends the reader. In a tab the existing reader supplies invalidations.
+    LaunchedEffect(running, attempt, embedded?.goal, embedded?.planActive, embedded?.planPending,
+        embedded?.todos, activation) { reads.trySend(Unit) }
+    if (embedded == null) LaunchedEffect(attempt) {
         try {
             client.watch { reads.trySend(Unit) }
         } catch (cancel: CancellationException) {
@@ -104,12 +126,9 @@ private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> 
         }
     }
 
-    val value = state
+    val value = remember(state, embedded?.todos) { state?.withLoggedTodos(embedded) }
     val goal = value?.goal
-    DshSettingsScaffold(
-        s.catalogPlanGoal, Modifier.testTag("session-progress"),
-        onNavigateBack = back, backContentDescription = s.commonBack,
-    ) {
+    SessionDetailList(s.catalogPlanGoal, Modifier.testTag("session-progress"), back, s.commonBack, embedded != null) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (failure != null || watchFailed) item {
             DshSettingsSection {
@@ -129,7 +148,7 @@ private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> 
         }
         if (value == null) {
             if (failure == null) item { DshSettingsSection { DshSettingsRow(s.stateLoading) } }
-            return@DshSettingsScaffold
+            return@SessionDetailList
         }
         if (value.empty) item {
             DshSettingsSection { DshSettingsRow(s.hubSessionNoGoal, subtitle = s.hubSessionGoalHint) }

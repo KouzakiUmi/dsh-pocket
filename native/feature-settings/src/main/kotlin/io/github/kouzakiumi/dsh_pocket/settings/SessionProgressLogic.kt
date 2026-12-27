@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.NonCancellable
@@ -76,9 +77,14 @@ internal data class SessionProgress(
     val planActive: Boolean,
     val planPending: Boolean,
     val todos: List<ProgressTodo>,
+    private val projectedTodos: Boolean = true,
 ) {
     val done get() = todos.count { it.status == "completed" }
     val empty get() = goal == null && !planActive && !planPending && todos.isEmpty()
+
+    /** Older hosts may supply todo/write events without a todos projection. An empty array is authoritative. */
+    fun withLoggedTodos(log: NativeChatProgress?): SessionProgress =
+        if (projectedTodos || log == null) this else copy(todos = log.todos.map { ProgressTodo(it.content, it.status) })
 
     companion object {
         fun parse(values: JsonObject): SessionProgress {
@@ -95,6 +101,7 @@ internal data class SessionProgress(
                     val row = value as? JsonObject
                     ProgressTodo(row?.get("content").presetString().orEmpty(), row?.get("status").presetString() ?: "pending")
                 },
+                projectedTodos = rows != null,
             )
         }
     }

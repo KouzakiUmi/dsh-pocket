@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -13,6 +15,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionProgressLogicTest {
+    @Test fun aLoggedTodoFillsAnOmittedProjectionButNeverResurrectsAClearedList() {
+        val logged = NativeChatProgress(todos = listOf(NativeProgressTodo("checking", "in_progress")))
+        val missing = SessionProgress.parse(buildJsonObject {})
+        val cleared = SessionProgress.parse(buildJsonObject { putJsonArray("todos") {} })
+        assertEquals(listOf(ProgressTodo("checking", "in_progress")), missing.withLoggedTodos(logged).todos)
+        assertTrue(cleared.withLoggedTodos(logged).todos.isEmpty())
+        assertTrue(missing.withLoggedTodos(null).empty)
+    }
+
     @Test fun rendersAllProjectionSectionsAndPreservesReadOnlyLegacyGoals() {
         val state = SessionProgress.parse(Json.parseToJsonElement("""
             {"goal":{"goal":{"objective":"fix","phase":"blocked","blockedReason":{"message":"approve"}}},

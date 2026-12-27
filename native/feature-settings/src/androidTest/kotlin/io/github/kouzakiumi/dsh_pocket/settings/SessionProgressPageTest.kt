@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
@@ -17,6 +18,25 @@ import org.junit.Test
 class SessionProgressPageTest {
     @get:Rule val rule = createComposeRule()
     private val s = L10n.of(L10nLocale.En)
+
+    @Test fun theEmbeddedTabKeepsTheSessionBarAndUsesTheExistingReaderForUpdates() {
+        val carrier = ProgressPageCarrier(watchAllowed = true)
+        var progress by mutableStateOf(NativeChatProgress())
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionProgressPage(carrier, "s", s, onBack = {}, running = false, embedded = progress) { true }
+            }
+        }
+        rule.onNodeWithTag("progress-goal").assertExists()
+        rule.onNodeWithText(s.catalogPlanGoal).assertDoesNotExist()
+        rule.onNodeWithContentDescription(s.commonBack).assertDoesNotExist()
+        rule.runOnIdle {
+            carrier.objective = null
+            progress = progress.copy(planPending = true)
+        }
+        rule.onNodeWithTag("progress-goal").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(0, carrier.links) }
+    }
 
     @Test fun showsPlansAndTodosAndOnlySavesAnEditedObjective() {
         val carrier = ProgressPageCarrier()
@@ -91,7 +111,7 @@ class SessionProgressPageTest {
     }
 }
 
-internal class ProgressPageCarrier : DshCarrier {
+internal class ProgressPageCarrier(private val watchAllowed: Boolean = false) : DshCarrier {
     override val kind = "fixture"
     var objective: String? = "fix login"
     private var revision = 1
@@ -106,8 +126,12 @@ internal class ProgressPageCarrier : DshCarrier {
         put("activation", "disarmed")
     }
 
-    override fun allowsEndpoint(endpoint: String) = endpoint != "session/control"
-    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Not supported")
+    var links = 0
+    override fun allowsEndpoint(endpoint: String) = watchAllowed || endpoint != "session/control"
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
+        links++
+        error("Not supported")
+    }
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         calls.add(endpoint)
