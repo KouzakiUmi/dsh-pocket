@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeSettingsSearchIndexTest {
+    @Test fun backupAndRemotePreferencesAreIndividuallyAddressableFromOtherLanguages() {
+        val en = L10n.forTag("en")
+        val zh = L10n.forTag("zh")
+        val index = settingsSearchIndex(en, full)
+        for ((title, key) in listOf(
+            zh.backupTitle to "sessionBackup",
+            zh.remoteAutoConnectOnStartup to "remoteAutoConnectOnStartup",
+            zh.remoteCompactHistory to "remoteCompactHistory",
+            en.computerPairEntry to "computerPairEntry",
+            en.remoteAddSshHost to "remoteAddSshHost",
+        )) {
+            val hit = index.search(title).first()
+            assertEquals("Remote/$key", hit.id)
+            assertEquals(ShellPage.Remote, hit.targetPage())
+            assertTrue(hit.enabled)
+        }
+    }
+
     @Test fun translatedRowKeywordsPointToTheRightPageAndRespectHostAvailability() {
         val s = L10n.forTag("zh")
         val en = L10n.forTag("en")

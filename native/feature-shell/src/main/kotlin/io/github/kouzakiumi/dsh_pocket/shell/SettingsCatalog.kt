@@ -189,6 +189,9 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(Engine, "localEnvUninstall") { it.localEnvUninstall to it.searchKwEngineUninstall }
     row(Remote, "computerPairEntry") { it.computerPairEntry to it.searchKwPairComputer }
     row(Remote, "remoteAddSshHost") { it.remoteAddSshHost to it.searchKwAddSshHost }
+    row(Remote, "remoteAutoConnectOnStartup") { it.remoteAutoConnectOnStartup to it.searchKwRemoteAutoConnect }
+    row(Remote, "remoteCompactHistory") { it.remoteCompactHistory to it.searchKwRemoteCompactHistory }
+    row(Remote, "sessionBackup") { it.backupTitle to it.backupSearchKeywords }
     row(Subagent, "engineSubagentMaxDepth") { it.engineSubagentMaxDepth to it.searchKwSubagentDepth }
     row(AgentLoop, "engineAgentMaxParallelCalls") { it.engineAgentMaxParallelCalls to it.searchKwParallelCalls }
     row(Shell, "engineFieldCommandTimeout") { it.engineFieldCommandTimeout to it.searchKwCommandTimeout }
