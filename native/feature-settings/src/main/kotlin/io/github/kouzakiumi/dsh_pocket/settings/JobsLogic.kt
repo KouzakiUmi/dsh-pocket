@@ -174,7 +174,7 @@ internal fun Exception.jobError(strings: L10n, endpoint: String, fallback: Strin
 }
 
 /** DSH session jobs use the feature API, separate from an external Agent's task channel. */
-internal class JobsClient(private val host: PresetHost, private val sessionId: String) {
+internal class JobsClient(private val host: PresetHost, val sessionId: String) {
     private fun request(jobId: String?) = buildJsonObject {
         putJsonObject("request") {
             put("sessionId", sessionId)
