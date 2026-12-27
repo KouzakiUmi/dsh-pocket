@@ -54,6 +54,8 @@ internal val AGENT_MAX_LIVE_CHOICES = (1..8).toList()
 
 internal enum class AgentSettingsPhase { Loading, Ready, Unsupported, Failed }
 
+internal enum class AgentAuthPage { Login, Keys }
+
 internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext }
 
 internal sealed interface AgentNotice {
@@ -85,6 +87,7 @@ internal data class AgentSettingsState(
     val notice: AgentNotice? = null,
     val detection: Int = 0,
     val detail: String? = null,
+    val authentication: AgentAuthPage? = null,
     val maintenance: AgentMaintenance? = null,
     val outcome: AgentMaintenanceResult? = null,
 )
@@ -146,7 +149,12 @@ internal class AgentSettingsController(
     }
 
     fun select(id: String?) {
-        mutableState.update { it.copy(detail = id, outcome = null, notice = null) }
+        mutableState.update { it.copy(detail = id, authentication = null, outcome = null, notice = null) }
+    }
+
+    /** Preserve only the visible subpage while channel management covers this host's settings. */
+    fun authentication(page: AgentAuthPage?) {
+        mutableState.update { it.copy(authentication = page) }
     }
 
     /** One explicit action against the displayed host snapshot. A lost acknowledgement only triggers a read. */
@@ -215,6 +223,7 @@ internal class AgentSettingsController(
                         refreshing = false,
                         backends = snapshot.backends,
                         detection = generation,
+                        authentication = null,
                         // A read-back made while this list was in flight is newer.
                         live = if (liveAt == liveVersion) snapshot.live.alive() else it.live,
                         loadError = null,

@@ -1,7 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelOfficial
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirect
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportGateway
 import kotlin.time.Duration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -24,6 +29,46 @@ class ModelRoutesTest {
             })
         }
     })
+
+    @Test fun summariesUseOnlyActiveSingleRoutesAndAllPiMemberships(): Unit = runBlocking {
+        directory = """{"channels":[
+            {"id":"a","name":"A","transport":"gateway","uses":["acp:pi","claude"]},
+            {"id":"b","name":"B","transport":"direct","uses":["acp:pi"]}],
+            "targets":[{"backend":"claude","active":"b"},{"backend":"codex","active":"a"},
+            {"backend":"acp:pi","mode":"many","active":"a"},{"backend":"acp:agy","active":null},
+            {"backend":"acp:custom-old","active":"gone"},{"backend":"acp:dsh"}]}"""
+        val data = routes.load()
+        val strings = L10n.forTag("en")
+        assertEquals("B · " + strings.channelTransportDirect, data.agentRouteLabel("claude", strings))
+        assertEquals("A · " + strings.channelTransportGateway, data.agentRouteLabel("codex", strings))
+        assertEquals("A、B", data.agentRouteLabel("acp:pi", strings))
+        assertEquals(strings.channelOfficial, data.agentRouteLabel("acp:agy", strings))
+        assertNull(data.agentRouteLabel("acp:custom-old", strings))
+        assertNull(data.agentRouteLabel("acp:dsh", strings))
+        assertEquals(listOf("channels"), calls.map { it.first })
+    }
+
+    @Test fun directoryLoadDistinguishesErrorsAndNeverReplaysCancelledReads(): Unit = runBlocking {
+        var reads = 0
+        suspend fun result(failure: Exception?) = readAgentChannels(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                assertEquals("channels", op)
+                assertTrue(args.isEmpty())
+                reads++
+                if (failure != null) throw failure
+                return buildJsonObject {}
+            }
+        })
+        for (code in listOf("unknown-op", "unsupported")) {
+            assertSame(AgentChannels.Unsupported, result(DshRemoteException("agent-backends/" + code, "private")))
+        }
+        assertSame(AgentChannels.Failed, result(DshRemoteException("agent-backends/channel-error", "private")))
+        assertSame(AgentChannels.Failed, result(DshTransportException("disconnected")))
+        assertSame(AgentChannels.Failed, result(null))
+        val cancelled = CancellationException("changed host")
+        assertSame(cancelled, runCatching { result(cancelled) }.exceptionOrNull())
+        assertEquals(6, reads)
+    }
 
     @Test fun quickSwitchRequiresTheSameBackendRoutesAndAnActiveOwnerBeforeDispatch(): Unit = runBlocking {
         val before = routes.load()

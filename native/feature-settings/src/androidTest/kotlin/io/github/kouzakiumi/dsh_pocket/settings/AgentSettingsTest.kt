@@ -1,14 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
@@ -16,6 +18,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -34,6 +37,7 @@ class AgentSettingsTest {
     val rule = createComposeRule()
 
     private val host = FakeAgentCarrier()
+    private val strings = L10n.of(L10nLocale.Zh)
 
     private fun show() {
         rule.setContent {
@@ -48,6 +52,112 @@ class AgentSettingsTest {
     }
 
     private fun count(tag: String): Int = rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
+
+    private fun awaitRow(tag: String, label: String) {
+        await(tag)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(tag) and hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun allChannelsOpensTheManagerAndBackendShowsOnlyItsVerifiedAssignmentAfterReturn() {
+        var manager by mutableStateOf(false)
+        var backend by mutableStateOf<String?>(null)
+        var providers = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (manager) ChannelSettings(host, strings, backend, { manager = false })
+                else AgentSettings(host, strings, onBack = {},
+                    onAllChannels = { backend = null; manager = true },
+                    onProviders = { providers++ },
+                    onChannels = { backend = it; manager = true })
+            }
+        }
+        awaitRow("agents-channels", "Work、Home")
+        await("agents-dsh")
+        rule.onNodeWithTag("agents-dsh").performClick()
+        rule.runOnIdle { assertEquals(1, providers) }
+        await("agents-channels")
+        rule.onNodeWithTag("agents-channels").performClick()
+        await("channel-edit-work")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Claude fixture"))
+        rule.onNodeWithText("Claude fixture").performClick()
+        rule.onNodeWithText(strings.commonConfirm).performClick()
+        rule.waitUntil(5_000) { host.assigned && host.ops("channels").size >= 4 }
+        val change = host.ops("channel-use").single()
+        assertEquals("work", change.getValue("channelId").jsonPrimitive.content)
+        assertEquals("claude", change.getValue("backend").jsonPrimitive.content)
+        assertEquals("true", change.getValue("on").jsonPrimitive.content)
+        rule.onNodeWithContentDescription(strings.commonBack).performClick()
+        awaitRow("agents-channels", "Work、Home")
+        await(AgentSettingsTags.backend("claude"))
+        rule.onNodeWithTag(AgentSettingsTags.backend("claude")).performClick()
+        awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
+        rule.onNodeWithTag("agent-settings-channels").performClick()
+        await("channel-all")
+        rule.runOnIdle { assertEquals("claude", backend) }
+        host.assigned = false
+        rule.onNodeWithContentDescription(strings.commonBack).performClick()
+        awaitRow("agent-settings-channels", strings.channelOfficial)
+        assertEquals(1, host.ops("channel-use").size)
+    }
+
+    @Test
+    fun returningFromChannelsRestoresOnlyTheLoginPageOnTheSameHost() {
+        var manager by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (manager) ChannelSettings(host, strings, "claude", { manager = false })
+                else AgentSettings(host, strings, onBack = {}, initialBackend = "claude",
+                    authentication = { request ->
+                        val label = rememberAgentChannelLabel(request.channel, request.backend.id, strings)
+                        Column {
+                            DshSettingsRow("Login", Modifier.testTag("test-login-route"), subtitle = label,
+                                onClick = { if (request.current()) manager = true })
+                            DshSettingsRow("Leave", Modifier.testTag("test-login-back"), onClick = request.back)
+                        }
+                    }, onChannels = {})
+            }
+        }
+        await("agent-settings-sign-in")
+        rule.onNodeWithTag("agent-settings-sign-in").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(strings.channelOfficial).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("test-login-route").performClick()
+        await("channel-all")
+        host.assigned = true
+        rule.onNodeWithContentDescription(strings.commonBack).performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasTestTag("test-login-route") and hasText("Work · " + strings.channelTransportGateway))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("test-login-back").performClick()
+        awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
+        assertTrue(host.ops("channel-use").isEmpty())
+    }
+
+    @Test
+    fun unsupportedAndFailedDirectoriesAreDistinctAndOnlyUnsupportedOffersBackendKeys() {
+        host.channelsError = "unknown-op"
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, strings, onBack = {}, onAllChannels = {}, onChannels = {}, authentication = {})
+            }
+        }
+        awaitRow("agents-channels", strings.modelChannelsUnsupported)
+        rule.onNodeWithTag("agents-dsh").assertDoesNotExist()
+        host.channelsError = "failed"
+        rule.onNodeWithTag(AgentSettingsTags.Refresh).performClick()
+        awaitRow("agents-channels", strings.modelChannelsLoadFailed)
+        rule.onNodeWithText("private reply").assertDoesNotExist()
+        await(AgentSettingsTags.backend("claude"))
+        rule.onNodeWithTag(AgentSettingsTags.backend("claude")).performClick()
+        awaitRow("agent-settings-channels", strings.modelChannelsLoadFailed)
+        rule.onNodeWithTag("agent-settings-keys").assertDoesNotExist()
+        host.channelsError = "unknown-op"
+        await("agent-settings-detect")
+        rule.onNodeWithTag("agent-settings-detect").performClick()
+        await("agent-settings-keys")
+        rule.onNodeWithTag("agent-settings-channels").assertDoesNotExist()
+    }
 
     @Test
     fun backendRowOffersLoginAndRequiresExplicitRemovalThenRedetects() {
@@ -143,6 +253,8 @@ private class FakeAgentCarrier : DshCarrier {
     var managed = false
     @Volatile var installed = true
     @Volatile var maxLive = 2
+    @Volatile var assigned = false
+    @Volatile var channelsError: String? = null
     private val requests = CopyOnWriteArrayList<JsonObject>()
 
     fun ops(op: String) = requests.filter { it.getValue("op").jsonPrimitive.content == op }
@@ -154,11 +266,36 @@ private class FakeAgentCarrier : DshCarrier {
         requests += request
         val op = request.getValue("op").jsonPrimitive.content
         request["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
+        if (op == "channels") channelsError?.let { code ->
+            return DshRpcResult.Ok(buildJsonObject {
+                put("ok", false)
+                putJsonObject("error") { put("code", code); put("message", "private reply") }
+            })
+        }
         return DshRpcResult.Ok(
             buildJsonObject {
                 put("ok", true)
                 putJsonObject("result") {
-                    if (op == "settings") {
+                    if (op == "channels") {
+                        putJsonArray("channels") {
+                            addJsonObject {
+                                put("id", "work")
+                                put("name", "Work")
+                                put("transport", "gateway")
+                                putJsonArray("fits") { add("claude") }
+                            }
+                            addJsonObject { put("id", "home"); put("name", "Home") }
+                        }
+                        putJsonArray("targets") {
+                            addJsonObject {
+                                put("backend", "claude")
+                                put("label", "Claude fixture")
+                                if (assigned) put("active", "work")
+                            }
+                        }
+                    } else if (op == "channel-use") {
+                        assigned = request.getValue("on").jsonPrimitive.content == "true"
+                    } else if (op == "settings") {
                         put("idleMinutes", 10)
                         put("maxLive", maxLive)
                     } else if (op == "install") {

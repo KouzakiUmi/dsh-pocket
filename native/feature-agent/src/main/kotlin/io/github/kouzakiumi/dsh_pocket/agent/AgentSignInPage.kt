@@ -28,7 +28,8 @@ internal val AgentBackendInfo.offerSignIn: Boolean get() =
 @Composable
 fun AgentSignInPage(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
-    onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?, back: () -> Unit,
+    onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
+    channelLabel: (@Composable (AgentChannel, String) -> String?)? = null, back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
@@ -189,6 +190,9 @@ fun AgentSignInPage(
         }
         return
     }
+    val route = if (channelLabel != null && onChannels != null && backend.id != "acp:pi") {
+        key(refresh) { channelLabel(channel, backend.id) }
+    } else null
     if (switch && view != null) AlertDialog(
         onDismissRequest = { switch = false }, title = { Text(s.agentSignInSwitchTitle) },
         text = { Text(s.agentSignInSwitchBody(backend.label)) },
@@ -265,9 +269,8 @@ fun AgentSignInPage(
                         })
                     }
                 }
-                if (onChannels != null && backend.id !in setOf("acp:dsh", "acp:pi") &&
-                    (backend.activeChannel != null || backend.oauth != null)) {
-                    DshSettingsRow(s.agentSettingsChannels, subtitle = backend.activeChannel?.text("name") ?: s.channelOfficial,
+                if (onChannels != null && route != null) {
+                    DshSettingsRow(s.channelSignInRow, Modifier.testTag("sign-in-channels"), subtitle = route,
                         enabled = available, onClick = { if (available && client.active()) onChannels() })
                 } else if (backend.id in agentKeyBackends) {
                     val title = when (backend.id) {

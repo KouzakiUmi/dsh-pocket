@@ -3,21 +3,28 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -36,8 +43,17 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import kotlin.time.Duration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -99,6 +115,63 @@ class AgentScreenTest {
         compose.onNodeWithText(strings.agentGoalPause).assertDoesNotExist()
         compose.onNodeWithTag("agent-goal-pause").performScrollTo().performClick()
         assertEquals(listOf("goal:Resume:null"), recorded())
+    }
+
+    @Test fun channelEntrySurvivesMissingNativeDshAndLoginUsesTheHostTargetRatherThanAnOauthHint() {
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","installed":true,"auth":"missing"},
+                        {"id":"acp:dsh","kind":"acp","installed":true}]}"""
+                    "auth" -> """{"backend":"claude","auth":"missing"}"""
+                    else -> error("Unexpected operation: $op")
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        var providers by mutableStateOf(true)
+        var current = true
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentRoute(carrier, strings, onBack = {}, current = { current },
+                    onChannels = { events += "all" },
+                    channelEntry = { _, open ->
+                        DshSettingsRow("Work、Home", Modifier.testTag("directory-entry"), onClick = open)
+                    },
+                    channelLabel = { _, id -> if (id == "claude") "Work" else null },
+                    onBackendChannels = { events += it },
+                    onProviders = if (providers) ({ events += "providers" }) else null)
+            }
+        }
+        fun waitFor(tag: String) = compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor("directory-entry")
+        compose.onNodeWithTag("directory-entry").performClick()
+        val openProviders = checkNotNull(compose.onNodeWithTag("agents-dsh").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        compose.onNodeWithTag("agents-dsh").performClick()
+        compose.onNodeWithTag(AgentTags.backend("acp:dsh")).assertDoesNotExist()
+        compose.runOnIdle { providers = false }
+        compose.onNodeWithTag("agents-dsh").assertDoesNotExist()
+        compose.runOnIdle { openProviders() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(AgentTags.backend("acp:dsh")))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("directory-entry"))
+        val row = compose.onNodeWithTag("directory-entry")
+        val stale = checkNotNull(row.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        row.performClick()
+        compose.onNodeWithTag("agent-sign-in-claude").performScrollTo().performClick()
+        waitFor("sign-in-channels")
+        compose.waitUntil(5_000) { runCatching { compose.onNodeWithTag("sign-in-channels").assertIsEnabled() }.isSuccess }
+        compose.runOnIdle { stale() }
+        compose.onNodeWithTag("agent-login-keys").assertDoesNotExist()
+        compose.onNodeWithTag("sign-in-channels").assertTextContains("Work").performClick()
+        compose.runOnIdle { current = false }
+        compose.onNodeWithTag("sign-in-channels").performClick()
+        assertEquals(listOf("all", "providers", "all", "claude"), recorded())
     }
 
     @Test fun backendsOfferWhatTheyCanDo() {
