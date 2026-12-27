@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -543,10 +544,15 @@ class ChatScreenTest {
             assertEquals(0, requests)
             screen = screen.copy(sessionReady = true, history = screen.history.copy(loading = true))
         }
+        rule.onNodeWithTag(ChatScreenTags.HistoryHeader).assertHeightIsEqualTo(48.dp)
+        rule.onNodeWithTag(ChatScreenTags.HistoryLoad).assertDoesNotExist()
         rule.runOnIdle {
             assertEquals(0, requests)
             screen = screen.copy(history = screen.history.copy(loading = false))
         }
+        // A host can return no progress. Leave the same slot tappable without polling.
+        rule.onNodeWithTag(ChatScreenTags.HistoryHeader).assertHeightIsEqualTo(48.dp)
+        rule.onNodeWithTag(ChatScreenTags.HistoryLoad).assertIsDisplayed()
         rule.runOnIdle {
             assertEquals(1, requests)
             screen = screen.copy(history = screen.history.copy(error = "failed", oldestSeq = 42))

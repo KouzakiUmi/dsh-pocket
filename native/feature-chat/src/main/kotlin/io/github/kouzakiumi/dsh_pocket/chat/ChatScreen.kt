@@ -270,6 +270,7 @@ fun ChatScreen(
         val timelineState = timeline ?: rememberChatTimelineState()
         val density = LocalDensity.current.density
         val cursor = state.history.oldestSeq
+        var requestedHistory by remember(timelineState, cursor) { mutableStateOf(false) }
         // One automatic request per log cursor. A metadata-only page can advance the
         // cursor without changing any messages. A stalled fetch needs a manual retry.
         LaunchedEffect(timelineState, cursor) {
@@ -283,7 +284,10 @@ fun ChatScreen(
                     currentCallbacks.onLoadHistory != null &&
                     timelineState.nearHistoryStart(screen.items.firstOrNull()?.key, density)
             }.first { it }
-            if (attached.get()) currentCallbacks.onLoadHistory?.invoke()
+            if (attached.get()) {
+                requestedHistory = true
+                currentCallbacks.onLoadHistory?.invoke()
+            }
         }
         val commandDraft by remember(draftState) {
             derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
@@ -465,6 +469,7 @@ fun ChatScreen(
                         historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
                             ChatHistoryHeader(
                                 history = state.history,
+                                requested = requestedHistory,
                                 enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
                                 strings = strings,
                                 onLoadHistory = callbacks.onLoadHistory,
@@ -846,21 +851,29 @@ private fun ChatStatusBanner(
 @Composable
 private fun ChatHistoryHeader(
     history: ChatHistoryState,
+    requested: Boolean,
     enabled: Boolean,
     strings: L10n,
     onLoadHistory: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
+    // Match the original reserved slot. Swapping the idle button and a shorter
+    // loading row would move the first message even before the page arrives.
+    val automatic = history.oldestSeq != null && history.error == null
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs)
+            .heightIn(min = if (automatic) 48.dp else 56.dp)
+            .padding(horizontal = DshSpace.gutter, vertical = if (automatic) 0.dp else DshSpace.xs)
             .testTag(ChatScreenTags.HistoryHeader),
         contentAlignment = Alignment.Center,
     ) {
         when {
+            automatic && history.loading -> {
+                if (currentChatMotion().fluid) FluidLoadingArc(colors.primary)
+                else CircularProgressIndicator(Modifier.size(16.dp), color = colors.primary, strokeWidth = 1.8.dp)
+            }
             history.loading -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
@@ -906,7 +919,7 @@ private fun ChatHistoryHeader(
                     }
                 }
             }
-            history.hasMore && onLoadHistory != null -> TextButton(
+            history.hasMore && onLoadHistory != null && (!automatic || requested) -> TextButton(
                 onClick = onLoadHistory,
                 enabled = enabled,
                 modifier = Modifier.testTag(ChatScreenTags.HistoryLoad),
