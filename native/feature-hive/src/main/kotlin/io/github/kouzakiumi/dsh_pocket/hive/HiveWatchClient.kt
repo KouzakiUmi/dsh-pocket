@@ -211,6 +211,7 @@ class HiveWatchClient internal constructor(
     private val neighbours = LinkedHashMap<String, NeighbourState>()
     private val nodeCards = HashMap<String, NodeCard>()
     private val incomingCards = HashMap<String, NodeCard>()
+    private val incomingRequests = mutableListOf<JsonArray>()
     private var pushJob: Job? = null
     private var reconnectJob: Job? = null
     private var startJob: Job? = null
@@ -566,6 +567,7 @@ class HiveWatchClient internal constructor(
             if (activeLink != null) return@withLock
             gen = ++generation
             incomingCards.clear()
+            incomingRequests.clear()
         }
         _error.value = null
         try {
@@ -600,6 +602,10 @@ class HiveWatchClient internal constructor(
                         if (card.seq > (nodeCards[id]?.seq ?: -1L)) nodeCards[id] = card
                     }
                     incomingCards.clear()
+                    // A returning Node reroutes its subscriptions inside link(), using the previous
+                    // Pocket card. Its first batch can already contain room opens and withdrawals.
+                    for (request in incomingRequests) mesh?.receive(link, request)
+                    incomingRequests.clear()
                     syncNeighbours(link)
                     shouldAnnounce = true
                 }
@@ -805,6 +811,14 @@ class HiveWatchClient internal constructor(
         synchronized(lock) {
             if (closed || gen != generation) return
             val link = activeLink
+            if (link == null && mesh != null) {
+                when (frame[0].strOrNull()) {
+                    "open", "close", "ack" -> {
+                        incomingRequests.add(frame)
+                        return
+                    }
+                }
+            }
             if (link != null && mesh?.receive(link, frame) == true) return
         }
         // "close" retires a channel served to the peer. It must never retire an

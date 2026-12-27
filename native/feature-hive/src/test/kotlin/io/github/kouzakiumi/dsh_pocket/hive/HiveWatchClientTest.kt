@@ -55,6 +55,7 @@ class HiveWatchClientTest {
         val dshStops = mutableListOf<String>()
         var failNextSend = false
         var linkCount = 0
+        var initialFrames = emptyList<String>()
         var linkClosedCount = 0
         var transportClosed = false
         private var frameHandler: ((JsonElement) -> Unit)? = null
@@ -67,6 +68,7 @@ class HiveWatchClientTest {
         override suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink {
             linkCount += 1
             frameHandler = onFrame
+            initialFrames.forEach(::emitFrame)
             return AgentFeedLink(host, { frame ->
                 if (failNextSend) {
                     failNextSend = false
@@ -430,6 +432,39 @@ class HiveWatchClientTest {
             assertEquals(2, transport.rpcs.size)
         } finally {
             client.close()
+        }
+    }
+
+    @Test
+    fun rejoiningPeerCanResumeRoomSubscriptionsInItsInitialHandshakeBatch() = runBlocking {
+        val a = FakeTransport("origin")
+        val b = FakeTransport("desk").apply {
+            initialFrames = listOf(
+                """["open",1,"origin/t/old",{}]""",
+                """["close",1]""",
+                """["open",2,"origin/t/r",{"epoch":"epoch","after":10,"done":10}]""",
+            )
+        }
+        val mesh = HiveMesh()
+        fun watch(t: FakeTransport) = HiveWatchClient(t,
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), selfNodeId = mesh.id, mesh = mesh)
+        val phone = watch(a)
+        val desk = watch(b)
+        try {
+            phone.start()
+            desk.start()
+            val old = a.openChannelFor("origin/t/old")
+            val channel = a.openChannelFor("origin/t/r")
+            assertTrue(a.sentFrames.contains(Json.parseToJsonElement("""["close",$old]""")))
+            assertTrue(a.sentFrames.contains(Json.parseToJsonElement(
+                """["open",$channel,"origin/t/r",{"epoch":"epoch","after":10,"done":10}]""")))
+            a.emitFrame("""["data",$channel,[[11,{"say":"catch up"}]]]""")
+            assertTrue(b.sentFrames.contains(Json.parseToJsonElement("""["data",2,[[11,{"say":"catch up"}]]]""")))
+            b.emitFrame("""["ack",2,"epoch",11]""")
+            assertTrue(a.sentFrames.contains(Json.parseToJsonElement("""["ack",$channel,"epoch",11]""")))
+        } finally {
+            desk.close()
+            phone.close()
         }
     }
 

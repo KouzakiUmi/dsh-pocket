@@ -106,9 +106,16 @@ class HiveBridgeTest {
                 resumed.start()
                 resumed.connection.first { it != null }
                 for (watch in listOf(resumed, first)) {
-                    val log = watch.view.first { view ->
-                        view.rooms[room]?.all?.count { it.say == "Answered by desktop" } == 2
-                    }.rooms.getValue(room).all
+                    val log = withTimeoutOrNull(15_000) {
+                        watch.view.first { view ->
+                            view.rooms[room]?.all?.count { it.say == "Answered by desktop" } == 2
+                        }.rooms.getValue(room).all
+                    } ?: error(listOf(resumed, first).joinToString { client ->
+                        val host = client.source.value
+                        "host=${host.id} connected=${client.connected.value} " +
+                            "peers=${host.neighbours.map { it.id }} " +
+                            "log=${host.rooms[room]?.all?.map { it.by to it.say }}"
+                    })
                     assertEquals(1, log.count { it.id == sent.id })
                     assertEquals(listOf(seat.id), log.dropWhile { it.id != sent.id }.drop(1)
                         .filter { it.say != null }.map { it.by })
@@ -128,7 +135,7 @@ class HiveBridgeTest {
     private class Bridge(name: String = "host") : DshCarrier {
         override val kind = "fixture"
         val roomOpens = java.util.concurrent.atomic.AtomicInteger()
-        private val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        private val root = generateSequence(File(checkNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .first { it.resolve("runtime/tests/fixtures/native-hive.mjs").isFile }
         private val process = ProcessBuilder("node", "runtime/tests/fixtures/native-hive.mjs", name).directory(root)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
