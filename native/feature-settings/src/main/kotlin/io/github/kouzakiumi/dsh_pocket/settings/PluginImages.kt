@@ -3,24 +3,19 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPictureGallery
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPictureSource
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.Base64
 import kotlinx.coroutines.*
@@ -58,13 +53,19 @@ internal suspend fun pluginImageBytes(source: String, asset: (suspend (String) -
 internal fun validPluginPicture(width: Int, height: Int) =
     width in 1..4096 && height in 1..4096 && width.toLong() * height <= 4_000_000L
 
+private suspend fun checkedPicture(source: String, drafts: PluginDrafts, options: BitmapFactory.Options): ByteArray {
+    val bytes = pluginImageBytes(source, drafts.asset)
+    options.inJustDecodeBounds = true
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    require(options.outMimeType in setOf("image/png", "image/jpeg", "image/webp", "image/gif"))
+    require(validPluginPicture(options.outWidth, options.outHeight))
+    return bytes
+}
+
 private suspend fun picture(source: String, drafts: PluginDrafts, side: Int): ImageBitmap = imageGate.withPermit {
     withContext(Dispatchers.Default) {
-        val bytes = pluginImageBytes(source, drafts.asset)
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        require(options.outMimeType in setOf("image/png", "image/jpeg", "image/webp", "image/gif"))
-        require(validPluginPicture(options.outWidth, options.outHeight))
+        val options = BitmapFactory.Options()
+        val bytes = checkedPicture(source, drafts, options)
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
         while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > side) options.inSampleSize *= 2
@@ -109,7 +110,7 @@ internal fun PluginImages(node: ControlNode, drafts: PluginDrafts) {
         Picture(items.first(), drafts, 160, Modifier.size(48.dp).clip(MaterialTheme.shapes.medium), crop = true)
         return
     }
-    var preview by remember(items) { mutableStateOf<Int?>(null) }
+    var preview by remember(drafts, items) { mutableStateOf<Int?>(null) }
     val columns = if (gallery) raw["columns"].panelNumber(3.0).toInt().coerceIn(2, 4) else 1
     val ratio = if (gallery) 1f else raw["aspect"].panelNumber(1.5).takeIf { it in 0.25..4.0 }?.toFloat() ?: 1.5f
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -133,30 +134,13 @@ internal fun PluginImages(node: ControlNode, drafts: PluginDrafts) {
         }
     }
     preview?.let { selected ->
-        Dialog(onDismissRequest = { preview = null }) {
-            val pager = rememberPagerState(initialPage = selected) { items.size }
-            Surface(shape = MaterialTheme.shapes.large) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f)) { i ->
-                        var zoom by remember { mutableFloatStateOf(1f) }
-                        var offset by remember { mutableStateOf(Offset.Zero) }
-                        val transform = rememberTransformableState { scale, pan, _ ->
-                            zoom = (zoom * scale).coerceIn(1f, 4f)
-                            offset = if (zoom > 1f) offset + pan else Offset.Zero
-                        }
-                        Picture(items[i], drafts, 4096, Modifier.fillMaxSize()
-                            .transformable(transform, canPan = { zoom > 1f })
-                            .graphicsLayer {
-                                scaleX = zoom
-                                scaleY = zoom
-                                translationX = offset.x
-                                translationY = offset.y
-                            })
-                    }
-                    items[pager.currentPage].caption?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
-                    TextButton(onClick = { preview = null }) { Text(s.commonClose) }
+        val pictures = remember(drafts, items) {
+            items.map { item ->
+                ChatPictureSource(item.alt, item.caption) {
+                    imageGate.withPermit { checkedPicture(item.src, drafts, BitmapFactory.Options()) }
                 }
             }
         }
+        ChatPictureGallery(pictures, selected, s, plugin = true) { preview = null }
     }
 }

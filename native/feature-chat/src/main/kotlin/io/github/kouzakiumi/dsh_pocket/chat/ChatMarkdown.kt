@@ -64,7 +64,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -91,6 +90,7 @@ data class ChatMarkdownLabels(
     val formula: String = "",
     val imageFallback: String = "",
     val alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
+    val strings: L10n? = null,
 ) {
     fun alertTitle(kind: MarkdownAlertKind): String = alertTitles[kind] ?: kind.name
 
@@ -110,6 +110,7 @@ data class ChatMarkdownLabels(
             formula = formula,
             imageFallback = imageFallback,
             alertTitles = alertTitles,
+            strings = l10n,
         )
     }
 }
@@ -174,13 +175,25 @@ fun ChatMarkdown(
     val tableScrollStates = remember {
         mutableStateMapOf<Int, ScrollState>()
     }
+    val open = LocalChatPictures.current ?: rememberPictureOpener(text, null, visualStrings ?: labels.strings)
 
     val content: @Composable () -> Unit = {
         MarkdownBlockList(
             blocks = parsed.blocks,
             modifier = modifier.fillMaxWidth(),
             onLink = { currentOnLink(it) },
-            onImage = { currentOnImage(it) },
+            onImage = { selected ->
+                val images = markdownPictures(parsed.blocks)
+                val index = images.indexOfFirst { it === selected }
+                if (index >= 0) {
+                    currentOnImage(selected.url)
+                    open(ChatPictureSelection(images.map { picture ->
+                        ChatPictureSource(picture.alt.ifBlank { labels.imageFallback }) {
+                            checkNotNull(decodeDataImageBytes(picture.url))
+                        }
+                    }, index))
+                }
+            },
             labels = labels,
             secondary = secondary,
             useReadingFont = useReadingFont,
@@ -199,12 +212,27 @@ fun ChatMarkdown(
     }
 }
 
+/** Collect only displayed data images, scoped to this reply. Web images stay explicit links. */
+internal fun markdownPictures(blocks: List<MarkdownBlock>): List<MarkdownBlock.Image> = buildList {
+    fun collect(children: List<MarkdownBlock>) {
+        for (block in children) when (block) {
+            is MarkdownBlock.Image -> if (block.safe && block.url.startsWith("data:", ignoreCase = true) &&
+                ChatMarkdownParser.isSafeImageUrl(block.url)) add(block)
+            is MarkdownBlock.BlockQuote -> collect(block.blocks)
+            is MarkdownBlock.Alert -> collect(block.blocks)
+            is MarkdownBlock.ListBlock -> block.items.forEach { collect(it.blocks) }
+            else -> Unit
+        }
+    }
+    collect(blocks)
+}
+
 @Composable
 private fun MarkdownBlockList(
     blocks: List<MarkdownBlock>,
     modifier: Modifier = Modifier,
     onLink: (String) -> Unit,
-    onImage: (String) -> Unit,
+    onImage: (MarkdownBlock.Image) -> Unit,
     labels: ChatMarkdownLabels,
     secondary: Boolean,
     useReadingFont: Boolean,
@@ -376,7 +404,7 @@ private fun MarkdownBlockList(
                         safe = block.safe,
                         fallbackLabel = labels.imageFallback,
                         onLink = onLink,
-                        onImage = onImage,
+                        onImage = { onImage(block) },
                     )
                 }
 
@@ -647,7 +675,7 @@ private fun highlightCodeSimple(code: String, syntax: ThemeSyntaxColors?): Annot
 private fun MarkdownAlertBlock(
     alert: MarkdownBlock.Alert,
     onLink: (String) -> Unit,
-    onImage: (String) -> Unit,
+    onImage: (MarkdownBlock.Image) -> Unit,
     labels: ChatMarkdownLabels,
     useReadingFont: Boolean,
     tableScrollStateFor: (Int) -> ScrollState,
@@ -823,7 +851,7 @@ private fun MarkdownImageBlock(
     safe: Boolean,
     fallbackLabel: String,
     onLink: (String) -> Unit,
-    onImage: (String) -> Unit,
+    onImage: () -> Unit,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
@@ -860,7 +888,6 @@ private fun MarkdownImageBlock(
         if (image == null) {
             Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
         } else {
-            var preview by remember { mutableStateOf(false) }
             AsyncImage(
                 model = image,
                 contentDescription = description,
@@ -868,21 +895,8 @@ private fun MarkdownImageBlock(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
                     .clip(DshShapeTokens.radiusMd)
                     .testTag("markdown_image")
-                    .clickable {
-                        preview = true
-                        onImage(url)
-                    },
+                    .clickable(onClick = onImage),
             )
-            if (preview) {
-                Dialog(onDismissRequest = { preview = false }) {
-                    AsyncImage(
-                        model = image,
-                        contentDescription = description,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().clickable { preview = false },
-                    )
-                }
-            }
         }
     }
 }

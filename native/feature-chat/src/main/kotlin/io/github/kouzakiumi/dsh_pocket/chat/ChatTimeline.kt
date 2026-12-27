@@ -146,7 +146,7 @@ fun ChatTimeline(
         }
     }
 
-    ChatTextScale {
+    TimelinePictureScope(state, loadImage, labels.visualStrings) {
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()

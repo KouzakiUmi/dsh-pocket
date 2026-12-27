@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun galleryUsesOnlyInlineRasterBlocksInOrderAndNeverIncludesWebOrWorkspaceTargets() {
+        val first = MarkdownBlock.Image("First", "data:image/png;base64,dGVzdA==", true)
+        val second = first.copy(alt = "Same data, another position")
+        val rows = listOf(first, first.copy(url = "https://example.com/remote.png"),
+            first.copy(url = "workspace.png"), first.copy(url = "data:image/svg+xml;base64,dGVzdA=="),
+            MarkdownBlock.BlockQuote(listOf(second)), first.copy(safe = false))
+        assertEquals(listOf(first, second), markdownPictures(rows))
+    }
+
 
     @Test
     fun parsesHeadingsListsTasksQuotesAndThematicBreak() {

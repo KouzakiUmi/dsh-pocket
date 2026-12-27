@@ -82,7 +82,9 @@ class PluginControlsComposeTest {
             DshTheme(darkTheme = false) { PluginControl(tree, drafts) }
         }
         compose.onNodeWithTag("plugin-image:view.0").performClick()
-        compose.onNodeWithText(strings.commonClose).assertExists().performClick()
+        compose.onNodeWithTag("attachment-gallery").assertIsDisplayed()
+        compose.onNodeWithContentDescription(strings.commonBack).assertExists().performClick()
+        compose.onNodeWithTag("attachment-gallery").assertDoesNotExist()
         compose.runOnIdle { assertTrue(sent.isEmpty()) }
     }
 

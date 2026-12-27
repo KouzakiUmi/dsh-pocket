@@ -35,6 +35,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
+import io.github.kouzakiumi.dsh_pocket.chat.ZoomableMediaImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -102,6 +103,7 @@ private fun MediaPages(
     val live by rememberUpdatedState(current)
     val messages = remember { SnackbarHostState() }
     var chrome by remember { mutableStateOf(true) }
+    var zoomed by remember(path) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<ViewerFile?>(null) }
     val enabled = !busy && pending == null && !pager.isScrollInProgress
@@ -155,13 +157,14 @@ private fun MediaPages(
     Box(Modifier.fillMaxSize()) {
         HorizontalPager(
             pager, Modifier.fillMaxSize().testTag("media-pager"),
-            userScrollEnabled = !video && !busy && pending == null,
+            userScrollEnabled = !video && !zoomed && !busy && pending == null,
             key = { paths[it] },
         ) { i ->
             val item = paths[i]
             val modifier = if (video) Modifier.safeDrawingPadding().padding(top = 56.dp, bottom = 12.dp) else Modifier
             Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ViewerPage(item, s, files, { live() }, pinned, enabled, { chrome = !chrome }, {
+                ViewerPage(item, s, files, { live() }, pinned, enabled, { chrome = !chrome },
+                    { if (item == path) zoomed = it }, {
                     if (selected != null && item == selected.path) deliver(selected, MediaDestination.Open)
                 }) { stat ->
                     if (stat == null) visible.remove(item)
@@ -252,7 +255,8 @@ internal fun MediaLoading(label: String?, fraction: Float? = null) {
 @Composable
 private fun ViewerPage(
     path: String, s: L10n, files: WorkspaceFileClient, current: () -> Boolean,
-    pinned: MutableMap<String, WorkspaceFileStat>, enabled: Boolean, tap: () -> Unit, open: () -> Unit,
+    pinned: MutableMap<String, WorkspaceFileStat>, enabled: Boolean, tap: () -> Unit,
+    onZoomChanged: (Boolean) -> Unit, open: () -> Unit,
     ready: (WorkspaceFileStat?) -> Unit,
 ) {
     val video = generatedVideo(path)
@@ -318,7 +322,7 @@ private fun ViewerPage(
             }
             file == null -> MediaLoading(if (video) s.mediaVideoLoading else null, progress)
             video -> ChatMediaVideo(file, s, current, enabled, open)
-            else -> ZoomableMediaImage(tap) {
+            else -> ZoomableMediaImage(tap, onZoomChanged = onZoomChanged) {
                 val request = remember(file) {
                     ImageRequest.Builder(context).data(file).size(3072, 3072)
                         .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()

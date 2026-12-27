@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -45,6 +47,46 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun storedPicturesOpenAtTappedIndexRetainOriginalBytesAndRetireWithTheReader() {
+        val s = L10n.forTag("en")
+        val source = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val loader: suspend (ImageAttachment) -> ByteArray = {
+            if (it.attachmentId != "second") error("Unavailable image")
+            source
+        }
+        val host = mutableStateOf<suspend (ImageAttachment) -> ByteArray>(loader)
+        val rows = listOf(UserChatItem(seq = 1, time = 0, text = "message",
+            images = listOf(ImageAttachment("first", "image/png"), ImageAttachment("second", "image/png")),
+            files = listOf(FileAttachment(name = "notes.txt"))))
+        var saved: ChatPicture? = null
+        val actions = object : VisualImageActions {
+            override fun deliver(save: Boolean, capture: suspend () -> androidx.compose.ui.graphics.ImageBitmap) =
+                error("Must save original bytes")
+            override fun original(save: Boolean, picture: ChatPicture) {
+                if (save) saved = picture
+            }
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalVisualImageActions provides actions) {
+                    ChatTimeline(rows, buildChatTimelineLabels(s), loadImage = host.value)
+                }
+            }
+        }
+        rule.onNodeWithTag("attachment-thumb-1").performScrollTo().performClick()
+        rule.onNodeWithText("2 / 2").assertIsDisplayed()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("attachment-picture-1").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription(s.chatSaveToPhotos).performClick()
+        rule.runOnIdle {
+            assertTrue(saved?.original === source)
+            host.value = { source }
+        }
+        rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
+    }
 
     @Test fun aSavedQuestionAnswerShowsMaskedContentWithoutOpeningRawDetails() {
         val secret = "sk-" + "12345678".repeat(4)
