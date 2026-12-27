@@ -119,7 +119,7 @@ private fun inspectPicture(slot: MediaSlot, file: File, type: String, header: By
     options.inJustDecodeBounds = false
     while (max(w, h) / options.inSampleSize > 96) options.inSampleSize *= 2
     val sample = requireNotNull(BitmapFactory.decodeFile(file.path, options))
-    val edge = try { edgeColor(sample) } finally { sample.recycle() }
+    val edge = try { sampledEdgeColor(sample) } finally { sample.recycle() }
     val rotated = type == "jpg" &&
         ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) in 5..8
     val animated = type == "gif" || (type == "webp" && header[20].toInt() and 2 != 0 &&
@@ -154,13 +154,14 @@ private fun inspectVideo(slot: MediaSlot, file: File, poster: File): WallpaperMe
         requireNotNull(frame)
         try {
             poster.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            return WallpaperMedia(slot, file, width, height, edgeColor(frame), poster = poster,
+            return WallpaperMedia(slot, file, width, height, sampledEdgeColor(frame), poster = poster,
                 durationMs = duration, audio = field(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
         } finally { frame.recycle() }
     } finally { reader.release() }
 }
 
-private fun edgeColor(image: Bitmap): Int? {
+/** Average the opaque perimeter of a downsampled wallpaper or shortcut image. */
+fun sampledEdgeColor(image: Bitmap): Int? {
     var red = 0
     var green = 0
     var blue = 0

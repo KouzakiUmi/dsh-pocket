@@ -47,6 +47,47 @@ class ShellShortcutsTest {
     private val launcher = ComponentName(app, NativeMainActivity::class.java)
     private val privateEntry = ComponentName(app, ShellShortcutActivity::class.java)
 
+    @Test fun picturePinOnlyOpensTheAppWithoutAnActionOrAttachment() {
+        val intent = pictureShortcutEntry(app)
+        assertEquals("io.github.kouzakiumi.dsh_pocket.action.OPEN_APP", intent.action)
+        assertNull(intent.extras)
+        assertNull(intent.data)
+        val forward = checkNotNull(ShellShortcuts.handoff(app, intent))
+        assertEquals(launcher, forward.component)
+        assertNull(forward.extras)
+        assertNull(ShellShortcuts.take(forward))
+        assertNull(readShortcutPicture(app, android.net.Uri.parse("file:///private")))
+    }
+
+    @Test fun theAdaptiveLayerExtendsTheSameCropAroundTheMaskedPreview() {
+        val crop = PictureCrop.centered(600, 300)
+        assertEquals(android.graphics.RectF(-108f, 0f, 324f, 216f), crop.destination(600, 300, 216f, false))
+        assertEquals(android.graphics.RectF(-72f, 72f, 504f, 360f), crop.destination(600, 300, 432f, true))
+        val focused = crop.move(600, 300, 2f, 0f, 0f, .75f, .5f)
+        assertEquals(PictureCrop(337.5f, 150f, 150f), focused)
+        val edge = focused.move(600, 300, 10f, -100f, 100f, .5f, .5f)
+        assertEquals(PictureCrop(575f, 25f, 50f), edge)
+        assertEquals(PictureCrop(450f, 150f, 300f), edge.move(600, 300, .01f, 0f, 0f, .5f, .5f))
+    }
+
+    @Test fun replacingOrClosingAPictureRequestInvalidatesEarlierLauncherReceipts() {
+        val pin = PicturePinReceipt(app)
+        val received = mutableListOf<Int>()
+        val old = pin.begin { received += 1 }
+        val current = pin.begin { received += 2 }
+        runCatching { old.send() }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(received.isEmpty())
+        current.send()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(2), received)
+        val closed = pin.begin { received += 3 }
+        pin.clear()
+        runCatching { closed.send() }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(2), received)
+    }
+
     @Test fun theLauncherOnlyPublishesPrivateIntentsAndColdStartKeepsRecentsUntilExplicitLogout() = runBlocking {
         val manager = checkNotNull(app.getSystemService(ShortcutManager::class.java))
         val first = ShellRecent("local.local", "chat", "One")

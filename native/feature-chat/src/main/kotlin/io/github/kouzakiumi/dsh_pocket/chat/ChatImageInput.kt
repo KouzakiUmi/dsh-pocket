@@ -648,6 +648,12 @@ internal fun prepareChatImage(bytes: ByteArray, name: String?): LoadedChatImage?
     return LoadedChatImage(PromptImage.fromBytes(data, type, imageFileName(name, type)), data.size, thumbnail)
 }
 
+/** Shared bounded, orientation-aware decode for local system photo picks. Does not attach or store anything. */
+fun readBoundedPicture(input: InputStream, byteLimit: Int, side: Int): Bitmap? {
+    require(byteLimit > 0 && side > 0)
+    return readAtMost(input, byteLimit)?.let { decodeUpright(it, side) }
+}
+
 internal fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeModern(bytes, side) else decodeLegacy(bytes, side)
 

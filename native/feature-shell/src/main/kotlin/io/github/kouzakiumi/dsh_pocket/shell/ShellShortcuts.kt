@@ -20,6 +20,10 @@ private const val LegacyEntry = "io.github.kouzakiumi.dsh_pocket.shortcuts.Entry
 private const val LegacyAction = "io.github.kouzakiumi.dsh_pocket.action."
 private val updates = ShellShortcutUpdates()
 
+/** Picture pins use the private open-only entry, never a chat, pending draft or host. */
+fun pictureShortcutEntry(context: Context): Intent =
+    Intent(LegacyAction + "OPEN_APP").setComponent(ComponentName(context.packageName, LegacyEntry))
+
 /** Move mutable shortcuts without changing their private intents, names or pinned picture artwork. */
 suspend fun <T> withLauncherChange(context: Context, change: ((ComponentName) -> Boolean) -> T): T =
     withContext(Dispatchers.IO) {
