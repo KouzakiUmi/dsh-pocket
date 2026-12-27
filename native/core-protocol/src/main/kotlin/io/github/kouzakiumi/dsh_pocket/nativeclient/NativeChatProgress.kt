@@ -33,6 +33,8 @@ data class NativeChatProgress(
     val clockSkewMs: Long = 0,
     val rate: NativeTokenRate? = null,
     val rateLimited: Boolean = false,
+    val permissionPreset: String? = null,
+    val agentPreset: String? = null,
 )
 
 /** Null means no control cut yet. A missing resident session asks for a fresh seed, while
@@ -83,6 +85,8 @@ internal class NativeProgressFold(private val base: SessionProjections) {
         todos = todos(jArr(base.values, "todos")),
         planActive = jBool(plan, "active") == true,
         planPending = jBool(plan, "pending") == true,
+        permissionPreset = base.permissionPreset?.takeIf { it.isNotBlank() },
+        agentPreset = base.agentPreset?.takeIf { it.isNotBlank() },
         timeline = if (base.has("timeline")) NativeTimelineProjection.fromWire(
             base.asOfSeq, base.values.opt("timeline"),
         ) else null,
@@ -124,6 +128,8 @@ internal class NativeProgressFold(private val base: SessionProjections) {
             "plan/mode" -> if (event.seq > base.asOfSeq) value = value.copy(
                 planActive = jBool(data, "active") == true, planPending = jBool(data, "pending") == true,
             )
+            "permission/preset" -> if (event.seq > base.asOfSeq && event is PermissionPresetChangedEvent &&
+                event.preset.isNotBlank()) value = value.copy(permissionPreset = event.preset)
         }
     }
 
