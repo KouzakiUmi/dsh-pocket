@@ -112,9 +112,11 @@ fun ChatTimeline(
     val questions = remember(tools) { peerQuestions(tools) }
     val running = layout?.running ?: reader?.running ?: false
     val history = remember(items, running) { VisualReplyHistory(items, running) }
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded) {
+    val artifacts = LocalTurnArtifactCards.current
+    val ends = artifacts?.ends.orEmpty()
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends) {
         timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value)
+            expanded.toSet(), batch.value, ends)
     }
     val keys = display.keys
     val footers = remember(display, turnFootnotes) { display.hiddenFooters(items, turnFootnotes) }
@@ -183,6 +185,7 @@ fun ChatTimeline(
                 contentType = { _, row -> when {
                     row.disclosure != null -> "disclosure"
                     row.peerTalk != null -> "peer-talk"
+                    row.artifactEnd != null -> "artifacts"
                     row.changes != null -> "files"
                     else -> items[row.source].contentType()
                 } },
@@ -195,6 +198,8 @@ fun ChatTimeline(
                         PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
                         footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
                     }
+                } else if (row.artifactEnd != null) {
+                    artifacts?.render?.invoke(row.artifactEnd)
                 } else if (row.changes != null) {
                     TimelineChanges(row.key, row.changes, labels, onFileChange)
                 } else if (summary != null) {

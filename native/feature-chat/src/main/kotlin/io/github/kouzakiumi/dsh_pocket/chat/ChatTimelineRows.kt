@@ -33,11 +33,14 @@ internal sealed interface TimelineDisclosure {
     class Tools(val calls: List<ToolChatItem>) : TimelineDisclosure
 }
 
+class TurnArtifactCards(val ends: Set<Int>, val render: @Composable (Int) -> Unit)
+val LocalTurnArtifactCards = compositionLocalOf<TurnArtifactCards?> { null }
+
 internal data class TimelineRow(
     val key: String, val source: Int, val disclosure: TimelineDisclosure? = null,
     val hideReasoning: Boolean = false,
     val changes: List<ToolChatItem>? = null, val groupedEdit: Boolean = false,
-    val peerTalk: PeerTalk? = null,
+    val peerTalk: PeerTalk? = null, val artifactEnd: Int? = null,
 )
 
 /** The last live batch stays in place between the final result and the next dispatch. */
@@ -96,7 +99,7 @@ private fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
  * visible lazy-list rows, never a stack of empty placeholders or a giant expanded Column. */
 internal fun timelineRows(
     items: List<ChatItem>, keys: List<String>, turns: List<SessionTurn>, running: Boolean,
-    foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null,
+    foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null, artifactEnds: Set<Int> = emptySet(),
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
@@ -222,6 +225,7 @@ internal fun timelineRows(
             }
         }
     }
+    val remaining = artifactEnds.toMutableSet()
     var cursor = 0
     while (cursor < items.size) {
         val first = cursor
@@ -244,6 +248,10 @@ internal fun timelineRows(
             val anchor = (first until end).firstOrNull { (items[it] as? ToolChatItem)?.edit == true }
             if (anchor != null) rows.add(TimelineRow(header("files:" + keys[anchor]), anchor,
                 changes = items.subList(first, end).filterIsInstance<ToolChatItem>()))
+            val seq = turn?.endSeq
+            if (seq != null && remaining.remove(seq)) {
+                rows.add(TimelineRow(header("artifacts:$seq"), end - 1, artifactEnd = seq))
+            }
         }
     }
     return TimelineRows(rows, positions, batch)

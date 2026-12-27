@@ -1923,7 +1923,22 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         actions != null && stillCurrent() && chat.owns(actions) && shown.cwd == workspaceCwd &&
             shown.items.any { it === reply }
     }
-    CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
+    val application = LocalContext.current.applicationContext as? StandaloneChatHost
+    val localFiles = remember(host, model.managedLocal, model.safeMode) {
+        if (model.managedLocal && !model.safeMode) application?.localPermissions else null
+    }
+    val artifactCards = io.github.kouzakiumi.dsh_pocket.settings.rememberTurnArtifactCards(
+        host, frame, chat.id, strings, model.chatView?.hostId ?: model.loginIdentity, localFiles,
+        active = front && actions != null, current = {
+            front && actions != null && stillCurrent() && chat.owns(actions) &&
+                chat.session.state.value.cwd == workspaceCwd && chat.session.state.value.inbox.isEmpty()
+        },
+    ) { text ->
+        ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
+            labels = ChatMarkdownLabels.fromL10n(strings))
+    }
+    CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards,
+        LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
         LocalVisualTimerAlarm provides timer, LocalChatWorkspacePictures provides pictures) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
         openFile = { path -> previewFile(workspaceCwd, path) },

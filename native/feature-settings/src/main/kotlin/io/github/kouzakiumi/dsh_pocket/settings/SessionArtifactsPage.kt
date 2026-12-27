@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.github.kouzakiumi.dsh_pocket.chat.TurnArtifactCards
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,22 +53,60 @@ fun SessionArtifactsPage(
     }
     key(owner, frame.cwd, frame.artifactLog, artifactHost, local) {
         val groups by produceState<List<ArtifactTurn>?>(null) {
-            val log = frame.artifactLog
-            val outputs = if (local == null || log == null) emptyList() else withContext(Dispatchers.IO) {
-                try {
-                    phoneArtifacts(phoneDownloads(), local, current)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-            value = withContext(Dispatchers.Default) {
-                val windows = if (outputs.isEmpty()) emptyMap() else phoneArtifactWindows(log?.trajectory().orEmpty())
-                sessionArtifacts(log?.inputs().orEmpty(), frame.cwd, outputs, windows)
-            }
+            value = artifactGroups(frame, local, current)
         }
         SessionArtifactsContent(owner, frame.cwd, groups, strings, current, onBack, renderMarkdown, artifactHost, local)
+    }
+}
+
+private suspend fun artifactGroups(
+    frame: NativeChatFrame, local: PermissionLocalHost?, current: () -> Boolean,
+): List<ArtifactTurn> {
+    val log = frame.artifactLog
+    val outputs = if (local == null || log == null) emptyList() else withContext(Dispatchers.IO) {
+        try {
+            phoneArtifacts(phoneDownloads(), local, current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    return withContext(Dispatchers.Default) {
+        val windows = if (outputs.isEmpty()) emptyMap() else phoneArtifactWindows(log?.trajectory().orEmpty())
+        sessionArtifacts(log?.inputs().orEmpty(), frame.cwd, outputs, windows)
+    }
+}
+
+/** The chat and the session file directory share ownership, snapshots and hand-off actions.
+ * Rebuild on completed turns or history loads, never on individual streaming chunks. */
+@Composable
+fun rememberTurnArtifactCards(
+    carrier: DshCarrier, frame: NativeChatFrame, sessionId: String, strings: L10n,
+    artifactHost: String?, local: PermissionLocalHost?, active: Boolean, current: () -> Boolean,
+    renderMarkdown: @Composable (String) -> Unit,
+): TurnArtifactCards? {
+    val log = frame.artifactLog ?: return null
+    if (sessionId.isBlank() || frame.session != sessionId) return null
+    val owner = WorkspaceFileOwner(carrier, sessionId)
+    val cwd = frame.cwd
+    val identity = remember(owner, artifactHost) { artifactSnapshotHost(artifactHost) }
+    val live by rememberUpdatedState(current)
+    return key(owner, cwd, identity, local) {
+        var groups by remember { mutableStateOf(emptyMap<Int, ArtifactTurn>()) }
+        LaunchedEffect(log.receivedThrough, frame.oldestSeq, active) {
+            if (!active || !live()) return@LaunchedEffect
+            val loaded = artifactGroups(frame, local) { live() }
+            if (live()) groups = loaded.associateBy { it.endSeq }
+        }
+        if (groups.isEmpty()) null else TurnArtifactCards(groups.keys) { end ->
+            groups[end]?.let { group ->
+                key(owner, cwd, group, identity, local) {
+                    SessionArtifactsContentBody(owner, cwd, listOf(group), strings, { live() }, {},
+                        renderMarkdown, identity, local, inlineGroup = group)
+                }
+            }
+        }
     }
 }
 
@@ -131,6 +174,7 @@ private fun SessionArtifactsContentBody(
     renderMarkdown: (@Composable (String) -> Unit)?,
     artifactHost: String,
     local: PermissionLocalHost?,
+    inlineGroup: ArtifactTurn? = null,
 ) {
     var present by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { present = false } }
@@ -149,14 +193,20 @@ private fun SessionArtifactsContentBody(
     if (opened != null) {
         fun active() = valid() && preview === opened
         val pinned = remember(opened) { source(opened, ::active) }
-        if (pinned != null) SessionArtifactPreview(owner, files, opened.file, pinned, strings, ::active) {
-            preview = null
-        } else WorkspaceArtifactPreview(
-            owner, cwd, opened.group, opened.file, strings,
-            current = { valid() && preview === opened },
-            onBack = { preview = null },
-            renderMarkdown = renderMarkdown,
-        )
+        val content: @Composable () -> Unit = {
+            if (pinned != null) SessionArtifactPreview(owner, files, opened.file, pinned, strings, ::active) {
+                preview = null
+            } else WorkspaceArtifactPreview(
+                owner, cwd, opened.group, opened.file, strings,
+                current = { valid() && preview === opened },
+                onBack = { preview = null },
+                renderMarkdown = renderMarkdown,
+            )
+        }
+        if (inlineGroup == null) content() else Dialog(onDismissRequest = { preview = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) { content() }
+        }
         return
     }
 
@@ -174,7 +224,22 @@ private fun SessionArtifactsContentBody(
         if (valid()) actions.launch(ArtifactTarget.Open)
     }
     val total = remember { groups?.uniqueCount() ?: 0 }
-    list.SaveableStateProvider("artifacts") {
+    if (inlineGroup != null) {
+        InlineArtifactCard(inlineGroup, strings,
+            enabled = { enabled && it.scoped(cwd) && (it.phone == null || local != null) },
+            onPick = { item, options ->
+                if (valid() && enabled) {
+                    if (!options && item.file.previewable(owner, files)) preview = item
+                    else {
+                        selected = item
+                        if (!options && (item.file.phone != null || files.canDownload)) open = true else menu = true
+                    }
+                }
+            },
+            progress = { item ->
+                if (actions != null && row == item) WorkspaceFileProgress(actions.workspace, strings)
+            })
+    } else list.SaveableStateProvider("artifacts") {
         DshSettingsScaffold(
             title = strings.featuresArtifactsTitle,
             onNavigateBack = onBack,
@@ -306,4 +371,48 @@ private fun ArtifactGlyph(code: Int, kind: ArtifactKind? = null) {
     val assets = LocalContext.current.assets
     val family = remember(assets) { DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_DSH_ICONS) }
     Text(code.toChar().toString(), Modifier.clearAndSetSemantics {}, color = tint, fontFamily = family, fontSize = 20.sp)
+}
+
+@Composable
+private fun InlineArtifactCard(
+    group: ArtifactTurn, strings: L10n, enabled: (SessionArtifact) -> Boolean,
+    onPick: (ArtifactRow, Boolean) -> Unit, progress: @Composable (ArtifactRow) -> Unit,
+) {
+    var expanded by rememberSaveable(group.endSeq) { mutableStateOf(false) }
+    val count = group.files.size.toLong()
+    Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("chat-artifacts-" + group.endSeq),
+        color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+        Column {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                ArtifactGlyph(if (group.delivered) 0xe09d else 0xe0be)
+                Text(if (group.delivered) strings.chatDeliveredFiles(count) else strings.chatGeneratedFiles(count),
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            for (index in 0 until if (expanded) group.files.size else minOf(4, group.files.size)) {
+                val row = ArtifactRow(group, index)
+                val file = row.file
+                val ready = enabled(file)
+                DshSettingsRow(file.name, subtitle = file.detail(strings), enabled = ready,
+                    modifier = Modifier.testTag(row.id).combinedClickable(enabled = ready,
+                        onLongClickLabel = strings.chatMoreActions, onLongClick = { onPick(row, true) },
+                        onClick = { onPick(row, false) }),
+                    leading = { ArtifactGlyph(file.kind.glyph, file.kind) },
+                    trailing = {
+                        IconButton({ onPick(row, true) }, enabled = ready, modifier = Modifier.testTag(row.id + "-actions")
+                            .semantics { contentDescription = file.name + ", " + strings.chatMoreActions }) {
+                            ArtifactGlyph(0xe004)
+                        }
+                    })
+                progress(row)
+            }
+            if (count > 4) TextButton({ expanded = !expanded },
+                modifier = Modifier.fillMaxWidth().testTag("chat-artifacts-expand-" + group.endSeq)
+                    .semantics {
+                        contentDescription = if (expanded) strings.chatCollapseFileList else strings.chatExpandAllFiles(count)
+                    }) {
+                Text(if (expanded) strings.commonCollapse else strings.chatAllFiles(count))
+            } else Spacer(Modifier.height(8.dp))
+        }
+    }
 }
