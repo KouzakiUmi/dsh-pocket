@@ -1,16 +1,28 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import io.github.kouzakiumi.dsh_pocket.chat.VisualImageActions
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileStat
 import io.github.kouzakiumi.dsh_pocket.core.protocol.validWorkspaceFilePath
@@ -49,6 +61,76 @@ internal suspend fun deliverMedia(
     context: Context, source: WorkspaceFileClient, paths: List<String>, destination: MediaDestination,
     title: String, current: () -> Boolean,
     expected: Map<String, WorkspaceFileStat> = emptyMap(), progress: (Long, Long?) -> Unit,
+) = deliverFiles(context, paths, destination, title, current) { path, out ->
+    val job = currentCoroutineContext()
+    val saved = source.copyTo(path, out, expected = expected[path]) { done, total ->
+        job.ensureActive()
+        if (!current()) throw CancellationException()
+        progress(done, total)
+    }
+    check(saved.bytes != 0L)
+}
+
+/** A user-initiated export from the visual reader. Never read arbitrary device paths or host URLs. */
+@Composable
+fun rememberVisualImageActions(strings: L10n, current: () -> Boolean): VisualImageActions {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val live by rememberUpdatedState(current)
+    var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<ImageBitmap?>(null) }
+    fun notice(line: String) {
+        if (live()) Toast.makeText(context, line, Toast.LENGTH_SHORT).show()
+    }
+    suspend fun send(image: ImageBitmap, save: Boolean) {
+        val destination = if (save) MediaDestination.Gallery else MediaDestination.Share
+        deliverFiles(context, listOf("DSH-${System.currentTimeMillis()}.png"), destination, strings.commonShare, { live() }) { _, out ->
+            check(image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out))
+        }
+        if (save) notice(strings.chatImageSavedToPhotos)
+    }
+    fun work(save: Boolean, run: suspend () -> Unit) {
+        if (!live() || busy) return
+        busy = true
+        scope.launch {
+            try {
+                run()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice(if (save) strings.chatImageSaveFailed else strings.chatShareFailed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val image = pending
+        pending = null
+        if (image != null && live()) {
+            if (granted) work(true) { send(image, true) }
+            else notice(strings.chatImageStorageDenied)
+        }
+    }
+    return remember(context, strings, scope, permission) {
+        VisualImageActions { save, capture ->
+            if (pending == null) work(save) {
+                val image = capture()
+                if (live()) {
+                    val access = Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    if (save && Build.VERSION.SDK_INT < 29 && context.checkSelfPermission(access) != PackageManager.PERMISSION_GRANTED) {
+                        pending = image
+                        permission.launch(access)
+                    } else send(image, save)
+                }
+            }
+        }
+    }
+}
+
+private suspend fun deliverFiles(
+    context: Context, paths: List<String>, destination: MediaDestination, title: String, current: () -> Boolean,
+    render: suspend (String, OutputStream) -> Unit,
 ) {
     require(paths.isNotEmpty() && paths.all(::validWorkspaceFilePath))
     val staged = mutableListOf<File>()
@@ -62,11 +144,7 @@ internal suspend fun deliverMedia(
                 }
                 suspend fun write(out: OutputStream) {
                     checkOwner()
-                    val saved = source.copyTo(path, out, expected = expected[path], progress = { done, total ->
-                        checkOwner()
-                        progress(done, total)
-                    })
-                    check(saved.bytes != 0L)
+                    render(path, out)
                     checkOwner()
                 }
                 checkOwner()
