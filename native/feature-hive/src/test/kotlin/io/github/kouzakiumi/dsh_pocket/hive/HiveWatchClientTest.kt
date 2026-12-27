@@ -34,6 +34,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -428,6 +429,86 @@ class HiveWatchClientTest {
             assertEquals(2, transport.rpcs.size)
         } finally {
             client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun mapUsesDirectDevicesForNewWorkAndModelsButSendsMessagesThroughTheRoomHolder(): Unit = runBlocking {
+        val a = FakeTransport("phone")
+        val b = FakeTransport("desk") { _, _ -> Json.parseToJsonElement("""{"room":"r"}""") }
+        fun watch(transport: FakeTransport) = HiveWatchClient(transport,
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), across = false)
+        val phone = watch(a)
+        val desk = watch(b)
+        try {
+            phone.start()
+            desk.start()
+            val primary = a.openChannelFor("phone/hive")
+            val peer = b.openChannelFor("desk/hive")
+            a.emitFrame("""["data",$primary,[[1,{"here":{"id":"phone","agents":[{"id":"codex"}]}}]]]""")
+            b.emitFrame("""["data",$peer,[[1,{"here":{"id":"desk","agents":[{"id":"codex"}]}}]]]""")
+            val owner = checkNotNull(phone.connection.value)
+            val remote = checkNotNull(desk.connection.value)
+            val owners = mapOf("phone" to owner, "desk" to remote)
+            fun displayed(): HiveHostView {
+                phone.peer(desk, desk.source.value)
+                return phone.current(owner)
+            }
+            fun cell(snapshot: HiveHostView) = snapshot.withNeighbourRooms().overview(emptySet())
+                .members.single { it.node == "desk" }
+            fun destination(view: HiveHostView) =
+                checkNotNull(phone.mapDestination(view, owners, cell(view), emptySet()))
+            suspend fun send(to: HiveMapDestination, text: String) =
+                to.client.speakTo(to.owner, to.member, text, null, emptySet(), false)
+
+            val first = displayed()
+            val idle = destination(first)
+            assertTrue(idle.client === desk)
+            assertEquals(1, cell(first).device)
+            assertEquals(0, idle.member.device)
+            send(idle, "Review")
+            assertTrue(a.rpcs.isEmpty())
+            assertEquals("room-open", b.rpcs.single().op)
+            assertEquals(Json.parseToJsonElement("""["codex"]"""), b.rpcs.single().args["agents"])
+            assertFalse("cwd" in b.rpcs.single().args)
+
+            val records = """[1,{"id":"o","at":[1],"open":{"title":"Review"}}],
+                [2,{"id":"s","at":[2],"seat":{"id":"reviewer","agent":"codex","node":"desk"}}]"""
+            val channel = b.openChannelFor("desk/t/r")
+            b.emitFrame("""["data",$channel,[$records]]""")
+            b.emitFrame("""["data",$peer,[[2,{"here":{"id":"desk","agents":[{"id":"codex"}],
+                "sessions":[{"key":"codex/1","room":"r","seat":"reviewer"}]}}]]]""")
+            val peerOnly = displayed()
+            assertTrue(runCatching { send(idle, "stale") }.isFailure)
+            send(destination(peerOnly), "again")
+            assertEquals("room-say", b.rpcs.last().op)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","to":"reviewer","text":"again"}"""), b.rpcs.last().args)
+            assertEquals(remote, phone.mapSeat(peerOnly, owners, "r", "reviewer", HiveSeatPanel.Mode)?.owner)
+
+            a.emitFrame("""["data",$primary,[[2,{"room":"r"}]]]""")
+            val localChannel = a.openChannelFor("phone/t/r")
+            a.emitFrame("""["data",$localChannel,[$records]]""")
+            val shared = displayed()
+            val role = destination(shared)
+            assertTrue(role.client === phone)
+            send(role, "shared")
+            assertEquals("room-say", a.rpcs.single().op)
+            assertEquals(owner, phone.mapSeat(shared, owners, "r", "reviewer", HiveSeatPanel.Mode)?.owner)
+            val model = checkNotNull(phone.mapSeat(shared, owners, "r", "reviewer", HiveSeatPanel.Model))
+            assertEquals(remote, model.owner)
+            assertEquals("codex/1", model.target.key)
+            val replaced = owners + ("desk" to HiveConnection("desk"))
+            assertNull(phone.mapSeat(shared, replaced, "r", "reviewer", HiveSeatPanel.Model))
+            assertNull(phone.mapDestination(peerOnly, replaced, cell(peerOnly), emptySet()))
+            assertNull(phone.mapDestination(shared, replaced, cell(shared), emptySet()))
+            assertFalse(cell(shared).copy(room = null, seat = null).canSpeak(shared, emptySet()))
+            phone.peer(desk, null)
+            assertNull(phone.mapDestination(peerOnly, owners, cell(peerOnly), emptySet()))
+            assertNull(phone.mapDestination(first, owners, cell(first), emptySet()))
+            assertEquals(2, b.rpcs.size)
+        } finally {
+            desk.close()
+            phone.close()
         }
     }
 

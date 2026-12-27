@@ -215,8 +215,7 @@ internal fun HiveConnected(
     // Retire dialogs, busy flags and delayed callbacks even on a same-id reconnect.
     var actionError by remember(client, owner) { mutableStateOf<String?>(null) }
     var work by remember(client, owner) { mutableStateOf<HiveWorkTarget?>(null) }
-    var managing by remember(client, owner) { mutableStateOf<HiveSeatTarget?>(null) }
-    var memberPanel by remember(client, owner) { mutableStateOf(HiveSeatPanel.Member) }
+    var managing by remember(client, owner) { mutableStateOf<HiveManagedSeat?>(null) }
     var stopping by remember(client, owner) { mutableStateOf<StopTarget?>(null) }
     val pending = remember(client, owner) { mutableStateMapOf<List<String>, HiveConnection>() }
 
@@ -302,6 +301,20 @@ internal fun HiveConnected(
     }
     LaunchedEffect(asks, askOwners) {
         answered.keys.filterNot { it in asks && answered[it] === askOwners[it.nodeId] }.forEach { answered.remove(it) }
+    }
+
+    fun mapDestination(member: HiveOverviewMember): HiveMapDestination? {
+        val dest = client.mapDestination(host, askOwners, member, latestDisabled) ?: return null
+        if (dest.client !== client && network?.direct(dest.owner.hostId)?.owner !== dest.owner) return null
+        return dest
+    }
+
+    fun localWatch(destination: HiveConnection): Boolean = if (destination === owner) latestLocal
+        else network?.direct(destination.hostId)?.profile == "local.local"
+
+    fun manageSeat(id: String, seat: String, panel: HiveSeatPanel) {
+        managing = client.mapSeat(host, askOwners, id, seat, panel)
+        if (managing == null) actionError = strings.sessionModelUnavailable
     }
 
     fun visitPeer(node: String, agent: String, shown: HiveHostSession?) {
@@ -447,25 +460,33 @@ internal fun HiveConnected(
             }
         }
 
-        managing?.let { target ->
-            if (host.seatTarget(target.room, target.seat) != target || roomId != null && target.room != roomId) {
-                LaunchedEffect(target) {
-                    if (managing == target) {
+        managing?.let { controls ->
+            val target = controls.target
+            val source = client.directSource(target.host)
+            val direct = source?.view?.value
+            val local = localWatch(controls.owner)
+            if (source == null || direct == null || askOwners[target.host] !== controls.owner ||
+                source.connection.value !== controls.owner || direct.seatTarget(target.room, target.seat) != target ||
+                roomId != null && target.room != roomId) {
+                LaunchedEffect(controls) {
+                    if (managing == controls) {
                         managing = null
                         actionError = strings.sessionModelUnavailable
                     }
                 }
-            } else key(owner, target, isLocalHost) {
-                val member = remember { client.member(owner, target, isLocalHost) }
+            } else key(controls, local) {
+                val member = remember { source.member(controls.owner, target, local) }
                 fun withSeat(action: (HiveHostView) -> Unit) {
-                    if (client.connection.value !== owner || managing != target) return
+                    // Only the full member sheet exposes the room's editor and task actions.
+                    if (source !== client || client.connection.value !== owner || managing != controls) return
                     val latest = client.view.value
                     if (latest.seatTarget(target.room, target.seat) != target) return
                     managing = null
                     action(latest)
                 }
                 HiveSeatSheet(
-                    member, host, disabledLocally, strings, onDismiss = { managing = null }, panel = memberPanel,
+                    member, direct, if (source === client) disabledLocally else emptySet(), strings,
+                    onDismiss = { managing = null }, panel = controls.panel,
                     onSayTo = { withSeat {
                         selectedRoomId = target.room
                         selectedCellId = null
@@ -533,12 +554,18 @@ internal fun HiveConnected(
         }) else null,
         changeMode = { member, mode, risk ->
             check(selectedRoomId == null && selectedCellId == member.id)
-            client.setMapMode(owner, member, mode, risk, latestLocal)
+            val destination = checkNotNull(mapDestination(member))
+            check(destination.member.session?.mode == member.session?.mode &&
+                destination.member.session?.syntheticBypass == member.session?.syntheticBypass)
+            destination.client.setMapMode(destination.owner, destination.member, mode, risk, localWatch(destination.owner))
         },
-        canSend = { member -> member.canSpeak(host, disabledLocally) },
+        canSend = { member -> mapDestination(member) != null },
         send = { member, text ->
             check(selectedRoomId == null && selectedCellId == member.id)
-            client.speakTo(owner, member, text, defaultCwd, latestDisabled, latestLocal)
+            val destination = checkNotNull(mapDestination(member))
+            val here = destination.client === client
+            destination.client.speakTo(destination.owner, destination.member, text, defaultCwd.takeIf { here },
+                if (here) latestDisabled else emptySet(), localWatch(destination.owner))
         },
         newChat = if (onNewMemberChat == null) null else ({ member ->
             val latest = client.view.value
@@ -596,12 +623,7 @@ internal fun HiveConnected(
                     onAssign = if (roomOwner != null) ({ id, task ->
                         work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
                     }) else null,
-                    onSelectRoom = { id ->
-                        val direct = if (host.rooms[id]?.size ?: 0 > 0) null else host.neighbours.firstOrNull {
-                            (it.rooms[id]?.size ?: 0) > 0 && network?.direct(it.id) != null
-                        }
-                        openAt(direct?.id ?: host.id, id)
-                    },
+                    onSelectRoom = { id -> openAt(host.roomHolder(id, askOwners) ?: host.id, id) },
                     onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ::openMember else null,
                     onPeerChat = if (switchHost != null) ({ node, session ->
                         if (network?.direct(node)?.client === network?.primary) {
@@ -618,15 +640,9 @@ internal fun HiveConnected(
                     onSelectTab = { activeTab = it },
                     onSelectCell = { selectedCellId = it },
                     onSelectDevice = { selectedDeviceIndex = it },
-                    onManageSeat = if (roomOwner != null) ({ id, seat, panel ->
-                        memberPanel = panel
-                        managing = host.seatTarget(id, seat)
-                        if (managing == null) actionError = strings.sessionModelUnavailable
-                    }) else null,
+                    onManageSeat = if (roomOwner != null) ({ id, seat, panel -> manageSeat(id, seat, panel) }) else null,
                     onManageMember = if (roomOwner != null) ({ id, seat ->
-                        memberPanel = HiveSeatPanel.Member
-                        managing = host.seatTarget(id, seat)
-                        if (managing == null) actionError = strings.sessionModelUnavailable
+                        manageSeat(id, seat, HiveSeatPanel.Member)
                     }) else null,
                     onAnswerAsk = { response ->
                         answer(response.nodeId, response.sessionKey, response.askId, response)

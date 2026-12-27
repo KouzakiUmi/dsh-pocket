@@ -145,11 +145,74 @@ internal fun HiveMemberTalk(id: String, snapshot: HiveOverview, s: L10n, now: Lo
 }
 
 internal fun HiveOverviewMember.canSpeak(host: HiveHostView, disabled: Set<String>): Boolean {
-    if (room == null) return HiveCandidate(node, agent) in host.candidates(disabled)
+    if (room == null) return session?.room == null && session?.seat == null &&
+        HiveCandidate(node, agent) in host.candidates(disabled)
     val current = host.seatTarget(room, seat ?: return false) ?: return false
     if (current.node != node || current.agent != agent || current.key != session?.key && node == host.id) return false
     val member = host.rooms[room]?.view()?.seats?.get(seat) ?: return false
     return host.canAddress(member, disabled)
+}
+
+/** Choose a real room holder. A replica in the merged display never authorizes a write. */
+internal fun HiveHostView.roomHolder(room: String, owners: Map<String, HiveConnection>): String? {
+    if (id in owners && (rooms[room]?.size ?: 0) > 0) return id
+    return neighbours.firstOrNull { it.id in owners && (it.rooms[room]?.size ?: 0) > 0 }?.id
+}
+
+internal data class HiveManagedSeat(val owner: HiveConnection, val target: HiveSeatTarget, val panel: HiveSeatPanel)
+
+/** Modes are room operations. A model belongs to the actual session on the seat's device. */
+internal fun HiveWatchClient.mapSeat(
+    host: HiveHostView, owners: Map<String, HiveConnection>, room: String, seat: String, panel: HiveSeatPanel,
+): HiveManagedSeat? {
+    val root = owners[host.id] ?: return null
+    if (connection.value !== root) return null
+    val visible = host.withNeighbourRooms().seatTarget(room, seat) ?: return null
+    val selected = if (panel == HiveSeatPanel.Model && visible.node in owners) visible.node
+        else host.roomHolder(room, owners) ?: return null
+    val source = directSource(selected) ?: return null
+    val owner = owners[selected] ?: return null
+    if (source.connection.value !== owner || panel == HiveSeatPanel.Member && owner !== root) return null
+    val target = source.view.value.seatTarget(room, seat) ?: return null
+    if (target.host != selected || target.node != visible.node || target.agent != visible.agent) return null
+    if (target.host == target.node && host.place(selected)?.seatTarget(room, seat) != target) return null
+    return HiveManagedSeat(owner, target, panel)
+}
+
+internal data class HiveMapDestination(
+    val client: HiveWatchClient, val owner: HiveConnection, val member: HiveOverviewMember,
+)
+
+/** A direct member with no room receives the first message on its own host. Only a
+ * mesh-only member needs the original watch and an agent@node address. */
+internal fun HiveWatchClient.mapDestination(
+    host: HiveHostView, owners: Map<String, HiveConnection>, member: HiveOverviewMember, disabled: Set<String>,
+): HiveMapDestination? {
+    val root = owners[host.id] ?: return null
+    if (connection.value !== root) return null
+    if (member.node in owners && directSource(member.node)?.connection?.value !== owners[member.node]) return null
+    val node = when {
+        member.room != null -> host.roomHolder(member.room, owners) ?: return null
+        member.node in owners -> member.node
+        directSource(member.node) != null -> return null // A direct host is still changing owners.
+        else -> host.id
+    }
+    val source = directSource(node) ?: return null
+    val owner = owners[node] ?: return null
+    if (source.connection.value !== owner) return null
+    val latest = source.view.value
+    if (latest.id != node) return null
+    val exclusions = if (source === this) disabled else emptySet()
+    // Cell ids are relative to each watch's device order. Resolve the same seat again
+    // without passing a positional id from one computer to another.
+    val here = if (source === this) member else {
+        latest.withNeighbourRooms().overview(exclusions).members.singleOrNull {
+            it.node == member.node && it.agent == member.agent && it.room == member.room &&
+                it.seat == member.seat && it.session?.key == member.session?.key
+        } ?: return null
+    }
+    if (!here.canSpeak(latest, exclusions)) return null
+    return HiveMapDestination(source, owner, here)
 }
 
 /** Say to this member if there is a direct room. A disappearing seat never turns into a new room. */
@@ -194,8 +257,11 @@ internal fun HiveMapMemberPanel(
     val writable = live && map?.canSend?.invoke(member) == true
     val mode = session?.mode ?: view?.seats?.get(seat)?.mode
     val manage = actions.onManageSeat?.takeIf { writable && view != null }
+    val peerProfile = LocalHiveProfiles.current[member.node]
+    val direct = member.device == 0 || !peerProfile.isNullOrBlank()
+    val local = if (member.device == 0) map?.local == true else peerProfile == "local.local"
     val change = map?.changeMode?.takeIf {
-        live && if (room != null) writable else member.device == 0 && session != null && session.room == null
+        live && if (room != null) writable else direct && session != null && session.room == null
     }
     if (manage != null && room != null && seat != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -219,7 +285,7 @@ internal fun HiveMapMemberPanel(
     } else if (change != null) {
         var changing by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
-        HiveModeButton(member.name, member.agent, mode, map?.local == true && member.device == 0 && member.agent == "dsh",
+        HiveModeButton(member.name, member.agent, mode, local && member.agent == "dsh",
             s, !changing, "hive-map-mode") { next, risk ->
             if (!changing) {
                 changing = true
@@ -292,7 +358,7 @@ internal fun HiveMapMemberPanel(
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 shape = MaterialTheme.shapes.extraLarge, textStyle = MaterialTheme.typography.bodyMedium,
                 placeholder = { Text(s.hiveSayTo(name), maxLines = 1, overflow = TextOverflow.Ellipsis) })
-            FilledIconButton(::send, enabled = !sending && draft.isNotBlank(),
+            FilledIconButton({ send() }, enabled = !sending && draft.isNotBlank(),
                 modifier = Modifier.size(42.dp).testTag("hive-map-send").semantics { contentDescription = s.hiveSend }) {
                 if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Text("↑", style = MaterialTheme.typography.titleLarge)
