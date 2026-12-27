@@ -9,6 +9,8 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProv
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -1157,6 +1159,81 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun draggingHistoryDismissesTheKeyboardOnceButPullingPastTheEdgeDoesNot() {
+        val rows = (1..80).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+        var hidden = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() = Unit
+            override fun hide() { hidden++ }
+        }
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    ChatTimeline(rows, labels(), Modifier.height(320.dp), state = timeline)
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        list.performScrollToIndex(40)
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            assertEquals(0, hidden)
+        }
+        list.performTouchInput { swipeDown() }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.firstVisibleItemIndex < 40)
+            assertEquals(1, hidden)
+        }
+        list.performScrollToIndex(0)
+        list.performTouchInput { swipeDown() }
+        rule.runOnIdle {
+            assertEquals(0, timeline.listState.firstVisibleItemIndex)
+            assertEquals(0, timeline.listState.firstVisibleItemScrollOffset)
+            assertEquals(1, hidden)
+        }
+    }
+
+    @Test fun streamingWaitsForEveryFingerAndResumesAfterTheLastRelease() {
+        var text by mutableStateOf("line\n".repeat(18))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(motion = ChatMotion(fluid = true))) {
+                    timeline = rememberChatTimelineState()
+                    ChatTimeline(listOf(AssistantChatItem("a", text, "", streaming = true)), labels(),
+                        Modifier.height(280.dp), state = timeline)
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        val offset = rule.runOnIdle { timeline.listState.firstVisibleItemScrollOffset }
+        val before = rule.runOnIdle { timeline.userScrollGeneration }
+        list.performTouchInput {
+            down(0, center)
+            down(1, center.copy(x = center.x + 20f))
+            up(0)
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.touching)
+            assertTrue(timeline.userScrollGeneration > before)
+            text += "another\n"
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.canScrollForward)
+            assertEquals(offset, timeline.listState.firstVisibleItemScrollOffset)
+            text += "last\n"
+        }
+        rule.runOnIdle { assertEquals(offset, timeline.listState.firstVisibleItemScrollOffset) }
+        list.performTouchInput { up(1) }
+        rule.runOnIdle {
+            assertFalse(timeline.touching)
+            assertFalse(timeline.listState.canScrollForward)
+            assertTrue(timeline.pinned)
+        }
+    }
+
     @Test fun userDragUnpinsUntilReaderReturnsToBottom() {
         val items = (1..40).map { index ->
             UserChatItem(seq = index, time = 0, text = "row $index", images = emptyList(), files = emptyList())
@@ -1192,32 +1269,28 @@ class ChatTimelineTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 timelineState = rememberChatTimelineState()
-                ChatTimeline(items = visible, labels = labels(), state = timelineState)
+                ChatTimeline(items = visible, labels = labels(), modifier = Modifier.height(280.dp), state = timelineState)
             }
         }
-        rule.waitForIdle()
         rule.runOnIdle {
-            CoroutineScope(Dispatchers.Main).launch {
-                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
-            }
+            assertTrue(timelineState.listState.firstVisibleItemIndex > 10)
+            timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
         }
-        rule.waitUntil {
-            timelineState.listState.firstVisibleItemIndex == 10 &&
-                timelineState.listState.firstVisibleItemScrollOffset > 0
+        rule.runOnIdle {
+            val list = timelineState.listState
+            assertEquals(10, list.firstVisibleItemIndex)
+            assertEquals(16, list.firstVisibleItemScrollOffset)
+            assertEquals("a11", list.layoutInfo.visibleItemsInfo.single { it.index == 10 }.key)
+            assertFalse(timelineState.pinned)
+            visible = (0..4).map { AssistantChatItem(id = "a$it", text = "row $it", reasoning = "", seq = it) } + items
         }
-        rule.runOnIdle { timelineState.onUserScroll() }
-        assertFalse(timelineState.pinned)
-        val anchorKey = timelineState.listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.index == timelineState.listState.firstVisibleItemIndex }?.key
-        val anchorOffset = timelineState.listState.firstVisibleItemScrollOffset
-
-        rule.runOnIdle { visible = (0..4).map { AssistantChatItem(id = "a$it", text = "row $it", reasoning = "", seq = it) } + items }
-        rule.waitForIdle()
-        rule.waitUntil {
-            timelineState.listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index == timelineState.listState.firstVisibleItemIndex }?.key == anchorKey
+        rule.runOnIdle {
+            val list = timelineState.listState
+            assertEquals(15, list.firstVisibleItemIndex)
+            assertEquals(16, list.firstVisibleItemScrollOffset)
+            assertEquals("a11", list.layoutInfo.visibleItemsInfo.single { it.index == 15 }.key)
+            assertFalse(timelineState.pinned)
         }
-        assertEquals(anchorOffset, timelineState.listState.firstVisibleItemScrollOffset)
     }
 
     @Test fun programmaticHistoryScrollUnpins() {
@@ -1226,21 +1299,20 @@ class ChatTimelineTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 timelineState = rememberChatTimelineState()
-                ChatTimeline(items = items, labels = labels(), state = timelineState)
+                ChatTimeline(items = items, labels = labels(), modifier = Modifier.height(280.dp), state = timelineState)
             }
         }
-        rule.waitForIdle()
         rule.runOnIdle {
-            CoroutineScope(Dispatchers.Main).launch {
-                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
-            }
+            assertTrue(timelineState.listState.firstVisibleItemIndex > 10)
+            timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
         }
-        rule.waitUntil {
-            timelineState.listState.firstVisibleItemIndex == 10 &&
-                timelineState.listState.firstVisibleItemScrollOffset > 0 &&
-                !timelineState.pinned
+        rule.runOnIdle {
+            val list = timelineState.listState
+            assertEquals(10, list.firstVisibleItemIndex)
+            assertEquals(16, list.firstVisibleItemScrollOffset)
+            assertEquals("a11", list.layoutInfo.visibleItemsInfo.single { it.index == 10 }.key)
+            assertFalse(timelineState.pinned)
         }
-        assertFalse(timelineState.pinned)
     }
 
     @Test fun emptyReloadPinsReplacementSession() {
@@ -1249,16 +1321,21 @@ class ChatTimelineTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 timelineState = rememberChatTimelineState()
-                ChatTimeline(items = visible, labels = labels(), state = timelineState)
+                ChatTimeline(items = visible, labels = labels(), modifier = Modifier.height(280.dp), state = timelineState)
             }
         }
         rule.runOnIdle {
             visible = (1..30).map { AssistantChatItem(id = "old$it", text = "old $it", reasoning = "", seq = it) }
         }
-        rule.waitForIdle()
+        rule.runOnIdle {
+            assertTrue(timelineState.listState.canScrollBackward)
+            assertFalse(timelineState.listState.canScrollForward)
+        }
         rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeDown() }
-        rule.waitForIdle()
-        assertFalse(timelineState.pinned)
+        rule.runOnIdle {
+            assertTrue(timelineState.listState.canScrollForward)
+            assertFalse(timelineState.pinned)
+        }
 
         rule.runOnIdle { visible = emptyList() }
         rule.waitForIdle()

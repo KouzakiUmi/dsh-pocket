@@ -10,6 +10,15 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.exp
+import kotlin.math.roundToInt
+
+/** Flutter chat_list_follow.dart uses a 70 ms time constant for a new line.
+ * Use frame time and whole pixels so a slow last pixel cannot stall scrolling. */
+internal fun chatFollowStep(gap: Int, elapsedNanos: Long): Int {
+    if (gap <= 0) return 0
+    return (gap * (1 - exp(-elapsedNanos / 70_000_000.0))).roundToInt().coerceIn(1, gap)
+}
 
 internal data class TimelinePosition(val first: Int, val offset: Int, val count: Int, val viewport: IntSize) {
     fun movedUpFrom(previous: TimelinePosition?): Boolean =
