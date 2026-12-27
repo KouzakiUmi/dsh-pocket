@@ -14,6 +14,42 @@ internal fun uncertainDelivery(error: Exception, attached: Boolean) =
     error is DshTransportException || error is DshCarrierLostException ||
         attached && error is DshRemoteException && error.code == "RESPONSE_TOO_LARGE"
 
+internal enum class ChatStopResult { Idle, TimedOut, Refused }
+
+/** A lost registration is never a failed stop on which the UI may choose to steer. */
+internal suspend fun stopForDelivery(
+    current: () -> Boolean, stop: suspend () -> Unit, awaitIdle: suspend () -> Boolean,
+): ChatStopResult {
+    fun requireLive() { if (!current()) throw RetiredSessionOperation() }
+    requireLive()
+    try {
+        stop()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        requireLive()
+        if (failure is DshHttpException && failure.requiresSignIn) throw failure
+        return ChatStopResult.Refused
+    }
+    requireLive()
+    val idle = awaitIdle()
+    requireLive()
+    return if (idle) ChatStopResult.Idle else ChatStopResult.TimedOut
+}
+
+internal suspend fun Conversation.stopForDelivery(owner: SessionActions, current: () -> Boolean): ChatStopResult {
+    stopping = true
+    try {
+        return stopForDelivery(current, owner.commands::cancel) {
+            withTimeoutOrNull(10_000) {
+                session.state.first { it.actions !== owner || !it.running }
+            }?.running == false
+        }
+    } finally {
+        stopping = false
+    }
+}
+
 /** A host inbox id cannot be reused as a send id. Keep the new id only for an unresolved response. */
 internal class QueueDelivery(
     val source: QueuedPrompt,
@@ -110,20 +146,8 @@ internal fun ChatHostModel.sendQueuedNow(
     suspend fun awaitIdle(): Boolean {
         if (!current()) return false
         if (!chat.session.state.value.running) return true
-        chat.stopping = true
-        try {
-            owner.commands.cancel()
-            val settled = withTimeoutOrNull(10_000) {
-                chat.session.state.first { it.actions !== owner || !it.running }
-            }
-            if (settled != null && !settled.running && current()) return true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // The removed row stays editable. A late idle event must never resume this send.
-        } finally {
-            chat.stopping = false
-        }
+        if (chat.stopForDelivery(owner, ::current) == ChatStopResult.Idle) return true
+        // The removed row stays editable. A late idle event must never resume this send.
         if (current()) error = strings.stateChatStopFailed
         return false
     }

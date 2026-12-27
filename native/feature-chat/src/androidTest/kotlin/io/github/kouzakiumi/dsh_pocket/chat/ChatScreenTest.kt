@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -31,6 +32,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewSuggestWorkspacePrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptAndSend
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueue
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
@@ -206,6 +210,31 @@ class ChatScreenTest {
             assertEquals(listOf(4), taps)
             assertEquals(listOf(4 to "draft-4"), sent)
         }
+    }
+
+    @Test
+    fun runningPromptOnlyInterruptsOnAnExplicitChoiceFromTheSameEditor() {
+        val interrupted = mutableListOf<String>()
+        val callbacks = ChatScreenCallbacks(
+            onSend = { error("No plain submission") },
+            onSendOptions = { _, _ -> error("No ordinary queue or steer choice") },
+            onInterruptAndSend = { interrupted += it.text },
+        )
+        var id by mutableStateOf("first")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(ChatScreenState(sessionKey = id, initialDraft = "draft-$id", running = true), en, callbacks)
+            }
+        }
+        rule.onNodeWithTag(ChatComposerTags.Primary).performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithText(en.chatSteer).assertExists()
+        rule.onNodeWithText(en.chatQueue).assertExists()
+        rule.onNodeWithText(en.chatInterruptAndSend).assertExists()
+        rule.runOnIdle { id = "second" }
+        rule.onNodeWithText(en.chatInterruptAndSend).assertDoesNotExist()
+        rule.onNodeWithTag(ChatComposerTags.Primary).performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithText(en.chatInterruptAndSend).performClick()
+        rule.runOnIdle { assertEquals(listOf("draft-second"), interrupted) }
     }
 
     @Test

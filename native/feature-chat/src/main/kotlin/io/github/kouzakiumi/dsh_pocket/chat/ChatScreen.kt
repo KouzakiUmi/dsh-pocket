@@ -175,6 +175,7 @@ data class ChatScreenCallbacks(
     val reader: ChatReaderSource? = null,
     /** Changes when a retired conversation is replaced, even if the login and session ID match. */
     val editorOwner: Any? = null,
+    val onInterruptAndSend: ((ChatDraftSubmission) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -329,23 +330,28 @@ fun ChatScreen(
             state.running && !state.stopping && !state.busy && state.sendAllowed &&
                 (!commandDraft || localQuote != null || state.attachments.isNotEmpty())
         }
-        var held by remember(options, state.draftRevision, state.draftClearToken) {
+        val interrupt = callbacks.onInterruptAndSend
+        var held by remember(options, interrupt, state.draftRevision, state.draftClearToken) {
             mutableStateOf<ChatDraftSubmission?>(null)
         }
         if (options != null) held?.let { draft ->
-            ChatSendModeSheet(strings, onDismiss = { held = null }) { steer ->
-                if (held !== draft) return@ChatSendModeSheet
+            fun choose(mode: PromptMode?) {
+                if (held !== draft) return
                 held = null
                 val now = currentState
                 if (currentCallbacks.onSendOptions === options && now.sessionKey == state.sessionKey &&
+                    currentCallbacks.onInterruptAndSend === interrupt &&
                     now.running && !now.stopping && appliedRevision == now.draftRevision &&
                     now.draftRevision == state.draftRevision && now.draftClearToken == state.draftClearToken &&
                     currentDraft() == draft
                 ) {
                     submitted(draft)
-                    options(draft, if (steer) PromptMode.STEER else PromptMode.QUEUE)
+                    if (mode == null) interrupt?.invoke(draft) else options(draft, mode)
                 }
             }
+            ChatSendModeSheet(strings, onDismiss = { held = null },
+                onSelect = { steer -> choose(if (steer) PromptMode.STEER else PromptMode.QUEUE) },
+                onInterrupt = if (interrupt != null) ({ choose(null) }) else null)
         }
 
         val colors = MaterialTheme.colorScheme

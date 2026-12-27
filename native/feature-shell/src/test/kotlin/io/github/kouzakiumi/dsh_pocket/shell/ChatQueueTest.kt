@@ -14,6 +14,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun defaultSendSteersOnlyNewRunningPromptsAndNeverChangesARetry() {
+        val active = Attempt("running", emptyList())
+        assertEquals(PromptMode.STEER, active.modeForDispatch(null, running = true))
+        assertEquals(PromptMode.STEER, active.modeForDispatch(null, running = false))
+        assertNull(active.modeForDispatch(PromptMode.QUEUE, running = true))
+        val idle = Attempt("idle", emptyList())
+        assertEquals(PromptMode.QUEUE, idle.modeForDispatch(null, running = false))
+        assertEquals(PromptMode.QUEUE, idle.modeForDispatch(null, running = true))
+        val explicit = Attempt("wait", emptyList())
+        assertEquals(PromptMode.QUEUE, explicit.modeForDispatch(PromptMode.QUEUE, running = true))
+    }
+
+    @Test fun interruptionOnlyContinuesOnTheSameRegistrationAndNeverConvertsAuthFailureToASteer() = runBlocking {
+        var current = true
+        var result: ChatStopResult? = null
+        val idle = CompletableDeferred<Boolean>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            result = stopForDelivery({ current }, {}, { idle.await() })
+        }
+        assertNull(result)
+        current = false
+        idle.complete(true)
+        job.join()
+        assertTrue(job.isCancelled)
+        assertNull(result)
+        val expired = runCatching {
+            stopForDelivery({ true }, { throw DshHttpException(401, "expired") }, { error("not accepted") })
+        }
+        assertTrue(expired.exceptionOrNull() is DshHttpException)
+        val refused = stopForDelivery({ true }, { throw DshRemoteException("busy", "busy") }, { error("not accepted") })
+        assertEquals(ChatStopResult.Refused, refused)
+        assertEquals(ChatStopResult.TimedOut, stopForDelivery({ true }, {}, { false }))
+        assertEquals(ChatStopResult.Idle, stopForDelivery({ true }, {}, { true }))
+    }
+
     @Test fun reconnectRecoversOnlyTheSameLoginAndNeverReplaysAQueueAction() {
         MockWebServer().use { server ->
             repeat(6) { server.enqueue(MockResponse().setResponseCode(403)) }

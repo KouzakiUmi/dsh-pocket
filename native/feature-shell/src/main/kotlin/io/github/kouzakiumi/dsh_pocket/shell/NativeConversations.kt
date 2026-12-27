@@ -1739,18 +1739,25 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         actions?.let { owner -> chatImageLoader({ chat.owns(owner) }, owner.commands::image) }
     }
     // Keep this callback across streaming frames, but retire it with its registration.
-    val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings, generation) {
-        { draft: ChatDraftSubmission, mode: PromptMode? ->
-            if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
+    val turnStarted = frame.progress.turnStartedAt
+    val dispatch: (ChatDraftSubmission, PromptMode?, Boolean) -> Unit = remember(
+        chat, actions, images, voice, strings, generation, turnStarted,
+    ) {
+        { draft: ChatDraftSubmission, mode: PromptMode?, interrupt: Boolean ->
+            if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments &&
+                (!interrupt || chat.session.state.value.progress.turnStartedAt == turnStarted)) {
                 voice.cancel()
                 voice.stopReading()
-                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images) {
+                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images,
+                    interrupt = interrupt) {
                     chat.generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
         }
     }
+    val sendPrompt = remember(dispatch) { { draft: ChatDraftSubmission, mode: PromptMode? -> dispatch(draft, mode, false) } }
+    val interruptPrompt = remember(dispatch) { { draft: ChatDraftSubmission -> dispatch(draft, null, true) } }
     fun execute(command: String, draft: ChatDraftSubmission) {
         if (actions == null || !chat.owns(actions) || chat.busy || images.busy || model.selection !== chat) return
         voice.cancel()
@@ -1921,6 +1928,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             },
             onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
             onSendOptions = sendPrompt,
+            onInterruptAndSend = interruptPrompt,
             onSend = { draft ->
                 val line = draft.text.trim()
                 if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&

@@ -133,6 +133,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAddAttachment
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGallery
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptAndSend
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueue
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueueHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSendMode
@@ -525,14 +527,25 @@ private fun FullscreenDraft(labels: ChatComposerLabels, onDone: () -> Unit, edit
     }
 }
 
+@Composable
+fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit) =
+    ChatSendModeSheet(strings, onDismiss, onSelect, onInterrupt = null)
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit) {
+internal fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit,
+                              onInterrupt: (() -> Unit)?) {
     DshBottomSheet(onDismissRequest = onDismiss, title = strings.chatSendMode) {
-        DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint, showChevron = false,
-            onClick = { onSelect(false) })
+        if (onInterrupt == null) DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint,
+            showChevron = false, onClick = { onSelect(false) })
         DshSettingsRow(strings.chatSteer, subtitle = strings.chatSteerHint, showChevron = false,
             onClick = { onSelect(true) })
+        if (onInterrupt != null) {
+            DshSettingsRow(strings.chatInterruptAndSend, subtitle = strings.chatInterruptHint,
+                showChevron = false, onClick = onInterrupt)
+            DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint, showChevron = false,
+                onClick = { onSelect(false) })
+        }
     }
 }
 

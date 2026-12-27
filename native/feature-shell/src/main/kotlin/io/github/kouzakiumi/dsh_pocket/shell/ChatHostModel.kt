@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatStopSteered
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatContinuedInNewChat
@@ -1267,7 +1268,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.retry.forSubmission(line, emptyList())
                 chat.retry = attempt
-                actions.commands.prompt(line, requestId = attempt.requestId, mode = checkNotNull(attempt.modeForDispatch(null)),
+                attempt.started(draft)
+                actions.commands.prompt(line, requestId = attempt.requestId,
+                    mode = checkNotNull(attempt.modeForDispatch(null, chat.session.state.value.running)),
                     timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
@@ -1281,9 +1284,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
              choice: PromptMode? = null, generation: MediaGeneration? = null, original: String? = null, tray: ChatImageInput? = null,
-             accepted: () -> Unit) {
+             interrupt: Boolean = false, accepted: () -> Unit) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
-        if (choice != null && (chat.stopping || !chat.session.state.value.running || chat.draft != submission.text)) return
+        val initial = chat.session.state.value
+        if ((choice != null || interrupt) && (chat.stopping || !initial.running || chat.draft != submission.text)) return
         val prompt = original ?: withQuote(submission.quote, submission.text)
         val text = if (generation == null) prompt else {
             generation.problem(prompt, images.size, strings)?.let { error = it; return }
@@ -1298,6 +1302,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.busy = true
         chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
             if (!settlePicks(chat, actions, strings)) return@runOperation
+            fun observed() = chat.session.state.value.let { attempt.observed(it.items, it.inbox) }
+            if (observed()) return@runOperation
+            if (interrupt && attempt.dispatched != null) {
+                // Never cancel a turn that might have been started by this same lost request.
+                error = strings.chatCommandCompactionPrevious
+                return@runOperation
+            }
             val receipts = try {
                 attempt.stage(files) { file ->
                     checkCurrent(chat, actions)
@@ -1314,9 +1325,22 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             checkCurrent(chat, actions)
-            if (choice != null) check(!chat.stopping && chat.session.state.value.running)
+            if (observed()) return@runOperation
+            val frame = chat.session.state.value
+            if (choice != null || interrupt) {
+                check(!chat.stopping && frame.running && frame.progress.turnStartedAt == initial.progress.turnStartedAt)
+            }
+            val stopped = if (interrupt) chat.stopForDelivery(actions) { current(chat, actions) } else null
+            checkCurrent(chat, actions)
             val retrying = attempt.dispatched != null
-            val mode = attempt.modeForDispatch(choice) ?: run {
+            // A normal tap joins the running turn. An accepted interrupt waits for its ending
+            // (or the original ten-second deadline) before submitting a new turn.
+            val intent = when (stopped) {
+                ChatStopResult.Refused -> PromptMode.STEER
+                ChatStopResult.Idle, ChatStopResult.TimedOut -> PromptMode.QUEUE
+                null -> choice
+            }
+            val mode = attempt.modeForDispatch(intent, initial.running) ?: run {
                 error = strings.chatCommandCompactionPrevious
                 return@runOperation
             }
@@ -1350,6 +1374,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             chat.retry = null
             if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
             chat.accept(submission.text, prompt = true)
+            if (stopped == ChatStopResult.Refused) error = strings.stateChatStopSteered
             accepted()
         }
     }
@@ -1734,10 +1759,10 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
             items.any { it is UserChatItem && it.requestId == requestId })
 
     // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
-    fun modeForDispatch(choice: PromptMode?): PromptMode? {
+    fun modeForDispatch(choice: PromptMode?, running: Boolean = false): PromptMode? {
         val previous = dispatched
         if (choice != null && previous != null && choice != previous) return null
-        return (previous ?: choice ?: PromptMode.QUEUE).also { dispatched = it }
+        return (previous ?: choice ?: if (running) PromptMode.STEER else PromptMode.QUEUE).also { dispatched = it }
     }
 
     // Manual retries of the same submission keep its request ID and already staged receipts.
