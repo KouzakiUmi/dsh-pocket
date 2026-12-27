@@ -29,7 +29,7 @@ private const val COMMUNITY = "market.community.source"
 @Composable
 internal fun PluginMarket(
     strings: L10n, state: PluginSettingsState, onBack: () -> Unit, reload: () -> Unit,
-    linked: String?, onInstalled: () -> Unit, onSelect: (PluginChange) -> Unit,
+    linked: String?, onInstalled: () -> Unit, commandOnly: Boolean = false, onSelect: (PluginChange) -> Unit,
 ) = with(strings) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -120,6 +120,7 @@ internal fun PluginMarket(
                 stats = stats + (name to confirmed.counts)
             },
             onSelect = onSelect,
+            commandOnly = commandOnly,
             onDismiss = { if (linked == null) details = null else onBack() },
         )
     }

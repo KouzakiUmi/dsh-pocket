@@ -20,6 +20,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MarketEngagementTest {
+    @Test fun relayCommandsOnlyUseAllowedPinnedPackagesOrRemovableBundles() {
+        val target = MarketTarget("1.2.0", "@scope/name@1.2.0")
+        val entry = MarketEntry("@scope/name", "Plugin", "", "", target, false, null, emptyList(),
+            null, null, emptyList(), true)
+        fun command(candidate: MarketEntry) = PluginChange(null, candidate).computerCommand()
+        assertEquals("dsh plugin --profile web add @scope/name@1.2.0", command(entry))
+        assertNull(command(entry.copy(target = target.copy(spec = "other@1.2.0"))))
+        assertNull(command(entry.copy(target = target.copy(spec = "@scope/name@1.2.0\nsecond"))))
+        assertNull(command(entry.copy(withdrawn = listOf("1.2.0"))))
+        assertNull(command(entry.copy(needsApp = "9.9.9")))
+        val spec = "git+https://example.test/demo.git#" + "a".repeat(40) + "&path:/packages/demo"
+        assertEquals("dsh plugin --profile web add '$spec'", command(entry.copy(target = target.copy(spec = spec))))
+        val bundle = PluginBundle(name = "plugin", installed = true, removable = true)
+        assertEquals("dsh plugin --profile web remove plugin", PluginChange(bundle, null).computerCommand())
+        assertNull(PluginChange(bundle.copy(name = "bad name"), null).computerCommand())
+        assertNull(PluginChange(bundle.copy(removable = false), null).computerCommand())
+    }
+
     private val epoch = Instant.ofEpochSecond(1_700_000_000)
 
     @Test fun countsAndFiltersMatchBothDirectoriesAndKeepOfficialPins() {

@@ -7,6 +7,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun pluginRestartRequiresTheReviewedLiveNormalRunAndDoesNotRetry(): Unit = runBlocking {
+        val normal = EngineReport("running", null, "2", "2", false, true, false, generation = 4)
+        var status = normal
+        var owns = false
+        var dropAfterRead = false
+        var restarts = 0
+        val host = object : ManagedEngineHost, EngineRecoveryHost {
+            override fun read(): EngineReport {
+                if (dropAfterRead) owns = false
+                return status
+            }
+            override fun currentRun(): ManagedEngineRun? = null
+            override fun observe(onChange: () -> Unit): () -> Unit = {}
+            override fun automaticSafeMode(enabled: Boolean) = error("unexpected")
+            override suspend fun perform(action: EngineAction, expected: EngineReport) = error("unexpected")
+            override fun openEngineFiles(activity: android.app.Activity, expected: EngineReport) = false
+            override suspend fun recover(expected: EngineReport, request: EngineRecovery) {
+                assertEquals(normal, expected)
+                assertEquals(EngineRecovery.Restart, request)
+                restarts++
+                error("refused")
+            }
+        }
+        assertNull(pluginRestart(host) { owns })
+        owns = true
+        val restart = checkNotNull(pluginRestart(host) { owns })
+        for (blocked in listOf(normal.copy(phase = "stopping"), normal.copy(maintenance = true),
+            normal.copy(safe = true), normal.copy(rootProgress = RootProgress.Review))) {
+            status = blocked
+            assertTrue(runCatching { restart() }.isFailure)
+        }
+        status = normal
+        dropAfterRead = true
+        assertTrue(runCatching { restart() }.isFailure)
+        assertEquals(0, restarts)
+        dropAfterRead = false
+        owns = true
+        assertTrue(runCatching { restart() }.isFailure)
+        assertEquals(1, restarts)
+    }
+
     @Test fun searchableTailPreservesOrderAndOldFailuresHideOnceTheEngineStarts() {
         val all = listOf("Starting", "port", "STARTED")
         assertSame(all, filterEngineLog(all, " "))

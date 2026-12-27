@@ -552,6 +552,10 @@ private fun HostDestinations(
             val web = remember(carrier) { model.pluginWeb(carrier) }
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
                 local = model.managedLocal, web = web, safeMode = model.safeMode,
+                relay = model.relayHost,
+                restart = pluginRestart(model.engine) {
+                    nav.currentBackStackEntry === entry && model.owns(carrier) && model.managedLocal && !model.safeMode
+                },
                 linked = entry.toRoute<PluginSettingsPage>().plugin, preferenceHost = model.pluginPreferenceHost,
                 sessionId = model.selection?.id, localDirect = model.localDirect,
                 onConnectors = {

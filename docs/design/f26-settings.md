@@ -16,6 +16,12 @@
 | 模型服务 | `ui/providers/native_providers_page.dart`、`native_provider_detail_page.dart` | 已有 `ProviderController` 增、改、测试、发现模型、删和重读。修复本机 DeepSeek 行只让填 Key 无法去账号页，保留单独 Key 操作和新聊天直达。远端目录只按模型列表展示 DeepSeek 状态，不带入手机登录。补空模型/拒绝配置提示，写后刷新本机目录 | `ProviderSettingsTest` 新增模拟主机切换、账号入口与放弃 Key，不接触真实凭据。已有增、删、确认、发现、默认模型等回归待 CI。远程目录为空、离线进入和订阅撤销细节需继续复核 |
 | 模型通道 | `ui/remote/native_model_channel_page.dart`、`state/model_channel_presets.dart`、`ui/remote/channels/channel_draft.dart` | 已有列表、增改删、鉴权、后端分配与校验。修复新建默认值与八个服务预设、拉取后搜索多选和取消、保留手填项及默认模型顺序、六个模型槽位、最多两个网关备用通道、Pi 推理模型勾选。支持按需连通性测试，新增、替换、删除请求头和额外环境变量，重进只展示名称。整行保存保留新宿主的额外槽位，重读不一致提示失败 | `ModelRoutesTest` 和 `ChannelSettingsTest` 新增保存、重读、改址、过期回执、选择器和模拟测试请求回归，待 CI。DSH 绑定待复核 |
 
+### 插件
+
+| 页 | Flutter 对照 | 代码核查结果 | 验收 |
+| --- | --- | --- | --- |
+| 已安装、市场和详情 | `ui/plugins/plugin_detail_sheet.dart`、`plugin_actions.dart`、`state/plugins/installed_plugins.dart` | 已有本机导入、安装/更新确认、允许构建重试、卸载撤销与配置编辑。修复仅中继主机不允许安装时的添加与移除命令复制页。只展示受信任来源的固定版本或可移除包名，不执行命令。为本机正常模式补安装、更新、卸载、开关写入后需要重启时的确认和受控重启请求。实际重启复用引擎恢复入口，拒绝后不补发 | `MarketEngagementTest`、`PluginSettingsTest`、`EngineReportTest` 新增模拟命令、取消、拒绝和归属变化回归，待 CI。连接器专页、消息插件和远程真实安装未实测 |
+
 ## 回归和验收
 
 - `feature-shell` 的 `SystemAccessTest` 检查分组、厂商、不可读取项与受限制设置的步骤判定。设备测试 `SystemAccessPageTest` 从真实 Compose 列表操作，覆盖取消披露、同意、系统返回、状态更新、厂商跳过与确认后重进。隔离偏好文件和系统跳转，不更改真实权限。
