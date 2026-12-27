@@ -436,6 +436,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             },
                             personalization = profile,
                             profileCarrier = profileCarrier,
+                            gist = profileCarrier?.let { host?.gistSession(it) },
                             hostedOnly = share.hostedOnly, current = ::current, onContinue = { text, attachment ->
                                 if (current() && nav.currentBackStackEntry === route) {
                                     // A replay always becomes a new editable draft. The existing chat

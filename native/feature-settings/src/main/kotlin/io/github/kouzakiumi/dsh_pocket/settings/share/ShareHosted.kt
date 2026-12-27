@@ -167,15 +167,8 @@ internal class HostedShares(
             val blob = fetchBytes("$ORIGIN/api/v1/c/$id", MAX_BLOB)
             return openShare(blob, requireNotNull(link.key))
         }
-        require(link.kind == "profile" && id.matches(Regex("[0-9a-f]{20,40}")))
-        val json = fetchBytes("https://api.github.com/gists/$id", FILE_LIMIT)
-        val files = Json.parseToJsonElement(json.decodeToString(throwOnInvalidSequence = true))
-            .jsonObject.getValue("files").jsonObject
-        val file = files.values.filterIsInstance<JsonObject>().first { it.str("filename")?.endsWith(".dshgo") == true }
-        if (file["truncated"] != JsonPrimitive(true)) file.str("content")?.let { return it }
-        val raw = requireNotNull(file.str("raw_url"))
-        require(raw.startsWith("https://gist.githubusercontent.com/"))
-        return fetchBytes(raw, FILE_LIMIT).decodeToString(throwOnInvalidSequence = true)
+        require(link.kind == "profile")
+        return fetchProfileGist(id, ::fetchBytes)
     }
 
     private suspend fun records() = store.read(STORE_KEY)?.takeIf { it.isNotEmpty() }?.let {
