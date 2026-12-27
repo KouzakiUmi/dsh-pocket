@@ -36,13 +36,13 @@ internal fun SessionStepDetail(
         }
     }
     val changes = remember(tool) { tool?.let { chatFileChanges(it) }.orEmpty() }
-    var selected by remember { mutableStateOf<ChatFileChange?>(null) }
+    var selected by remember { mutableStateOf<ChatDiffSelection?>(null) }
     val elapsed = sessionElapsed(span.start, span.end)
     Dialog(onDismissRequest = { if (selected == null) close() else selected = null },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
             securePolicy = SecureFlagPolicy.SecureOn)) {
         val change = selected
-        if (change != null) ChatFileDiff(change, s) { selected = null }
+        if (change != null) ChatFileDiff(change.files, change.index, s) { selected = null }
         else DshSettingsScaffold(s.activityStepTitle, modifier = Modifier.testTag("session-step-detail"),
             onNavigateBack = close, backContentDescription = s.commonBack) {
             item {
@@ -86,7 +86,9 @@ internal fun SessionStepDetail(
             }
             if (changes.isNotEmpty()) item {
                 DshSettingsSection(title = s.activityStepChanges) {
-                    changes.forEach { file -> DshSettingsRow(file.path, onClick = { selected = file }) }
+                    changes.forEachIndexed { index, file ->
+                        DshSettingsRow(file.path, onClick = { selected = ChatDiffSelection(changes, index) })
+                    }
                 }
             }
             for ((heading, body) in sections) item {
