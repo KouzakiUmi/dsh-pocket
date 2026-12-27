@@ -53,7 +53,7 @@ internal fun peerIdentity(address: String, label: String, room: PeerRoom?, strin
 private val roomHeaders = setOf(PeerKind.Direct, PeerKind.Broadcast, PeerKind.Open, PeerKind.Each, PeerKind.Assign,
     PeerKind.Clarification, PeerKind.Reminder, PeerKind.AutoAssign, PeerKind.Offer, PeerKind.Synthesize, PeerKind.Review)
 
-private fun PeerKind.role(s: L10n, room: String): String {
+internal fun PeerKind.role(s: L10n, room: String): String {
     val title = room.ifEmpty { s.peerRoomTitle }
     val suffix = if (room.isEmpty()) "" else " · $room"
     return when (this) {

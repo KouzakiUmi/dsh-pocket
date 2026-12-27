@@ -56,6 +56,25 @@ class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun settledPeerTalkOpensInPlaceWithBothSpeakersAndNoHostGlue() {
+        val rows = listOf(
+            ToolChatItem("q", "peers_send", """{"to":"codex","message":"Which branch?"}""", ToolStatus.SUCCEEDED,
+                resultParts = listOf(TextPart("a1 is with Codex (codex/1). Call wait if you need it now."))),
+            ToolChatItem("a", "peers_wait", "{}", ToolStatus.SUCCEEDED,
+                resultParts = listOf(TextPart("codex/1 answered a1:\n\nUse main"))),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = true) { ChatTimeline(rows, buildChatTimelineLabels(L10n.forTag("en"))) }
+        }
+        rule.onNodeWithText("Which branch?").assertDoesNotExist()
+        rule.onNodeWithTag("peer-talk-toggle").performClick()
+        rule.onNodeWithText("Which branch?").assertExists()
+        rule.onNodeWithText("Use main").assertExists()
+        rule.onNodeWithText("Call wait", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("peer-talk-toggle").performClick()
+        rule.onNodeWithText("Which branch?").assertDoesNotExist()
+    }
+
     @Test fun restoredPeerCardHidesProtocolAndUnfoldsRoomNewsOnlyOnTap() {
         val source = "a2 from Codex Agent (codex/1), another agent working for the same person:\n\n" +
             "Check the lock\n\nWhat you say last in this turn goes back as the answer; one line.\n\n" +

@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -95,6 +96,7 @@ fun ChatTimeline(
     turnFootnotes: ChatTurnFootnotes? = null,
     replyMenu: ChatReplyMenu? = null,
     reader: ChatReaderSource? = null,
+    peerSelf: String = "dsh",
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -107,8 +109,9 @@ fun ChatTimeline(
     // boundaries can change visibility even when the transcript keys stay the same.
     val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
     val questions = remember(tools) { peerQuestions(tools) }
-    val display = remember(source, tools, turns, layout?.running, layout?.foldCompletedTurns, expanded) {
-        timelineRows(items, source, turns, layout?.running == true, layout?.foldCompletedTurns == true,
+    val running = layout?.running ?: reader?.running ?: false
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded) {
+        timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
             expanded.toSet(), batch.value)
     }
     val keys = display.keys
@@ -177,6 +180,7 @@ fun ChatTimeline(
                 key = { index, _ -> keys[index] },
                 contentType = { _, row -> when {
                     row.disclosure != null -> "disclosure"
+                    row.peerTalk != null -> "peer-talk"
                     row.changes != null -> "files"
                     else -> items[row.source].contentType()
                 } },
@@ -184,7 +188,12 @@ fun ChatTimeline(
                 val index = row.source
                 val item = items[index]
                 val summary = row.disclosure
-                if (row.changes != null) {
+                if (row.peerTalk != null) {
+                    Column {
+                        PeerTalkRow(row.peerTalk, peerSelf, labels, onLink, onImage) { state.holdExpansion() }
+                        footers[position]?.let { label -> labels.visualStrings?.let { TurnLabel(label, it) } }
+                    }
+                } else if (row.changes != null) {
                     TimelineChanges(row.key, row.changes, labels, onFileChange)
                 } else if (summary != null) {
                     val open = row.key in expanded
