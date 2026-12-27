@@ -40,13 +40,13 @@ class RelayDirectory internal constructor(internal val page: RelayPresenter) {
 /** Keep the sign-in operation and secure prompts alive even when the account
  * card scrolls out of view. Connecting to a particular host stays with the picker. */
 @Composable
-fun rememberRelayDirectory(s: L10n, local: DshCarrier?, localOrigin: String?): RelayDirectory {
+fun rememberRelayDirectory(s: L10n, local: DshCarrier?, localOrigin: String?, visible: Boolean = true): RelayDirectory {
     val page = rememberRelayPresenter(s, local, localOrigin) { false }
     val directory = remember(page) { RelayDirectory(page) }
     LaunchedEffect(directory) { directory.refresh() }
     DisposableEffect(page) { onDispose { page.dispose() } }
-    BackHandler(page.busy || page.prompt != null) { page.cancel() }
-    RelayDialogs(s, page)
+    BackHandler(visible && (page.busy || page.prompt != null)) { page.cancel() }
+    if (visible) RelayDialogs(s, page)
     return directory
 }
 

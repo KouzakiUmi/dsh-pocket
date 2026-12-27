@@ -6,6 +6,8 @@ import androidx.compose.material3.*
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,6 +124,14 @@ internal fun RemoteHostPicker(
             }
         },
     )
+    val history = rememberSaveableStateHolder()
+    // Keep the same directory data under utility pages so the first restored layout has the same row heights.
+    if (page == null || page == Destination.BACKUP || page == Destination.DEVICES || page == Destination.CONSOLE) {
+        RemoteDirectoryPage(strings, model, attempted, ::choose, onBack, history, visible = page == null,
+            openDevices = { if (active() && source != null) page = Destination.DEVICES },
+            openBackup = { if (active()) page = Destination.BACKUP },
+            openConsole = { if (active()) page = Destination.CONSOLE })
+    }
     when (page) {
         Destination.SSH -> SshSettings(strings, ::leavePage, initialId, editSsh) { tunnel ->
             takeLogin(Destination.SSH, tunnel.current()) {
@@ -154,10 +164,7 @@ internal fun RemoteHostPicker(
         Destination.DEVICES -> DevicesPage(source, strings, ::leavePage,
             current = { page == Destination.DEVICES && source != null && model.owns(source) })
         Destination.CONSOLE -> RemoteConsole(strings, ::leavePage)
-        else -> RemoteDirectoryPage(strings, model, attempted, ::choose, onBack,
-            openDevices = { if (active() && source != null) page = Destination.DEVICES },
-            openBackup = { if (active()) page = Destination.BACKUP },
-            openConsole = { if (active()) page = Destination.CONSOLE })
+        else -> Unit
     }
 }
 
@@ -168,6 +175,7 @@ private const val COMPACT = "remote_compact_history"
 private fun RemoteDirectoryPage(
     s: L10n, model: ChatHostModel, attempted: Boolean,
     choose: (Destination, String?, Boolean) -> Unit, back: () -> Unit,
+    history: SaveableStateHolder, visible: Boolean,
     openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -177,7 +185,7 @@ private fun RemoteDirectoryPage(
     var loading by remember { mutableStateOf(true) }
     var hosts by remember { mutableStateOf<List<SshBookmark>?>(null) }
     val localOrigin = model.localOrigin
-    val account = rememberRelayDirectory(s, model.carrier.takeIf { localOrigin != null }, localOrigin)
+    val account = rememberRelayDirectory(s, model.carrier.takeIf { localOrigin != null }, localOrigin, visible)
     var auto by remember { mutableStateOf(true) }
     var compact by remember { mutableStateOf(false) }
     var writing by remember { mutableStateOf(false) }
@@ -218,103 +226,115 @@ private fun RemoteDirectoryPage(
     }
     val carrier = model.carrier
     val devices = rememberDevicesAvailable(carrier) { carrier != null && model.owns(carrier) }
-    DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
-        backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
-        actions = {
-            AskGuideButton(GuideTopic.Remote, s.askAiTooltip, enabled = enabled && !writing)
-            if (account.signedIn) IconButton(
-                onClick = { request++ }, enabled = enabled && !loading && !writing && !account.busy,
-            ) { ChatGlyph(0xe024, s.remoteRefreshHosts) }
-        }) {
-        item {
-            if (!enabled || loading) LinearProgressIndicator()
-            Text(s.remoteHostsIntro, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-            if (model.loginFailed && attempted) DshSettingsRow(s.remoteErrSignIn)
-            RelayDirectoryCard(s, account, enabled) { choose(Destination.RELAY, null, false) }
-        }
-        if (model.remoteHost) item {
-            val ssh = hosts?.firstOrNull { active?.kind == "ssh" && it.id == active.id }
-            val label = ssh?.name ?: account.hosts.firstOrNull { active?.kind == "relay" && it.id == active.id }?.name
-                ?: when (active?.kind) {
-                    "relay" -> s.remotePathRelay
-                    "ssh" -> "SSH"
-                    else -> s.remotePairComputer
-                }
-            DshSettingsSection {
-                DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
-                    subtitle = ssh?.let { s.remoteConnectedSsh(it.address) } ?: s.remoteConnected,
-                    leading = { ChatGlyph(if (ssh == null) 0xe079 else 0xe04d) },
-                    value = s.remoteSwitchToPhone, enabled = enabled, onClick = { choose(Destination.LOCAL, null, false) })
+    RemoteDirectoryFrame(history, visible) {
+        DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
+            backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
+            actions = {
+                AskGuideButton(GuideTopic.Remote, s.askAiTooltip, enabled = enabled && !writing)
+                if (account.signedIn) IconButton(
+                    onClick = { request++ }, enabled = enabled && !loading && !writing && !account.busy,
+                ) { ChatGlyph(0xe024, s.remoteRefreshHosts) }
+            }) {
+            item {
+                if (!enabled || loading) LinearProgressIndicator()
+                Text(s.remoteHostsIntro, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                if (model.loginFailed && attempted) DshSettingsRow(s.remoteErrSignIn)
+                RelayDirectoryCard(s, account, enabled) { choose(Destination.RELAY, null, false) }
             }
-        }
-        if (account.signedIn) item {
-            DshSettingsSection(title = "DSH Remote", footer = s.remoteRelaySwitchWarning) {
-                if (account.busy) LinearProgressIndicator()
-                else if (account.hosts.isEmpty()) DshSettingsRow(s.remoteNoHosts, subtitle = s.remoteRelaySetupHelp,
-                    onClick = { choose(Destination.RELAY, null, false) })
-                for (host in account.hosts) {
-                    val connected = active?.kind == "relay" && active.id == host.id
-                    DshSettingsRow(host.name, Modifier.testTag("remote-relay-" + host.id),
-                        leading = { ChatGlyph(0xe079) },
-                        value = when {
-                            connected -> s.remoteConnected
-                            host.online -> s.remoteOnline
-                            else -> s.remoteOffline
-                        }, enabled = enabled && !loading && !account.busy,
-                        onClick = { choose(Destination.RELAY, host.id, false) })
+            if (model.remoteHost) item {
+                val ssh = hosts?.firstOrNull { active?.kind == "ssh" && it.id == active.id }
+                val label = ssh?.name ?: account.hosts.firstOrNull { active?.kind == "relay" && it.id == active.id }?.name
+                    ?: when (active?.kind) {
+                        "relay" -> s.remotePathRelay
+                        "ssh" -> "SSH"
+                        else -> s.remotePairComputer
+                    }
+                DshSettingsSection {
+                    DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
+                        subtitle = ssh?.let { s.remoteConnectedSsh(it.address) } ?: s.remoteConnected,
+                        leading = { ChatGlyph(if (ssh == null) 0xe079 else 0xe04d) },
+                        value = s.remoteSwitchToPhone, enabled = enabled, onClick = { choose(Destination.LOCAL, null, false) })
                 }
             }
-        }
-        item {
-            DshSettingsSection {
-                DshSettingsRow(s.computerSectionTitle, Modifier.testTag("remote-computer"),
-                    subtitle = s.computerSectionFooter, enabled = enabled,
-                    onClick = { choose(Destination.COMPUTER, null, false) })
-            }
-        }
-        item {
-            DshSettingsSection(title = s.remoteSshHosts, footer = s.remoteSshRequirements) {
-                if (hosts == null && !loading) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
-                    enabled = !writing, onClick = { request++ })
-                for (host in hosts.orEmpty()) {
-                    DshSettingsRow(host.name, Modifier.testTag("remote-ssh-" + host.id),
-                        subtitle = host.address, leading = { ChatGlyph(0xe04d) }, enabled = enabled, onClick = { choose(Destination.SSH, host.id, false) },
-                        value = s.remoteConnected.takeIf { active?.kind == "ssh" && active.id == host.id },
-                        trailing = {
-                            androidx.compose.material3.TextButton(
-                                onClick = { choose(Destination.SSH, host.id, true) }, enabled = enabled,
-                            ) { androidx.compose.material3.Text(s.commonEdit) }
-                        })
+            if (account.signedIn) item {
+                DshSettingsSection(title = "DSH Remote", footer = s.remoteRelaySwitchWarning) {
+                    if (account.busy) LinearProgressIndicator()
+                    else if (account.hosts.isEmpty()) DshSettingsRow(s.remoteNoHosts, subtitle = s.remoteRelaySetupHelp,
+                        onClick = { choose(Destination.RELAY, null, false) })
+                    for (host in account.hosts) {
+                        val connected = active?.kind == "relay" && active.id == host.id
+                        DshSettingsRow(host.name, Modifier.testTag("remote-relay-" + host.id),
+                            leading = { ChatGlyph(0xe079) },
+                            value = when {
+                                connected -> s.remoteConnected
+                                host.online -> s.remoteOnline
+                                else -> s.remoteOffline
+                            }, enabled = enabled && !loading && !account.busy,
+                            onClick = { choose(Destination.RELAY, host.id, false) })
+                    }
                 }
-                DshSettingsRow(s.remoteAddSshHost, Modifier.testTag("remote-ssh"),
-                    leading = { ChatGlyph(0xe030) }, subtitle = s.remoteSshDirect.takeIf { hosts.isNullOrEmpty() }, enabled = enabled,
-                    onClick = { choose(Destination.SSH, null, true) })
             }
-        }
-        item {
-            DshSettingsSection(title = s.remoteConnectionSettings) {
-                if (!hosts.isNullOrEmpty() || account.signedIn || active?.kind == "computer") {
-                    DshSettingsSwitchRow(s.remoteAutoConnectOnStartup, auto, { save(AUTO, it) },
-                        Modifier.testTag("remote-auto-connect"), subtitle = s.remoteAutoConnectOnStartupHint,
+            item {
+                DshSettingsSection {
+                    DshSettingsRow(s.computerSectionTitle, Modifier.testTag("remote-computer"),
+                        subtitle = s.computerSectionFooter, enabled = enabled,
+                        onClick = { choose(Destination.COMPUTER, null, false) })
+                }
+            }
+            item {
+                DshSettingsSection(title = s.remoteSshHosts, footer = s.remoteSshRequirements) {
+                    if (hosts == null && !loading) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
+                        enabled = !writing, onClick = { request++ })
+                    for (host in hosts.orEmpty()) {
+                        DshSettingsRow(host.name, Modifier.testTag("remote-ssh-" + host.id),
+                            subtitle = host.address, leading = { ChatGlyph(0xe04d) }, enabled = enabled, onClick = { choose(Destination.SSH, host.id, false) },
+                            value = s.remoteConnected.takeIf { active?.kind == "ssh" && active.id == host.id },
+                            trailing = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { choose(Destination.SSH, host.id, true) }, enabled = enabled,
+                                ) { androidx.compose.material3.Text(s.commonEdit) }
+                            })
+                    }
+                    DshSettingsRow(s.remoteAddSshHost, Modifier.testTag("remote-ssh"),
+                        leading = { ChatGlyph(0xe030) }, subtitle = s.remoteSshDirect.takeIf { hosts.isNullOrEmpty() }, enabled = enabled,
+                        onClick = { choose(Destination.SSH, null, true) })
+                }
+            }
+            item {
+                DshSettingsSection(title = s.remoteConnectionSettings) {
+                    if (!hosts.isNullOrEmpty() || account.signedIn || active?.kind == "computer") {
+                        DshSettingsSwitchRow(s.remoteAutoConnectOnStartup, auto, { save(AUTO, it) },
+                            Modifier.testTag("remote-auto-connect"), subtitle = s.remoteAutoConnectOnStartupHint,
+                            enabled = ready && enabled && !writing)
+                    }
+                    DshSettingsSwitchRow(s.remoteCompactHistory, compact, { save(COMPACT, it) },
+                        Modifier.testTag("remote-compact-history"), subtitle = s.remoteCompactHistoryHint,
                         enabled = ready && enabled && !writing)
+                    if (failed) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
+                        enabled = !loading && !writing, onClick = { request++ })
                 }
-                DshSettingsSwitchRow(s.remoteCompactHistory, compact, { save(COMPACT, it) },
-                    Modifier.testTag("remote-compact-history"), subtitle = s.remoteCompactHistoryHint,
-                    enabled = ready && enabled && !writing)
-                if (failed) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
-                    enabled = !loading && !writing, onClick = { request++ })
             }
+            item("more") { RemoteDirectoryMore(s, enabled, devices, openBackup, openDevices, openConsole) }
         }
-        item {
-            DshSettingsSection(title = s.commonMore) {
-                DshSettingsRow(s.backupTitle, Modifier.testTag("remote-session-backup"),
-                    enabled = enabled, onClick = openBackup)
-                if (devices) DshSettingsRow(s.devicesTitle, Modifier.testTag("remote-devices"),
-                    subtitle = s.devicesEntryHint, enabled = enabled, onClick = openDevices)
-                DshSettingsRow(s.remoteWebConsole, Modifier.testTag("remote-console"),
-                    subtitle = s.remoteWebConsoleProvider, enabled = enabled, onClick = openConsole)
-            }
-        }
+    }
+}
+
+@Composable
+internal fun RemoteDirectoryFrame(history: SaveableStateHolder, visible: Boolean, content: @Composable () -> Unit) {
+    if (visible) history.SaveableStateProvider("remote-directory", content)
+}
+
+@Composable
+internal fun RemoteDirectoryMore(
+    s: L10n, enabled: Boolean, devices: Boolean, openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
+) {
+    DshSettingsSection(title = s.commonMore) {
+        DshSettingsRow(s.backupTitle, Modifier.testTag("remote-session-backup"),
+            enabled = enabled, onClick = openBackup)
+        if (devices) DshSettingsRow(s.devicesTitle, Modifier.testTag("remote-devices"),
+            subtitle = s.devicesEntryHint, enabled = enabled, onClick = openDevices)
+        DshSettingsRow(s.remoteWebConsole, Modifier.testTag("remote-console"),
+            subtitle = s.remoteWebConsoleProvider, enabled = enabled, onClick = openConsole)
     }
 }

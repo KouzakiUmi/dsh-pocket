@@ -43,6 +43,12 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 
 新增交互回归在 `AgentSettingsTest`，控制器回归在 `AgentInitialSessionTest`、`AgentSettingsLogicTest`。未实连主机，未安装或卸载任何 Agent。
 
+## 远程主机
+
+| 原版页面与操作 | 状态 | 原生路径与证据 |
+| --- | --- | --- |
+| `remote_screen.dart` 从「更多」打开对话备份，顶部返回 | 修复，待验证 | 模拟器复现返回后回到登录区。原生切换子页会销毁整个目录，现为目录单独保存列表位置。在对话备份、设备和控制台期间保留原目录数据，隐藏登录弹窗和返回处理。`RemoteHostsTest` 从滚动列表进入真实 `WorkspaceBackupPage`，点左上角返回，不再滚动即可看到备份行。 |
+
 ## 其他页面
 
 | 路径 | 状态 |
