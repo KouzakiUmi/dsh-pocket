@@ -208,6 +208,57 @@ class ComputerConnectionTest {
         }
     }
 
+    @Test fun hiveUsesOnlyAPairedAgentHostAndDisconnectsWhenForgotten() = runBlocking {
+        DesktopPeer().use { peer ->
+            val caller = Thread.currentThread()
+            assertFalse(connector.connectHive(peer.computer.id) { error("Unpaired computer published") })
+            assertFalse(peer.hello.isCompleted)
+            store.remember(peer.computer, true)
+            val before = prefs.snapshot()
+            lateinit var held: ComputerForward
+            assertTrue(connector.connectHive(peer.computer.id) {
+                assertSame(caller, Thread.currentThread())
+                held = it
+                true
+            })
+            try {
+                assertEquals(before, prefs.snapshot())
+                assertTrue(held.current())
+                assertFalse(held.hasDsh)
+                assertFalse(peer.hello.await().has("pair"))
+                assertEquals(listOf("GET /dsh-go/v1/agent-host?ping=1 HTTP/1.1"), peer.requests)
+                assertEquals(held.agentsCookie, held.cookie)
+                assertEquals(held.agentsPort, held.localPort)
+                store.forget(peer.computer)
+                withTimeout(4_000) { held.lost.first { it } }
+                assertFalse(held.current())
+            } finally {
+                held.close()
+            }
+            peer.awaitClose()
+            assertReleased(held.agentsPort)
+        }
+    }
+
+    @Test fun hiveDeclineAndCancellationReleaseTheForwardWithoutChangingPairings() = runBlocking {
+        DesktopPeer().use { peer ->
+            store.remember(peer.computer, true)
+            var port = 0
+            assertFalse(connector.connectHive(peer.computer.id) { port = it.agentsPort; false })
+            peer.awaitClose()
+            assertReleased(port)
+            assertEquals(listOf(peer.computer), store.all())
+        }
+        DesktopPeer(silent = true).use { peer ->
+            store.remember(peer.computer, true)
+            val work = launch { connector.connectHive(peer.computer.id) { error("Cancelled Hive published") } }
+            withTimeout(4_000) { peer.hello.await() }
+            withTimeout(4_000) { work.cancelAndJoin() }
+            peer.awaitClose()
+            assertEquals(listOf(peer.computer), store.all())
+        }
+    }
+
     @Test fun agentsOnlyAndDeclinedOwnershipReleaseTheListener() = runBlocking {
         DesktopPeer(agentsOnly = true).use { peer ->
             store.remember(peer.computer, true)

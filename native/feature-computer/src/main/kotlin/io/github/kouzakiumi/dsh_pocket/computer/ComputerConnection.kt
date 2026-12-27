@@ -9,6 +9,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +48,19 @@ internal class ComputerConnector(
         computer: PairedComputer,
         pair: String? = null,
         onConnected: (ComputerForward) -> Boolean,
+    ): Boolean = open(computer, pair, hiveOnly = false, onConnected = onConnected)
+
+    /** Hive borrows an existing pairing without starting DSH or updating the active computer. */
+    suspend fun connectHive(id: String, onConnected: (ComputerForward) -> Boolean): Boolean {
+        val computer = withContext(Dispatchers.IO) { store.all().singleOrNull { it.id == id } } ?: return false
+        return open(computer, null, hiveOnly = true, onConnected = onConnected)
+    }
+
+    private suspend fun open(
+        computer: PairedComputer,
+        pair: String?,
+        hiveOnly: Boolean,
+        onConnected: (ComputerForward) -> Boolean,
     ): Boolean {
         var pending: LiveComputer? = null
         var accepted = false
@@ -63,10 +77,10 @@ internal class ComputerConnector(
                 if (pair != null) {
                     val paired = seen.copy(name = wire.host.name.ifEmpty { seen.name })
                     store.remember(paired, pairing = true)
-                } else if (seen != computer) {
+                } else if (!hiveOnly && seen != computer) {
                     store.remember(seen, pairing = false)
                 }
-                next.activate(store, login)
+                next.activate(store, login, hiveOnly)
                 next
             }
             currentCoroutineContext().ensureActive()
@@ -108,13 +122,13 @@ private class LiveComputer(
 
     override fun current() = !stopped.get() && !failed.value && wire.current
 
-    suspend fun activate(store: ComputerStore, login: suspend (Int, Int, String) -> String) {
+    suspend fun activate(store: ComputerStore, login: suspend (Int, Int, String) -> String, hiveOnly: Boolean) {
         wire.start(::lose)
         agentsPort = listen(Service.AGENTS)
         val api = ComputerDiscovery(agentsPort, agentsCookie)
         discovery = api
         api.ping()
-        val target = api.dsh(startInstalled = true)
+        val target = if (hiveOnly) null else api.dsh(startInstalled = true)
         if (target == null) {
             localPort = agentsPort
             remotePort = agentsPort
@@ -140,7 +154,7 @@ private class LiveComputer(
     }
 
     private fun monitor(store: ComputerStore, api: ComputerDiscovery, digest: ByteArray?) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 store.changes().onStart { if (!known(store)) lose() }.collect {
                     if (!known(store)) lose()
