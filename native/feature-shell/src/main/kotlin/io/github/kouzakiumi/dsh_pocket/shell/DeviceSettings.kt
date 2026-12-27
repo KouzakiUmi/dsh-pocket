@@ -394,21 +394,9 @@ internal fun DeviceSettingsPage(
                 }
             }
             ShellPage.About -> item {
-                DshSettingsSection(title = "DSH Pocket", footer = strings.shellUsageTermsBody) {
-                    @Suppress("DEPRECATION")
-                    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-                    DshSettingsValueRow(strings.commonVersion, version.orEmpty())
-                    LocalAskGuide.current?.let { guide ->
-                        DshSettingsRow(strings.askAiHelpTitle, Modifier.testTag("about-ask"), subtitle = strings.askAiHelpSubtitle,
-                            onClick = { guide.open(GuideTopic.Overview) })
-                    }
-                    DshSettingsRow(strings.shellOfficialGithubRepo, onClick = {
-                        launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KouzakiUmi/dsh-pocket")))
-                    })
-                    DshSettingsRow(strings.hubSettingsLicenses, onClick = { navigate(ShellPage.Licenses) })
-                    DshSettingsRow(strings.hubPrivacy, onClick = { navigate(ShellPage.Privacy) })
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    AboutPage(model, strings, navigate)
                 }
-                UpdateRows(model.updates, strings, onPair = { navigate(ShellPage.AndroidShell) })
             }
             ShellPage.Licenses -> item { Licenses(license, strings) { license = it } }
             else -> Unit
