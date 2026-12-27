@@ -36,6 +36,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -64,7 +66,16 @@ class HiveRouteTest {
     /** Both authenticated hosts intentionally issue the same session key and both request IDs. */
     private class AskingHost(private val id: String) : DshCarrier by StubCarrier() {
         val writes = CopyOnWriteArrayList<JsonObject>()
+        @Volatile private var roomChannel: JsonElement? = null
         private lateinit var emit: (JsonObject) -> Unit
+
+        fun pauseRoom() {
+            val channel = checkNotNull(roomChannel)
+            emit(Json.parseToJsonElement("""{"frames":[["data",$channel,[
+                [4,{"id":"paused","at":[4],"by":"you","paused":true}]
+            ]]]}""").jsonObject)
+        }
+
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
             lateinit var frames: DshMuxFrameHandler
             override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frames = onFrame }
@@ -89,6 +100,7 @@ class HiveRouteTest {
                 "frames" -> for (raw in request.getValue("frames").jsonArray) {
                     val frame = raw.jsonArray
                     if (frame[0].jsonPrimitive.content != "open") continue
+                    if (frame[2].jsonPrimitive.content == "$id/t/r") roomChannel = frame[1]
                     val data = when (frame[2].jsonPrimitive.content) {
                         "$id/hive" -> """
                             [1,{"room":"r","here":{"id":"$id","name":"$id","agents":[{"id":"codex"}],
@@ -154,6 +166,62 @@ class HiveRouteTest {
         rule.waitUntil(10_000) { phone.writes.size == 2 }
         assertEquals("Only the phone", phone.writes.last().getValue("text").jsonPrimitive.content)
         assertEquals(2, desk.writes.size)
+    }
+
+    @Test
+    fun sharedRoomStillWaitingKeepsTheSameWatchesAfterLeavingAndReleasesThemOnPause() {
+        val phone = AskingHost("phone")
+        val desk = AskingHost("desk")
+        var visible by mutableStateOf(true)
+        lateinit var network: HiveNetwork
+        rule.setContent {
+            val active = HiveNetwork.rememberFor(phone, across = true, profile = null)
+            network = active
+            active.Maintain(keepAlive = false)
+            if (active.showing) LaunchedEffect(active) { active.follow(desk, "computer.test") { true } }
+            if (visible) active.watch(full = true)
+        }
+        rule.waitUntil(10_000) {
+            network.direct("desk")?.client?.source?.value?.rooms?.get("r")?.size == 3 &&
+                network.primary?.view?.value?.relayNeed() == HiveRelayNeed.Hold
+        }
+        val primary = checkNotNull(network.primary)
+        val peer = checkNotNull(network.direct("desk"))
+        rule.runOnIdle { visible = false }
+        rule.runOnIdle {
+            assertTrue(network.showing)
+            assertSame(primary, network.primary)
+            assertSame(peer, network.direct("desk"))
+            desk.pauseRoom()
+        }
+        rule.waitUntil(10_000) { network.primary == null && network.direct("desk") == null }
+    }
+
+    @Test
+    fun disabledForwardingKeepsOnlyTheSelectedLoginAndPhoneUntilLeaving() {
+        val desk = AskingHost("desk")
+        val phone = AskingHost("phone")
+        val other = AskingHost("other")
+        var visible by mutableStateOf(true)
+        lateinit var network: HiveNetwork
+        rule.setContent {
+            val active = HiveNetwork.rememberFor(desk, across = false, profile = "computer.desk")
+            network = active
+            active.Maintain(keepAlive = false)
+            if (active.showing) LaunchedEffect(active) {
+                active.follow(other, "computer.other") { true }
+                active.follow(phone, "local.local") { true }
+            }
+            if (visible) active.watch(full = true)
+        }
+        rule.waitUntil(10_000) {
+            network.primary?.view?.value?.neighbours?.map { it.id } == listOf("phone")
+        }
+        rule.runOnIdle {
+            assertEquals(mapOf("desk" to "computer.desk", "phone" to "local.local"), network.profiles)
+            visible = false
+        }
+        rule.waitUntil(10_000) { network.primary == null && network.direct("phone") == null }
     }
 
     @Test
