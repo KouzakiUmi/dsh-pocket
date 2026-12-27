@@ -165,6 +165,19 @@ class AgentScreenTest {
         assertEquals(emptyList<String>(), recorded())
     }
 
+    @Test fun modelDialogOffersTheLiveChannelAndBackendSettingsEvenWithoutModelChoices() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ControlsDialog(chat(), strings, AgentControlActions(), channel = "Work",
+                    onChannel = { events += "channel" }, onSettings = { events += "settings" }) {}
+            }
+        }
+        compose.onNodeWithText("Work").assertExists()
+        compose.onNodeWithTag("agent-route-claude").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-model-settings").performScrollTo().performClick()
+        assertEquals(listOf("channel", "settings"), recorded())
+    }
+
     @Test fun aBypassModeNeedsConfirmation() {
         show(
             AgentUiState(

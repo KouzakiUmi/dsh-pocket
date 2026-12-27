@@ -32,6 +32,10 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+
+val AgentBackendInfo.hasSharedChannels: Boolean
+    get() = id != "acp:dsh" && (activeChannel != null || oauth != null)
 
 object AgentControlTags {
     const val Open = "agent-controls"
@@ -73,16 +77,18 @@ internal val AgentChat.showsMode: Boolean
 
 /** Model and mode have separate entry points. Both use the same verified readback and risk prompt. */
 @Composable
-internal fun AgentControlChip(chat: AgentChat, strings: L10n, mode: Boolean, onOpen: () -> Unit) {
+internal fun AgentControlChip(
+    chat: AgentChat, strings: L10n, mode: Boolean, channelAvailable: Boolean = false, onOpen: () -> Unit,
+) {
     val capabilities = chat.capabilities
-    if (mode && !chat.showsMode || !mode && !chat.hasModelPicker) return
+    if (mode && !chat.showsMode || !mode && !chat.hasModelPicker && !channelAvailable) return
 
     fun label(options: List<AgentOption>, id: String?) = id?.let { options.firstOrNull { it.id == id }?.label ?: id }
     val summary = if (mode) label(capabilities.modes, capabilities.mode) ?: strings.commonDefault else listOfNotNull(
         label(capabilities.models, capabilities.model),
         label(capabilities.efforts, capabilities.effort),
     ).joinToString(" · ").ifEmpty { strings.agentControlModel }
-    val tag = if (mode && chat.hasModelPicker) AgentControlTags.Mode else AgentControlTags.Open
+    val tag = if (mode && (chat.hasModelPicker || channelAvailable)) AgentControlTags.Mode else AgentControlTags.Open
     val color = if (mode && isBypassMode(capabilities.mode)) MaterialTheme.colorScheme.error
         else MaterialTheme.colorScheme.onSurfaceVariant
     TextButton(
@@ -104,7 +110,10 @@ internal fun AgentControlChip(chat: AgentChat, strings: L10n, mode: Boolean, onO
 }
 
 @Composable
-internal fun ControlsDialog(chat: AgentChat, strings: L10n, actions: AgentControlActions, onClose: () -> Unit) {
+internal fun ControlsDialog(
+    chat: AgentChat, strings: L10n, actions: AgentControlActions,
+    channel: String? = null, onChannel: (() -> Unit)? = null, onSettings: (() -> Unit)? = null, onClose: () -> Unit,
+) {
     val capabilities = chat.capabilities
     val enabled = !chat.configuring && !chat.sending
     var risky by remember { mutableStateOf<String?>(null) }
@@ -119,6 +128,13 @@ internal fun ControlsDialog(chat: AgentChat, strings: L10n, actions: AgentContro
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (chat.configuring) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (onChannel != null) {
+                    Section(strings.channelCurrent)
+                    TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled) {
+                        Text(channel ?: strings.channelOfficial)
+                        ChatGlyph(0xe007, size = 14)
+                    }
+                }
                 if (capabilities.models.isNotEmpty()) {
                     Section(strings.agentControlModel)
                     for (option in capabilities.models) {
@@ -176,6 +192,11 @@ internal fun ControlsDialog(chat: AgentChat, strings: L10n, actions: AgentContro
                             }
                         }
                     }
+                }
+                if (onSettings != null) TextButton(onSettings,
+                    Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled) {
+                    Text(strings.agentSettingsTitle)
+                    ChatGlyph(0xe008, size = 14)
                 }
             }
         },

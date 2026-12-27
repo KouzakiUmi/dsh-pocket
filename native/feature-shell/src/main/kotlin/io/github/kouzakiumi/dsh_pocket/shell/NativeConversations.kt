@@ -106,6 +106,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal data class EngineSettingsPage(val section: String? = null)
 @Serializable internal data class HostSettingsPage(val destination: ShellPage)
 @Serializable internal object ChannelSettingsPage
+@Serializable internal data class AgentChannelsPage(val backend: String)
 @Serializable internal object ProviderSettingsPage
 @Serializable internal data class ProviderSetupPage(val enterKey: Boolean)
 @Serializable internal object SkillSettingsPage
@@ -490,7 +491,7 @@ private fun HostDestinations(
                 AgentCommandPalette(model, strings, active = ::current) { chat, name, valid ->
                     when (name) {
                         "terminal" -> terminal.open(chat.cwd, valid)
-                        "channel" -> nav.navigate(ChannelSettingsPage)
+                        "channels" -> nav.navigate(AgentChannelsPage(chat.backendId))
                         "settings" -> nav.navigate(AgentSettingsPage)
                     }
                 }
@@ -507,7 +508,17 @@ private fun HostDestinations(
                     current = ::current,
                     local = model.managedLocal,
                     onLoginTerminal = { command, valid -> terminal.open("", valid, command) },
-                    onChannels = { if (current()) nav.navigate(ChannelSettingsPage) },
+                    onBackendChannels = { if (current()) nav.navigate(AgentChannelsPage(it)) },
+                    channelPicker = { backend, valid, switched, dismiss ->
+                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(agentHost, strings, backend,
+                            current = { current() && valid() }, onSwitched = switched, onDismiss = dismiss,
+                            onManage = {
+                                if (current() && valid()) {
+                                    dismiss()
+                                    nav.navigate(AgentChannelsPage(backend))
+                                }
+                            })
+                    },
                     checklist = { rows, running ->
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },
@@ -716,6 +727,9 @@ private fun HostDestinations(
                 })
         }
         composable<ChannelSettingsPage> { ChannelSettings(agentHost, strings, back) }
+        composable<AgentChannelsPage> { entry ->
+            ChannelSettings(agentHost, strings, entry.toRoute<AgentChannelsPage>().backend, back)
+        }
         composable<ProviderSettingsPage> {
             val local = remember(model, carrier) { model.providerStore(carrier) }
             ProviderSettings(carrier, strings, local, model.workOnly, back)

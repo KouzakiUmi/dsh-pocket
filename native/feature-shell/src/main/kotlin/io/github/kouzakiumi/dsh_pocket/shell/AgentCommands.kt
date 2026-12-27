@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.input.key.KeyEvent
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
 import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
+import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 
@@ -71,7 +72,7 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
         add("status")
         add("resume")
         if (caps.login || backend != null) add("login")
-        if (backend != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) add("channel")
+        if (backend?.hasSharedChannels == true) add("channel")
         add("terminal")
         add("settings")
     }
@@ -127,7 +128,7 @@ internal class AgentCommandPalette(
         ComposerCandidates(picker, model, null, field, strings, query, commands, true,
             agentCurrent = { active() && current() }) { name ->
             val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
-            if (command.app && (name == "channel" || name == "terminal")) {
+            if (command.app && name == "terminal") {
                 field.clearText()
                 destination(chat, name, current)
             } else run(name, command.app)

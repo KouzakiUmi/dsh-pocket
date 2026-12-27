@@ -33,18 +33,22 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
-fun ChannelSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
-    key(carrier) {
+fun ChannelSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) =
+    ChannelSettings(carrier, strings, null, onBack)
+
+@Composable
+fun ChannelSettings(carrier: DshCarrier, strings: L10n, backend: String?, onBack: () -> Unit) {
+    key(EngineOwner(carrier), backend) {
         val channel = remember { AgentSocketChannel(carrier) }
         DisposableEffect(channel) {
             onDispose { CoroutineScope(Dispatchers.Default).launch { channel.close() } }
         }
-        ModelRouteList(remember(channel) { ModelRoutes(channel) }, strings, onBack)
+        ModelRouteList(remember(channel) { ModelRoutes(channel) }, strings, backend, onBack)
     }
 }
 
 @Composable
-internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Unit) {
+internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String? = null, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<ChannelDirectory?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -53,6 +57,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
     var selected by remember { mutableStateOf<ChannelSummary?>(null) }
     var assignment by remember { mutableStateOf<Pair<ChannelSummary, String>?>(null) }
     var removing by remember { mutableStateOf<ChannelSummary?>(null) }
+    var filter by remember(routes, initial) { mutableStateOf(initial) }
 
     fun execute(failure: String, closeEditor: Boolean = false, request: suspend () -> ChannelDirectory) {
         if (busy) return
@@ -83,7 +88,8 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
     LaunchedEffect(routes) { reload() }
 
     DshSettingsScaffold(
-        title = strings.modelChannelsTitle,
+        title = filter?.let { data?.targets?.get(it) }?.let { strings.channelSheetTitleOf(it.label) }
+            ?: strings.modelChannelsTitle,
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         actions = { TextButton(onClick = ::reload, enabled = !busy) { Text(strings.webRefresh) } },
@@ -103,6 +109,13 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
             }
         }
         val snapshot = data ?: return@DshSettingsScaffold
+        val backend = filter?.takeIf { it in snapshot.targets }
+        if (backend != null) item("channel-all") {
+            DshSettingsSection {
+                DshSettingsRow(strings.channelAllView, Modifier.testTag("channel-all"), onClick = { filter = null })
+            }
+        }
+        val rows = if (backend == null) snapshot.rows else snapshot.forBackend(backend)
         snapshot.gateway?.let { gateway ->
             item(key = "channel-gateway") {
                 DshSettingsSection(title = strings.channelGateway) {
@@ -114,8 +127,8 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 }
             }
         }
-        items(snapshot.rows.size, key = { "row-" + snapshot.rows[it].id }) { index ->
-            val row = snapshot.rows[index]
+        items(rows.size, key = { "row-" + rows[it].id }) { index ->
+            val row = rows[index]
             val transportLabel = if (row.transport == "gateway") {
                 strings.channelTransportGateway
             } else {
@@ -143,7 +156,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                     onClick = { selected = row; error = null; editor = true },
                 )
                 snapshot.targets.forEach { (id, target) ->
-                    if (id in row.fits || id in row.uses) {
+                    if ((backend == null || backend == id) && (id in row.fits || id in row.uses)) {
                         val active = target.active?.let { selectedId -> snapshot.rows.find { it.id == selectedId } }
                         DshSettingsDivider()
                         DshSettingsRow(
@@ -184,7 +197,8 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
             onDismiss = { assignment = null },
             onConfirm = {
                 assignment = null
-                execute(strings.commonSaveFailed) { routes.assign(row, id, turnOn) }
+                val before = data ?: return@DshConfirmDialog
+                execute(strings.commonSaveFailed) { routes.assign(row, id, turnOn, before).directory }
             },
         )
     }

@@ -65,6 +65,12 @@ internal fun AgentInventoryPage(
     }
     val inventory = loaded
     fun active() = scope.isActive && inventory === loaded && !changing && selected == null && file == null
+    var keys by remember(chat.activity.attachment) { mutableStateOf(false) }
+    val keyPage = actions.keyPage
+    if (keys && keyPage != null) {
+        keyPage(chat.backendId, { keys && scope.isActive && actions.ownsComposer(chat) }) { keys = false }
+        return
+    }
     val editing = file
     if (inventory != null && editing != null) {
         key(editing) {
@@ -126,9 +132,15 @@ internal fun AgentInventoryPage(
                     if (backend != null && actions.onSignIn != null) DshSettingsRow(s.agentSettingsSignIn,
                         subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
                         leading = { ChatGlyph(0xe0b9) }, onClick = { if (active()) actions.onSignIn.invoke(backend) })
-                    if (backend != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) {
-                        DshSettingsRow(s.agentSettingsChannels, subtitle = chat.channelName ?: s.channelOfficial,
-                            onClick = { destination("channel") })
+                    if (backend?.hasSharedChannels == true && actions.palette != null) {
+                        DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
+                            subtitle = backend.activeChannel?.text("name") ?: s.channelOfficial,
+                            onClick = { destination("channels") })
+                    } else if (backend != null && backend.id in agentKeyBackends && keyPage != null) {
+                        val pi = backend.id == "acp:pi"
+                        DshSettingsRow(if (pi) s.agentProvidersCustom else s.agentSettingsApi,
+                            Modifier.testTag("agent-settings-keys"), subtitle = if (pi) s.agentProvidersCustomHint else null,
+                            onClick = { if (active() && actions.ownsComposer(chat)) keys = true })
                     }
                     DshSettingsRow(s.agentSettingsTitle, subtitle = s.agentSettingsEntryHint,
                         leading = { ChatGlyph(0xe03c) }, onClick = { destination("settings") })
