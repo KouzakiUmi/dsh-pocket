@@ -35,6 +35,7 @@ fun RelaySettings(
     onBack: () -> Unit,
     localCarrier: DshCarrier? = null,
     localOrigin: String? = null,
+    initialHost: String? = null,
     onConnected: (RelaySession) -> Boolean,
 ) {
     val context = LocalContext.current
@@ -63,7 +64,7 @@ fun RelaySettings(
             connected = { connected(it) },
         )
     }
-    key(presenter) { RelayScreen(strings, presenter, onBack) }
+    key(presenter) { RelayScreen(strings, presenter, initialHost, onBack) }
 }
 
 private fun String.display() = filterNot {
@@ -71,9 +72,9 @@ private fun String.display() = filterNot {
 }.take(128)
 
 @Composable
-internal fun RelayScreen(s: L10n, page: RelayPresenter, onBack: () -> Unit) {
+internal fun RelayScreen(s: L10n, page: RelayPresenter, initialHost: String? = null, onBack: () -> Unit) {
     DisposableEffect(page) { onDispose { page.dispose() } }
-    LaunchedEffect(page) { page.restore() }
+    LaunchedEffect(page) { page.restoreHost(initialHost) }
     val scan = rememberQrScanner(page::scan) { page.error = "SCAN_FAILED" }
     val picture = rememberQrImagePicker(page::scan) { page.error = "IMAGE_FAILED" }
     var email by remember(page.origin) { mutableStateOf("") }

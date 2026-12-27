@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.plugslotsPanelOffline
 import android.app.Activity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner

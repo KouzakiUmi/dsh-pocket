@@ -353,7 +353,12 @@ jobs:
             sleep 2
           done
           if [[ "${{ matrix.suite }}" == smoke ]]; then
-            ./gradlew --max-workers=2 :smoke:connectedDebugAndroidTest
+            if [[ "$GITHUB_REF" == refs/heads/ci/pocket-flutter25 ]]; then
+              trap 'adb pull /sdcard/Download/pocket-flutter25 "$RUNNER_TEMP/fixtures" || true; adb emu kill || true' EXIT
+              ./gradlew --max-workers=2 :smoke:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.pocketFixtures=true
+            else
+              ./gradlew --max-workers=2 :smoke:connectedDebugAndroidTest
+            fi
             python3 -I ../tooling/check_native_results.py device smoke
             exit 0
           fi
@@ -372,6 +377,15 @@ jobs:
           read -r -a targets <<< "$modules"
           ./gradlew --continue --max-workers=2 "${targets[@]}"
           python3 -I ../tooling/check_native_results.py device "$group"
+
+      - name: Keep only synthetic chat fixtures for the Flutter comparison
+        if: always() && github.ref == 'refs/heads/ci/pocket-flutter25' && matrix.suite == 'smoke'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pocket-fixtures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fixtures/*.png
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Preserve emulator test results for failed interaction checks
         if: failure() && startsWith(github.ref, 'refs/heads/ci/pocket-')

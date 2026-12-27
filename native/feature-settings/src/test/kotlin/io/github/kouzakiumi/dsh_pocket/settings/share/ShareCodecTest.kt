@@ -1,6 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.ReplyConflict

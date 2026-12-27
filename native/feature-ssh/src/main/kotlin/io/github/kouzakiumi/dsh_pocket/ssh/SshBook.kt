@@ -165,3 +165,9 @@ internal class SshBook(
         private fun generation(id: String) = generations.computeIfAbsent(id) { AtomicLong() }
     }
 }
+
+/** Display-only rows. A subsequent connect must resolve the ID again in the current book. */
+data class SshBookmark(val id: String, val name: String, val address: String)
+
+suspend fun sshBookmarks(context: Context): List<SshBookmark> =
+    SshBook(context.applicationContext).hosts().map { SshBookmark(it.id, it.name, it.address) }

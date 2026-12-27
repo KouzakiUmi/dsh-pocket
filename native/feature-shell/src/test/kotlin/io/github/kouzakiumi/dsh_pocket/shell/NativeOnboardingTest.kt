@@ -4,6 +4,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NativeOnboardingTest {
+    @Test fun webConsoleOpensTheOriginalSecureSiteWithoutElevatingLinks() {
+        org.junit.Assert.assertTrue(consoleUrl(REMOTE_CONSOLE))
+        org.junit.Assert.assertTrue(consoleUrl("https://dsh.r2049.cn:443/app#/connect"))
+        for (value in listOf("http://dsh.r2049.cn/app", "https://dsh.r2049.cn.other.invalid/",
+            "https://dsh.r2049.cn:444/", "https://other@dsh.r2049.cn/", "file:///tmp/")) {
+            org.junit.Assert.assertFalse(consoleUrl(value))
+        }
+    }
+
+    @Test fun automaticConnectionsUseOnlyAnExplicitSavedIdentity() {
+        val host = savedRemote("""{"kind":"ssh","id":"the-original-id"}""")
+        org.junit.Assert.assertEquals("ssh", host?.kind)
+        org.junit.Assert.assertEquals("the-original-id", host?.id)
+        listOf("""{"kind":"ssh"}""", """{"kind":"computer","id":"this"}""",
+            """{"kind":"relay","id":" "}""", """{"kind":"ssh","id":1}""",
+            """{"kind":"local","id":"local"}""").forEach {
+            org.junit.Assert.assertNull(savedRemote(it))
+        }
+    }
+
     private val fresh = EngineReport("notInstalled", null, null, "2", false, true, false)
     private val current = fresh.copy(phase = "installed", installed = "2")
     private val seen = FirstRun(welcomeSeen = true, channelsSeen = true)

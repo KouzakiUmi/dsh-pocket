@@ -152,7 +152,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
     val defaultCwd get() = host?.connection?.defaultCwd
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
-    val remoteHost get() = host?.connection?.remote != null
+    val remoteProfile get() = host?.connection?.remote
+    val remoteHost get() = remoteProfile != null
     val relayHost get() = host?.connection?.remote?.kind == "relay"
     fun reopenRelay(source: DshCarrier) {
         if (carrier !== source || !relayHost || connecting) return

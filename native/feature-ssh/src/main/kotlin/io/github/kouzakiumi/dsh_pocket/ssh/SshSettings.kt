@@ -21,6 +21,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,10 +46,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 @Composable
-fun SshSettings(strings: L10n, onBack: () -> Unit, onConnected: (SshForward) -> Boolean) {
+fun SshSettings(strings: L10n, onBack: () -> Unit, initialHost: String? = null, editHost: Boolean = false, onConnected: (SshForward) -> Boolean) {
     val app = LocalContext.current.applicationContext
     SshSettingsContent(
-        remember(app) { SshBook(app) }, remember { SshConnector() }, strings, onBack, onConnected,
+        remember(app) { SshBook(app) }, remember { SshConnector() }, strings, onBack, onConnected, initialHost, editHost,
     )
 }
 
@@ -58,11 +60,23 @@ internal fun SshSettingsContent(
     strings: L10n,
     onBack: () -> Unit,
     onConnected: (SshForward) -> Boolean,
+    initialHost: String? = null,
+    editHost: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val connected by rememberUpdatedState(onConnected)
     val page = remember(book, connector) { SshPage(scope, book, connector) { connected(it) } }
     LaunchedEffect(page) { page.load() }
+    var entered by remember(page) { mutableStateOf(false) }
+    LaunchedEffect(page, page.hosts, page.busy) {
+        val rows = page.hosts
+        if (!entered && rows != null && !page.busy) {
+            entered = true
+            val match = rows.singleOrNull { it.id == initialHost }
+            if (editHost && (initialHost == null || match != null)) page.edit(match)
+            else if (match != null) page.connect(match)
+        }
+    }
     BackHandler { page.back(onBack) }
     val editor = page.draft
     DshSettingsScaffold(

@@ -3,6 +3,17 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.relay.*
+import io.github.kouzakiumi.dsh_pocket.settings.DevicesPage
+import io.github.kouzakiumi.dsh_pocket.settings.rememberDevicesAvailable
+import io.github.kouzakiumi.dsh_pocket.ssh.SshBookmark
+import io.github.kouzakiumi.dsh_pocket.ssh.sshBookmarks
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
@@ -13,10 +24,9 @@ import io.github.kouzakiumi.dsh_pocket.computer.agentCarrier
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.relay.RelaySettings
 import io.github.kouzakiumi.dsh_pocket.ssh.SshSettings
 
-private enum class Destination { SSH, COMPUTER, RELAY, LOCAL }
+private enum class Destination { SSH, COMPUTER, RELAY, LOCAL, BACKUP, CONSOLE, DEVICES }
 
 internal fun ShellEntry.opensRemote() = this is ShellEntry.Pairing || this == ShellEntry.RelaySwitch ||
     (this is ShellEntry.Page && page == ShellPage.Remote)
@@ -29,7 +39,7 @@ internal fun RemoteHostPicker(
     source: DshCarrier?,
     offer: ShellEntry.Pairing?,
     reopenRelay: Boolean = false,
-    previous: String? = null,
+    previous: RemoteProfile? = null,
     onAccepted: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -37,13 +47,15 @@ internal fun RemoteHostPicker(
     val initial = when {
         offer != null -> Destination.COMPUTER
         reopenRelay -> Destination.RELAY
-        previous == "ssh" -> Destination.SSH
-        previous == "computer" -> Destination.COMPUTER
-        previous == "relay" -> Destination.RELAY
+        previous?.kind == "ssh" -> Destination.SSH
+        previous?.kind == "computer" -> Destination.COMPUTER
+        previous?.kind == "relay" -> Destination.RELAY
         else -> null
     }
     var page by remember(source, offer) { mutableStateOf(if (source == null) initial else null) }
     var confirm by remember(source, offer) { mutableStateOf(if (source == null) null else initial) }
+    var initialId by remember(source, offer) { mutableStateOf(previous?.id.takeIf { source == null && offer == null && !reopenRelay }) }
+    var editSsh by remember(source) { mutableStateOf(false) }
     var attempted by remember(source) { mutableStateOf(false) }
     if (source != null) LifecycleStartEffect(model, source) {
         onStopOrDispose { model.cancelSwitch(source) }
@@ -60,11 +72,20 @@ internal fun RemoteHostPicker(
         }
         return accepted
     }
-    fun choose(target: Destination) {
+    fun choose(target: Destination, id: String? = null, edit: Boolean = false) {
         if (!active() || model.connecting) return
-        if (source == null) page = target else confirm = target
+        val selected = model.remoteProfile
+        if (!edit && id != null && id == selected?.id && target.name.equals(selected.kind, ignoreCase = true)) {
+            onBack()
+            return
+        }
+        initialId = id
+        editSsh = edit
+        if (source == null || edit) page = target else confirm = target
     }
     fun leavePage() {
+        initialId = null
+        editSsh = false
         if (offer != null) onBack() else page = null
     }
     BackHandler {
@@ -97,7 +118,7 @@ internal fun RemoteHostPicker(
         },
     )
     when (page) {
-        Destination.SSH -> SshSettings(strings, ::leavePage) { tunnel ->
+        Destination.SSH -> SshSettings(strings, ::leavePage, initialId, editSsh) { tunnel ->
             takeLogin(Destination.SSH, tunnel.current()) {
                 ChatConnection.forwarded(
                     RemoteProfile("ssh", tunnel.id, tunnel.workingDirectory),
@@ -105,7 +126,7 @@ internal fun RemoteHostPicker(
                 )
             }
         }
-        Destination.COMPUTER -> ComputerSettings(strings, offer?.link, ::leavePage) { tunnel ->
+        Destination.COMPUTER -> ComputerSettings(strings, offer?.link, ::leavePage, initialId) { tunnel ->
             takeLogin(Destination.COMPUTER, tunnel.current()) {
                 ChatConnection.forwarded(
                     RemoteProfile("computer", tunnel.id), tunnel.localPort, tunnel.remotePort,
@@ -116,39 +137,161 @@ internal fun RemoteHostPicker(
         }
         Destination.RELAY -> {
             val origin = model.localOrigin.takeIf { source != null && model.carrier === source }
-            RelaySettings(strings, ::leavePage, source.takeIf { origin != null }, origin) { relay ->
+            RelaySettings(strings, ::leavePage, source.takeIf { origin != null }, origin, initialId) { relay ->
                 takeLogin(Destination.RELAY, relay.current()) {
                     ChatConnection.relay(relay.id, relay.carrier, relay.lost, relay::current, relay::close)
                 }
             }
         }
-        else -> DshSettingsScaffold(
-            title = strings.remoteManageHosts, onNavigateBack = { if (!model.connecting) onBack() },
-            backContentDescription = strings.commonBack, modifier = Modifier.testTag("remote-hosts"),
-        ) {
-            item {
-                DshSettingsSection {
-                    if (model.connecting) LinearProgressIndicator()
-                    if (model.loginFailed && attempted) DshSettingsRow(strings.remoteErrSignIn)
-                    if (model.remoteHost) DshSettingsRow(
-                        title = strings.remoteSwitchToPhone, modifier = Modifier.testTag("remote-local"),
-                        enabled = !model.connecting, onClick = { choose(Destination.LOCAL) },
-                    )
-                    DshSettingsRow(
-                        title = strings.computerSectionTitle, subtitle = strings.computerSectionFooter,
-                        modifier = Modifier.testTag("remote-computer"), enabled = !model.connecting,
-                        onClick = { choose(Destination.COMPUTER) },
-                    )
-                    DshSettingsRow(
-                        title = strings.remoteSshHosts, modifier = Modifier.testTag("remote-ssh"),
-                        enabled = !model.connecting, onClick = { choose(Destination.SSH) },
-                    )
-                    DshSettingsRow(
-                        title = strings.remotePathRelay, subtitle = strings.remoteRelaySetupHelp,
-                        modifier = Modifier.testTag("remote-relay"), enabled = !model.connecting,
-                        onClick = { choose(Destination.RELAY) },
-                    )
+        Destination.BACKUP -> WorkspaceBackupPage(source, strings, ::leavePage,
+            current = { page == Destination.BACKUP && model.carrier === source && (source == null || model.owns(source)) },
+            onChanged = { if (source != null && model.owns(source)) model.refresh() })
+        Destination.DEVICES -> DevicesPage(source, strings, ::leavePage,
+            current = { page == Destination.DEVICES && source != null && model.owns(source) })
+        Destination.CONSOLE -> RemoteConsole(strings, ::leavePage)
+        else -> RemoteDirectoryPage(strings, model, attempted, ::choose, onBack,
+            openDevices = { if (active() && source != null) page = Destination.DEVICES },
+            openBackup = { if (active()) page = Destination.BACKUP },
+            openConsole = { if (active()) page = Destination.CONSOLE })
+    }
+}
+
+private const val AUTO = "remote_auto_connect_on_startup"
+private const val COMPACT = "remote_compact_history"
+
+@Composable
+private fun RemoteDirectoryPage(
+    s: L10n, model: ChatHostModel, attempted: Boolean,
+    choose: (Destination, String?, Boolean) -> Unit, back: () -> Unit,
+    openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val store = remember(context) { FlutterSharedPrefsStore(context) }
+    val scope = rememberCoroutineScope()
+    var request by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var hosts by remember { mutableStateOf<List<SshBookmark>?>(null) }
+    var relay by remember { mutableStateOf<RelayDirectory?>(null) }
+    var relayFailed by remember { mutableStateOf(false) }
+    var auto by remember { mutableStateOf(true) }
+    var compact by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    val active = model.remoteProfile
+    val enabled = !model.connecting
+    LaunchedEffect(request) {
+        loading = true
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                (store.boolean(AUTO) != false) to (store.boolean(COMPACT) == true)
+            }
+            auto = saved.first
+            compact = saved.second
+            ready = true
+            failed = false
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { failed = true }
+        try { hosts = sshBookmarks(context) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { hosts = null }
+        try {
+            relay = relayDirectory(context)
+            relayFailed = relay?.refreshFailed == true
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { relayFailed = true }
+        finally { loading = false }
+    }
+    fun save(key: String, value: Boolean) {
+        if (!ready || writing || model.connecting) return
+        writing = true
+        scope.launch {
+            try {
+                check(withContext(Dispatchers.IO) { store.putBoolean(key, value) })
+                if (key == AUTO) auto = value else compact = value
+                failed = false
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { failed = true }
+            finally { writing = false }
+        }
+    }
+    val carrier = model.carrier
+    val devices = rememberDevicesAvailable(carrier) { carrier != null && model.owns(carrier) }
+    val account = relay
+    DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
+        backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
+        actions = {
+            if (account != null) androidx.compose.material3.TextButton(
+                onClick = { request++ }, enabled = enabled && !loading && !writing,
+            ) { androidx.compose.material3.Text(s.remoteRefreshHosts) }
+        }) {
+        item {
+            if (!enabled || loading) LinearProgressIndicator()
+            DshSettingsSection(title = "DSH Remote", footer = s.remoteHostsIntro) {
+                if (model.loginFailed && attempted) DshSettingsRow(s.remoteErrSignIn)
+                if (model.remoteHost) DshSettingsRow(s.remoteSwitchToPhone, Modifier.testTag("remote-local"),
+                    enabled = enabled, onClick = { choose(Destination.LOCAL, null, false) })
+                DshSettingsRow(account?.user ?: s.remotePathRelay, Modifier.testTag("remote-relay"),
+                    subtitle = if (account == null) s.remoteRelaySetupHelp else s.remoteManageHosts,
+                    enabled = enabled, onClick = { choose(Destination.RELAY, null, false) })
+                if (relayFailed) DshSettingsRow(s.commonRetry, subtitle = s.remoteErrRefreshHosts,
+                    enabled = !loading && !writing, onClick = { request++ })
+                for (host in account?.hosts.orEmpty()) {
+                    DshSettingsRow(host.name, Modifier.testTag("remote-relay-" + host.id),
+                        subtitle = if (host.online) s.remoteOnline else s.remoteOffline,
+                        value = s.remoteConnected.takeIf { active?.kind == "relay" && active.id == host.id },
+                        enabled = enabled && !loading, onClick = { choose(Destination.RELAY, host.id, false) })
                 }
+            }
+        }
+        item {
+            DshSettingsSection {
+                DshSettingsRow(s.computerSectionTitle, Modifier.testTag("remote-computer"),
+                    subtitle = s.computerSectionFooter, enabled = enabled,
+                    onClick = { choose(Destination.COMPUTER, null, false) })
+            }
+        }
+        item {
+            DshSettingsSection(title = s.remoteSshHosts) {
+                if (hosts == null && !loading) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
+                    enabled = !writing, onClick = { request++ })
+                for (host in hosts.orEmpty()) {
+                    DshSettingsRow(host.name, Modifier.testTag("remote-ssh-" + host.id),
+                        subtitle = host.address, enabled = enabled, onClick = { choose(Destination.SSH, host.id, false) },
+                        value = s.remoteConnected.takeIf { active?.kind == "ssh" && active.id == host.id },
+                        trailing = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { choose(Destination.SSH, host.id, true) }, enabled = enabled,
+                            ) { androidx.compose.material3.Text(s.commonEdit) }
+                        })
+                }
+                DshSettingsRow(s.remoteAddSshHost, Modifier.testTag("remote-ssh"),
+                    subtitle = s.remoteSshDirect.takeIf { hosts.isNullOrEmpty() }, enabled = enabled,
+                    onClick = { choose(Destination.SSH, null, true) })
+            }
+        }
+        item {
+            DshSettingsSection(title = s.remoteConnectionSettings) {
+                if (!hosts.isNullOrEmpty() || account != null || active?.kind == "computer") {
+                    DshSettingsSwitchRow(s.remoteAutoConnectOnStartup, auto, { save(AUTO, it) },
+                        Modifier.testTag("remote-auto-connect"), subtitle = s.remoteAutoConnectOnStartupHint,
+                        enabled = ready && enabled && !writing)
+                }
+                DshSettingsSwitchRow(s.remoteCompactHistory, compact, { save(COMPACT, it) },
+                    Modifier.testTag("remote-compact-history"), subtitle = s.remoteCompactHistoryHint,
+                    enabled = ready && enabled && !writing)
+                if (failed) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
+                    enabled = !loading && !writing, onClick = { request++ })
+            }
+        }
+        item {
+            DshSettingsSection(title = s.commonMore) {
+                DshSettingsRow(s.backupTitle, Modifier.testTag("remote-session-backup"),
+                    enabled = enabled, onClick = openBackup)
+                if (devices) DshSettingsRow(s.devicesTitle, Modifier.testTag("remote-devices"),
+                    subtitle = s.devicesEntryHint, enabled = enabled, onClick = openDevices)
+                DshSettingsRow(s.remoteWebConsole, Modifier.testTag("remote-console"),
+                    subtitle = s.remoteWebConsoleProvider, enabled = enabled, onClick = openConsole)
             }
         }
     }

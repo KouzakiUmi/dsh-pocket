@@ -96,6 +96,28 @@ class NativeChatDeviceTest {
         node("engine-login").performScrollTo().performClick()
     }
 
+    /** Opt-in only in the mock host on the isolated Android 11 parity runner. The
+     * fixture has no personal accounts, real credentials or user attachments. */
+    private fun captureFixture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("pocketFixtures") != "true" ||
+            android.os.Build.VERSION.SDK_INT < 29) return
+        compose.waitForIdle()
+        val harness = InstrumentationRegistry.getInstrumentation()
+        val resolver = harness.targetContext.contentResolver
+        val image = checkNotNull(harness.uiAutomation.takeScreenshot())
+        try {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$name.png")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/pocket-flutter25")
+            }
+            val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+            checkNotNull(resolver.openOutputStream(uri)).use {
+                check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { image.recycle() }
+    }
+
     private fun selectMain() {
         // The keyboard may still be closing and moving the viewport after sign-in.
         node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
@@ -441,8 +463,10 @@ class NativeChatDeviceTest {
         node("chat-nav-drawer").performClick()
         awaitFilter("Alpha")
         node("home-session-main").assertIsSelected()
+        captureFixture("drawer")
         node("home-workspace").performClick()
         node("home-workspace-section-1").assert(hasText("Focus"))
+        captureFixture("workspaces")
         node("home-workspace-b").performClick()
         awaitFilter("Beta")
         compose.onNodeWithTag("home-session-main").assertDoesNotExist()
@@ -512,6 +536,8 @@ class NativeChatDeviceTest {
         node("open-session-list").performClick()
         enabledNode("home-new-chat").performClick()
         compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("chat-suggest-0").assertExists()
+        captureFixture("new-chat")
         node("chat-suggest-0").performScrollTo().performClick()
         node("composer-field").assert(hasText("").not())
         assertTrue(draftCreates.isEmpty())
@@ -740,10 +766,12 @@ class NativeChatDeviceTest {
     }
 
     @Test fun titleOpensTrajectoryAndTabsWithoutReplacingTheEditorOrSubscription() = withMainChat(1) {
+        captureFixture("conversation")
         node("composer-field").performTextInput("unsent in detail")
         node("chat-title-pill").performClick()
         node("session-detail").assertExists()
         node("detail-Trajectory").assertIsSelected()
+        captureFixture("trajectory")
         node("detail-Changes").performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("detail-Changes") and isSelected()).fetchSemanticsNodes().isNotEmpty()

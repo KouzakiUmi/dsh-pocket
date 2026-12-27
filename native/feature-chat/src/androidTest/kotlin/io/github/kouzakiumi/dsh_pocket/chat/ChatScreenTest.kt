@@ -114,6 +114,10 @@ class ChatScreenTest {
         rule.onNodeWithTag("chat-file-diff").assertDoesNotExist()
         rule.onNodeWithTag(card).performClick()
         rule.onNodeWithText(en.alpha4NoPatchHunks).assertIsDisplayed()
+        // Wrap is shared across diff viewers, including the next session. Check
+        // retention, then restore the starting choice for other interactions.
+        rule.onNodeWithContentDescription(en.activityDiffWrap).performClick()
+        rule.onNodeWithContentDescription(en.activityDiffNoWrap).assertIsDisplayed()
         rule.onNodeWithContentDescription(en.activityDiffCopy).assertDoesNotExist()
         rule.onNodeWithContentDescription(en.commonClose).performClick()
         rule.onNodeWithTag(card).assertIsDisplayed()

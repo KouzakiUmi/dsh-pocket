@@ -89,7 +89,9 @@ internal class RelayPresenter(
         cancel()
     }
 
-    fun restore() = perform(Operation.Load) {
+    fun restore() = restoreHost(null)
+
+    fun restoreHost(id: String?) = perform(Operation.Load) {
         val saved = withContext(Dispatchers.IO) {
             val value = preferences.string(SERVER_PREF)?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER
             serverOrigin(value) to (preferences.boolean(COMPACT_PREF) ?: false)
@@ -97,6 +99,13 @@ internal class RelayPresenter(
         compact = saved.second
         select(saved.first, persist = false)
         refresh()
+        if (id != null && hosts.singleOrNull { it.id == id } != null) {
+            val account = active()
+            val peer = withContext(Dispatchers.IO) { account.inspect(id) }
+            // Never infer trust from the saved active-host preference.
+            if (peer.pinnedKey == null || peer.changed) prompt = RelayPrompt.Pin(peer)
+            else publish(peer)
+        }
     }
 
     private suspend fun select(value: String, persist: Boolean) {

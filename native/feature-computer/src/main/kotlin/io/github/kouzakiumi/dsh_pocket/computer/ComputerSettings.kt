@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun ComputerSettings(strings: L10n, onBack: () -> Unit, onConnected: (ComputerForward) -> Boolean) {
-    ComputerSettings(strings, null, onBack, onConnected)
+    ComputerSettings(strings, null, onBack, onConnected = onConnected)
 }
 
 /** A deep link is an untrusted offer and always goes through the same confirmation as a QR scan. */
@@ -62,6 +62,7 @@ fun ComputerSettings(
     strings: L10n,
     initialLink: String?,
     onBack: () -> Unit,
+    initialHost: String? = null,
     onConnected: (ComputerForward) -> Boolean,
 ) {
     val context = LocalContext.current.applicationContext
@@ -71,7 +72,7 @@ fun ComputerSettings(
     val connector = remember(store) {
         ComputerConnector(store, computerLabel(Build.MODEL.orEmpty()).take(64).ifEmpty { "DSH Pocket" })
     }
-    ComputerPanel(strings, initialLink, store, onBack) { computer, pair ->
+    ComputerPanel(strings, initialLink, store, onBack, initialHost) { computer, pair ->
         connector.connect(computer, pair, onConnected)
     }
 }
@@ -84,6 +85,7 @@ internal fun ComputerPanel(
     initialLink: String?,
     store: ComputerStore,
     onBack: () -> Unit,
+    initialHost: String? = null,
     connect: suspend (PairedComputer, String?) -> Boolean,
 ) {
     val scope = rememberCoroutineScope()
@@ -148,6 +150,15 @@ internal fun ComputerPanel(
     fun dial(computer: PairedComputer, pair: String? = null) {
         perform(computer, pair != null) {
             if (!currentConnect(computer, pair)) problem = strings.commonConnectionFailed
+        }
+    }
+
+    var restored by remember(store) { mutableStateOf(false) }
+    LaunchedEffect(computers, loading, initialLink) {
+        if (initialLink != null) restored = true
+        if (!restored && enabled) {
+            restored = true
+            computers?.singleOrNull { it.id == initialHost }?.let { dial(it) }
         }
     }
 

@@ -76,6 +76,11 @@ internal data class FirstRun(
     }
 }
 
+internal fun savedRemote(raw: String): RemoteProfile? = runCatching {
+    val ref = JSONObject(raw)
+    RemoteProfile(ref.get("kind") as String, ref.get("id") as String)
+}.getOrNull()
+
 internal class OnboardingPrefs(private val store: PrefsStore) {
     fun read() = FirstRun(
         welcomeSeen = store.boolean("onboarding_welcome_seen") == true,
@@ -96,14 +101,10 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
     fun skipKey(value: Boolean) = store.putBoolean("onboarding_key_skipped", value)
     fun declineLocal(value: Boolean) = store.putBoolean("onboarding_local_declined", value)
 
-    fun previousRemote(): String? {
+    fun previousRemote(): RemoteProfile? {
         if (store.boolean("remote_auto_connect_on_startup") == false) return null
         val raw = store.string("active_host") ?: return null
-        return runCatching {
-            val ref = JSONObject(raw)
-            if (ref.getString("id").isBlank()) null
-            else ref.getString("kind").takeIf { it in setOf("ssh", "computer", "relay") }
-        }.getOrNull()
+        return savedRemote(raw)
     }
 
     fun rememberLogin(remote: RemoteProfile?) {
@@ -126,14 +127,14 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
 internal fun BeforeLocalLogin(
     strings: L10n, model: ChatHostModel, shell: ShellModel, config: ShellConfiguration,
     onSimple: (Boolean) -> Unit, onOpen: (ShellPage) -> Unit,
-    login: @Composable (page: LaunchPage, remote: String?, refresh: () -> Unit, skipKey: () -> Unit) -> Unit,
+    login: @Composable (page: LaunchPage, remote: RemoteProfile?, refresh: () -> Unit, skipKey: () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { OnboardingPrefs(FlutterSharedPrefsStore(context)) }
     val scope = rememberCoroutineScope()
     val runtime = model.engine?.let { model.setupRuntime }
     var page by remember { mutableStateOf<LaunchPage?>(null) }
-    var remote by remember { mutableStateOf<String?>(null) }
+    var remote by remember { mutableStateOf<RemoteProfile?>(null) }
     var beside by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }

@@ -842,8 +842,8 @@ private fun ChatListContent(
             ) model.showNewChat(chat)
         }
         var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
-        var managing by remember(model.loginIdentity) { mutableStateOf(false) }
-        var browseFirst by remember(model.loginIdentity) { mutableStateOf(false) }
+        var managing by remember(workspaceActions) { mutableStateOf(false) }
+        var browseFirst by remember(workspaceActions) { mutableStateOf(false) }
         var chooseWorkspace by remember(workspaceActions) { mutableStateOf(false) }
         val timeline = key(chat) { rememberChatTimelineState() }
         val scope = rememberCoroutineScope()
@@ -1199,6 +1199,8 @@ private fun ChatListContent(
                 }
             }
         }
+        // Only the pending import belongs to the login. A replacement baseline
+        // always retires the old editor, including destructive confirmations.
         val importHost = model.carrier ?: return@Surface
         val importWorkspace = WorkspaceImportHost(
             importHost, strings, managing, workspace?.workspaces,
@@ -1546,6 +1548,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (chat !== model.selection || chat.pendingEntry !== entry) return@LaunchedEffect
         chat.pendingEntry = null
         entry.share?.let { share -> images.receiveFiles(share.images + share.files) }
+        entry.replay?.let { images.receiveReplay(it) }
         if (entry.voice && chat.draft.isBlank()) dictation.onStart(false)
     }
     val imageLoader = remember(actions) {
@@ -1598,7 +1601,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
                     host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
                     current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
-                    stopping = chat.stopping, pending = manualRequests)
+                    stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal)
             },
             queuedPrompts = {
                 if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)

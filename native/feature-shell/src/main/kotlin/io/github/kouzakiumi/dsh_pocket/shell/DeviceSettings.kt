@@ -118,7 +118,7 @@ internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
     ShellPage.Background -> "${s.searchKwBackground},${s.searchSuggestBackground}"
-    ShellPage.Remote -> "${s.searchKwRemote},${s.remoteSshHosts},${s.computerSectionTitle},${s.remotePathRelay},${s.remoteManageHosts}"
+    ShellPage.Remote -> "${s.searchKwRemote},${s.remoteSshHosts},${s.computerSectionTitle},${s.remotePathRelay},${s.remoteManageHosts},${s.backupTitle},${s.backupSearchKeywords},${s.remoteAutoConnectOnStartup},${s.remoteCompactHistory},${s.searchKwRemoteAutoConnect},${s.searchKwRemoteCompactHistory},${s.remoteWebConsole}"
     ShellPage.Account -> s.searchKwAccount
     ShellPage.Personalization -> s.searchKwPersonalization
     ShellPage.ReplyPrefs -> s.searchKwReplyPrefs

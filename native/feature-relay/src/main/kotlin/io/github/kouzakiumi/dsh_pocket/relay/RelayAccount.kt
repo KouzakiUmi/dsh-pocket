@@ -366,3 +366,25 @@ internal class RelayAccount(
         }
     }
 }
+
+data class RelayBookmark(val id: String, val name: String, val online: Boolean)
+data class RelayDirectory(val user: String, val hosts: List<RelayBookmark>, val refreshFailed: Boolean)
+
+/** Same store, owner and refresh-token serialization as RelaySettings. No credentials leave this module. */
+suspend fun relayDirectory(context: android.content.Context): RelayDirectory? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val app = context.applicationContext
+    val prefs = io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore(app)
+    val url = serverOrigin(prefs.string(SERVER_PREF)?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER)
+    val secrets = io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore(app)
+    val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName?.substringBefore('+') ?: "0.1.0"
+    val account = RelayAccount(RelayServer(url), secrets, version)
+    val user = account.restore() ?: return@withContext null
+    try {
+        val rows = account.listHosts().map { RelayBookmark(it.id, it.name, it.online) }
+        if (account.current) RelayDirectory(user.account, rows, false) else null
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        if (account.current) RelayDirectory(user.account, emptyList(), true) else null
+    }
+}

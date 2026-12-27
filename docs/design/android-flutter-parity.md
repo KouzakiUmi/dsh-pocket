@@ -7,7 +7,23 @@
 - 按 README 和历史清单 2.3.19 的范围，排除酒馆、创意工坊、伙伴小屋、宠物、桌宠及鲸屿娱乐，保留原数据和备份。`be244856b` 恢复了蜂巢。Agent 房间、DS Bot、Cordis、社区和论坛也在范围内。`chat/widgets/whale_tail.dart` 等普通渲染组件按使用处核对。其他平台独有入口单列，Android 原有的系统工具继续验收。
 - **责任**　全部未结项由 Android 主线集成负责人跟进至验收。表内 Kotlin 类所在模块负责实现与回归，涉及多模块时由入口模块牵头。跨模块移交须记录接手人、源提交、主线落点及 CI 结果。`缺` 表示所列入口链没找到对应动作，`替` 表示改到另一入口或操作方式，`核` 表示能追到部分实现但等价性待查，`限` 表示已有明确平台或版本边界。末列均为待做或待证动作。
 
-## 2.3.26 本地接线进度
+## 2.3.26 续迁记录
+
+本地 `main` 以 `1694e7153` 为本轮起点。接手时刷新了 origin 与 upstream，核对全部分支和工作树及 `git log --all` 的相关入口、符号和测试。远端正式主线为 `147aa2cb0`。独立历史的 upstream/main `9a2c6fe1f` 仅供核对。旧 Flutter 参考分支不变，既有 hive-disable 的改动已由 `450d38901` 等主线提交承接，保留原工作树和另两个带日志的旧工作树。以下各行的验收和剩余问题均由主线集成负责人跟进。手机只做轻量检查，重型验证交给 CI。
+
+| 原版入口 | 源提交与本地主线 | 接入与回归 |
+| --- | --- | --- |
+| 首启、长按输入、通话和实时字幕 | `00a608e20` 至 `f79ac9863` → `e09c30acf`，主壳 `f35e38e4a`、`3c59d4d19` | 共享原会话和审批。NativeOnboardingTest、SetupPagesTest、VoiceCallPageTest、VoiceCallServiceStateTest、SpeechCaptionReaderTest。真实麦克风、锁屏通话、模型下载、升级待验。 |
+| 指令、提及、回答版本、队列 | `147aa2cb0` 的 NativeComposerPalette 和 NativeCardStyle → `d54ce1b93`、`167774a26`。原 Flutter 通道已移除，保留列表和样式实现，重新绑定 Compose 编辑器。回合操作 `5e831afbb`、`9d78841cc`、`2329bf7f8`、`3390748ea`、`c0a239e4e` → `80a0f051e`、`96ad9cc39`、`551ee44a8` | ComposerReferencesTest、ChatComposerTest、ChatReplyActionsTest、ReplyVersionsTest、ChatQueueTest。重点核对全屏首个回车、重复请求、跨版本附件和超时后恢复。 |
+| 工作区导入、目录、备份、设备 | `9baa0b57e`、`f4e1943a8`、`ac6cd15dc`、`e55f95854` → `80a0f051e`、`96ad9cc39`。`991a206c2`、`74f30ec4e`、`8575d137f` → `b8de5119a`、`8a2f7f8cd`、`3debb1239` | WorkspaceImportTest、WorkspaceImportPaneTest、WorkspaceFolderPickerTest、NativeChatDeviceTest、WorkspaceBackupTest、WorkspaceBackupPageTest、DevicesPageTest。需验证切换账户、旧备份、撤销、无回执恢复及系统选择器返回。 |
+| 远程后台 | `147aa2cb0` 的 remote_background.dart、RuntimePlugin 和保留的 RemoteBackgroundService → `c014435b5` | 重用现有主读取链路的状态事件和目录快照。NativeShellBackgroundTest、NativeChatSessionTest、RemoteWakeLockPolicyTest。真机后台权限撤销、系统省电策略和切换主机待验。 |
+| 文件、交付物、上下文 | `745130ea7`、`fbc4bec0e` → `273227970`、`0a85e7624`、`167774a26`。`27a3ef5bd` → `f1a987754` | SessionOutputTextTest、SessionArtifactsTest、SessionDetailScreenTest、NativeChatProgressTest。检查同工具多文件、授权后下载扫描、图片快照、容量和原版空价格表。 |
+| 子代理、团队和 DS Bot | `cb89c0a36` 至 `7e156a6ec` → `daf2638c3`、`0a238a478`。`a4fdd55a2`、`77b764c72` → `810748a70`、`e3b268b77` | 子会话补页和草稿、团队刷新、Bot 详情、记忆、文件和审批。BotDetailsPageTest、BotCardsTest、AgentTimelineTest、ChildPromptTest。房间切换、流式呈现和真实附件待验。 |
+| 插件、Cordis、社区、论坛 | `8d4be82b7` 至 `b9ac2beb9` → `fa3ce5e57`、`83a5f34c3`、`0a238a478`。`b12f4a751` → `c21ea0f58`。`ae8794b33`、`835b679ff`、`8e37c01ab` → `80a0f051e`。`d0fcb7acd`、`34825db4d`、`1203485e1` → `b4d637bfb`、`b79e01738`、`92a821bbb` | PluginBridgeTest、PluginExtensionsTest、PluginControlsComposeTest、MarketEngagementTest、ForumSettingsTest。核对启用、撤销、流重连、音频、语音和悬浮层。 |
+
+前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
+
+## 2.3.26 早期接线记录（截至 1694e7153）
 
 以下记录以 2.3.25 的 Flutter 行为为准。后面的静态清单固定在 `f5ff6210f`，其中标为缺失的入口有一部分已在下表接通。主线负责人继续跟进未验收项。仍需在同一主机、同一会话数据和相同屏幕条件下分别操作两个版本。没有给页面数或编译成功折算完成度。
 

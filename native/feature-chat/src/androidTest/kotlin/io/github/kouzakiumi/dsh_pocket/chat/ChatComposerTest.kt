@@ -99,6 +99,14 @@ class ChatComposerTest {
     private fun primary() = compose.onNodeWithTag(ChatComposerTags.Primary)
     private fun plus() = compose.onNodeWithTag(ChatComposerTags.Plus)
     private fun fullscreen() = compose.onNodeWithTag(ChatComposerTags.Fullscreen)
+    private fun press(code: Int, meta: Int = 0) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val now = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
+            instrumentation.sendKeySync(AndroidKey(now, now, action, code, 0, meta))
+        }
+        compose.waitForIdle()
+    }
     private fun focus() {
         field().performClick()
         field().assertIsFocused()
@@ -142,7 +150,11 @@ class ChatComposerTest {
         focus()
         field().performTextInput("a")
         field().performKeyInput { pressKey(Key.Enter) }
-        field().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        assertEquals(listOf("send"), userEvents())
+        field().assertIsFocused()
+        // Inject the physical combination as one key event with an explicit meta state.
+        // This keeps the key-down/up pair together across IME and window focus changes.
+        press(AndroidKey.KEYCODE_ENTER, AndroidKey.META_SHIFT_ON or AndroidKey.META_SHIFT_LEFT_ON)
         assertEquals(listOf("send"), userEvents())
         assertEquals("a\n", text())
     }
@@ -302,14 +314,6 @@ class ChatComposerTest {
             assertEquals("/mo", draft.text.toString())
             assertEquals(3, draft.selection.start)
             assertEquals(3, draft.selection.end)
-        }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        fun press(code: Int, meta: Int = 0) {
-            val now = android.os.SystemClock.uptimeMillis()
-            for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
-                instrumentation.sendKeySync(AndroidKey(now, now, action, code, 0, meta))
-            }
-            compose.waitForIdle()
         }
         press(AndroidKey.KEYCODE_ENTER)
         assertEquals("/mo\n", text())

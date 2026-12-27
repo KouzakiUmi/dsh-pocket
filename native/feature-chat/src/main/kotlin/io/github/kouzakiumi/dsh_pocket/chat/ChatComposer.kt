@@ -361,7 +361,8 @@ fun ChatComposer(
         // Let the IME finish any active composition, otherwise own editor shortcuts
         // in both paths (physical keyboard and forwarded/Compose key events).
         .onPreInterceptKeyBeforeSoftKeyboard { event ->
-            fullscreen && draft.composition?.collapsed != false && handleKey(event)
+            (fullscreen || event.isShiftPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter)) &&
+                draft.composition?.collapsed != false && handleKey(event)
         }
         .onPreviewKeyEvent(::handleKey)
         .focusRequester(requester)
