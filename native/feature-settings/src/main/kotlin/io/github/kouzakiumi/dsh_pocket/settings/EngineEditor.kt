@@ -105,9 +105,20 @@ internal fun EngineEditor(
 ) {
     val field = edit.field
     val label = labelOverride ?: s.fieldTitle(edit.section.ns, field)
-    val draft = remember(edit) { EngineDraft(field.spec, field.name, field.value) }
-    var invalid by remember(edit) { mutableStateOf(false) }
-    var confirming by remember(edit) { mutableStateOf(false) }
+    key(edit) {
+        EngineValueEditor(s, field, label, busy, failure, local, configured, canClear, secretNote, onDismiss, onSubmit)
+    }
+}
+
+@Composable
+internal fun EngineValueEditor(
+    s: L10n, field: EngineField, label: String, busy: Boolean, failure: EngineIssue? = null,
+    local: Boolean = false, configured: Boolean = false, canClear: Boolean = true, secretNote: String? = null,
+    onDismiss: () -> Unit, onSubmit: (JsonElement?) -> Unit,
+) {
+    val draft = remember(field) { EngineDraft(field.spec, field.name, field.value) }
+    var invalid by remember(field) { mutableStateOf(false) }
+    var confirming by remember(field) { mutableStateOf(false) }
     val reset = if (field.secret) s.commonClear else s.engineFieldRestoreDefault
     AlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),

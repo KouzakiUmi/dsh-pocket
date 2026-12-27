@@ -5,7 +5,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -323,6 +322,7 @@ data class PluginConfigEntryDetail(
 ) {
     /** Sensitive field paths as dot-joined keys so draft edits/logging can never touch them. */
     val secretPaths: Set<List<String>> = secrets.mapTo(HashSet()) { it.path }
+    internal val fields by lazy { pluginSchemaFields(this, "en").associateBy { it.field.path } }
 
     /** Never include config values or secrets in `toString()`. */
     override fun toString(): String =
@@ -395,6 +395,7 @@ enum class PluginFieldKind {
     StringField,
     NumberField,
     EnumField,
+    StructuredField,
 }
 
 data class PluginConfigField(
@@ -404,83 +405,47 @@ data class PluginConfigField(
     val kind: PluginFieldKind,
     val options: List<String> = emptyList(),
     val isSecret: Boolean = false,
+    val disabled: Boolean = false,
 ) {
     val key: String get() = path.joinToString(".")
 }
 
-/** Extracts editable top-level scalar fields from a schemastery `{uid, refs}` object. */
-fun extractPluginConfigFields(
-    detail: PluginConfigEntryDetail,
-    locale: String = "en",
-): List<PluginConfigField> {
-    val refs = detail.schema.obj("refs") ?: return emptyList()
-    val rootUid = detail.schema.str("uid") ?: return emptyList()
-    val rootNode = refs.obj(rootUid) ?: return emptyList()
-    val dict = rootNode.obj("dict") ?: return emptyList()
-    val out = ArrayList<PluginConfigField>()
-    for ((name, childRefElement) in dict) {
-        val path = listOf(name)
-        val childUid = (childRefElement as? JsonPrimitive)?.contentOrNull ?: childRefElement.strOrNull()
-        val node = if (childUid != null) refs.obj(childUid) else childRefElement as? JsonObject
-        val meta = node?.obj("meta")
-        val description = LocalizedPluginText.fromJson(meta?.get("description"))?.resolve(locale)
-        val isSecret = path in detail.secretPaths || meta?.str("role") == "secret"
-        if (isSecret) {
-            out.add(
-                PluginConfigField(
-                    path = path,
-                    label = name,
-                    description = description,
-                    kind = PluginFieldKind.StringField,
-                    isSecret = true,
-                ),
-            )
-            continue
+internal class PluginSchemaField(val field: PluginConfigField, val spec: EngineSpec) {
+    val editable get() = !field.disabled && !field.isSecret
+    fun accepts(value: JsonElement?) = editable && (value == null ||
+        value !is JsonNull && !protectedContent(value) && spec.accepts(value))
+}
+
+/** Use the shared bounded schema resolver, never flatten an entire object into a string edit. */
+internal fun pluginSchemaFields(detail: PluginConfigEntryDetail, locale: String): List<PluginSchemaField> {
+    val out = mutableListOf<PluginSchemaField>()
+    fun visit(spec: EngineSpec, path: List<String>, labels: List<String>) {
+        val secret = path in detail.secretPaths || spec.kind == EngineKind.Secret
+        if (spec.kind == EngineKind.Hidden) return
+        if (!secret && spec.kind == EngineKind.Group) {
+            for ((key, child) in spec.members) visit(child, path + key, labels + (child.title ?: key))
+            return
         }
-        val kind = when (node?.str("type")) {
-            "boolean" -> PluginFieldKind.BooleanField
-            "number" -> PluginFieldKind.NumberField
-            "union" -> {
-                val options = extractUnionEnum(node, refs)
-                if (options.isNotEmpty()) {
-                    out.add(
-                        PluginConfigField(
-                            path = path,
-                            label = name,
-                            description = description,
-                            kind = PluginFieldKind.EnumField,
-                            options = options,
-                        ),
-                    )
-                    continue
-                }
-                PluginFieldKind.StringField
-            }
-            else -> PluginFieldKind.StringField
+        if (path.isEmpty()) return
+        val options = spec.choices.mapNotNull { it.strOrNull() }
+        val type = when (spec.kind) {
+            EngineKind.Switch -> PluginFieldKind.BooleanField
+            EngineKind.Number -> PluginFieldKind.NumberField
+            EngineKind.Text, EngineKind.Secret -> PluginFieldKind.StringField
+            EngineKind.Choice -> if (options.size == spec.choices.size) PluginFieldKind.EnumField else PluginFieldKind.StructuredField
+            else -> PluginFieldKind.StructuredField
         }
-        out.add(
-            PluginConfigField(
-                path = path,
-                label = name,
-                description = description,
-                kind = kind,
-            ),
-        )
+        val disabled = spec.containsProtected || detail.secretPaths.any { it.take(path.size) == path } ||
+            protectedContent(detail.value.atEnginePath(path)) || protectedContent(detail.base.atEnginePath(path))
+        out.add(PluginSchemaField(PluginConfigField(path, labels.joinToString(" · "), spec.help,
+            type, options, secret, disabled), spec))
     }
+    visit(EngineSchema(detail.schema, locale).read(), emptyList(), emptyList())
     return out
 }
 
-private fun extractUnionEnum(node: JsonObject, refs: JsonObject): List<String> {
-    val list = node.arr("list") ?: return emptyList()
-    val values = ArrayList<String>()
-    for (entry in list) {
-        val uid = (entry as? JsonPrimitive)?.contentOrNull
-        val branch = if (uid != null) refs.obj(uid) else entry as? JsonObject
-        if (branch?.str("type") != "const") continue
-        branch["value"].strOrNull()?.let { values.add(it) }
-    }
-    return values
-}
+fun extractPluginConfigFields(detail: PluginConfigEntryDetail, locale: String = "en"): List<PluginConfigField> =
+    pluginSchemaFields(detail, locale).map { it.field }
 
 /** Reads a non-secret scalar value at [path] from [obj]. */
 fun readJsonAtPath(obj: JsonObject, path: List<String>): JsonElement? {
@@ -639,6 +604,7 @@ enum class PluginNoticeKind {
     RestartRequired,
     Saved,
     ConfigUnknownReloaded,
+    ConfigUnconfirmed,
     ToggleFailed,
     ConfigFailed,
 }
@@ -701,6 +667,7 @@ internal class PluginSettingsController(
     private var generation = 0
     private var loadJob: Job? = null
     private var configJob: Job? = null
+    private var configReturn: PluginScreenPage = PluginScreenPage.List
 
     fun load() {
         val caps = gateway.capabilities()
@@ -774,7 +741,8 @@ internal class PluginSettingsController(
     }
 
     fun openConfig(entryId: String) {
-        if (cancelled || !_state.value.capabilities.canConfigure) return
+        if (cancelled || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
+        if (_state.value.page !is PluginScreenPage.Config) configReturn = _state.value.page
         configJob?.cancel()
         val gen = generation
         _state.update {
@@ -790,7 +758,9 @@ internal class PluginSettingsController(
         configJob = scope.launch {
             try {
                 val detail = gateway.readPluginConfig(entryId)
+                currentCoroutineContext().ensureActive()
                 if (cancelled || gen != generation) return@launch
+                check(detail.entryId == entryId)
                 _state.update {
                     it.copy(configDetail = detail, configLoading = false, configDraft = emptyMap())
                 }
@@ -812,10 +782,11 @@ internal class PluginSettingsController(
     fun navigateBack(): Boolean {
         return when (_state.value.page) {
             is PluginScreenPage.Config -> {
+                if (_state.value.configSaving) return true
                 configJob?.cancel()
                 _state.update {
                     it.copy(
-                        page = PluginScreenPage.List,
+                        page = configReturn,
                         configDetail = null,
                         configDraft = emptyMap(),
                         configLoading = false,
@@ -835,18 +806,22 @@ internal class PluginSettingsController(
     /** Updates a non-secret draft field. Secret paths and read-only entries are strictly rejected. */
     fun setDraftValue(path: List<String>, value: JsonElement) {
         val detail = _state.value.configDetail ?: return
-        if (cancelled || !detail.writable || path in detail.secretPaths) return
+        val field = detail.fields[path] ?: return
+        if (cancelled || _state.value.configSaving || !detail.writable || !field.editable) return
+        if (field.spec.kind == EngineKind.Text) {
+            if (value !is JsonPrimitive || !value.isString) return
+        } else if (!field.accepts(value)) return
         _state.update { it.copy(configDraft = it.configDraft + (path to value)) }
     }
 
     fun unsetDraftValue(path: List<String>) {
         val detail = _state.value.configDetail ?: return
-        if (cancelled || !detail.writable || path in detail.secretPaths) return
+        if (cancelled || _state.value.configSaving || !detail.writable || detail.fields[path]?.editable != true) return
         _state.update { it.copy(configDraft = it.configDraft + (path to null)) }
     }
 
     fun discardDraft() {
-        if (cancelled) return
+        if (cancelled || _state.value.configSaving) return
         _state.update { it.copy(configDraft = emptyMap()) }
     }
 
@@ -963,60 +938,61 @@ internal class PluginSettingsController(
         val current = _state.value
         val detail = current.configDetail ?: return
         if (cancelled || !detail.writable || current.configSaving || current.configDraft.isEmpty()) return
-        val safeOps = current.configDraft.entries
-            .filter { (path, _) -> path !in detail.secretPaths }
-            .map { (path, value) ->
-                if (value == null || value is JsonNull) PluginConfigOp.Unset(path)
-                else PluginConfigOp.SetValue(path, value)
-            }
-        if (safeOps.isEmpty()) return
-        val gen = generation
-        _state.update {
-            it.copy(configSaving = true, noticeKind = PluginNoticeKind.None, noticeMessage = null)
+        if (current.configDraft.any { (path, value) -> detail.fields[path]?.accepts(value) != true }) {
+            _state.update { it.copy(noticeKind = PluginNoticeKind.ConfigFailed, noticeMessage = null) }
+            return
         }
+        val safeOps = current.configDraft.entries.map { (path, value) ->
+            if (value == null) PluginConfigOp.Unset(path) else PluginConfigOp.SetValue(path, value)
+        }
+        val gen = generation
+        _state.update { it.copy(configSaving = true, noticeKind = PluginNoticeKind.None, noticeMessage = null) }
         configJob = scope.launch {
-            try {
-                gateway.writePluginConfig(
-                    entryId = detail.entryId,
-                    revision = detail.revision,
-                    ops = safeOps,
+            val receipt = try {
+                gateway.writePluginConfig(detail.entryId, detail.revision, safeOps).also {
+                    check(it.entryId == detail.entryId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: DshRemoteException) {
+                if (cancelled || gen != generation) return@launch
+                _state.update {
+                    it.copy(configSaving = false, noticeKind = PluginNoticeKind.ConfigFailed,
+                        configDetail = detail.takeUnless { error.code == "plugin-config/conflict" },
+                        noticeMessage = error.message.takeIf { text -> text.isNotBlank() })
+                }
+                return@launch
+            } catch (_: Exception) {
+                // Lost, malformed or unconfirmed writes are followed only by an independent read.
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (cancelled || gen != generation) return@launch
+            val fresh = try {
+                gateway.readPluginConfig(detail.entryId).takeIf { it.entryId == detail.entryId }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            currentCoroutineContext().ensureActive()
+            if (cancelled || gen != generation) return@launch
+            val confirmed = fresh != null && receipt != null && safeOps.all { op ->
+                val expected = if (op is PluginConfigOp.SetValue) op.value else receipt.value.atEnginePath(op.path)
+                sameEngineValue(fresh.value.atEnginePath(op.path), expected)
+            }
+            // Only an unchanged, re-read revision can accept the original draft for a manual retry.
+            val unchanged = fresh != null && fresh == detail
+            _state.update {
+                it.copy(
+                    configDetail = fresh.takeIf { confirmed || unchanged },
+                    configDraft = if (confirmed) emptyMap() else it.configDraft,
+                    configSaving = false,
+                    noticeKind = when {
+                        confirmed -> PluginNoticeKind.Saved
+                        fresh != null && unchanged && receipt == null -> PluginNoticeKind.ConfigUnknownReloaded
+                        else -> PluginNoticeKind.ConfigUnconfirmed
+                    },
+                    noticeMessage = null,
                 )
-                if (cancelled || gen != generation) return@launch
-                // Mandatory readback confirmation after write.
-                val readback = gateway.readPluginConfig(detail.entryId)
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        configDetail = readback,
-                        configDraft = emptyMap(),
-                        configSaving = false,
-                        noticeKind = PluginNoticeKind.Saved,
-                        noticeMessage = null,
-                    )
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: DshTransportException) {
-                // Outcome is unknown after a transport failure: reload before writing again.
-                val reloaded = runCatching { gateway.readPluginConfig(detail.entryId) }.getOrNull()
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        configDetail = reloaded ?: it.configDetail,
-                        configSaving = false,
-                        noticeKind = PluginNoticeKind.ConfigUnknownReloaded,
-                        noticeMessage = null,
-                    )
-                }
-            } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        configSaving = false,
-                        noticeKind = PluginNoticeKind.ConfigFailed,
-                        noticeMessage = error.message?.takeIf { m -> m.isNotBlank() },
-                    )
-                }
             }
         }
     }

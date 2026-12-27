@@ -221,6 +221,51 @@ class PluginSettingsLogicTest {
         assertTrue(fields[2].isSecret)
     }
 
+    @Test(timeout = 10_000) fun guardedNestedValuesUseTheirSchemaAndDoNotReplayAnUnconfirmedWrite(): Unit = runBlocking {
+        val detail = PluginConfigEntryDetail.fromJson(Json.parseToJsonElement(
+            """{"v":1,"entryId":"entry","revision":"r1","writable":true,
+                "schema":{"type":"object","dict":{"config":{"type":"object","dict":{
+                    "timeoutMs":{"type":"number","meta":{"min":10}},
+                    "pin":{"type":"string","meta":{"role":"secret"}},
+                    "label":{"type":"string","meta":{"disabled":true}},
+                    "tags":{"type":"array","inner":{"type":"string"}}
+                }}}},
+                "secrets":[{"path":["config","pin"],"configured":true}],
+                "value":{"config":{"timeoutMs":30,"pin":"DONT-SHOW","label":"locked","tags":["one"]}}}"""
+        ))!!
+        assertFalse(detail.value.toString().contains("DONT-SHOW"))
+        val schema = extractPluginConfigFields(detail).associateBy { it.key }
+        assertEquals(PluginFieldKind.NumberField, schema.getValue("config.timeoutMs").kind)
+        assertEquals(PluginFieldKind.StructuredField, schema.getValue("config.tags").kind)
+        assertTrue(schema.getValue("config.pin").isSecret)
+        assertTrue(schema.getValue("config.label").disabled)
+        var readable = true
+        val gateway = FakeGateway(onReadConfig = { if (!readable) throw DshTransportException("stopped") else detail },
+            onWriteConfig = { _, _, _ -> readable = false; throw DshTransportException("unknown") })
+        val controller = PluginSettingsController(gateway, this)
+        controller.openDetail("bundle")
+        controller.openConfig("entry")
+        yield()
+        controller.setDraftValue(listOf("config"), JsonObject(emptyMap()))
+        controller.setDraftValue(listOf("config", "pin"), JsonPrimitive("x"))
+        controller.unsetDraftValue(listOf("config", "label"))
+        controller.setDraftValue(listOf("config", "timeoutMs"), JsonPrimitive(1))
+        controller.setDraftValue(listOf("config", "tags"), JsonPrimitive("oops"))
+        assertTrue(controller.state.value.configDraft.isEmpty())
+        controller.setDraftValue(listOf("config", "timeoutMs"), JsonPrimitive(125))
+        controller.saveConfig()
+        yield()
+        assertEquals(PluginNoticeKind.ConfigUnconfirmed, controller.state.value.noticeKind)
+        assertNull(controller.state.value.configDetail)
+        controller.saveConfig()
+        yield()
+        assertEquals(1, gateway.writeConfigCalls.size)
+        assertEquals(listOf("config", "timeoutMs"), gateway.writeConfigCalls.single().third.single().path)
+        assertTrue(controller.navigateBack())
+        assertEquals(PluginScreenPage.Detail("bundle"), controller.state.value.page)
+        controller.cancel()
+    }
+
     @Test(timeout = 30_000)
     fun unsupportedHostSkipsAllCalls(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
@@ -260,7 +305,9 @@ class PluginSettingsLogicTest {
                 )
             },
             onWriteConfig = { _, _, _ ->
-                detail = sampleDetail(writable = true, rev = "rev-2")
+                detail = sampleDetail(writable = true, rev = "rev-2").copy(
+                    value = JsonObject(detail.value + ("mode" to JsonPrimitive("deep")))
+                )
                 detail
             },
         )

@@ -56,6 +56,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigApplied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigDiscard
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigFailed
@@ -527,10 +528,12 @@ internal fun PluginSettingsContent(
                         PluginStatusBox(text = strings.stateLoading, tag = PluginSettingsTags.Loading)
                     }
                     detail == null -> item(key = "cfg-empty") {
-                        PluginStatusBox(text = strings.pluginConfigNone, tag = PluginSettingsTags.Empty)
+                        DshSettingsRow(strings.commonRetry, Modifier.testTag(PluginSettingsTags.Empty),
+                            subtitle = strings.pluginConfigNone, onClick = { onOpenConfig(page.entryId) })
                     }
                     else -> {
-                        val fields = extractPluginConfigFields(detail, locale)
+                        val schema = pluginSchemaFields(detail, locale)
+                        val fields = schema.map { it.field }
                         if (!detail.writable) {
                             item(key = "cfg-readonly") {
                                 PluginStatusBox(
@@ -593,10 +596,28 @@ internal fun PluginSettingsContent(
                                             } else {
                                                 readJsonAtPath(detail.value, field.path)
                                             }
-                                            ConfigFieldRow(
+                                            val enabled = detail.writable && !state.configSaving && !field.disabled
+                                            if (field.kind == PluginFieldKind.NumberField || field.kind == PluginFieldKind.StructuredField) {
+                                                var edit by remember(detail.entryId, detail.revision, field.path) {
+                                                    mutableStateOf<EngineField?>(null)
+                                                }
+                                                val inherited = detail.base.atEnginePath(field.path) ?: schema[index].spec.default
+                                                val target = EngineField(field.path, schema[index].spec, current, inherited, current)
+                                                DshSettingsRow(field.label, Modifier.testTag(PluginSettingsTags.configField(field.key)),
+                                                    subtitle = field.description, enabled = enabled,
+                                                    value = if (field.disabled) strings.pluginConfigFixedNote else strings.engineValue(target),
+                                                    onClick = { edit = target })
+                                                edit?.let { selected ->
+                                                    EngineValueEditor(strings, selected, field.label, !enabled,
+                                                        onDismiss = { edit = null }, onSubmit = { next ->
+                                                            if (next != null) onDraftChange(field.path, next) else onDraftUnset(field.path)
+                                                            edit = null
+                                                        })
+                                                }
+                                            } else ConfigFieldRow(
                                                 field = field,
-                                                value = current,
-                                                enabled = detail.writable && !state.configSaving,
+                                                value = current ?: detail.base.atEnginePath(field.path) ?: schema[index].spec.default,
+                                                enabled = enabled,
                                                 strings = strings,
                                                 onChange = { next -> onDraftChange(field.path, next) },
                                                 onReset = { onDraftUnset(field.path) },
@@ -821,20 +842,14 @@ private fun ConfigFieldRow(
                     )
                 }
             }
-            PluginFieldKind.StringField, PluginFieldKind.NumberField -> OutlinedTextField(
+            PluginFieldKind.StringField -> OutlinedTextField(
                 value = (value as? JsonPrimitive)?.contentOrNull.orEmpty(),
-                onValueChange = { raw ->
-                    if (field.kind == PluginFieldKind.NumberField) {
-                        raw.toDoubleOrNull()?.let { onChange(JsonPrimitive(it)) }
-                    } else {
-                        onChange(JsonPrimitive(raw))
-                    }
-                },
+                onValueChange = { raw -> onChange(JsonPrimitive(raw)) },
                 enabled = enabled,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            PluginFieldKind.BooleanField -> Unit
+            PluginFieldKind.BooleanField, PluginFieldKind.NumberField, PluginFieldKind.StructuredField -> Unit
         }
     }
 }
@@ -872,6 +887,7 @@ private fun PluginNoticeBanner(
         PluginNoticeKind.RestartRequired -> strings.pluginsAfterRestart
         PluginNoticeKind.Saved -> strings.pluginConfigApplied
         PluginNoticeKind.ConfigUnknownReloaded -> strings.pluginConfigUnknown
+        PluginNoticeKind.ConfigUnconfirmed -> strings.hostCardUnconfirmed
         PluginNoticeKind.ToggleFailed -> strings.pluginsWriteFailed
         PluginNoticeKind.ConfigFailed -> strings.pluginConfigFailed
         PluginNoticeKind.None -> ""
