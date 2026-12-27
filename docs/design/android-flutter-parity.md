@@ -38,6 +38,10 @@
 | 聊天概览、详情和未读 | `e0c897b15` → `4deb20fd7`、`4c53e9b67` → `571d046d4`、`25d6605ac` 至 `ce42fa1dc` → `9fe7c7aa9`、`35b9291ff` → `957add64c`、`3bb442f24` → `6cc878c85`，并排跳转 `ad926d776` | ChatHostModelTest、ChatViewStateTest、AgentTimelineTest、NativeChatSessionTest、WorkspaceFeedTest、SessionDetailScreenTest。原版远程已读只在授权且可见时同步。 |
 | 群聊和主题库 | `5f938c2ed` → `1780399c7`、`58ad5cd93` → `789b24ee6` | BotDetailsTest、BotDetailsPageTest、LocalThemeLibraryTest。群审批绑定房间和原请求。主题库替换及回滚，编辑入口另验。 |
 | 原版触感、声音和横屏 | `147aa2cb0` 的 FeelPlugin.kt、feel_patterns.dart、feel.dart、reply_feel.dart、chat_chrome.dart | Flutter 引擎与 MethodChannel 已移除，保留原马达调度及 SoundPool，读取 APK 中 14 个原 WAV。ChatReplyFeedbackTest、ManagedEngineTest、ChatScreenStateTest。待真机核对马达分级、静音、勿扰、通话与转屏。 |
+| 主题编辑和外部 Agent | `fffd0ca66` → `ed736c5cd`，`4c6c99a56`、`09236be25` → `20795ec41`，`41d8c095e` → `8a9fc0196`，`f40ebc752` → `787df0e6a` | ThemeStudioDraftTest、ThemeStudioSheetTest、AgentTimelineTest。主题素材和 JSON、禁用插件状态、切换会话与登录的草稿隔离。 |
+| 任务、背景反馈和新会话 | `10fbc4358` → `ac4534267`，`da0a4ca09` → `b48b3e653`，`9eaa1d1d1`、`db5a4f05a` | JobsPageTest、SessionTimelineTest、ChatHostModelTest、NativeChatDeviceTest。恢复任务讨论、计划收展和远程工作区默认目录。 |
+
+52039658090（`f59e5480f`）通过设置、平台、Android 单测和无签名 APK。全屏输入一次换行超时，自动恢复会话和重开草稿各有一条断言失败。`db5a4f05a` 区分已提交文字和输入法组词，先等主会话恢复，再打开操作面板，并在重新选择会话前检查原订阅退出。待新一轮模拟器复测。
 
 前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。52033900005 的聊天组仅全屏第一次回车失败，冒烟、平台、设置、无签名 APK 通过。`ff456e37d` 补充等待编辑器实际窗口与输入法关联，保留按键、光标、两次换行与退出后发送断言。起始页同时恢复问候、28 条提示、主题与建议偏好。`3aac5df2c` → `041652d93` 将文件夹选择接入新对话，`1a097f539` → `e2d8cd4ea` 接插件详情页。52036654744（`031a720da`）的 verify、android-tests、冒烟、设置、平台、无签名 APK 已通过。聊天测试有三条失败，涉及输入法前的按键分发及模型栏收起时机。改为在焦点所属 AndroidComposeView 上走真实的 pre-IME 和转发路径，验证按下事件已被消费，保留换行、发送及光标断言。新增会话截图前通过 follow 流发送完整一轮消息。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 

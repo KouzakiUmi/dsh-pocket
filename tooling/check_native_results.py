@@ -57,7 +57,7 @@ SUITES = {
         ),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("DevicesPageTest", "SessionTimelineTest", "PluginControlsComposeTest", "MarketEngagementComposeTest", "VoiceCallPageTest", "ShareScreenTest", "WebHomePageTest", "PullRequestPanelTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest"),
-        "feature-shell": ("BotCardsTest", "BotDetailsPageTest", "SetupPagesTest", "RelayWebPageTest",),
+        "feature-shell": ("BotCardsTest", "BotDetailsPageTest", "SetupPagesTest", "RelayWebPageTest", "ThemeStudioSheetTest",),
         "feature-agent": ("ChildPromptScreenTest", "AgentScreenTest", "AgentActivityScreenTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
