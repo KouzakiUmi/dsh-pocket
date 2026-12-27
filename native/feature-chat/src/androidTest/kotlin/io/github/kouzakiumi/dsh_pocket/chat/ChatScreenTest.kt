@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -490,6 +491,69 @@ class ChatScreenTest {
         signIn = { signIns++ }
         rule.onNodeWithTag(ChatScreenTags.StatusSignIn).assertTextContains(en.remoteSignInAgain).performClick()
         assertEquals(1, signIns)
+    }
+
+    @Test fun historyPrefetchWaitsForTheReadingEdgeAndAdvancesByLogCursor() {
+        val rows = (31..110).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+        var screen by mutableStateOf(ChatScreenState(sessionKey = "s", items = rows,
+            history = ChatHistoryState(hasMore = true, oldestSeq = 31)))
+        val requests = mutableListOf<Int?>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(screen, en, ChatScreenCallbacks(onSend = {}, onLoadHistory = {
+                    requests += screen.history.oldestSeq
+                }))
+            }
+        }
+        rule.runOnIdle { assertEquals(0, requests.size) }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(2)
+        rule.runOnIdle {
+            assertEquals(listOf(31), requests)
+            screen = screen.copy(history = screen.history.copy(loading = true))
+        }
+        rule.runOnIdle { screen = screen.copy(history = screen.history.copy(loading = false)) }
+        rule.runOnIdle {
+            assertEquals(listOf(31), requests)
+            screen = screen.copy(history = screen.history.copy(oldestSeq = 20))
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(31, 20), requests)
+            screen = screen.copy(items = (1..30).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) } + rows,
+                history = screen.history.copy(oldestSeq = 1))
+        }
+        rule.runOnIdle { assertEquals(listOf(31, 20), requests) }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(0)
+        rule.runOnIdle { assertEquals(listOf(31, 20, 1), requests) }
+    }
+
+    @Test fun aShortHistoryPrefetchesOnlyWhenConnectedReadyAndNotAlreadyLoading() {
+        var screen by mutableStateOf(ChatScreenState(sessionKey = "s", connection = ChatConnectionState.Connecting,
+            items = listOf(AssistantChatItem("a", "hello", "")), history = ChatHistoryState(true, oldestSeq = 88)))
+        var requests = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(screen, en, ChatScreenCallbacks(onSend = {}, onLoadHistory = { requests++ }))
+            }
+        }
+        rule.runOnIdle {
+            assertEquals(0, requests)
+            screen = screen.copy(connection = ChatConnectionState.Connected, sessionReady = false)
+        }
+        rule.runOnIdle {
+            assertEquals(0, requests)
+            screen = screen.copy(sessionReady = true, history = screen.history.copy(loading = true))
+        }
+        rule.runOnIdle {
+            assertEquals(0, requests)
+            screen = screen.copy(history = screen.history.copy(loading = false))
+        }
+        rule.runOnIdle {
+            assertEquals(1, requests)
+            screen = screen.copy(history = screen.history.copy(error = "failed", oldestSeq = 42))
+        }
+        rule.runOnIdle { assertEquals(1, requests) }
+        rule.onNodeWithTag(ChatScreenTags.HistoryRetry).performClick()
+        rule.runOnIdle { assertEquals(2, requests) }
     }
 
     @Test

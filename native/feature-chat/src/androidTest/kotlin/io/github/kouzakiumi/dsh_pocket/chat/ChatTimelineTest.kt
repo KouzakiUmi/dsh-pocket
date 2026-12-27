@@ -882,6 +882,61 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun aLargeHistoryPageOutsideTheLazyKeyWindowPreservesTheScrolledMessage() {
+        var start by mutableStateOf(301)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                val rows = (start..340).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+                ChatTimeline(rows, labels(), Modifier.height(320.dp), state = timeline)
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(6, 17) }
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            start = 1
+        }
+        rule.runOnIdle {
+            assertEquals(306, timeline.listState.firstVisibleItemIndex)
+            assertEquals(17, timeline.listState.firstVisibleItemScrollOffset)
+            assertEquals(0, timeline.unreadRows)
+            assertFalse(timeline.pinned)
+        }
+    }
+
+    @Test fun historyArrivingUnderAFingerDoesNotMoveTheReadingRowWhenTheHeaderDisappears() {
+        var start by mutableStateOf(151)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                val rows = (start..181).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+                ChatTimeline(rows, labels(), Modifier.height(320.dp), state = timeline,
+                    historyHeader = if (start == 1) null else ({
+                        androidx.compose.material3.Text("Load older", Modifier.height(56.dp))
+                    }))
+            }
+        }
+        fun top() = timeline.listState.layoutInfo.visibleItemsInfo.single { it.key == "u151" }.offset
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        list.performScrollToIndex(0)
+        val original = rule.runOnIdle { top() }
+        list.performTouchInput { down(center) }
+        rule.runOnIdle {
+            assertTrue(timeline.touching)
+            start = 1
+        }
+        rule.runOnIdle { assertEquals(original, top()) }
+        list.performTouchInput { up() }
+        rule.runOnIdle {
+            assertEquals(181, timeline.listState.layoutInfo.totalItemsCount)
+            assertEquals(original, top())
+            assertFalse(timeline.pinned)
+            assertFalse(timeline.hasNewContent)
+        }
+    }
+
     @Test fun aTemporarilyShortReplyDoesNotTakeBackTheReadersScrollPosition() {
         var body by mutableStateOf("line\n".repeat(90))
         lateinit var timeline: ChatTimelineState

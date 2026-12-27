@@ -62,6 +62,8 @@ data class ChatHistoryState(
     val hasMore: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Null while an explicit reveal owns pagination or a host only supports manual loading. */
+    val oldestSeq: Int? = null,
 )
 
 /** Snapshot sent to [ChatScreenCallbacks.onSend] without mutating or clearing the editor. */
