@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun workspaceImagesNeedAnOwnerAndNeverResolveWebOrCodeExamples() {
+        val text = "Before ![portrait](img/a.png) after\n\n> ![two](<dir/photo 2.jpg>)\n\n" +
+            "![web](https://example.com/secret.png)\n\n~~~md\n![example](skip.png)\n~~~"
+        val blocks = ChatMarkdownParser.parse(text).blocks
+        assertTrue(markdownWorkspacePictures(blocks, null).files.isEmpty())
+        assertTrue(markdownPictures(blocks).isEmpty())
+        val resolved = mutableListOf<String>()
+        val display = markdownWorkspacePictures(blocks) { path ->
+            resolved += path
+            ChatPictureSource(path) { error("Resolution must not read files") }
+        }
+        assertEquals(listOf("img/a.png", "dir/photo 2.jpg"), resolved)
+        assertEquals(resolved, markdownPictures(display.blocks, display.files).map { it.url })
+        assertEquals(2, display.blocks.filterIsInstance<MarkdownBlock.Paragraph>().size)
+    }
+
     @Test fun codeFencesPreserveLeadingBlankLinesAndDiffHeadersUseTheRightInk() {
         val code = ChatMarkdownParser.parse("~~~patch\n\n+++ file\n+added\n\n~~~").blocks.single() as MarkdownBlock.CodeBlock
         assertEquals("\n+++ file\n+added\n", code.code)

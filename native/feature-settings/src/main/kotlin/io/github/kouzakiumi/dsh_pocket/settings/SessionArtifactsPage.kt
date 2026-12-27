@@ -107,16 +107,16 @@ internal fun SessionArtifactsContent(
     artifactHost: String? = null,
     local: PermissionLocalHost? = null,
 ) {
-    val identity: String = remember(owner, artifactHost) {
-        when (artifactHost) {
-            "local:local" -> "local:" // Flutter HostConnection has a null id on the managed engine.
-            null, "" -> UUID.randomUUID().toString()
-            else -> checkNotNull(artifactHost)
-        }
-    }
+    val identity = remember(owner, artifactHost) { artifactSnapshotHost(artifactHost) }
     key(owner, cwd, groups, identity, local) {
         SessionArtifactsContentBody(owner, cwd, groups, strings, current, onBack, renderMarkdown, identity, local)
     }
+}
+
+internal fun artifactSnapshotHost(host: String?) = when (host) {
+    "local:local" -> "local:" // Flutter HostConnection has a null id on the managed engine.
+    null, "" -> UUID.randomUUID().toString()
+    else -> host
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -150,6 +150,7 @@ fun ChatMarkdown(
     secondary: Boolean = false,
     useReadingFont: Boolean = false,
     visualStrings: L10n? = null,
+    workspaceImage: ((String) -> ChatPictureSource?)? = null,
     onVisualDraft: ((String) -> Unit)? = null,
 ) {
     if (text.isEmpty()) return
@@ -191,19 +192,20 @@ fun ChatMarkdown(
         mutableStateMapOf<Int, ScrollState>()
     }
     val open = LocalChatPictures.current ?: rememberPictureOpener(text, null, visualStrings ?: labels.strings)
+    val pictures = remember(parsed.blocks, workspaceImage) { markdownWorkspacePictures(parsed.blocks, workspaceImage) }
 
     val content: @Composable () -> Unit = {
         MarkdownBlockList(
-            blocks = parsed.blocks,
+            blocks = pictures.blocks,
             modifier = modifier.fillMaxWidth(),
             onLink = { currentOnLink(it) },
             onImage = { selected, menu ->
-                val images = markdownPictures(parsed.blocks)
+                val images = markdownPictures(pictures.blocks, pictures.files)
                 val index = images.indexOfFirst { it === selected }
                 if (index >= 0) {
-                    if (!menu) currentOnImage(selected.url)
+                    if (!menu && selected.url !in pictures.files) currentOnImage(selected.url)
                     open(ChatPictureSelection(images.map { picture ->
-                        ChatPictureSource(picture.alt.ifBlank { labels.imageFallback }) {
+                        pictures.files[picture.url] ?: ChatPictureSource(picture.alt.ifBlank { labels.imageFallback }) {
                             checkNotNull(decodeDataImageBytes(picture.url))
                         }
                     }, index, menu))
@@ -220,18 +222,18 @@ fun ChatMarkdown(
         )
     }
 
-    if (selectable) {
-        SelectionContainer(content = content)
-    } else {
-        content()
+    androidx.compose.runtime.CompositionLocalProvider(LocalMarkdownPictures provides pictures.files) {
+        if (selectable) SelectionContainer(content = content) else content()
     }
 }
 
-/** Collect only displayed data images, scoped to this reply. Web images stay explicit links. */
-internal fun markdownPictures(blocks: List<MarkdownBlock>): List<MarkdownBlock.Image> = buildList {
+/** Only this reply's own raster and authenticated sources. Web images stay explicit links. */
+internal fun markdownPictures(
+    blocks: List<MarkdownBlock>, files: Map<String, ChatPictureSource> = emptyMap(),
+): List<MarkdownBlock.Image> = buildList {
     fun collect(children: List<MarkdownBlock>) {
         for (block in children) when (block) {
-            is MarkdownBlock.Image -> if (block.safe && block.url.startsWith("data:", ignoreCase = true) &&
+            is MarkdownBlock.Image -> if (block.url in files || block.safe && block.url.startsWith("data:", ignoreCase = true) &&
                 ChatMarkdownParser.isSafeImageUrl(block.url)) add(block)
             is MarkdownBlock.BlockQuote -> collect(block.blocks)
             is MarkdownBlock.Alert -> collect(block.blocks)
@@ -418,6 +420,7 @@ private fun MarkdownBlockList(
                         url = block.url,
                         safe = block.safe,
                         fallbackLabel = labels.imageFallback,
+                        strings = labels.strings,
                         onLink = onLink,
                         onImage = { onImage(block, false) },
                         onHold = if (labels.strings != null && LocalVisualImageActions.current != null)
@@ -891,6 +894,7 @@ private fun MarkdownImageBlock(
     url: String,
     safe: Boolean,
     fallbackLabel: String,
+    strings: L10n?,
     onLink: (String) -> Unit,
     onImage: () -> Unit,
     onHold: (() -> Unit)?,
@@ -898,6 +902,11 @@ private fun MarkdownImageBlock(
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
     val description = alt.ifBlank { fallbackLabel }
+    val source = LocalMarkdownPictures.current[url]
+    if (source != null) {
+        MarkdownWorkspaceImage(source, alt, strings, onImage, onHold)
+        return
+    }
     val link = safe && !url.startsWith("data:", ignoreCase = true)
     if (!safe || link) {
         Surface(
