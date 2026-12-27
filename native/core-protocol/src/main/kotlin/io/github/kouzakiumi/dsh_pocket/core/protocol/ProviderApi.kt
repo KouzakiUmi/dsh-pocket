@@ -166,8 +166,67 @@ class ProviderApi(
         return data.filterKeys { it in refs }.mapValues { (_, field) ->
             val row = field as? JsonObject ?: failProvider(ProviderIssue.Malformed)
             ProviderCredential(row["configured"] == JsonPrimitive(true),
-                row["writable"] == JsonPrimitive(true) && row.text("source") != "env")
+                (row["configured"] == JsonPrimitive(true) || row["configured"] == JsonPrimitive(false)) &&
+                    row["writable"] == JsonPrimitive(true) && row.text("source") != "env")
         }
+    }
+
+    /**
+     * Login-time repair for a verified managed engine. The caller owns the local vault.
+     * A null route denotes the DeepSeek key. Never pull a secret for a configured, shared,
+     * unrecognised or locked reference. Each write has its own identity and status recheck.
+     */
+    suspend fun restoreLocalKeys(
+        current: () -> Boolean,
+        read: suspend (route: String?) -> String?,
+        matches: suspend (ProviderKeyBinding) -> Boolean,
+    ): Int {
+        if (!current() || !carrier.allowsEndpoint("credentials/set")) return 0
+        val before = settings()
+        val wanted = linkedMapOf<String, String?>()
+        if (deepSeekRef !in before.refs()) wanted[deepSeekRef] = null
+        for ((id, ref) in before.references) {
+            if (ref != null && id !in subscriptionRoutes && before.managedRef(id, ref)) wanted[ref] = id
+        }
+        if (!current() || wanted.isEmpty()) return 0
+        val missing = ProviderCredential(configured = false, writable = true)
+        val available = credentials(wanted.keys)
+        var count = 0
+        for ((ref, route) in wanted) {
+            currentCoroutineContext().ensureActive()
+            if (!current()) break
+            if (available[ref] != missing) continue
+            try {
+                val key = read(route)?.trim()?.takeIf { it.isNotEmpty() && it.all { c -> c in '!'..'~' } } ?: continue
+                if (!current()) break
+                if (route != null) {
+                    val raw = before.raw(route)
+                    val api = ProviderProtocol.entries.singleOrNull { it.id == raw.text("api") } ?: continue
+                    val base = raw.text("baseURL") ?: continue
+                    api.normalize(base)
+                    if ("headers" in raw && raw["headers"] !is JsonObject) continue
+                    val headers = raw.obj("headers")
+                    if (headers.keys.map { it.lowercase() }.distinct().size != headers.size) continue
+                    val binding = ProviderKeyBinding(route, api, base, ref, key,
+                        headers.keys.associateWith { headers.text(it) ?: failProvider(ProviderIssue.Malformed) })
+                    if (!matches(binding)) continue
+                }
+                if (!current()) break
+                val after = settings()
+                if (route == null) {
+                    if (ref in after.refs()) continue
+                } else if (!after.managedRef(route, ref) || after.raw(route) != before.raw(route)) continue
+                if (!current() || credentials(setOf(ref))[ref] != missing || !current()) continue
+                store(ref, key)
+                if (current()) count++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // An unavailable or damaged record must not invalidate the remaining login.
+                // A failed write or its readback is never retried on this login.
+            }
+        }
+        return count
     }
 
     internal suspend fun catalog(): List<ModelInfo> {

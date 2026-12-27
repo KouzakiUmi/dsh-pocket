@@ -16,27 +16,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
+/** The same endpoint, reference, header and key binding is checked when restoring a saved key. */
+fun providerKeyRecord(binding: ProviderKeyBinding): JsonObject {
+    fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    val base = URI(binding.baseUrl.trimEnd('/'))
+    val suffix = binding.protocol.suffix
+    val endpoint = when {
+        base.rawPath.endsWith(suffix) -> base.toString()
+        binding.protocol == ProviderProtocol.Anthropic && base.rawPath.endsWith("/v1") -> "$base/messages"
+        else -> "$base$suffix"
+    }
+    val headers = binding.headers.mapKeys { it.key.lowercase() }.toSortedMap()
+    return buildJsonObject {
+        put("endpoint", endpoint)
+        put("api", binding.protocol.id)
+        put("keyRef", binding.ref)
+        put("digest", digest(binding.key))
+        put("headersDigest", digest(JsonObject(headers.mapValues { JsonPrimitive(it.value) }).toString()))
+    }
+}
+
 /** Same encrypted names and destination binding as provider_keys.dart and phone_operator_config.dart. */
 internal class DeviceProviderKeys(private val store: SecretStore) : ProviderLocalKeys {
-    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-
     override suspend fun save(binding: ProviderKeyBinding) {
-        val base = URI(binding.baseUrl.trimEnd('/'))
-        val suffix = binding.protocol.suffix
-        val endpoint = when {
-            base.rawPath.endsWith(suffix) -> base.toString()
-            binding.protocol == ProviderProtocol.Anthropic && base.rawPath.endsWith("/v1") -> "$base/messages"
-            else -> "$base$suffix"
-        }
-        val headers = binding.headers.mapKeys { it.key.lowercase() }.toSortedMap()
-        val record = buildJsonObject {
-            put("endpoint", endpoint)
-            put("api", binding.protocol.id)
-            put("keyRef", binding.ref)
-            put("digest", digest(binding.key))
-            put("headersDigest", digest(JsonObject(headers.mapValues { JsonPrimitive(it.value) }).toString()))
-        }
+        val record = providerKeyRecord(binding)
         currentCoroutineContext().ensureActive()
         store.write("phone_operator_binding_${binding.route}", record.toString())
         currentCoroutineContext().ensureActive()

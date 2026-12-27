@@ -7,8 +7,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderKeyBinding
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderProtocol
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.settings.providerKeyRecord
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.time.Instant
@@ -211,6 +214,30 @@ class ManagedEngineTest {
         }
     }
 
+    @Test fun onlyAnActiveManagedLoginMayEvenOpenTheDeviceVault(): Unit = runBlocking {
+        var reads = 0
+        suspend fun attempt(connection: ChatConnection, signingIn: Boolean = true) {
+            try {
+                assertEquals(0, connection.restoreProviderKeys({ reads++; null }) { signingIn })
+            } finally { connection.close() }
+        }
+        fun managed(safe: Boolean = false, live: Boolean = true) = ChatConnection.local(
+            2323, "dsh-auth-test=fixture", ManagedEngineRun(url, "test", safe) { live })
+        attempt(ChatConnection.local(2323, "dsh-auth-test=fixture", null))
+        val relay = HttpWsCarrier("http://127.0.0.1:2323/")
+        attempt(ChatConnection.relay("paired", relay, MutableStateFlow(false), { true }) { relay.close() })
+        for (kind in listOf("ssh", "computer")) {
+            attempt(ChatConnection.forwarded(RemoteProfile(kind, "other"), 2323, 2323, "dsh-auth-test=fixture",
+                MutableStateFlow(false), { true }, {}))
+        }
+        attempt(managed(safe = true))
+        attempt(managed(live = false))
+        attempt(managed(), signingIn = false)
+        assertEquals(0, reads)
+        attempt(managed())
+        assertEquals(1, reads)
+    }
+
     @Test fun providerWritesStayInsideTheCurrentDeviceLogin(): Unit = runBlocking {
         val records = mutableMapOf("ssh_secret" to "unrelated")
         val backing = object : SecretStore {
@@ -232,6 +259,14 @@ class ManagedEngineTest {
         assertTrue(runCatching { editor.delete("provider_key_route") }.isFailure)
         assertTrue(runCatching { editor.write("deepseek_api_key", "late") }.isFailure)
         assertEquals(mapOf("ssh_secret" to "unrelated", "provider_key_route" to "new"), records)
+        fun binding(url: String = "https://example.test/v1", key: String = "fixture", header: String = "test") =
+            ProviderKeyBinding("route", ProviderProtocol.Completions, url, "ROUTE_API_KEY", key, mapOf("X-Team" to header))
+        assertTrue(backing.matchesDestination(binding()))
+        records["phone_operator_binding_route"] = providerKeyRecord(binding()).toString()
+        assertTrue(backing.matchesDestination(binding()))
+        assertFalse(backing.matchesDestination(binding("https://other.test/v1")))
+        assertFalse(backing.matchesDestination(binding(key = "changed")))
+        assertFalse(backing.matchesDestination(binding(header = "other")))
     }
 
     @Test fun rejectCredentialsInUrlsAndNonCanonicalLocalAddresses() {
