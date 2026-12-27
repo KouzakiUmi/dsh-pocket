@@ -35,6 +35,7 @@ internal class PluginRuntime(
     private val handlers: State<PluginHandlers?>,
 ) {
     val stream = web.stream(scope.local, scope.locale)
+    val files = PluginFiles(context.contentResolver, strings)
     var prompt by mutableStateOf<PluginPrompt?>(null)
     var openPanel by mutableStateOf<ConversationPanelEntry?>(null)
     private val notices = mutableMapOf<String, Long>()
@@ -119,9 +120,35 @@ internal class PluginRuntime(
     ) {
         fun fresh() = tapped != null && System.nanoTime() - tapped in 0L..3_000_000_000L
         var authorised = false
+        val catalog = panes.value
         val response = stream.invoke(current) { connection ->
             authorised = fresh()
-            web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = authorised), current)
+            val connected = stream.fileOwner(connection)
+            val result = web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = authorised), current)
+            authorised = authorised && fresh()
+            // Keep this exact socket subscribed throughout the OS picker, including when the
+            // last UI observer stops in the background. A deferred or static action has no picker.
+            if (connection != null && connected()) {
+                val picks = result["effects"].pluginEffects().mapNotNull { it.pluginPick() }.distinctBy { it.request }
+                val job = currentCoroutineContext().job
+                fun owner() = job.isActive && connected() && current() && catalog != null &&
+                    panes.value === catalog && call.pkg in catalog.filePlugins &&
+                    (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
+                for ((index, pick) in picks.withIndex()) {
+                    val answer = files.run(pick, ::owner, {
+                        index == 0 && authorised && fresh() && result["pending"] == null && result.field("t") != "done"
+                    }, transfer = { status, file ->
+                        web.picked(scope.local, pick.request, connection, status, file) {
+                            if (status == "error" || status == "cancelled") connected() && host.live() else owner()
+                        }
+                    }, notice = ::notice)
+                    for (effect in answer?.get("effects").pluginEffects()) {
+                        if (!owner()) break
+                        effect.fileCallbackEffect()?.let { apply(call.pkg, it, panel) }
+                    }
+                }
+            }
+            result
         }
         val deferred = response.field("t") == "done"
         for (raw in response["effects"].pluginEffects()) {
@@ -181,6 +208,7 @@ internal fun rememberPluginRuntime(
     val latest = rememberUpdatedState(panes)
     val callbacks = rememberUpdatedState(handlers)
     val runtime = remember(host, scope, web, context) { PluginRuntime(host, scope, web, strings, context, latest, callbacks) }
+    PluginSelectionLauncher(runtime.files)
     runtime.openPanel?.let { panel ->
         key(panel) {
             val close = { runtime.openPanel = null }

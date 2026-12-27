@@ -169,6 +169,34 @@ class PluginWebHost(
             source.readByteArray().also { check(current()) }
         }
 
+        fun picked(token: String, stream: String, status: String?, file: PluginUpload?): JsonObject {
+            require(pluginRequestToken.matches(token) && stream.isNotBlank() && stream.length <= 256)
+            val query = mutableMapOf("stream" to stream)
+            val operation = if (file != null) "upload" else "complete"
+            val payload = if (file != null) {
+                require(status == null && file.bytes.size <= 8 * 1024 * 1024)
+                query["name"] = file.name
+                query["mediaType"] = file.type
+                file.bytes.toRequestBody("application/octet-stream".toMediaType())
+            } else {
+                require(status in setOf("selected", "cancelled", "error"))
+                JsonObject(mapOf("status" to JsonPrimitive(status))).toString().toRequestBody("application/json".toMediaType())
+            }
+            val request = request("dsh-go/v1/files/$token/$operation", true, query).post(payload).build()
+            val client = http.newBuilder().retryOnConnectionFailure(false)
+                .callTimeout(if (file == null) 8L else 30L, TimeUnit.SECONDS).build()
+            check(current())
+            return client.newCall(request).execute().use {
+                check(current() && it.code == 200)
+                val source = checkNotNull(it.body).source()
+                check(!source.request(if (file != null) 4097L else 96L * 1024 + 1))
+                val result = Json.parseToJsonElement(source.readUtf8()).jsonObject
+                if (file != null) check(result["v"] == JsonPrimitive(1) && result["file"] is JsonObject)
+                check(current())
+                result
+            }
+        }
+
         init {
             check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
             check(cookie.matches(Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")))
@@ -229,6 +257,13 @@ class PluginWebHost(
     internal fun pluginAssets(local: Boolean, pkg: String, current: () -> Boolean): suspend (String) -> ByteArray {
         val reader by lazy { Reader(local, current) }
         return { src -> withContext(Dispatchers.IO) { check(current()); reader.asset(pkg, src) } }
+    }
+
+    internal suspend fun picked(
+        local: Boolean, token: String, stream: String, status: String?, file: PluginUpload?, current: () -> Boolean,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        check(current())
+        Reader(local, current).picked(token, stream, status, file)
     }
 
     internal suspend fun pluginInventory(local: Boolean, current: () -> Boolean): JsonObject? = withContext(Dispatchers.IO) {

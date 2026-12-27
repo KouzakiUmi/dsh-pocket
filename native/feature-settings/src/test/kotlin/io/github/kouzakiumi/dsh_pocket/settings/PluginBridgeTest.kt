@@ -10,6 +10,56 @@ import org.junit.Test
 
 class PluginBridgeTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    @Test fun selectedBytesHonorUnknownSizesAndOwnerRevocation(): Unit = runBlocking {
+        fun budget() = object : PluginFileBudget {
+            override fun metadata(sizes: List<Long?>) = Unit
+            override fun chunkSize(handle: String): Int = 2
+            override fun accept(handle: String, bytes: Int) = Unit
+        }
+        val sample = "test".toByteArray()
+        assertArrayEquals(sample, pluginFileBytes(sample.inputStream(), "a", 4, budget()) { true })
+        assertTrue(runCatching { pluginFileBytes(sample.inputStream(), "b", 3, budget()) { true } }.isFailure)
+        var checks = 0
+        assertTrue(runCatching { pluginFileBytes(sample.inputStream(), "b", 4, budget()) { ++checks == 1 } }.isFailure)
+        assertEquals("file.png", pluginFilename("/private/else\\file.png\n"))
+        assertEquals("file", pluginFilename(".."))
+        assertEquals(127, pluginFilename("x".repeat(127) + "😀").length)
+    }
+
+    @Test fun fileUploadCarriesOnlySelectedBytesAndCompletionIsStatusOnly(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val host = PluginWebHost(server.port, "dsh-auth-test=fixture")
+            val token = "A-Z_".repeat(8)
+            val file = PluginUpload("name & 1.txt", "text/plain", "selected bytes".toByteArray())
+            for (result in listOf("""{"v":1,"file":{"id":"private"}}""", """{"effects":[{"toast":"ok"}]}""")) {
+                server.enqueue(MockResponse().setResponseCode(403))
+                server.enqueue(MockResponse().setBody("""{"routeGuard":true}"""))
+                server.enqueue(MockResponse().setBody(result))
+            }
+            host.picked(true, token, "original", null, file) { true }
+            host.picked(true, token, "original", "selected", null) { true }
+            for (op in listOf("upload", "complete")) {
+                repeat(2) { server.takeRequest(2, TimeUnit.SECONDS) }
+                val request = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+                val url = checkNotNull(request.requestUrl)
+                assertEquals("/dsh-go/v1/files/$token/$op", url.encodedPath)
+                assertEquals("original", url.queryParameter("stream"))
+                assertEquals("dsh-auth-test=fixture", request.getHeader("Cookie"))
+                if (op == "upload") {
+                    assertEquals(file.name, url.queryParameter("name"))
+                    assertEquals(file.type, url.queryParameter("mediaType"))
+                    assertArrayEquals(file.bytes, request.body.readByteArray())
+                } else {
+                    assertEquals(setOf("stream"), url.queryParameterNames)
+                    assertEquals("""{"status":"selected"}""", request.body.readUtf8())
+                }
+            }
+            assertTrue(runCatching { host.picked(true, token, "old", null, file) { false } }.isFailure)
+            assertEquals(6, server.requestCount)
+        }
+    }
     private val action = PluginInvocation(
         "@acme/meter", "usage", "panel", pluginScope(null), "zh", "save",
         json("""{"values":{"data.name":"me"}}"""), gesture = true,
