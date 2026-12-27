@@ -14,6 +14,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentTimelineTest {
+    @Test fun teamControlCutsRetireQueriesWithoutTurningColdHostsIntoEmptyTeams() {
+        val state = TeamProjection("lead")
+        val members = setOf("lead", "a")
+        fun applyFrame(raw: String) = state.update(Json.parseToJsonElement(raw).jsonObject, members)
+        fun size() = teamBoard("lead", state.values)?.members?.size
+        val initial = state.beginRead()
+        val empty = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections.empty
+        val cold = """{"type":"baseline","value":{"projections":{}}}"""
+        val resident = """{"type":"baseline","value":{"projections":{"lead":{"asOfSeq":0,
+            "values":{"agentTeam":{"members":[{"id":"lead"}]}}}}}}"""
+        val delta = """{"type":"projection","sessionId":"lead","seq":2,"key":"agentTeam",
+            "value":{"members":[{"id":"lead"},{"id":"a"}]}}"""
+        assertEquals(TeamProjection.Action.NONE, applyFrame(delta))
+        assertEquals(TeamProjection.Action.DIRECTORY, applyFrame(resident))
+        assertFalse(state.seed(initial, empty.copy(asOfSeq = 80)))
+        assertEquals(1, size())
+        assertEquals(TeamProjection.Action.SEED, applyFrame(cold))
+        val held = state.beginRead()
+        assertEquals(1, size())
+        assertEquals(TeamProjection.Action.BOARD, applyFrame(delta))
+        assertTrue(state.seed(held, empty.copy(asOfSeq = 1)))
+        assertEquals(2, size())
+        assertEquals(TeamProjection.Action.NONE, applyFrame(delta))
+        assertEquals(TeamProjection.Action.SEED, applyFrame(cold))
+        val prior = state.beginRead()
+        assertEquals(TeamProjection.Action.DIRECTORY, applyFrame(resident))
+        assertFalse(state.seed(prior, null))
+        assertEquals(1, size())
+        applyFrame("""{"type":"projection","sessionId":"lead","seq":3,
+            "changes":[{"key":"agentTeam","val":null}]}""")
+        assertEquals(null, size())
+        assertTrue(state.ready)
+    }
+
+    @Test fun unrelatedProjectionsAndTaskEditsDoNotReopenInboxes() {
+        val state = TeamProjection("lead")
+        fun update(raw: String) = state.update(Json.parseToJsonElement(raw).jsonObject, setOf("lead", "a"))
+        update("""{"type":"baseline","value":{"projections":{"lead":{"asOfSeq":0,
+            "values":{"agentTeam":{"enabled":true},"subagentCatalog":[{"id":"a","mode":"continuable"}]}}}}}""")
+        val first = checkNotNull(teamBoard("lead", state.values))
+        assertEquals(TeamProjection.Action.NONE, update("""{"sessionId":"other","seq":100,"key":"running","value":true}"""))
+        assertEquals(TeamProjection.Action.DIRECTORY, update("""{"sessionId":"a","seq":100,"key":"inbox","value":{}}"""))
+        assertEquals(TeamProjection.Action.BOARD, update("""{"sessionId":"lead","seq":2,"changes":[
+            {"key":"agentTeam","val":{"enabled":true,"tasks":[{"id":"t","subject":"added"}]}}]}"""))
+        val tasks = checkNotNull(teamBoard("lead", state.values))
+        assertEquals("added", tasks.tasks.single().subject)
+        assertEquals(first.mailboxes(), tasks.mailboxes())
+        val changed = tasks.copy(members = tasks.members.map { it.copy(updatedAt = java.time.Instant.EPOCH) })
+        assertFalse(first.mailboxes() == changed.mailboxes())
+        val active = tasks.copy(members = tasks.members.map { it.copy(running = true) })
+        assertFalse(first.mailboxes() == active.mailboxes())
+        val foreign = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary("a",
+            java.time.Instant.EPOCH, true, false, true, parentSessionId = "other", origin = "subagent")
+        assertEquals(listOf("lead"), teamBoard("lead", state.values, mapOf("a" to foreign))?.members?.map { it.id })
+    }
+
     @Test fun lineageKeepsCatalogOrderThenUnlistedChildrenWithoutCrossingParents() {
         fun row(id: String, parent: String?, time: Long, json: String = "{}") =
             io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary(id, java.time.Instant.ofEpochMilli(time),
