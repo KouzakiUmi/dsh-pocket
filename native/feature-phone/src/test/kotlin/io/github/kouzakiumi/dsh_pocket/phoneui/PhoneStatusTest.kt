@@ -7,6 +7,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneStatusTest {
+    @Test fun accessibilityHelpOnlyFollowsTheCurrentReturnReadAndYieldsToNewerStatus() {
+        val off = PhoneStatus(1, true, 1, emptyList(), PhoneTask(0), device = PhoneDevice(restricted = "clear"))
+        val data = PhoneSnapshot(off, EngineState("installed", false),
+            PhoneOptions(true, true, true, 0.7f, false, true, false, false, false),
+            Policies(emptyList(), emptyList(), "ask", false, emptyList(), emptyMap()))
+        val initial = PhoneUiState(resumed = true).withRead(data, data.engine, false)
+        assertFalse(off.device.showGuide)
+        assertFalse(initial.accessibilityAttemptFailed)
+        val returned = initial.withRead(data, data.engine, true)
+        assertTrue(returned.accessibilityAttemptFailed)
+        val enabled = off.copy(statusRevision = 2, a11y = Accessibility(true, true))
+        val streamed = returned.withStatus(enabled).withRead(data, data.engine, true)
+        assertFalse(streamed.accessibilityAttemptFailed)
+        assertFalse(streamed.canSubmit(PhoneChange.ScreenRead))
+        val notified = streamed.withStatus(enabled.copy(statusRevision = 3, notifications = true))
+        assertFalse(notified.canSubmit(PhoneChange.ScreenRead))
+        assertTrue(notified.withStatus(enabled.copy(statusRevision = 4, notifications = true,
+            confirmationNotifications = true)).canSubmit(PhoneChange.ScreenRead))
+    }
+
+    @Test fun manufacturerAndManualAlternativesRetainTheOriginalRomPaths() {
+        assertEquals(PhoneRom.Vivo, PhoneRom.from("iQOO"))
+        assertEquals(PhoneRom.Xiaomi, PhoneRom.from("Redmi"))
+        assertEquals(PhoneRom.Xiaomi, PhoneRom.from("POCO"))
+        assertEquals(PhoneRom.Oppo, PhoneRom.from("OnePlus"))
+        assertEquals(PhoneRom.Oppo, PhoneRom.from("realme"))
+        assertEquals(PhoneRom.Honor, PhoneRom.from("HONOR"))
+        assertEquals(PhoneRom.Huawei, PhoneRom.from("HUAWEI"))
+        assertEquals(PhoneRom.Stock, PhoneRom.from(""))
+        for (locale in L10nLocale.entries) {
+            val s = L10n.of(locale)
+            assertEquals(2, PhoneRom.Huawei.steps(s).size)
+            assertEquals(4, PhoneRom.Stock.steps(s).size)
+            assertNotEquals(PhoneRom.Stock.steps(s)[2], PhoneRom.Xiaomi.steps(s)[2])
+        }
+    }
+
     @Test fun nativeSnapshotDoesNotConfuseInactiveSelectedTaskWithAnotherBusySession() {
         val native = """{
             "statusRevision":31,"taskProtocol":1,"enabled":true,"task":{"id":0,"active":false},

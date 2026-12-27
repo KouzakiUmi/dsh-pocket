@@ -28,6 +28,7 @@ internal data class PhoneUiState(
     val screen: PhoneResult? = null,
     val needsRestart: Boolean = false,
     val offerGuide: Boolean = false,
+    val accessibilityAttemptFailed: Boolean = false,
     val skillsRevision: Long = 0,
 ) {
     val ready get() = resumed && !failed && !streamFailed && snapshot != null
@@ -41,6 +42,19 @@ internal data class PhoneUiState(
             pending = pending?.takeIf { it.stillCurrent(next) },
             screen = screen?.takeIf { next.enabled && next.a11y.ready },
             offerGuide = offerGuide && next.enabled,
+            accessibilityAttemptFailed = accessibilityAttemptFailed && next.enabled && !next.a11y.enabled,
+        )
+    }
+
+    /** A pushed status may already be newer than a read started on resume. */
+    fun withRead(data: PhoneSnapshot, engine: EngineState, returnedFromAccessibility: Boolean): PhoneUiState {
+        val updated = withStatus(data.status)
+        val status = updated.live ?: data.status
+        return updated.copy(
+            snapshot = data.copy(status = status, engine = engine),
+            failed = false, loading = false, needsRestart = needsRestart && engine.running,
+            accessibilityAttemptFailed = status.enabled && !status.a11y.enabled &&
+                (returnedFromAccessibility || updated.accessibilityAttemptFailed),
         )
     }
 
@@ -82,7 +96,8 @@ internal data class PhoneUiState(
             is PhoneChange.SelectOperator -> current.status.enabled && current.status.bridgeListening &&
                 !current.status.busy && current.engine.phase == "running" && !current.engine.safeMode &&
                 current.options.disclosureAccepted && !loading
-            PhoneChange.ScreenRead -> current.status.enabled && current.status.a11y.ready
+            PhoneChange.ScreenRead -> idle && current.status.enabled && current.status.a11y.ready &&
+                current.status.notifications && current.status.confirmationNotifications
             else -> true
         }
     }
@@ -121,6 +136,11 @@ internal class PhoneSettingsViewModel(val host: PhoneSettingsHost) : ViewModel()
     private var engineEvent = 0L
     private var actionId = 0L
     private var shellVisible = false
+    private var accessibilityLaunch: Long? = null
+
+    fun openedAccessibility() {
+        accessibilityLaunch = foreground
+    }
 
     fun resume(activity: Activity?) {
         foreground++
@@ -192,13 +212,10 @@ internal class PhoneSettingsViewModel(val host: PhoneSettingsHost) : ViewModel()
             try {
                 val data = host.read()
                 if (owner != foreground || request != readRequest) return@launch
-                // A pushed status can overtake the read without invalidating the policy readback.
-                ui = ui.withStatus(data.status)
                 val engine = if (runtime == engineEvent) data.engine else ui.snapshot?.engine ?: data.engine
-                ui = ui.copy(
-                    snapshot = data.copy(status = ui.live ?: data.status, engine = engine),
-                    failed = false, loading = false, needsRestart = ui.needsRestart && engine.running,
-                )
+                val returned = accessibilityLaunch?.let { it != owner } == true
+                ui = ui.withRead(data, engine, returned)
+                if (returned) accessibilityLaunch = null
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

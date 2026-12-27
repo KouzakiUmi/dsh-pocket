@@ -63,29 +63,31 @@ internal fun LazyListScope.home(scope: PhoneScope, snapshot: PhoneSnapshot) {
     with(scope) {
         item("setup", "permissions") {
             with(strings) {
-                if (status.enabled) {
+                if (status.enabled && !status.a11y.ready) {
                     DshSettingsSection(title = phoneControlSetup) {
                         DshSettingsRow(phoneControlAccessibilityService, Modifier.testTag("phone-a11y"),
-                            subtitle = when {
-                                status.a11y.ready -> phoneControlAccessibilityReady
-                                status.a11y.enabled -> phoneControlAccessibilityReconnect
-                                else -> phoneControlAccessibilityHint
-                            }, onClick = { openSettings(Destination.Accessibility) })
-                        if (!status.a11y.enabled && status.device.showGuide) {
-                            DshSettingsRow(phoneControlAccessibilityBlocked, subtitle = phoneControlRestrictedHint,
+                            subtitle = if (status.a11y.enabled) phoneControlAccessibilityReconnect else phoneControlAccessibilityHint,
+                            value = if (status.a11y.enabled) phoneControlGoSettings else phoneControlGoEnable,
+                            onClick = { openSettings(Destination.Accessibility) })
+                        if (!status.a11y.enabled && (status.device.showGuide || state.accessibilityAttemptFailed)) {
+                            DshSettingsRow(phoneControlAccessibilityBlocked, Modifier.testTag("phone-restricted"),
+                                subtitle = if (state.accessibilityAttemptFailed) phoneControlRestrictedAfterAttempt
+                                    else phoneControlRestrictedHint,
+                                danger = state.accessibilityAttemptFailed,
                                 onClick = { go(PhonePage.AccessibilityGuide) })
                         }
-                        DshSettingsDivider()
+                    }
+                } else if (status.enabled && (!status.notifications || !status.confirmationNotifications)) {
+                    DshSettingsSection(title = phoneControlSetup) {
                         DshSettingsRow(phoneControlNotifications, Modifier.testTag("phone-notifications"),
-                            subtitle = when {
-                                !status.notifications -> phoneControlNotificationsHint
-                                !status.confirmationNotifications -> phoneBackgroundNotificationBlocked
-                                else -> phoneControlAllowed
-                            }, onClick = { openSettings(Destination.Notifications) })
-                        DshSettingsDivider()
+                            subtitle = if (status.notifications) phoneBackgroundNotificationBlocked else phoneControlNotificationsHint,
+                            value = phoneControlGoEnable,
+                            onClick = { openSettings(Destination.Notifications) })
+                    }
+                } else if (status.enabled) {
+                    DshSettingsSection(title = phoneControlTry) {
                         DshSettingsRow(phoneControlReadScreen, Modifier.testTag("phone-screen-read"),
-                            subtitle = if (status.a11y.ready) phoneControlReadScreenHint else phoneControlEnableAccessibilityFirst,
-                            enabled = idle && status.a11y.ready && status.notifications && status.confirmationNotifications,
+                            subtitle = phoneControlReadScreenHint, enabled = state.canSubmit(PhoneChange.ScreenRead),
                             onClick = { change(PhoneChange.ScreenRead) })
                     }
                 } else {

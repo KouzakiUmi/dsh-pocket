@@ -362,22 +362,3 @@ internal fun LazyListScope.backgroundGuide(scope: PhoneScope, status: PhoneStatu
         }
     }
 }
-
-internal fun LazyListScope.accessibilityGuide(scope: PhoneScope, status: PhoneStatus): Unit = with(scope) {
-    item("access", "permissions") {
-        with(strings) {
-            DshSettingsSection(title = phoneControlAccessibilityService) {
-                if (!status.a11y.enabled && status.device.showGuide) {
-                    Paragraph(phoneControlRestrictedHint)
-                    DshSettingsRow(accessRestrictedTap, enabled = status.device.restricted != "acknowledged",
-                        onClick = { openSettings(Destination.Accessibility) })
-                    Paragraph(accessRestrictedMenu)
-                    Paragraph(accessRestrictedAdvanced)
-                    DshSettingsRow(phoneBackgroundOpenSettings, onClick = { openSettings(Destination.AppDetails) })
-                }
-                DshSettingsRow(if (status.a11y.ready) phoneControlAccessibilityReady else accessRestrictedBack,
-                    onClick = { openSettings(Destination.Accessibility) })
-            }
-        }
-    }
-}
