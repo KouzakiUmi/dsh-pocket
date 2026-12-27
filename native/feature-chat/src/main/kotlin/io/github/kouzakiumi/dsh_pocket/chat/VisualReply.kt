@@ -1,5 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiNo
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiYes
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.serialization.json.*
@@ -9,10 +12,14 @@ import kotlin.math.roundToInt
 internal data class VisualReply(val title: String?, val body: ReplyPart, val live: LiveReply? = null)
 
 internal sealed interface ReplyPart {
-    data class Group(val row: Boolean, val items: List<ReplyPart>) : ReplyPart
-    data class Note(val text: String, val tone: String?, val callout: Boolean = false) : ReplyPart
-    data class Metric(val label: String, val value: String, val tone: String?, val caption: String?) : ReplyPart
-    data class Rows(val title: String?, val badge: String?, val items: List<Entry>) : ReplyPart
+    data class Group(val row: Boolean, val items: List<ReplyPart>, val hidden: Int = 0) : ReplyPart
+    data class Note(val text: String, val tone: String?, val callout: Boolean = false,
+        val restricted: Boolean = false, val truncated: Boolean = false) : ReplyPart
+    data class Metric(val label: String, val value: String, val tone: String?, val caption: String?,
+        val flag: Boolean? = null) : ReplyPart {
+        fun shown(s: L10n) = when (flag) { true -> s.viewUiYes; false -> s.viewUiNo; null -> value }
+    }
+    data class Rows(val title: String?, val badge: String?, val items: List<Entry>, val truncated: Boolean = false) : ReplyPart
     data class Entry(val label: String, val detail: String? = null, val value: String? = null, val status: String? = null)
     data class Chart(val kind: String, val categories: List<String>, val series: List<Series>,
         val unit: String, val caption: String?, val stacked: Boolean = false, val rightUnit: String = "",
@@ -26,7 +33,8 @@ internal sealed interface ReplyPart {
         fun at(index: Int): Double? = values[index].takeUnless { index in gaps }
     }
     data class Options(val choices: List<Entry>, val multi: Boolean, val question: String? = null,
-        val answer: Set<Int>? = null, val explain: String? = null, val freeText: String? = null) : ReplyPart
+        val answer: Set<Int>? = null, val explain: String? = null, val freeText: String? = null,
+        val truncated: Boolean = false) : ReplyPart
     data class Confirm(val yes: String?, val no: String?) : ReplyPart
     data class Checklist(val label: String?, val items: List<Entry>, val checked: Set<Int>) : ReplyPart
     data class Timer(val label: String?, val seconds: Int = 0, val until: Long? = null) : ReplyPart
@@ -39,22 +47,6 @@ internal sealed interface ReplyPart {
 internal const val CARD_BYTES = 16_384
 internal const val REPLY = "[dsh-ui reply]"
 
-// Bound nesting before building the JSON tree, including discarded or unknown keys.
-private fun boundedJson(text: String): Boolean {
-    if (text.length > CARD_BYTES || text.encodeToByteArray().size > CARD_BYTES) return false
-    var depth = 0
-    var string = false
-    var escape = false
-    for (c in text) when {
-        escape -> escape = false
-        c == '\\' && string -> escape = true
-        c == '"' -> string = !string
-        !string && (c == '[' || c == '{') -> if (++depth > 18) return false
-        !string && (c == ']' || c == '}') -> if (--depth < 0) return false
-    }
-    return !string && depth == 0
-}
-
 internal fun JsonObject.only(vararg names: String) = require(keys.all { it in names })
 private fun JsonElement.label(limit: Int = 200): String = checkNotNull(jsonPrimitive.contentOrNull).trim().also {
     require(it.length in 1..limit && it.none { c ->
@@ -63,14 +55,77 @@ private fun JsonElement.label(limit: Int = 200): String = checkNotNull(jsonPrimi
 }
 private fun JsonObject.value(key: String, limit: Int = 200) = getValue(key).label(limit)
 private fun JsonObject.itemsOf(key: String, max: Int) = getValue(key).jsonArray.also { require(it.size in 1..max) }
-private fun JsonObject.tone() = get("tone")?.label()?.also { require(it in setOf("good", "warn", "bad", "info")) }
+private fun JsonObject.tone() = when (get("tone")?.jsonPrimitive?.contentOrNull) {
+    "good", "success", "positive", "tip" -> "good"
+    "warn", "warning", "caution" -> "warn"
+    "bad", "danger", "error", "negative" -> "bad"
+    "info", "note" -> "info"
+    "muted", "secondary" -> "muted"
+    else -> null
+}
+
+private fun JsonElement?.displayText(limit: Int = 200): String? {
+    val text = (this as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return JsonPrimitive(text).label(CARD_BYTES).clipLabel(limit)
+}
+
+private fun String.clipLabel(limit: Int): String =
+    if (codePointCount(0, length) <= limit) this else controlCut(limit) + "…"
+
+private fun metric(obj: JsonObject): ReplyPart.Metric {
+    obj.only("label", "value", "tone", "caption", "trend")
+    val raw = obj.getValue("value").jsonPrimitive
+    val flag = if (!raw.isString) raw.booleanOrNull else null
+    val numeric = if (raw.isString) null else raw.doubleOrNull
+    val shown = if (numeric != null) {
+        require(numeric.isFinite())
+        visualNumber(numeric)
+    } else requireNotNull(raw.displayText())
+    return ReplyPart.Metric(requireNotNull(obj["label"].displayText()), shown, obj.tone(), obj["caption"].displayText(), flag)
+}
+
+private fun step(input: JsonElement): ReplyPart.Entry? {
+    if (input !is JsonObject) return input.displayText()?.let { ReplyPart.Entry(it, status = "todo") }
+    input.only("label", "title", "status", "detail")
+    val text = input.firstValue("label", "title").displayText() ?: return null
+    val status = when (input["status"].displayText()) {
+        "done", "completed", "complete", "success" -> "done"
+        "current", "active", "doing", "in_progress", "running" -> "current"
+        "failed", "error", "blocked" -> "failed"
+        else -> "todo"
+    }
+    return ReplyPart.Entry(text, input["detail"].displayText(), status = status)
+}
+
+private fun comparison(input: JsonElement): ReplyPart.Rows? {
+    if (input !is JsonObject) return null
+    input.only("title", "badge", "rows")
+    val title = input["title"].displayText(40) ?: return null
+    val rows = when (val raw = input["rows"]) {
+        is JsonArray -> raw.toList()
+        is JsonObject -> raw.entries.map { (key, value) -> JsonArray(listOf(JsonPrimitive(key), value)) }
+        else -> emptyList()
+    }
+    val entries = rows.mapNotNull { row ->
+        val (name, value) = when (row) {
+            is JsonArray -> row.getOrNull(0) to row.getOrNull(1)
+            is JsonObject -> {
+                row.only("label", "name", "value")
+                row.firstValue("label", "name") to row["value"]
+            }
+            else -> return@mapNotNull null
+        }
+        ReplyPart.Entry(name.displayText(40) ?: return@mapNotNull null, value = value.displayText(80).orEmpty())
+    }
+    return ReplyPart.Rows(title, input["badge"].displayText(12), entries.take(8), truncated = entries.size > 8)
+}
 
 internal fun parseVisualReply(
     block: MarkdownBlock.CodeBlock, model: Boolean = true, changes: JsonObject = JsonObject(emptyMap()),
 ): VisualReply? {
-    if (!block.closed || block.language != "dsh-ui" || !boundedJson(block.code)) return null
+    if (!block.closed || block.language != "dsh-ui") return null
     return try {
-        val json = Json.parseToJsonElement(block.code)
+        val json = replyJson(block.code, model)
         val original = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
             else json.jsonObject
         // A chart's top-level data array is shorthand for points/tasks, not a live data object.
@@ -96,50 +151,41 @@ internal fun parseVisualReply(
                 }
                 "stack", "row" -> {
                     obj.only("children")
-                    ReplyPart.Group(type == "row", obj.itemsOf("children", 16).map { part(it.jsonObject, depth + 1) })
+                    val all = obj.getValue("children").jsonArray.also { require(it.isNotEmpty()) }
+                    val shown = all.take(16).map { part(it.jsonObject, depth + 1) }
+                    ReplyPart.Group(type == "row", shown, all.size - shown.size)
                 }
                 "text", "callout" -> {
                     obj.only("text", "tone", "muted")
-                    ReplyPart.Note(obj.value("text", 2000), obj.tone() ?: when {
+                    val text = obj.value("text", CARD_BYTES)
+                    val shown = text.clipLabel(2000)
+                    ReplyPart.Note(shown, obj.tone() ?: when {
                         type == "callout" -> "info"
                         obj["muted"]?.jsonPrimitive?.boolean == true -> "muted"
                         else -> null
-                    }, callout = type == "callout")
+                    }, callout = type == "callout", restricted = !model, truncated = shown != text)
                 }
-                "metric" -> {
-                    obj.only("label", "value", "tone", "caption")
-                    ReplyPart.Metric(obj.value("label"), obj.value("value"), obj.tone(), obj["caption"]?.label())
-                }
-                "list", "steps" -> {
+                "metric" -> metric(obj)
+                "steps" -> {
                     obj.only("items")
-                    val steps = type == "steps"
-                    ReplyPart.Rows(null, null, obj.itemsOf("items", if (steps) 12 else 16).map {
-                        if (it is JsonPrimitive) ReplyPart.Entry(it.label(), status = if (steps) "todo" else null)
+                    val steps = obj.getValue("items").jsonArray.mapNotNull(::step).also { require(it.isNotEmpty()) }
+                    ReplyPart.Rows(null, null, steps.take(12), truncated = steps.size > 12)
+                }
+                "list" -> {
+                    obj.only("items")
+                    ReplyPart.Rows(null, null, obj.itemsOf("items", 16).map {
+                        if (it is JsonPrimitive) ReplyPart.Entry(it.label())
                         else with(it.jsonObject) {
-                            if (steps) {
-                                only("label", "status", "detail")
-                                val status = get("status")?.label() ?: "todo"
-                                require(status in setOf("done", "current", "todo", "failed"))
-                                ReplyPart.Entry(value("label"), get("detail")?.label(), status = status)
-                            } else {
-                                only("title", "subtitle", "trailing")
-                                ReplyPart.Entry(value("title"), get("subtitle")?.label(), get("trailing")?.label())
-                            }
+                            only("title", "subtitle", "trailing")
+                            ReplyPart.Entry(value("title"), get("subtitle")?.label(), get("trailing")?.label())
                         }
                     })
                 }
                 "compare" -> {
                     obj.only("items")
-                    ReplyPart.Group(false, obj.itemsOf("items", 4).also { require(it.size >= 2) }.map {
-                        with(it.jsonObject) {
-                            only("title", "badge", "rows")
-                            ReplyPart.Rows(value("title", 80), get("badge")?.label(), itemsOf("rows", 8).map { row ->
-                                val cells = row.jsonArray
-                                require(cells.size == 2)
-                                ReplyPart.Entry(cells[0].label(40), value = cells[1].label(80))
-                            })
-                        }
-                    })
+                    val all = obj.getValue("items").jsonArray.mapNotNull(::comparison).also { require(it.isNotEmpty()) }
+                    val shown = all.take(4)
+                    ReplyPart.Group(true, shown, all.size - shown.size)
                 }
                 "chart" -> if (model && (obj["kind"] as? JsonPrimitive)?.content in setOf("scatter", "bubble", "points")) {
                     visualScatter(obj)
@@ -237,14 +283,12 @@ internal fun ReplyPart.expands() = when (this) {
 private fun choices(obj: JsonObject): ReplyPart.Options {
     obj.only("options", "id", "multi", "freetext")
     obj["id"]?.label()
-    val choices = obj.itemsOf("options", 8).map {
-        if (it is JsonPrimitive) ReplyPart.Entry(it.label(80))
-        else with(it.jsonObject) {
-            only("label", "description")
-            ReplyPart.Entry(value("label", 80), get("description")?.label())
-        }
-    }
-    require(choices.distinctBy { flat(it.label) }.size == choices.size)
+    val choices = obj.getValue("options").jsonArray.mapNotNull { item ->
+        val fields = item as? JsonObject
+        fields?.only("label", "description")
+        val label = (fields?.get("label") ?: item).displayText(80) ?: return@mapNotNull null
+        ReplyPart.Entry(label, fields?.get("description").displayText())
+    }.distinctBy { flat(it.label) }.also { require(it.isNotEmpty()) }
     val freeText = obj["freetext"]?.jsonPrimitive?.let {
         when {
             it.isString && it.content.isNotBlank() -> it.label()
@@ -252,7 +296,7 @@ private fun choices(obj: JsonObject): ReplyPart.Options {
             else -> null
         }
     }
-    return ReplyPart.Options(choices, obj["multi"]?.jsonPrimitive?.boolean ?: false, freeText = freeText)
+    return ReplyPart.Options(choices.take(8), obj["multi"].chartFlag(), freeText = freeText, truncated = choices.size > 8)
 }
 
 /** Source indices refer to the unfiltered array, and text answers to the full label.
@@ -277,7 +321,7 @@ private fun quiz(obj: JsonObject, title: String?): ReplyPart.Options {
         visible.indexOf(index).takeIf { it >= 0 }
     }.toSet()
     require(correct.isNotEmpty())
-    val options = visible.map { ReplyPart.Entry(requireNotNull(labels[it]).controlCut(200)) }
+    val options = visible.map { ReplyPart.Entry(requireNotNull(labels[it]).clipLabel(200)) }
     return ReplyPart.Options(options, correct.size > 1, question, correct,
         obj.firstValue("explain", "explanation")?.label(CARD_BYTES)?.controlCut(2000))
 }

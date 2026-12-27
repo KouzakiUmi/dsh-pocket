@@ -15,6 +15,62 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun commentsAndTrailingCommasPreserveStringContentAndOriginalLimits() {
+        val raw = """{
+            // orphan brackets here are not structure ]}} " [[
+            "type":"stack", /* title */
+            "children":{"item":{"item":[
+              {"type":"text","text":"comma, // https://h/ /*keep*/ \"x\"",},
+              {"type":"options","multi":"true","options":{"item":[" A ", "", "A", {"label":"B"},]}},
+            ]}},}"""
+        fun parse(text: String, model: Boolean = true) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", text), model)
+        val group = parse(raw)!!.body as ReplyPart.Group
+        assertEquals("comma, // https://h/ /*keep*/ \"x\"", (group.items.first() as ReplyPart.Note).text)
+        val choices = group.items.last() as ReplyPart.Options
+        assertEquals(listOf("A", "B"), choices.choices.map { it.label })
+        assertTrue(choices.multi)
+        assertNull(parse(raw, model = false))
+        assertNull(parse(raw + "/* unfinished"))
+        assertNull(parse("/*" + "字".repeat(6000) + "*/" + raw))
+        assertNull(parse("/*}}}}*/" + "[".repeat(19) + raw + "]".repeat(19)))
+        assertNull(parse("""{"type":"confirm",/* comment */"action":"start",}"""))
+    }
+
+    @Test fun metricNumbersAndBooleanLabelsKeepLanguageAndExplicitFormulaDigits() {
+        fun metric(value: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui",
+            """{"type":"metric","label":"number","value":$value}"""))?.body as? ReplyPart.Metric
+        assertEquals("41,800", metric("41800")!!.value)
+        assertEquals("41,800", metric("\"41800\"")!!.value)
+        assertEquals("2024", metric("2024")!!.value)
+        assertEquals("0.13", metric("0.126")!!.value)
+        assertEquals("2.50", metric("""{"=":"5/2","digits":2}""")!!.value)
+        assertEquals("是", metric("true")!!.shown(L10n.forTag("zh")))
+        assertNull(metric("1e400"))
+    }
+
+    @Test fun comparisonMapsStepAliasesAndCalloutsShareTheSavedCardShapeAndLimits() {
+        val raw = """[{"type":"compare","items":[
+            {"title":"Plan A","badge":"Top","rows":{"Cost":"10","Days":"4"}},
+            {"title":"Plan B","rows":[["Cost","20"],{"name":"Days","value":"3"},"bad"]},
+            {"rows":[]},{"title":"Plan C"},{"title":"Plan D"},{"title":"Plan E"}]},
+            {"type":"steps","items":[{"label":"A","status":"completed"},{"title":"B","status":"running"},
+              {"label":"C","status":"blocked"},"D"]},{"type":"callout","tone":"tip","text":"**note**"}]"""
+        val group = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", raw))!!.body as ReplyPart.Group
+        val comparison = group.items[0] as ReplyPart.Group
+        assertEquals(1, comparison.hidden)
+        assertEquals(4, comparison.items.size)
+        assertEquals(listOf("10", "4"), (comparison.items[0] as ReplyPart.Rows).items.map { it.value })
+        assertEquals(listOf("20", "3"), (comparison.items[1] as ReplyPart.Rows).items.map { it.value })
+        assertEquals(1, compareColumns(2, 240f))
+        assertEquals(2, compareColumns(4, 320f))
+        assertEquals(1, compareColumns(3, 320f))
+        assertEquals(3, compareColumns(3, 600f))
+        assertEquals(listOf("done", "current", "failed", "todo"), (group.items[1] as ReplyPart.Rows).items.map { it.status })
+        assertEquals("good", (group.items[2] as ReplyPart.Note).tone)
+        val plugin = pluginVisual(Json.parseToJsonElement("""{"type":"callout","text":"**note**"}""").jsonObject)
+        assertTrue((plugin as ReplyPart.Note).restricted)
+    }
+
     @Test fun theFirstLaterUserTextWinsEvenAcrossAssistantStepsAndHistoryPrepending() {
         val view = AssistantChatItem("a1", "view", "", seq = 1)
         val later = AssistantChatItem("a2", "summary", "", seq = 2)
@@ -73,7 +129,7 @@ class VisualReplyTest {
         assertTrue(parsed.multi)
         assertEquals(setOf(1, 2), parsed.answer)
         assertEquals("B", parsed.choices[1].label)
-        assertEquals("x".repeat(200), parsed.choices[2].label)
+        assertEquals("x".repeat(200) + "…", parsed.choices[2].label)
         assertNull(quiz("""{"type":"quiz","question":"Q","options":["A","B","C","D","E","F","G","H","I"],"answer":[0,8]}"""))
         assertNull(quiz("""{"type":"quiz","question":"Q","options":["A",{"label":"B","action":"send"}],"answer":1}"""))
     }

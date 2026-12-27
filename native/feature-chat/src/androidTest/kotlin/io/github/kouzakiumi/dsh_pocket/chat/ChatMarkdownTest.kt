@@ -242,6 +242,27 @@ class ChatMarkdownTest {
         rule.onNodeWithText("new").assertIsDisplayed()
     }
 
+    @Test fun looseModelCardRendersComparisonAndStepProgressWithoutOpeningNestedActions() {
+        val s = L10n.forTag("en")
+        val raw = """[
+            {"type":"compare","items":[{"title":"Plan A","rows":{"Duration":"10 days"}},
+              {"title":"Plan B","rows":[{"label":"Duration","value":"3 days"}]}]},
+            {"type":"steps","items":[{"title":"Job","status":"running"}]},
+            {"type":"callout","tone":"tip","text":"**Note**\n~~~dsh-ui\n{\"type\":\"confirm\"}\n~~~"},
+        ]"""
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Box(Modifier.verticalScroll(rememberScrollState())) {
+                    ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s, onVisualDraft = { error("No nested actions") })
+                }
+            }
+        }
+        rule.onNodeWithText("10 days").assertExists()
+        rule.onNodeWithText("3 days").assertExists()
+        rule.onNodeWithContentDescription(s.commonInProgress).assertExists()
+        rule.onAllNodesWithTag("chat-visual-reply").assertCountEquals(1)
+    }
+
     @Test fun singleQuizChecksOnTapAndKeepsLocalVerdictAcrossSourceViewWithoutSending() {
         val s = L10n.forTag("en")
         val raw = """{"type":"quiz","question":"1 + 1","options":["3","2"],"correct":1,"explanation":"**Two**"}"""
