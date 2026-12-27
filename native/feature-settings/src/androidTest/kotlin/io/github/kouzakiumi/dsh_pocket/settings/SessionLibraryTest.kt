@@ -122,6 +122,35 @@ class SessionLibraryTest {
     }
 
     @Test
+    fun archivedDeleteRequiresASecondConfirmationAndDoesNotSurviveAnInventoryReset() {
+        val archived = summary("arch", "Archived")
+        val deleted = mutableListOf<String>()
+        var state by mutableStateOf(SessionLibraryState(
+            sessions = listOf(archived), archivedIds = setOf("arch"), filter = SessionLibraryFilter.Archived,
+        ))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionLibraryContent(
+                    state, en, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {},
+                    checkDeletion = { true }, onDelete = { row, _ -> deleted += row.sessionId },
+                )
+            }
+        }
+        fun ask() {
+            rule.onNodeWithTag(SessionLibraryTags.row("arch")).performClick()
+            rule.onNodeWithTag("session-library-delete").performClick()
+            rule.onNodeWithTag("session-library-delete-confirm").assertIsDisplayed()
+            assertEquals(emptyList<String>(), deleted)
+        }
+        ask()
+        rule.runOnIdle { state = state.copy(epoch = 2) }
+        rule.onNodeWithTag("session-library-delete-confirm").assertDoesNotExist()
+        ask()
+        rule.onNodeWithTag("session-library-delete-confirm").performClick()
+        assertEquals(listOf("arch"), deleted)
+    }
+
+    @Test
     fun sessionLibraryMountsAndDisposesCleanly() {
         var visible by mutableStateOf(true)
         rule.setContent {

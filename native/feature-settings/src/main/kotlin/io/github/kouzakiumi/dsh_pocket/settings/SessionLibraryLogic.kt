@@ -26,7 +26,7 @@ internal interface SessionLibraryGateway {
     suspend fun searchSessionsPage(query: String): SessionSearchPage
     suspend fun archiveSession(sessionId: String, stopActivity: Boolean? = null): List<String>
     suspend fun unarchiveSession(sessionId: String): List<String>
-    fun workspaceFeed(): Flow<WorkspaceSnapshot>
+    fun workspaceFeed(onReset: () -> Unit): Flow<WorkspaceSnapshot>
 }
 
 internal class CarrierSessionLibraryGateway(
@@ -45,8 +45,8 @@ internal class CarrierSessionLibraryGateway(
     override suspend fun unarchiveSession(sessionId: String): List<String> =
         directory.unarchiveSession(sessionId)
 
-    override fun workspaceFeed(): Flow<WorkspaceSnapshot> =
-        io.github.kouzakiumi.dsh_pocket.core.protocol.workspaceFeed(carrier)
+    override fun workspaceFeed(onReset: () -> Unit): Flow<WorkspaceSnapshot> =
+        io.github.kouzakiumi.dsh_pocket.core.protocol.workspaceFeed(carrier, onReset)
 }
 
 /** Browse mode matching Dart `SessionSearchPage`. */
@@ -85,6 +85,9 @@ data class SessionLibraryState(
     val error: String? = null,
     val actionError: String? = null,
     val busySessionIds: Set<String> = emptySet(),
+    val workspaceReady: Boolean = true,
+    val workspaceFailed: Boolean = false,
+    val epoch: Long = 0L,
 ) {
     /** Materialized, filtered, and ordered rows with subagents excluded and archived last. */
     val rows: List<SessionLibraryRow>
@@ -139,7 +142,7 @@ fun filterAndSortSessionRows(
 
 /**
  * Coordinates one-shot directory loads, live `workspace/follow` archive state, debounced
- * `session/search`, and archive/restore writes (never permanent deletion).
+ * `session/search`, and explicit writes bound to the displayed archive inventory.
  *
  * Once [cancel] is invoked (route dispose or carrier swap), every in-flight operation is
  * cancelled and late completions are dropped.
@@ -150,7 +153,7 @@ internal class SessionLibraryController(
     private val searchDebounceMs: Long = 250L,
     initialFilter: SessionLibraryFilter = SessionLibraryFilter.All,
 ) {
-    private val _state = MutableStateFlow(SessionLibraryState(filter = initialFilter))
+    private val _state = MutableStateFlow(SessionLibraryState(filter = initialFilter, workspaceReady = false))
     val state: StateFlow<SessionLibraryState> = _state.asStateFlow()
 
     @Volatile
@@ -159,6 +162,7 @@ internal class SessionLibraryController(
     private var loadGeneration = 0
     private var searchGeneration = 0
     private var feedJob: Job? = null
+    private var baselineDeadline: Job? = null
     private var loadJob: Job? = null
     private var searchJob: Job? = null
 
@@ -170,17 +174,29 @@ internal class SessionLibraryController(
 
     private fun startFeed() {
         feedJob?.cancel()
+        baselineDeadline?.cancel()
         val gen = ++feedGeneration
+        fun reset(failed: Boolean) {
+            if (!cancelled && gen == feedGeneration) _state.update {
+                it.copy(workspaceReady = false, workspaceFailed = failed, epoch = it.epoch + 1, busySessionIds = emptySet())
+            }
+        }
+        reset(false)
+        baselineDeadline = scope.launch {
+            delay(15_000L)
+            if (!_state.value.workspaceReady) reset(true)
+        }
         feedJob = scope.launch {
             try {
-                gateway.workspaceFeed().collect { snapshot ->
+                gateway.workspaceFeed { reset(true) }.collect { snapshot ->
                     if (cancelled || gen != feedGeneration) return@collect
-                    _state.update { it.copy(archivedIds = snapshot.archivedIds) }
+                    baselineDeadline?.cancel()
+                    _state.update { it.copy(archivedIds = snapshot.archivedIds, workspaceReady = true, workspaceFailed = false) }
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                // Keep directory usable; explicit list/action errors surface normally.
+                reset(true)
             }
         }
     }
@@ -207,7 +223,7 @@ internal class SessionLibraryController(
                 }
             }
         }
-        if (feedJob?.isActive != true) {
+        if (feedJob?.isActive != true || _state.value.workspaceFailed) {
             startFeed()
         }
     }
@@ -296,10 +312,41 @@ internal class SessionLibraryController(
         }
     }
 
-    /** Archives a session (never deletes). Pass [stopActivity] = true for running sessions after confirmation. */
-    fun archive(sessionId: String, stopActivity: Boolean = false) {
-        if (cancelled) return
-        if (sessionId in _state.value.busySessionIds) return
+    private fun available(id: String, epoch: Long, archived: Boolean): SessionSummary? {
+        val state = _state.value
+        if (cancelled || epoch != state.epoch || !state.workspaceReady || id in state.busySessionIds ||
+            (id in state.archivedIds) != archived) return null
+        return state.sessions.singleOrNull { it.sessionId == id && !it.isSubagent && !it.blank }
+    }
+
+    fun canOpen(id: String, epoch: Long) = available(id, epoch, false) != null
+
+    fun deleteArchived(
+        session: SessionSummary, epoch: Long, delete: suspend (String) -> String?,
+    ) {
+        val id = session.sessionId
+        if (session.running || available(id, epoch, true) !== session) return
+        _state.update { it.copy(busySessionIds = it.busySessionIds + id, actionError = null) }
+        scope.launch {
+            val failure = try {
+                val state = _state.value
+                if (cancelled || state.epoch != epoch || !state.workspaceReady) return@launch
+                if (id in state.archivedIds && state.sessions.any { it === session }) delete(id) else ""
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { "" }
+            if (cancelled || _state.value.epoch != epoch) return@launch
+            _state.update { state ->
+                state.copy(busySessionIds = state.busySessionIds - id, actionError = failure,
+                    sessions = if (failure == null) state.sessions.filterNot { it === session } else state.sessions)
+            }
+            if (failure == null) reload()
+        }
+    }
+
+    /** Pass [stopActivity] = true for running sessions after confirmation. */
+    fun archive(sessionId: String, stopActivity: Boolean = false, epoch: Long = _state.value.epoch) {
+        val row = available(sessionId, epoch, false) ?: return
+        if (row.running && !stopActivity) return
         _state.update {
             it.copy(
                 busySessionIds = it.busySessionIds + sessionId,
@@ -308,11 +355,12 @@ internal class SessionLibraryController(
         }
         scope.launch {
             try {
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 val updated = gateway.archiveSession(
                     sessionId = sessionId,
                     stopActivity = if (stopActivity) true else null,
                 )
-                if (cancelled) return@launch
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 _state.update {
                     it.copy(
                         archivedIds = updated.toSet(),
@@ -322,7 +370,7 @@ internal class SessionLibraryController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
-                if (cancelled) return@launch
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 _state.update {
                     it.copy(
                         busySessionIds = it.busySessionIds - sessionId,
@@ -334,9 +382,8 @@ internal class SessionLibraryController(
     }
 
     /** Restores an archived session; invokes [onRestored] only after the Host confirms it is unarchived. */
-    fun restore(sessionId: String, onRestored: (() -> Unit)? = null) {
-        if (cancelled) return
-        if (sessionId in _state.value.busySessionIds) return
+    fun restore(sessionId: String, epoch: Long = _state.value.epoch, onRestored: (() -> Unit)? = null) {
+        available(sessionId, epoch, true) ?: return
         _state.update {
             it.copy(
                 busySessionIds = it.busySessionIds + sessionId,
@@ -345,8 +392,9 @@ internal class SessionLibraryController(
         }
         scope.launch {
             try {
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 val updated = gateway.unarchiveSession(sessionId).toSet()
-                if (cancelled) return@launch
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 _state.update {
                     it.copy(
                         archivedIds = updated,
@@ -359,7 +407,7 @@ internal class SessionLibraryController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
-                if (cancelled) return@launch
+                if (cancelled || _state.value.epoch != epoch) return@launch
                 _state.update {
                     it.copy(
                         busySessionIds = it.busySessionIds - sessionId,
@@ -381,6 +429,7 @@ internal class SessionLibraryController(
         feedGeneration += 1
         loadGeneration += 1
         searchGeneration += 1
+        baselineDeadline?.cancel()
         feedJob?.cancel()
         loadJob?.cancel()
         searchJob?.cancel()

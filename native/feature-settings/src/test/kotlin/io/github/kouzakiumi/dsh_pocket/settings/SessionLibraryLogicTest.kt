@@ -74,7 +74,51 @@ class SessionLibraryLogicTest {
             return onUnarchive(sessionId)
         }
 
-        override fun workspaceFeed(): Flow<WorkspaceSnapshot> = feed
+        var reset: () -> Unit = {}
+        override fun workspaceFeed(onReset: () -> Unit): Flow<WorkspaceSnapshot> {
+            reset = onReset
+            return feed
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun archivedDeletionNeedsTheCurrentSnapshotAndAnIdleVisibleRow(): Unit = runBlocking {
+        val supervisor = SupervisorJob(coroutineContext.job)
+        val archived = summary("old", "Old")
+        val running = summary("running", "Running", running = true)
+        val gateway = FakeGateway(sessions = listOf(archived, running, summary("active", "Now")))
+        val controller = SessionLibraryController(gateway, CoroutineScope(coroutineContext + supervisor),
+            initialFilter = SessionLibraryFilter.Archived)
+        val attempts = mutableListOf<String>()
+        val write: suspend (String) -> String? = { id -> attempts += id; "uncertain" }
+        try {
+            controller.start()
+            yield()
+            val snapshot = WorkspaceSnapshot(emptyList(), emptyList(), setOf("old", "running"))
+            gateway.feed.emit(snapshot)
+            yield()
+            val initial = controller.state.value
+            assertEquals(setOf("old", "running"), initial.rows.map { it.session.sessionId }.toSet())
+            controller.deleteArchived(running, initial.epoch, write)
+            controller.deleteArchived(archived.copy(), initial.epoch, write)
+            gateway.reset()
+            gateway.feed.emit(snapshot)
+            yield()
+            controller.deleteArchived(archived, initial.epoch, write)
+            controller.restore("old", initial.epoch)
+            assertTrue(attempts.isEmpty())
+            assertTrue(gateway.unarchiveCalls.isEmpty())
+            val epoch = controller.state.value.epoch
+            controller.deleteArchived(archived, epoch, write)
+            controller.deleteArchived(archived, epoch, write)
+            yield()
+            assertEquals(listOf("old"), attempts)
+            assertEquals("uncertain", controller.state.value.actionError)
+            assertTrue("old" in controller.state.value.archivedIds)
+        } finally {
+            controller.cancel()
+            supervisor.cancel()
+        }
     }
 
     @Test

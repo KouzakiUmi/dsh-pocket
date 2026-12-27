@@ -693,7 +693,8 @@ private fun HostDestinations(
                     model.requestSession(carrier, id)
                     back()
                 }
-            }, archivedOnly = entry.toRoute<LibraryRoute>().archivedOnly)
+            }, archivedOnly = entry.toRoute<LibraryRoute>().archivedOnly,
+                onDeleteArchived = archiveDeletion(model, carrier, strings))
         }
     }
 }

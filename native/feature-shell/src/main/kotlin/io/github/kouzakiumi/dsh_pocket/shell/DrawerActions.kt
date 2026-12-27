@@ -119,32 +119,51 @@ private class LoginDrawerActions(
         val http = carrier as? HttpWsCarrier ?: return strings.shellDeleteUnsupported
         val target = row(id) ?: return strings.shellDeleteInventoryChanged
         if (target.running) return strings.shellDeleteRunning
-        try {
-            http.deleteSessionPermanently(id)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: DshRemoteException) {
-            return when (failure.code) {
-                "session-active" -> strings.shellDeleteRunning
-                "session-related" -> strings.shellDeleteRelated
-                "writer-held" -> strings.shellDeleteWriterHeld
-                "not-found" -> strings.shellDeleteNotFound
-                "unavailable" -> strings.shellDeleteUnavailable
-                else -> strings.shellDeleteFailed
-            }
-        } catch (failure: DshHttpException) {
-            if (failure.requiresSignIn && current()) actions.authenticationFailed()
-            return strings.shellDeleteUnavailable
-        } catch (_: DshProtocolException) {
-            return strings.shellDeleteProtocolError
-        } catch (_: Exception) {
-            return strings.shellDeleteConnectionLost
-        }
-        if (!current()) return strings.shellDeleteOwnerChanged
-        closeSelected(setOf(id))
-        view.drafts.save(id, "", null)
-        view.attachmentDrafts.forget("session/" + id)
-        folders.update(folders.layout.move(setOf(id), null))
-        return null
+        val failure = view.deleteConfirmedSession(http, id, strings, ::current, actions::authenticationFailed)
+        if (failure == null) closeSelected(setOf(id))
+        return failure
     }
+}
+
+/** While the search route owns workspace/follow it also owns the archive membership check. */
+internal fun archiveDeletion(model: ChatHostModel, carrier: DshCarrier, strings: L10n): (suspend (String) -> String?)? {
+    val http = carrier as? HttpWsCarrier ?: return null
+    val view = model.chatView ?: return null
+    return { id ->
+        view.deleteConfirmedSession(http, id, strings, { model.owns(carrier) && model.chatView === view }) {
+            model.workspaceActions?.authenticationFailed()
+        }
+    }
+}
+
+private suspend fun ChatViewPersistence.deleteConfirmedSession(
+    http: HttpWsCarrier, id: String, strings: L10n, current: () -> Boolean, authenticationFailed: () -> Unit,
+): String? {
+    if (!current()) return strings.shellDeleteOwnerChanged
+    try {
+        http.deleteSessionPermanently(id)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (failure: DshRemoteException) {
+        return when (failure.code) {
+            "session-active" -> strings.shellDeleteRunning
+            "session-related" -> strings.shellDeleteRelated
+            "writer-held" -> strings.shellDeleteWriterHeld
+            "not-found" -> strings.shellDeleteNotFound
+            "unavailable" -> strings.shellDeleteUnavailable
+            else -> strings.shellDeleteFailed
+        }
+    } catch (failure: DshHttpException) {
+        if (failure.requiresSignIn && current()) authenticationFailed()
+        return strings.shellDeleteUnavailable
+    } catch (_: DshProtocolException) {
+        return strings.shellDeleteProtocolError
+    } catch (_: Exception) {
+        return strings.shellDeleteConnectionLost
+    }
+    if (!current()) return strings.shellDeleteOwnerChanged
+    drafts.save(id, "", null)
+    attachmentDrafts.forget("session/" + id)
+    folders.update(folders.layout.move(setOf(id), null))
+    return null
 }
