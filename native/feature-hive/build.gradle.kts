@@ -24,6 +24,7 @@ dependencies {
     api(project(":core-design"))
     api(project(":core-platform"))
     api(project(":core-protocol"))
+    implementation(project(":feature-chat"))
     implementation(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

@@ -288,6 +288,60 @@ class HiveWatchClientTest {
     }
 
     @Test(timeout = 30_000)
+    fun roomFilesRequireLiveOwnershipAndDeliveredPathsAndEnforceTheAdvertisedLimits(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport { _, _ ->
+            Json.parseToJsonElement("""{"name":"note","size":2,"mediaType":"text/plain","data":"SGk="}""")
+        }
+        val client = HiveWatchClient(transport, scope)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"room":"r","here":{"id":"phone",
+                "files":{"maxFiles":2,"maxFileBytes":2,"maxMessageBytes":3}}}]]]""")
+            yield()
+            val channel = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$channel,[
+                [1,{"id":"o","at":[1],"say":"Hi","files":[
+                    {"id":"f","name":"note","size":2,"mediaType":"text/plain","host":"phone"},
+                    {"id":"other","name":"else","size":2,"host":"peer"}]}],
+                [2,{"id":"a","at":[2],"add":{"id":"t","title":"Task"}}],
+                [3,{"id":"d","at":[3],"task":"t","on":"a","change":{"state":"done",
+                    "made":[{"path":"folder/note","size":2,"host":"phone"}]}}]
+            ]]""")
+            yield()
+            val owner = checkNotNull(client.connection.value)
+            val room = client.current(owner).rooms.getValue("r").view(hostId = { owner.hostId })
+            val files = room.records.first().files
+            val file = HiveDocument.Said("o", files.first())
+            val item = HiveDocument.Made("t", "d", room.tasks.getValue("t").made.single())
+            val attachment = HiveUpload("../note", "text/plain", "Hi".encodeToByteArray())
+            val valid = listOf(attachment)
+            assertTrue(runCatching { client.sendAttachments(owner, "r", "Hi", null, valid + valid) }.isFailure)
+            assertTrue(runCatching { client.sendAttachments(owner, "r", "Hi", "absent", valid) }.isFailure)
+            assertTrue(runCatching { client.download(owner, "x", file) }.isFailure)
+            assertTrue(runCatching { client.download(owner, "r", HiveDocument.Said("o", files.last())) }.isFailure)
+            assertTrue(runCatching { client.download(owner, "r", item.copy(revision = "old")) }.isFailure)
+            assertTrue(runCatching { client.download(owner, "r", item.copy(file = item.file.copy(path = "else"))) }.isFailure)
+            assertTrue(runCatching { client.download(HiveConnection("phone"), "r", item) }.isFailure)
+            assertTrue(transport.rpcs.isEmpty())
+            client.sendAttachments(owner, "r", "Hi", null, valid)
+            assertEquals("Hi", client.download(owner, "r", file).bytes.decodeToString())
+            assertEquals("Hi", client.download(owner, "r", item).bytes.decodeToString())
+            assertEquals(listOf("room-say", "room-file", "room-made"), transport.rpcs.map { it.op })
+            assertEquals(Json.parseToJsonElement("""{"room":"r","text":"Hi","files":[
+                {"name":"note","mediaType":"text/plain","data":"SGk="}]}"""), transport.rpcs[0].args)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","file":"f"}"""), transport.rpcs[1].args)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","task":"t","path":"folder/note"}"""),
+                transport.rpcs[2].args)
+            assertTrue(runCatching { file.decode(Json.parseToJsonElement("""{"size":2,"data":"YQ=="}""")) }.isFailure)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun orderedSetupWritesOnlySupportedFieldsAndRechecksAvailabilityAtDispatch(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val transport = FakeTransport { _, _ -> Json.parseToJsonElement("""{"room":"opened"}""") }

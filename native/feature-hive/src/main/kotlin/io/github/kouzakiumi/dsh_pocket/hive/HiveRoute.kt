@@ -72,6 +72,7 @@ internal fun HiveConnected(
     var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
     val drafts = remember(client, host.id) { mutableStateMapOf<String, String>() }
     val recipients = remember(client, host.id) { mutableStateMapOf<String, String>() }
+    val trays = remember(client, owner) { mutableStateMapOf<String, List<HiveUpload>>() }
     val answered = remember(client, owner) { mutableStateMapOf<Pair<String, HiveHostAsk>, Boolean>() }
     val answeredTasks = remember(client, owner) { mutableStateMapOf<Pair<String, String>, String>() }
 
@@ -234,115 +235,142 @@ internal fun HiveConnected(
         }
     }
 
+    val held = roomId?.let { trays[it] }.orEmpty()
+    val files = if (roomOwner != null && roomId != null && room != null) {
+        val uploads = roomId
+        val limits = host.attachments.bounded()
+        val valid = {
+            client.connection.value === roomOwner && selectedRoomId == uploads &&
+                client.view.value.rooms.containsKey(uploads)
+        }
+        HiveFiles(limits, held, valid, change = { next ->
+            if (valid() && trays[uploads].orEmpty() == held && listOf("say", uploads) !in pending &&
+                (next.isEmpty() || client.view.value.attachments.bounded()?.accepts(next) == true)
+            ) {
+                if (next.isEmpty()) trays.remove(uploads) else trays[uploads] = next
+            }
+        }, read = { document ->
+            check(valid())
+            client.download(roomOwner, uploads, document)
+        })
+    } else null
     key(owner, host.id) {
-        HiveRoomScreen(
-            state = HiveRoomScreenState(
-                host = display,
-                disabledLocally = disabledLocally,
-                selectedRoomId = roomId,
-                activeTab = activeTab,
-                selectedCellId = selectedCellId,
-                selectedDeviceIndex = selectedDeviceIndex,
-                showCanvas = false,
-                loading = supported != false && watchError == null &&
-                    (host.id.isBlank() || roomId != null && display.rooms[roomId]?.size.let { it == null || it == 0 }),
-                error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
-                messageDraft = roomId?.let { drafts[it] }.orEmpty(),
-                sending = owner == null || roomId == null || room == null || listOf("say", roomId) in pending ||
-                    recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
-                recipient = recipient,
-                inactiveAsks = asks.filterTo(mutableSetOf()) {
-                    it in answered || listOf("ask", it.first, it.second.id) in pending
-                },
-                inactiveTasks = if (roomId == null || room == null) emptySet() else room.tasks.keys.filterTo(mutableSetOf()) {
-                    answeredTasks[roomId to it] == room.tasks.getValue(it).rev || listOf("task", roomId, it) in pending
-                },
-                answersEnabled = roomOwner != null,
-            ),
-            strings = strings,
-            modifier = modifier,
-            callbacks = HiveRoomCallbacks(
-                onCreateRoom = if (owner != null && host.candidates(disabledLocally).isNotEmpty()) {
-                    { work = HiveWorkTarget(host.id) }
-                } else null,
-                onAddTask = if (roomOwner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
-                onAssign = if (roomOwner != null) ({ id, task ->
-                    work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
-                }) else null,
-                onSelectRoom = { id ->
-                    selectedRoomId = id
-                    selectedCellId = null
-                    activeTab = HiveRoomTab.Timeline
-                    actionError = null
-                },
-                onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ({ shown ->
-                    val latest = client.view.value
-                    val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
-                        it.room == shown.room && it.seat == shown.seat }
-                    if (session != null && client.connection.value === owner &&
-                        (session.room == null || session.seat?.let { latest.seatTarget(session.room, it)?.key } == session.key)
-                    ) onOpenMemberChat(session)
-                }) else null,
-                onSelectTab = { activeTab = it },
-                onSelectCell = { selectedCellId = it },
-                onSelectDevice = { selectedDeviceIndex = it },
-                onManageMember = if (roomOwner != null) ({ id, seat ->
-                    managing = host.seatTarget(id, seat)
-                    if (managing == null) actionError = strings.sessionModelUnavailable
-                }) else null,
-                onAnswerAsk = { response ->
-                    val ask = host.sessions.singleOrNull { it.key == response.sessionKey }
-                        ?.asks?.singleOrNull { it.id == response.askId }
-                    if (ask != null) answer(response.sessionKey, ask, response)
-                },
-                onAllowInRoom = if (owner != null) ({ key, ask -> answer(key, ask, null) }) else null,
-                onStopMember = if (owner != null && room != null && roomId != null) ({ sessionKey ->
-                    val seat = host.sessions.singleOrNull { it.key == sessionKey && it.room == roomId && it.busy }?.seat
-                    val target = seat?.let { host.seatTarget(roomId, it) }
-                    if (target != null && target.key == sessionKey) {
-                        runAction(listOf("member", sessionKey), strings.stateChatStopFailed) { origin ->
-                            val stop = client.member(origin, target).prepareStop()
-                            if (client.connection.value === origin && selectedRoomId == roomId && stopping == null) {
-                                stopping = StopTarget(roomId, room.seats.getValue(target.seat).displayName, stop)
+        CompositionLocalProvider(LocalHiveFiles provides files) {
+            HiveRoomScreen(
+                state = HiveRoomScreenState(
+                    host = display,
+                    disabledLocally = disabledLocally,
+                    selectedRoomId = roomId,
+                    activeTab = activeTab,
+                    selectedCellId = selectedCellId,
+                    selectedDeviceIndex = selectedDeviceIndex,
+                    showCanvas = false,
+                    loading = supported != false && watchError == null &&
+                        (host.id.isBlank() || roomId != null && display.rooms[roomId]?.size.let { it == null || it == 0 }),
+                    error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
+                    messageDraft = roomId?.let { drafts[it] }.orEmpty(),
+                    sending = owner == null || roomId == null || room == null || room.records.isEmpty() ||
+                        listOf("say", roomId) in pending ||
+                        recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
+                    recipient = recipient,
+                    inactiveAsks = asks.filterTo(mutableSetOf()) {
+                        it in answered || listOf("ask", it.first, it.second.id) in pending
+                    },
+                    inactiveTasks = if (roomId == null || room == null) emptySet() else room.tasks.keys.filterTo(mutableSetOf()) {
+                        answeredTasks[roomId to it] == room.tasks.getValue(it).rev || listOf("task", roomId, it) in pending
+                    },
+                    answersEnabled = roomOwner != null,
+                ),
+                strings = strings,
+                modifier = modifier,
+                callbacks = HiveRoomCallbacks(
+                    onCreateRoom = if (owner != null && host.candidates(disabledLocally).isNotEmpty()) {
+                        { work = HiveWorkTarget(host.id) }
+                    } else null,
+                    onAddTask = if (roomOwner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
+                    onAssign = if (roomOwner != null) ({ id, task ->
+                        work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
+                    }) else null,
+                    onSelectRoom = { id ->
+                        selectedRoomId = id
+                        selectedCellId = null
+                        activeTab = HiveRoomTab.Timeline
+                        actionError = null
+                    },
+                    onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ({ shown ->
+                        val latest = client.view.value
+                        val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
+                            it.room == shown.room && it.seat == shown.seat }
+                        if (session != null && client.connection.value === owner &&
+                            (session.room == null || session.seat?.let { latest.seatTarget(session.room, it)?.key } == session.key)
+                        ) onOpenMemberChat(session)
+                    }) else null,
+                    onSelectTab = { activeTab = it },
+                    onSelectCell = { selectedCellId = it },
+                    onSelectDevice = { selectedDeviceIndex = it },
+                    onManageMember = if (roomOwner != null) ({ id, seat ->
+                        managing = host.seatTarget(id, seat)
+                        if (managing == null) actionError = strings.sessionModelUnavailable
+                    }) else null,
+                    onAnswerAsk = { response ->
+                        val ask = host.sessions.singleOrNull { it.key == response.sessionKey }
+                            ?.asks?.singleOrNull { it.id == response.askId }
+                        if (ask != null) answer(response.sessionKey, ask, response)
+                    },
+                    onAllowInRoom = if (owner != null) ({ key, ask -> answer(key, ask, null) }) else null,
+                    onStopMember = if (owner != null && room != null && roomId != null) ({ sessionKey ->
+                        val seat = host.sessions.singleOrNull { it.key == sessionKey && it.room == roomId && it.busy }?.seat
+                        val target = seat?.let { host.seatTarget(roomId, it) }
+                        if (target != null && target.key == sessionKey) {
+                            runAction(listOf("member", sessionKey), strings.stateChatStopFailed) { origin ->
+                                val stop = client.member(origin, target).prepareStop()
+                                if (client.connection.value === origin && selectedRoomId == roomId && stopping == null) {
+                                    stopping = StopTarget(roomId, room.seats.getValue(target.seat).displayName, stop)
+                                }
                             }
                         }
-                    }
-                }) else null,
-                onStopRoom = if (owner != null && room != null) ({ id ->
-                    stopping = StopTarget(id, room.title.ifBlank { id })
-                }) else null,
-                onAnswerTask = if (roomOwner != null) ({ id, task, response ->
-                    val revision = room?.tasks?.get(task)?.rev
-                    if (revision != null && answeredTasks[id to task] != revision) runAction(listOf("task", id, task)) { origin ->
-                        val latest = client.current(origin).rooms[id]?.view()?.tasks?.get(task)
-                        check(latest != null && latest.state == HiveRoomTaskState.Need && latest.rev == revision)
-                        client.answerTask(id, task, response)
-                        if (client.connection.value === origin) answeredTasks[id to task] = revision
-                    }
-                }) else null,
-                onMessageDraftChange = { id, text -> if (text.length <= 100_000) drafts[id] = text },
-                onClearRecipient = { recipients.remove(it) },
-                onSendMessage = if (writable) ({ id, text ->
-                    if (id == selectedRoomId && id == roomId && text.isNotBlank()) runAction(listOf("say", id)) { origin ->
-                        val latest = client.current(origin)
-                        val view = checkNotNull(latest.rooms[id]).view()
-                        if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
-                        check(recipients[id] == recipient)
-                        client.say(id, text, recipient)
-                        client.current(origin)
-                        if (drafts[id] == text && recipients[id] == recipient) {
-                            drafts.remove(id)
-                            recipients.remove(id)
+                    }) else null,
+                    onStopRoom = if (owner != null && room != null) ({ id ->
+                        stopping = StopTarget(id, room.title.ifBlank { id })
+                    }) else null,
+                    onAnswerTask = if (roomOwner != null) ({ id, task, response ->
+                        val revision = room?.tasks?.get(task)?.rev
+                        if (revision != null && answeredTasks[id to task] != revision) runAction(listOf("task", id, task)) { origin ->
+                            val latest = client.current(origin).rooms[id]?.view()?.tasks?.get(task)
+                            check(latest != null && latest.state == HiveRoomTaskState.Need && latest.rev == revision)
+                            client.answerTask(id, task, response)
+                            if (client.connection.value === origin) answeredTasks[id to task] = revision
                         }
-                    }
-                    Unit
-                }) else null,
-                onRetry = {
-                    actionError = null
-                    client.refresh()
-                },
-                onBack = ::goBack,
-            ),
-        )
+                    }) else null,
+                    onMessageDraftChange = { id, text -> if (text.length <= 100_000) drafts[id] = text },
+                    onClearRecipient = { recipients.remove(it) },
+                    onSendMessage = if (writable) ({ id, text ->
+                        if (id == selectedRoomId && id == roomId && (text.isNotBlank() || held.isNotEmpty())) {
+                            val error = if (held.isNotEmpty()) strings.hiveFilesFailed else strings.hiveAskFailed
+                            runAction(listOf("say", id), error) { origin ->
+                                val latest = client.current(origin)
+                                val view = checkNotNull(latest.rooms[id]).view()
+                                if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
+                                check(recipients[id] == recipient && trays[id].orEmpty() == held && selectedRoomId == id)
+                                if (held.isEmpty()) client.say(id, text, recipient)
+                                else client.sendAttachments(origin, id, text.ifBlank { strings.hiveFilesOnly }, recipient, held)
+                                client.current(origin)
+                                if (trays[id] == held) trays.remove(id)
+                                if (drafts[id] == text && recipients[id] == recipient) {
+                                    drafts.remove(id)
+                                    recipients.remove(id)
+                                }
+                            }
+                        }
+                        Unit
+                    }) else null,
+                    onRetry = {
+                        actionError = null
+                        client.refresh()
+                    },
+                    onBack = ::goBack,
+                ),
+            )
+        }
     }
 }
