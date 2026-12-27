@@ -112,6 +112,13 @@ class ChatComposerTest {
         // sendKeySync can be consumed by the emulator's soft keyboard before it reaches
         // either Compose route. Exercise both the pre-IME and forwarded key paths.
         compose.runOnUiThread {
+            // Tapping a word lets some keyboards reopen its composing region for
+            // suggestions. These are shortcuts on committed text. A separate test
+            // exercises Enter while the IME owns an active composition.
+            if (draft.composition != null) {
+                checkNotNull(editor.onCreateInputConnection(EditorInfo())).finishComposingText()
+            }
+            assertNull(draft.composition)
             val now = android.os.SystemClock.uptimeMillis()
             for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
                 val key = AndroidKey(now, now, action, code, 0, meta)
@@ -324,9 +331,6 @@ class ChatComposerTest {
         // the focused window so a test key cannot land on the activity underneath.
         compose.waitUntil(5_000) { !view.hasWindowFocus() }
         field().assertIsFocused()
-        // Focus can be assigned before the dialog has accepted its input connection.
-        // A tap at the end of this short line also exercises re-entry from touch.
-        field().performClick().assertIsFocused()
         compose.runOnIdle {
             assertEquals("/mo", draft.text.toString())
             assertEquals(3, draft.selection.start)

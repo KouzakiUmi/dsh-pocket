@@ -173,7 +173,7 @@ fun ChatWelcomeContent(
                     color = DshThemeTokens.colors.textTertiary)
             }
             if (ready) {
-                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                Spacer(Modifier.height(8.dp))
                 options()
             }
             if (ready && collapsible && (tips.isNotEmpty() || suggestions.isNotEmpty())) {

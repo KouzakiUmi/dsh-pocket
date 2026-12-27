@@ -1,6 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,7 +42,7 @@ private enum class Picker { Attachments, Model, Preset, Permission, Media }
 internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput, hostLabel: String,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
-    openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
+    openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String?, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
@@ -102,15 +109,37 @@ internal fun NewChatPage(
         )
         ChatWelcome(strings, ready, ::insert, Modifier.weight(1f)) {
             @Composable fun option(tag: String, icon: Int, name: String, text: String, open: () -> Unit) {
-                TextButton(open, Modifier.widthIn(max = 156.dp).testTag(tag), enabled = enabled,
-                    contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    ChatGlyph(icon, name, 16, LocalContentColor.current)
-                    Spacer(Modifier.width(5.dp))
-                    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val workspace = tag == "new-chat-workspace"
+                val shape = if (workspace) CircleShape else DshShapeTokens.radiusSm
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                val fill = when {
+                    !workspace -> Color.Transparent
+                    DshThemeTokens.style.pack != null -> DshThemeTokens.surfaces.pill.fill
+                    DshThemeTokens.isDark -> Color.White.copy(alpha = .07f)
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = .05f)
+                }
+                Row(Modifier.widthIn(max = if (workspace) 280.dp else 200.dp)
+                    .heightIn(min = if (workspace) 36.dp else 32.dp).clip(shape).background(fill)
+                    .testTag(tag).clickable(enabled, role = Role.Button, onClickLabel = name, onClick = open)
+                    .padding(horizontal = if (workspace) 13.dp else 8.dp, vertical = if (workspace) 6.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ChatGlyph(icon, size = if (workspace) 16 else 14, color = muted)
+                    Spacer(Modifier.width(if (workspace) 6.dp else 5.dp))
+                    Text(text, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = muted, style = if (workspace) MaterialTheme.typography.bodyMedium
+                        else MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
+                    Spacer(Modifier.width(2.dp))
+                    ChatGlyph(0xe007, size = if (workspace) 18 else 14, color = DshThemeTokens.colors.textTertiary)
                 }
             }
-            option("new-chat-workspace", 0xe01c, strings.viewEmptySwitchWorkspace, workspaceTitle, onWorkspace)
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            if (workspaceTitle != null) {
+                option("new-chat-workspace", 0xe01c, strings.viewEmptySwitchWorkspace,
+                    strings.viewEmptyWorkspace(workspaceTitle), onWorkspace)
+                Spacer(Modifier.height(8.dp))
+            }
+            val align = if (DshThemeTokens.style.emptyState.layout == ThemeEmptyLayout.editorial)
+                Alignment.Start else Alignment.CenterHorizontally
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, align)) {
                 if (model.agentCarrier?.allowsEndpoint("agentBackends/call") == true)
                     option("new-chat-engine", 0xe077, strings.agentBackendGroup, strings.agentBackendDsh, onAgents)
                 val presets = draft.presets.orEmpty()

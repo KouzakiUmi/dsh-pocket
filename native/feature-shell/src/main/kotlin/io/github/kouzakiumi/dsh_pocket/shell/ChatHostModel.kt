@@ -712,7 +712,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (!voiceOnly && submission.text.isBlank() && submission.attachments.isEmpty()) return null
         val generation = draft.generation
         if (!voiceOnly) generation?.problem(submission.text, images.images.size, strings)?.let { error = it; return null }
-        var workspaceId = source.drawer.workspaceId
+        var selectedWorkspace = source.drawer.workspaceId
+        var workspaceId = selectedWorkspace ?: newChatWorkspace(null, source.connection.defaultCwd,
+            workspace?.workspaces.orEmpty(), sessions)?.workspaceId
         val preset = draft.effectivePreset()
         val permission = draft.permission
         val model = draft.model
@@ -720,7 +722,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         source.view.state.cancelRestore()
         requestedSession = null
         fun ownsDraft() = source === directoryHost && selection == null && source.newChat === draft &&
-            actions === workspaceActions && source.drawer.workspaceId == workspaceId && draft.model == model &&
+            actions === workspaceActions && source.drawer.workspaceId == selectedWorkspace && draft.model == model &&
             source.view.pendingFolder == targetFolder &&
             draft.permission === permission && draft.generation === generation && draft.effectivePreset() == preset &&
             draft.field.text.toString() == submission.text && !images.busy && images.attachments == submission.attachments
@@ -732,8 +734,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             val id = draft.allocate(workspaceId, preset, resolvedWorkspace = { workspaceId }) {
                 check(ownsDraft())
                 createInWorkspace(workspaceId, onMissing = { missing ->
-                    source.view.state.forget(missing)
-                    syncFilter(source)
+                    if (selectedWorkspace == missing) {
+                        source.view.state.forget(missing)
+                        syncFilter(source)
+                        selectedWorkspace = null
+                    }
                     workspaceId = null
                 }, stillSelected = ::ownsDraft, defaultCwd = source.connection.defaultCwd) { folder, cwd ->
                     check(ownsDraft())
@@ -850,7 +855,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         // A list failure after a successful create can only retry the read.
         delivery?.createdId?.let { return@directory it }
         val original = selection
-        createInWorkspace(workspaceId, onMissing = { missing ->
+        val destination = workspaceId ?: newChatWorkspace(null, source.connection.defaultCwd,
+            workspace?.workspaces.orEmpty(), sessions)?.workspaceId
+        createInWorkspace(destination, onMissing = { missing ->
             source.view.state.forget(missing)
             syncFilter(source)
         }, stillSelected = { source.drawer.workspaceId == workspaceId }, defaultCwd = source.connection.defaultCwd) { id, cwd ->
@@ -1412,6 +1419,18 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
 // Android guest path shared with LocalPaths.workspace in the production app.
 internal const val LOCAL_WORKSPACE = "/root/workspace"
+
+/** workspaces_state.dart recentWorkspace: last activity wins, including empty workspace creation time.
+ * A host with its own working directory never inherits the drawer's most recent folder. */
+internal fun newChatWorkspace(selected: String?, defaultCwd: String?, rows: List<Workspace>,
+                              sessions: List<SessionSummary>): Workspace? {
+    if (selected != null) return rows.firstOrNull { it.workspaceId == selected }
+    if (defaultCwd != null || rows.isEmpty()) return null
+    val updated = sessions.associate { it.sessionId to it.updatedAt }
+    return rows.maxByOrNull { row ->
+        row.sessionIds.mapNotNull { updated[it] }.maxOrNull() ?: row.createdAt ?: java.time.Instant.EPOCH
+    }
+}
 
 /** Only an explicit missing workspace permits another create in the current host's default folder. */
 internal suspend fun createInWorkspace(

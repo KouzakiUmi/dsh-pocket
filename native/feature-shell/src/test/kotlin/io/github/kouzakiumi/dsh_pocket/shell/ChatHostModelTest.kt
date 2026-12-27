@@ -15,6 +15,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptMode
@@ -231,6 +233,22 @@ class ChatHostModelTest {
         }.exceptionOrNull()
         assertSame(missing, error)
         assertEquals(listOf("gone"), calls)
+    }
+
+    @Test fun remoteDraftUsesLastConversationOrCreationTimeButNeverOverridesAnExplicitDirectory() {
+        fun at(n: Long) = java.time.Instant.ofEpochSecond(n)
+        val first = Workspace("one", "/a", "A", listOf("old", "recent"), at(1))
+        val second = Workspace("two", "/b", "B", emptyList(), at(4))
+        val rows = listOf(first, second)
+        fun chat(id: String, n: Long) = SessionSummary(id, at(n), false, false, true)
+        val sessions = listOf(chat("old", 2), chat("recent", 8))
+        assertEquals(first, newChatWorkspace(null, null, rows, sessions))
+        assertEquals(second, newChatWorkspace(null, null, rows, sessions.take(1)))
+        assertEquals(first, newChatWorkspace(null, null, rows, listOf(chat("old", 4))))
+        assertEquals(second, newChatWorkspace("two", LOCAL_WORKSPACE, rows, sessions))
+        assertEquals(null, newChatWorkspace(null, LOCAL_WORKSPACE, rows, sessions))
+        assertEquals(null, newChatWorkspace(null, "/srv/project", rows, sessions))
+        assertEquals(null, newChatWorkspace(null, null, emptyList(), sessions))
     }
 
     @Test fun unscopedLocalChatUsesTheGuestWorkspace(): Unit = runBlocking {

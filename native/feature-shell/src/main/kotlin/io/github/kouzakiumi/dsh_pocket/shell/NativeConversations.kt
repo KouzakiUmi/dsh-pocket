@@ -1211,8 +1211,11 @@ private fun ChatListContent(
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
                                     onAgents = { navigate(AgentRoutePage) },
-                                    workspaceTitle = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }
-                                        ?.drawerTitle(strings.stateDefaultWorkspace) ?: strings.stateDefaultWorkspace,
+                                    workspaceTitle = newChatWorkspace(shell.workspaceId, model.defaultCwd,
+                                        workspace?.workspaces.orEmpty(), model.sessions)?.drawerTitle(strings.stateDefaultWorkspace)
+                                        ?: strings.viewEmptyHostDefaultDirectory.takeIf {
+                                            model.remoteHost && model.defaultCwd == null && workspace?.workspaces?.isEmpty() == true
+                                        },
                                     onWorkspace = { if (workspaceActions != null) chooseWorkspace = true },
                                     onMediaSettings = { navigate(MediaSettingsPage) },
                                 )

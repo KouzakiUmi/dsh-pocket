@@ -73,6 +73,7 @@ class NativeChatDeviceTest {
     private val controlStreams = LinkedBlockingQueue<String>()
     private val replies = LinkedBlockingQueue<JSONObject>()
     private val claims = LinkedBlockingQueue<JSONObject>()
+    private val closedSockets = LinkedBlockingQueue<WebSocket>()
     private val cancels = LinkedBlockingQueue<String>()
     private val decisions = LinkedBlockingQueue<JSONObject>()
     private val decisionCount = AtomicInteger()
@@ -200,6 +201,7 @@ class NativeChatDeviceTest {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                closedSockets.add(webSocket)
                 webSocket.close(code, reason)
             }
         }
@@ -443,6 +445,10 @@ class NativeChatDeviceTest {
                     listStatus.set(200)
                     node("directory-retry").performClick()
                     node("directory-ready").assertExists()
+                }
+                if (host == "local:engine-fixtureA" && saved == "main" && !changeFilterBeforeRetry) {
+                    // Both the initial new-chat page and the restored session have a title pill.
+                    node("chat-screen").assertExists()
                 }
                 exercise(prefs)
                 val address = take(fixture.addresses)
@@ -796,12 +802,20 @@ class NativeChatDeviceTest {
         }
     }
 
-    @Test fun headerNewChatPreservesTheOldDraftWithoutCreatingOrSending() = withMainChat(1) {
+    @Test fun headerNewChatPreservesTheOldDraftWithoutCreatingOrSending() = withMainChat(2) {
+        val previous = take(followStreams)
+        val events = take(eventStreams)
+        assertSame(previous.first, events.first)
         node("composer-field").performTextInput("keep old text")
         node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
         node("chat-welcome").assertExists()
         node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        compose.waitUntil(10_000) {
+            previous.first in closedSockets || (previous.second in cancels && events.second in cancels)
+        }
+        assertEquals(1, follows.get())
         selectMain()
+        assertSame(take(eventStreams).first, take(followStreams).first)
         node("composer-field").assert(hasText("keep old text"))
         assertTrue(draftCreates.isEmpty())
         assertTrue(prompts.isEmpty())
