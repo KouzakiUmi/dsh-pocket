@@ -440,7 +440,8 @@ class SessionDirectoryTest {
     @Test
     fun onlyInterruptedCatalogReadsMayRetryAndNeverMoreThanOnce(): Unit = runBlocking {
         val interrupted = DshTransportException("models/catalog", IOException("unexpected end of stream on /127.0.0.1:3080"))
-        for (failure in listOf(interrupted, EOFException(), java.net.ProtocolException("unexpected end of stream"))) {
+        val recovered = DshTransportException("models/catalog", interrupted)
+        for (failure in listOf(interrupted, recovered, EOFException(), java.net.ProtocolException("unexpected end of stream"))) {
             val rpc = FakeRpc { _, _ -> throw failure }
             val directory = SessionDirectory(rpc)
             assertSame(failure, runCatching { directory.listModels() }.exceptionOrNull())
@@ -452,6 +453,7 @@ class SessionDirectoryTest {
             DshHttpException(401, "unauthorized"), DshRemoteException("denied", "unexpected end of stream"),
             DshProtocolException("rpcId mismatch"), RetiredSessionOperation(),
             DshTransportException("timeout", java.net.SocketTimeoutException()),
+            DshTransportException("transport", DshHttpException(403, "unexpected end of stream")),
         )) {
             val rpc = FakeRpc { _, _ -> throw failure }
             assertSame(failure, runCatching { SessionDirectory(rpc).listModels() }.exceptionOrNull())

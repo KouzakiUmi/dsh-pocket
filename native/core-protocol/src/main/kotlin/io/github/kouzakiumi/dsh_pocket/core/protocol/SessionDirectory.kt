@@ -118,7 +118,10 @@ data class SessionSearchPage(val items: List<SessionSearchHit>, val hasMore: Boo
 // OkHttp can discover a pooled socket was closed only after writing the request. A
 // header EOF is wrapped by HttpUnary, a truncated body can escape directly from body.string().
 private fun Exception.isInterruptedCatalogRead(): Boolean {
-    val failure = if (this is DshTransportException) cause else this
+    // Coroutine stack-trace recovery may copy a transport exception, retaining the
+    // original as its cause. Only unwrap transport copies, never a refusal or cancellation.
+    var failure: Throwable = this
+    while (failure is DshTransportException) failure = failure.cause ?: return false
     return failure is EOFException || failure is IOException && (
         failure.message?.startsWith("unexpected end of stream", ignoreCase = true) == true ||
             failure is SocketException && failure.message in setOf("Connection reset", "Broken pipe")
