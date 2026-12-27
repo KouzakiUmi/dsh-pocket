@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -45,6 +47,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nativeReaderLive
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.plugInputIncrease
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiSubmitted
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -66,6 +70,26 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun restoredSubmissionLocksOnlyItsFormAndDoesNotEnableAnotherSend() {
+        val s = L10n.forTag("en")
+        val body = """{"type":"stack","title":"Trip","children":[
+          {"type":"form","children":[{"type":"stepper","label":"Days","value":2}]},
+          {"type":"stepper","label":"Local","value":1}]}"""
+        val view = AssistantChatItem("a1", "~~~dsh-ui\n$body\n~~~", "", seq = 1)
+        val reply = UserChatItem(2, 0L, "[dsh-ui reply] Trip\n提交：Days=2", emptyList(), emptyList())
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(view, reply), buildChatTimelineLabels(s), visualOwner = view,
+                    onVisualDraft = { error("No reply to a historical message") })
+            }
+        }
+        rule.onNodeWithText(s.viewUiSubmitted).assertExists()
+        rule.onNodeWithTag("dsh-ui-form-submit").assertDoesNotExist()
+        rule.onNodeWithContentDescription(s.plugInputIncrease("Days")).assertIsNotEnabled()
+        rule.onNodeWithContentDescription(s.plugInputIncrease("Local")).assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription(s.plugInputIncrease("Days")).assertIsNotEnabled()
+    }
 
     @Test fun settledPeerTalkOpensInPlaceWithBothSpeakersAndNoHostGlue() {
         val rows = listOf(

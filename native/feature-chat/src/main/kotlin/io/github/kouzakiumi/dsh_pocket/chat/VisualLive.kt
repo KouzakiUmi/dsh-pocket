@@ -159,6 +159,7 @@ private class Edits(
 )
 
 private val LocalEdits = compositionLocalOf<Edits?> { null }
+private val LocalFormLocked = compositionLocalOf { false }
 
 @Composable
 internal fun VisualBody(card: VisualReply, s: L10n, draft: ((String) -> Unit)?) {
@@ -177,9 +178,11 @@ internal fun VisualBody(card: VisualReply, s: L10n, draft: ((String) -> Unit)?) 
             if (next.length <= CARD_BYTES) edited = next else errors[bind] = s.plugInputInvalidValue
         }
     }
-    CompositionLocalProvider(LocalEdits provides inputs) {
+    val history = LocalVisualInteraction.current
+    val mode = remember(history, rendered) { history.forCard(rendered) }
+    CompositionLocalProvider(LocalEdits provides inputs, LocalVisualInteraction provides mode) {
         if (current == null) Text(s.plugInputInvalidValue, color = MaterialTheme.colorScheme.error)
-        VisualPart(rendered.body, s, draft?.takeIf { current != null }?.let { add ->
+        VisualPart(rendered.body, s, draft?.takeIf { current != null && mode == VisualInteraction.Ready }?.let { add ->
             { answer: String, other: String? -> add(rendered.answer(answer, other)) }
         }, rendered.title)
     }
@@ -189,9 +192,10 @@ internal fun VisualBody(card: VisualReply, s: L10n, draft: ((String) -> Unit)?) 
 internal fun LiveInput(field: ReplyInput, s: L10n) {
     val state = LocalEdits.current ?: return
     val node = field.node
+    val locked = LocalFormLocked.current
     VisualInput(node, s, field.label, field.value, state.data, state.errors[node.path],
-        shown = field.shown(state.data, s)) { value ->
-        if (!node.readOnly) {
+        locked = locked, shown = field.shown(state.data, s)) { value ->
+        if (!locked && !node.readOnly) {
             val bounded = if (value is JsonPrimitive && value.isString) JsonPrimitive(value.content.controlCut(node.maxLength)) else value
             state.change(node.path, bounded)
         }
@@ -204,9 +208,13 @@ internal fun LiveForm(
 ) {
     val state = LocalEdits.current ?: return
     val immediate = LocalVisualReplyImmediate.current
+    val mode = LocalVisualInteraction.current
+    val locked = mode == VisualInteraction.Expired || mode is VisualInteraction.Answered
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        form.children.forEach { VisualPart(it, s, null, title) }
-        Button(onClick = {
+        CompositionLocalProvider(LocalFormLocked provides locked) {
+            form.children.forEach { VisualPart(it, s, null, title) }
+        }
+        if (draft != null) Button(onClick = {
             var valid = true
             for (field in form.fields) {
                 val node = field.node
@@ -216,13 +224,17 @@ internal fun LiveForm(
                     valid = false
                 } else state.errors.remove(node.path)
             }
-            if (valid) draft?.invoke(form.submission(state.data, s), null)
-        }, enabled = draft != null && form.fields.isNotEmpty(), modifier = Modifier.testTag("dsh-ui-form-submit")) {
+            if (valid) draft.invoke(form.submission(state.data, s), null)
+        }, enabled = form.fields.isNotEmpty(), modifier = Modifier.testTag("dsh-ui-form-submit")) {
             Text(form.submit ?: s.commonSend)
         }
-        if (draft == null || !immediate) {
-            Text(if (draft == null) s.viewUiSubmitAfterEnd else s.pullRequestDraft,
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val note = when {
+            mode is VisualInteraction.Answered && mode.part === form -> s.viewUiSubmitted
+            locked -> s.viewUiExpired
+            mode == VisualInteraction.Running -> s.viewUiSubmitAfterEnd
+            draft != null && !immediate -> s.pullRequestDraft
+            else -> null
         }
+        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
