@@ -2,9 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import kotlinx.serialization.json.*
 
-private const val TAB = "sidebar.right.pane.tab"
-private const val VIEW = "conversation.view"
-private const val MAIN = "main"
+internal const val TAB = "sidebar.right.pane.tab"
+internal const val VIEW = "conversation.view"
+internal const val MAIN = "main"
 internal val chatSlots = listOf(
     "conversation.session.header.actions", "conversation.session.header.utilities",
     "conversation.input.dock", "conversation.input.left", "conversation.input.right",
@@ -35,6 +35,7 @@ internal data class ConversationPanelEntry(
 
 internal data class ConversationWebPage(
     val slot: String, val pkg: String, val cell: String, val title: String, val names: List<String> = emptyList(),
+    val webOnly: Boolean = false,
 ) {
     val key = "$slot|$pkg|$cell"
     val global get() = slot == MAIN
@@ -52,6 +53,8 @@ internal data class ConversationPlugins(
     val offered: Set<String> = emptySet(),
     val revision: Long = pluginSurfaceRevision.longValue,
     val turnNotes: Map<String, String> = emptyMap(),
+    val globalPages: List<ConversationWebPage> = emptyList(),
+    val embedChat: Boolean = true,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -161,9 +164,7 @@ internal fun conversationPluginsFrom(
     ) return declared
     check(inventory["v"].presetNumber() == 1L)
     val slots = inventory.nested("slots")
-    fun occupants(slot: String) = slots.rows(slot).filter {
-        !it.flag("official") && it.field("package")?.let(enabled::containsKey) == true
-    }
+    fun occupants(slot: String) = slots.seatOccupants(slot, enabled.keys)
     fun label(row: JsonObject) = LocalizedPluginText.fromJson(row["label"])?.resolve(locale)
     val sources = chatSlots.flatMap(::occupants).mapNotNull { it.field("package")?.let(enabled::get) }.distinctBy { it.name }
     val titles = occupants("$TAB.title").associateBy { it.field("package") to it.field("cell") }
@@ -183,8 +184,9 @@ internal fun conversationPluginsFrom(
     // panel never receives the containing chat's id.
     val tabs = pages(TAB)
     val views = pages(VIEW)
-    val visible = if (tabs.isEmpty()) views + pages(MAIN) else tabs + views
-    return declared.copy(sources = sources, pages = visible, webSlots = slots)
+    val global = pages(MAIN)
+    val visible = if (tabs.isEmpty()) views + global else tabs + views
+    return declared.copy(sources = sources, pages = visible, globalPages = global, webSlots = slots)
 }
 
 internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)

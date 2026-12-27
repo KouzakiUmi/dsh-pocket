@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -171,6 +172,7 @@ internal fun PluginDetailExtensions(
                 val views = PluginWebHost.views
                 val slots = all.webSlots
                 if (views != null && slots != null) {
+                    val seats = LocalHostUiConfig.current.pluginSeats(owner)
                     val places = slots.pluginWebPlaces(pkg)
                     if (places.isNotEmpty()) DshSettingsSection(title = strings.plugslotsWebPlacesTitle) {
                         places.forEach { place ->
@@ -178,12 +180,16 @@ internal fun PluginDetailExtensions(
                                 onClick = { if (host.live()) open(place) })
                         }
                     }
-                    val entries = detailSlots.flatMap { slot ->
+                    val entries = detailSlots.filterNot { seats[it, pkg] == "hidden" }.flatMap { slot ->
                         slots.rows(slot).filter { it.field("package") == pkg && !it.flag("official") && !it.flag("masked") }
                             .map { PluginIsland(slot, pkg, it.field("cell").orEmpty(), null) }
                     }.distinct()
-                    for (entry in entries) key(entry) {
-                        if (entry.slot == "plugins.detail.section") {
+                    for (entry in entries) key(entry, seats[entry.slot, pkg]) {
+                        if (!seats.embed(entry.slot, pkg)) {
+                            val label = if (entry.slot == "plugins.row.config") entry.cell.substringAfter('#') else strings.commonSettings
+                            DshSettingsRow(label, value = strings.commonWeb,
+                                onClick = { if (host.live()) open(PluginWebPlace.Plugins) })
+                        } else if (entry.slot == "plugins.detail.section") {
                             Box(Modifier.fillMaxWidth().height(320.dp).padding(horizontal = 16.dp)) {
                                 PluginWebFrame(web, views, null, null, local, strings, host::live, island = entry)
                             }

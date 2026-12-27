@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -87,14 +88,11 @@ internal fun loadPanes(
                     }
                     host.verify()
                     val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, host::live)
-                    val webAvailable = PluginWebHost.views != null
                     all.copy(
                         panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
                         pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
                         actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
                         turnNotes = all.turnNotes.filterKeys { it !in hidden.getValue(TURN_NOTE) },
-                        sources = if (webAvailable) all.sources else emptyList(),
-                        pages = if (webAvailable) all.pages else emptyList(),
                     )
                 }
             }
@@ -113,6 +111,14 @@ internal fun loadPanes(
         onDispose { if (web.visiblePanes === visible) web.visiblePanes = null }
     }
     return result
+}
+
+// Cache declarations, not UI choices. Changing a seat must not restart action streams or an
+// in-progress microphone request. Both the detail tab's visibility and its contents use this plan.
+@Composable
+private fun PanelLoad.visible(seats: PluginSeats): ConversationPlugins? {
+    val web = PluginWebHost.views != null
+    return remember(panes, seats, web) { panes?.arrangeSeats(seats, web) }
 }
 
 @Composable
@@ -140,7 +146,8 @@ fun hasSessionPlugins(
     val scope = paneScope(carrier, sessionId, locale, local, preferenceHost)
     return key(scope, web) {
         val host = rememberPaneHost(carrier, current)
-        val panes = loadPanes(scope, host, web, publish = true).panes
+        val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
+        val panes = loadPanes(scope, host, web, publish = true).visible(seats)
         panes != null && panes.detail().choices > 0
     }
 }
@@ -175,13 +182,18 @@ fun ConversationPluginsPane(
             }
             var retry by remember { mutableIntStateOf(0) }
             val result = loadPanes(scope, host, web, publish = false, retry)
-            val panes = result.panes
-            var opened by remember { mutableStateOf<OpenPane?>(null) }
+            val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
+            val panes = result.visible(seats)
+            var opened by remember(seats) { mutableStateOf<OpenPane?>(null) }
             var picked by remember { mutableStateOf(web.selectedPane) }
             val target = opened
             val views = PluginWebHost.views
             val onWeb: (String?) -> Unit = { if (host.live() && views != null) opened = OpenPane(it) }
-            val onPage: (ConversationWebPage) -> Unit = { if (host.live() && views != null) opened = OpenPane(null, it) }
+            val onPage: (ConversationWebPage) -> Unit = { page ->
+                if (host.live() && views != null && panes?.pages?.contains(page) == true) {
+                    opened = if (page.webOnly) OpenPane(null, sidebar = page.global) else OpenPane(null, page)
+                }
+            }
             val shared = extensions?.runtime?.takeIf { it.scope == scope && it.host.live() }
             val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes)
             val body: @Composable (ConversationPanelEntry) -> Unit = { panel -> NativeConversationPanel(panel, runtime) }
@@ -205,7 +217,7 @@ fun ConversationPluginsPane(
                 }
                 detail -> {
                     val pages = panes.detail()
-                    if (views != null && pages.panels.isEmpty() && pages.pages.size == 1) {
+                    if (views != null && pages.panels.isEmpty() && pages.pages.singleOrNull()?.webOnly == false) {
                         val page = pages.pages.single()
                         ConversationIsland(page, web, views, local, sessionId, strings, host::live) {
                             opened = OpenPane(null, sidebar = page.global)
@@ -220,10 +232,11 @@ fun ConversationPluginsPane(
                     onPage = onPage,
                     chatIsland = {
                         val source = panes.sources.firstOrNull()
-                        if (source != null && views != null) {
-                            var fallen by remember { mutableStateOf(false) }
+                        if (source != null && views != null && panes.embedChat) {
+                            var fallen by remember(seats, panes.sources) { mutableStateOf(false) }
                             if (!fallen) {
-                                val spec = PluginIsland("dsh-go.chat", source.name, "", sessionId)
+                                val spec = PluginIsland("dsh-go.chat", source.name, "", sessionId,
+                                    seats = seats, packages = panes.sources.map { it.name }.toSet())
                                 Box(Modifier.fillMaxWidth().height(240.dp).padding(horizontal = 16.dp)) {
                                     PluginWebFrame(web, views, null, sessionId, local, strings, host::live,
                                         island = spec, onIslandFailure = { fallen = true })
@@ -295,7 +308,7 @@ internal fun ConversationPluginDetails(
 private fun ConversationPageLink(
     page: ConversationWebPage, strings: L10n, onWeb: (String?) -> Unit, onPage: ((ConversationWebPage) -> Unit)?,
 ) {
-    DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = if (onPage == null) strings.commonWeb else null,
+    DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = if (onPage == null || page.webOnly) strings.commonWeb else null,
         leading = { PluginIcon(20) }, onClick = { if (onPage != null) onPage(page) else onWeb(if (page.global) page.pkg else null) })
 }
 
