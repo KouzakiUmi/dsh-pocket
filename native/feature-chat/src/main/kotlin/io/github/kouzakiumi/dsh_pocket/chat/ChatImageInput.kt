@@ -89,6 +89,30 @@ internal sealed interface LoadedChatPart {
 /** One decoded pick, ready to show and send. */
 internal class LoadedChatImage(val image: PromptImage, override val byteCount: Int, val preview: Any?) : LoadedChatPart
 
+/** Recovered before opening the fork, using the active session's attachment reader only. */
+class ReplyImages internal constructor(internal val loaded: List<LoadedChatImage>) {
+    val attachments = loaded.map { ChatComposerAttachment(UUID.randomUUID().toString(), it.image.name ?: "image", it.preview) }
+}
+
+suspend fun readReplyImages(
+    images: List<ImageAttachment>, read: (suspend (ImageAttachment) -> ByteArray)?,
+): ReplyImages {
+    require(images.size <= MaxChatImages)
+    var remaining = MaxChatImagesTotalBytes
+    val loaded = images.mapIndexed { index, image ->
+        val bytes = checkNotNull(read)(image)
+        require(bytes.size in 1..minOf(MaxChatImageBytes, remaining))
+        remaining -= bytes.size
+        withContext(Dispatchers.Default) {
+            val type = sniffImageType(bytes) ?: image.mediaType
+            val name = image.name?.trim()?.takeIf { it.isNotEmpty() } ?: imageFileName("image-${index + 1}", type)
+            val thumbnail = try { decodeUpright(bytes, ThumbnailSide) } catch (_: OutOfMemoryError) { null }
+            LoadedChatImage(PromptImage.fromBytes(bytes, type, name), bytes.size, checkNotNull(thumbnail))
+        }
+    }
+    return ReplyImages(loaded)
+}
+
 private class LoadedChatFile(val file: IncomingShareFile) : LoadedChatPart {
     override val byteCount get() = file.bytes.size
 }
@@ -183,6 +207,13 @@ class ChatImageInput internal constructor(
     fun receive(uris: List<Uri>) = enqueue(uris, files = false)
 
     fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
+
+    /** A late result must not append to another conversation or to the user's newer picks. */
+    fun restoreReplyImages(key: String, images: ReplyImages): Boolean {
+        if (closed || busy || key != sessionKey || entries.isNotEmpty() || cameraFile != null) return false
+        entries = images.loaded.mapIndexed { index, loaded -> ChatInputEntry(images.attachments[index], loaded) }
+        return true
+    }
 
     private fun enqueue(uris: List<Uri>, files: Boolean, photo: File? = null) {
         if (closed || uris.isEmpty()) return

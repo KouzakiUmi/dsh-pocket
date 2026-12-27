@@ -10,6 +10,23 @@ import org.junit.Test
 
 /** Bounded native row projection over the same SessionFollow/ChatTranscript fold. */
 class SessionRowsTest {
+    @Test fun onlyTheFinalDurableReplyOfAnEligibleTurnCanBranch() {
+        fun log(vararg rows: SessionLogEvent) = rows.fold<SessionLogEvent, SessionArtifactLog?>(null) { tail, row ->
+            SessionArtifactLog(tail, row)
+        }!!.replyPoints()
+        val begin = TurnStartedEvent(1, 1, JSONObject(), 1)
+        val message = Message("id", MessageRole.ASSISTANT, listOf(TextPart("answer")), MessageSource("model", JSONObject()))
+        fun reply(seq: Int) = AssistantMessageEvent(seq, 2, JSONObject(), 1, 1, message, null, false)
+        fun finish(reason: String) = TurnEndedEvent(4, 4, JSONObject(), 1, TurnEndReason(reason))
+        val finished = log(begin, reply(2), reply(3), finish("completed"))
+        assertEquals(setOf(2, 3), finished.finished)
+        assertEquals(setOf(3), finished.branchable)
+        assertTrue(log(begin, reply(2), reply(3), finish("error")).branchable.isEmpty())
+        assertTrue(log(begin, reply(2), finish("completed")).branchable.isEmpty())
+        assertTrue(log(begin, reply(2)).finished.isEmpty())
+        assertTrue(log(reply(3), finish("completed")).finished.isEmpty())
+    }
+
     private fun event(seq: Int, type: String, data: JSONObject): JSONObject = JSONObject()
         .put("type", "event")
         .put(

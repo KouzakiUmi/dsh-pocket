@@ -103,6 +103,7 @@ internal fun ReplyActions(
     labels: ChatTimelineLabels,
     onFork: (() -> Unit)?,
     onMenu: () -> Unit,
+    regenerate: ChatReplyActions? = null,
     extra: @Composable () -> Unit,
 ) {
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
@@ -120,6 +121,12 @@ internal fun ReplyActions(
         )
         extra()
         if (onFork != null) ReplyButton(branchIcon, labels.fork, "$tag-fork", onFork)
+        if (regenerate != null) IconButton(onClick = regenerate.onRegenerate, enabled = !regenerate.regenerating,
+            modifier = Modifier.size(36.dp).testTag("$tag-regenerate")) {
+            if (regenerate.regenerating) androidx.compose.material3.CircularProgressIndicator(
+                Modifier.size(18.dp), strokeWidth = 2.dp)
+            else ChatGlyph(0xe024, labels.visualStrings?.chatRegenerate, 20, DshThemeTokens.colors.textTertiary)
+        }
         ReplyButton(moreIcon, labels.visualStrings?.commonMore ?: labels.expand, "$tag-more", onMenu)
     }
 }
@@ -170,6 +177,7 @@ internal fun MessageMenu(
     onEdit: (() -> Unit)? = null,
     onFork: (() -> Unit)? = null,
     messageId: String? = null,
+    regenerate: ChatReplyActions? = null,
     onClose: () -> Unit,
 ) {
     val strings = labels.visualStrings
@@ -225,7 +233,11 @@ internal fun MessageMenu(
                         Modifier.testTag("$tag-quote"), showChevron = false, onClick = { onClose(); onQuote(wholeQuote) })
                 }
                 MessageExtensions(messageId, text, onClose)
-                if (onEdit != null || onFork != null) DshSheetGroup {
+                if (onEdit != null || onFork != null || regenerate != null) DshSheetGroup {
+                    if (regenerate != null && strings != null) DshSettingsRow(strings.chatRegenerate,
+                        Modifier.testTag("$tag-menu-regenerate"), subtitle = strings.chatRegenerateHint,
+                        showChevron = false, enabled = !regenerate.regenerating,
+                        onClick = { onClose(); regenerate.onRegenerate() })
                     if (onFork != null) DshSettingsRow(labels.fork, Modifier.testTag("$tag-menu-fork"),
                         subtitle = strings?.chatBranchHint, showChevron = false, onClick = { onClose(); onFork() })
                     if (onEdit != null) DshSettingsRow(strings?.chatEditAndResend ?: labels.edit,

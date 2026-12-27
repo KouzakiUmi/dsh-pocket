@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
 import org.json.JSONObject
 
 /** Only the typed fields used by the files page cross the transcript boundary. */
@@ -96,6 +97,9 @@ fun SessionLogEvent.traceInput(): SessionTraceEvent? = when (this) {
     else -> null
 }
 
+/** Durable sequence numbers only. The reader still checks the actual cut again on dispatch. */
+class SessionReplyPoints internal constructor(val finished: Set<Int>, val branchable: Set<Int>)
+
 /**
  * Persistent tail of the already loaded event stream. Publishing a frame only copies one
  * reference. History replacement builds a new tail and never mutates a paused reader's view.
@@ -107,6 +111,46 @@ class SessionArtifactLog internal constructor(
 ) {
     // The file view never needs to walk token streams. Cache each timestamp as details first need it.
     private val marker by lazy(LazyThreadSafetyMode.PUBLICATION) { event.traceInput() }
+
+    /** A reply may have a version selector even when the turn later failed. Omit unclosed turns.
+     * Avoid constructing timing data or expanding streams to decide which actions to offer. */
+    fun replyPoints(): SessionReplyPoints {
+        val finished = hashSetOf<Int>()
+        val branchable = hashSetOf<Int>()
+        val closing = mutableListOf<SessionLogEvent>()
+        val replies = mutableListOf<Int>()
+        var end: TurnEndedEvent? = null
+        var node: SessionArtifactLog? = this
+        while (node != null) {
+            val event = node.event
+            when (event) {
+                is TurnEndedEvent -> {
+                    end = event
+                    replies.clear()
+                    closing.clear()
+                    closing += event
+                }
+                is TurnStartedEvent -> {
+                    if (event.turn == end?.turn) finished.addAll(replies)
+                    closing.clear()
+                    end = null
+                }
+                is AssistantMessageEvent -> {
+                    if (event.turn == end?.turn) replies += event.seq
+                    if (closing.isNotEmpty()) {
+                        closing += event
+                        if (SessionCommands.forkPointAfterReply(closing.asReversed(), event.seq) != null) {
+                            branchable += event.seq
+                        }
+                        closing.clear()
+                    }
+                }
+                else -> if (closing.isNotEmpty()) closing += event
+            }
+            node = node.previous
+        }
+        return SessionReplyPoints(finished, branchable)
+    }
 
     fun trajectory(): List<SessionTraceEvent> {
         val collected = ArrayList<SessionTraceEvent>()
