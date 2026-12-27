@@ -23,6 +23,30 @@ internal class EngineOwner(val host: DshCarrier) {
     override fun hashCode() = System.identityHashCode(host)
 }
 
+/** The external Agent inherits this Host preference. A new login starts with the ordinary queue
+ * behavior and cannot inherit the previous Host's permission to interrupt an ACP session. */
+@Composable
+fun rememberAgentBusySteer(
+    carrier: DshCarrier, strings: L10n, current: () -> Boolean = { true },
+): Boolean = key(EngineOwner(carrier), strings.locale.tag) {
+    val owns by rememberUpdatedState(current)
+    val steer by produceState(false) {
+        val api = EngineSettingsApi(carrier, strings.locale.tag, current = { owns() })
+        try {
+            val preference = api.busySteer()
+            if (owns()) value = preference
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // A Host without the DSH settings endpoint uses the default Agent send mode.
+            value = false
+        } finally {
+            api.retire()
+        }
+    }
+    steer && owns()
+}
+
 internal class EngineEdit(val snapshot: EngineSnapshot, val section: EngineSection, val field: EngineField)
 
 internal class EngineScreen(

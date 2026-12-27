@@ -604,6 +604,72 @@ class AgentControllerTest {
         assertEquals(3, chat.acceptedCount)
     }
 
+    @Test fun interruptWaitsForTheMatchingAcpTurnAndSendsThePreparedFilesAfterIdle() {
+        open("acp:qwen")
+        val key = "acp:qwen/s1"
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":4}"""))
+        assertNull(chat.sendModeOwner)
+        val owner = requireNotNull(chat.interruptOwner)
+        replies["put-file"] = { """{"path":"/work/message.txt"}""" }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.interruptAndSend(owner, "review", emptyList(), listOf(ChatFileDraft("a", "message.txt", byteArrayOf(1)))) { true }
+        assertEquals(listOf("put-file", "cancel"), sent.map { it.first }.filter { it == "cancel" || it == "put-file" })
+        assertEquals("4", sent.last { it.first == "cancel" }.second["target"]!!.jsonObject["turnToken"].toString())
+        assertTrue(chat.sending && chat.stopping)
+        assertEquals(0, ops("submit"))
+        pushes.tryEmit(events("""{"type":"turn.end","parentCallId":"child"}""", key = key))
+        assertEquals(0, ops("submit"))
+        pushes.tryEmit(events("""{"type":"turn.end"}""", key = key))
+        val submit = sent.single { it.first == "submit" }.second
+        assertEquals("turn", submit["placement"]!!.jsonPrimitive.content)
+        assertEquals("review\n\nAttached file: /work/message.txt", submit["input"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals(1, chat.acceptedCount)
+        controller.interruptAndSend(owner, "stale", emptyList(), emptyList()) { true }
+        assertEquals(1, ops("cancel"))
+    }
+
+    @Test fun anInterruptedDraftCannotCrossATurnOrAReplacedVisitEvenWhenCancelRepliesLate() {
+        open()
+        val start = """{"type":"turn.start"}"""
+        val end = """{"type":"turn.end"}"""
+        val target = """{"instanceId":"i","turnToken":5}"""
+        pushes.tryEmit(events(start, turn = target))
+        val first = CompletableDeferred<String>()
+        replies["cancel"] = { first.await() }
+        controller.interruptAndSend(requireNotNull(chat.interruptOwner), "old", emptyList(), emptyList()) { true }
+        pushes.tryEmit(events(end, start, end))
+        first.complete("""{"outcome":"confirmed"}""")
+        assertEquals(0, ops("submit"))
+        pushes.tryEmit(events(start, turn = target))
+        val second = CompletableDeferred<String>()
+        replies["cancel"] = { second.await() }
+        controller.interruptAndSend(requireNotNull(chat.interruptOwner), "again", emptyList(), emptyList()) { true }
+        controller.leaveChat()
+        open()
+        second.complete("""{"outcome":"confirmed"}""")
+        assertEquals(2, ops("cancel"))
+        assertEquals(0, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
+    }
+
+    @Test fun anUnreadyAttachmentOrFailedCancelNeverStartsAnotherPrompt() {
+        open()
+        pushes.tryEmit(events("""{"type":"turn.start"}""", turn = """{"instanceId":"i","turnToken":6}"""))
+        val owner = requireNotNull(chat.interruptOwner)
+        val file = ChatFileDraft("x", "missing.txt", byteArrayOf(1))
+        replies["put-file"] = { "{}" }
+        controller.interruptAndSend(owner, "new", emptyList(), listOf(file)) { true }
+        controller.interruptAndSend(owner, "old host", emptyList(), emptyList()) { false }
+        assertEquals(0, ops("cancel"))
+        replies["cancel"] = { """{"outcome":"failed"}""" }
+        controller.interruptAndSend(owner, "new", emptyList(), emptyList()) { true }
+        assertTrue(controller.state.value.notice is AgentNotice.Failed)
+        assertEquals(0, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
+        assertTrue(!chat.sending && !chat.stopping)
+    }
+
     @Test fun anAcpAgentTakesNothingMidTurn() {
         open("acp:qwen")
         pushes.tryEmit(events("""{"type":"turn.start"}""", key = "acp:qwen/s1"))

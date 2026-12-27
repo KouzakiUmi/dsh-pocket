@@ -57,12 +57,12 @@ internal class EngineSettingsApi(
         }
     }
 
-    private suspend fun describe(): EngineSnapshot {
+    private suspend fun describe(readCredentials: Boolean = true): EngineSnapshot {
         val response = call("settings/describe") as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale, mediaOnly) }
         checkLive()
         val refs = sections.values.flatMap { section -> section.fields.mapNotNull { it.credential } }.distinct()
-        val statuses = if (refs.isEmpty() || !carrier.allowsEndpoint("credentials/describe")) emptyMap() else {
+        val statuses = if (!readCredentials || refs.isEmpty() || !carrier.allowsEndpoint("credentials/describe")) emptyMap() else {
             try {
                 val rows = call("credentials/describe", buildJsonObject {
                     put("refs", JsonArray(refs.map(::JsonPrimitive)))
@@ -86,6 +86,11 @@ internal class EngineSettingsApi(
     }
 
     suspend fun load(): EngineSnapshot = serial.withLock { describe() }
+
+    /** The Agent composer only needs the Host's busy-send preference, never credential status. */
+    suspend fun busySteer(): Boolean = serial.withLock {
+        describe(readCredentials = false).sections["ui-conversation"]?.get("busyEnter")?.value == JsonPrimitive("steer")
+    }
 
     suspend fun models(): ModelCatalog {
         checkLive()
