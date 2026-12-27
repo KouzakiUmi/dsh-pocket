@@ -15,6 +15,51 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
+private val unsupportedOperations = setOf("agent-backends/unknown-op", "agent-backends/unsupported")
+
+/** 2.3.25 allowHiveCellForRoom. Only an explicit unsupported reply permits a narrower operation. */
+internal suspend fun HiveWatchClient.allowHiveAsk(
+    owner: HiveConnection,
+    session: HiveHostSession,
+    ask: HiveHostAsk,
+    target: HiveSeatTarget?,
+    isLocalHost: Boolean,
+    disabled: Set<String>,
+) {
+    val key = session.key
+    val agent = session.agent
+    require(ask.kind == "permission" && agent != "acp:perch" && !skipsHiveApproval(session.mode))
+    require(key.startsWith("$agent/") && key.substringAfter('/').isNotBlank())
+    fun pending(): Boolean {
+        val host = current(owner)
+        val live = host.sessions.single { it.key == key }
+        check(host.allowsAgent(agent, disabled) && live.agent == agent)
+        check(live.room == session.room && live.seat == session.seat)
+        if (target == null) check(live.room == null)
+        else check(target.key == key && host.seatTarget(target.room, target.seat) == target)
+        return live.asks.singleOrNull { it.id == ask.id } == ask
+    }
+    val mode = if (agent == "codex") "full-access" else "bypassPermissions"
+    check(pending())
+    if (target != null) {
+        try {
+            member(owner, target, isLocalHost).setMode(mode, riskAccepted = true)
+            return
+        } catch (error: DshRemoteException) {
+            if (error.code !in unsupportedOperations) throw error
+        }
+    }
+    if (!pending()) return
+    try {
+        check(sessionOperations().setMode(key, mode).mode == mode)
+    } catch (error: DshRemoteException) {
+        if (error.code !in unsupportedOperations && error.code != "agent-backends/not-live") throw error
+        if (ask.allowOnce == null) throw error
+    }
+    val once = ask.allowOnce ?: return
+    if (pending()) answerAsk(key, ask.id, once.id)
+}
+
 internal sealed interface HiveSeatChoice {
     data class Model(val id: String) : HiveSeatChoice
     data class Effort(val id: String?) : HiveSeatChoice
@@ -157,7 +202,7 @@ internal class HiveSeatClient(
         bound.request(op, buildJsonObject {}, timeout) as? JsonObject
             ?: throw DshProtocolException("Missing $op response")
     } catch (error: DshRemoteException) {
-        if (error.code != "agent-backends/unknown-op" && error.code != "agent-backends/unsupported") throw error
+        if (error.code !in unsupportedOperations) throw error
         null
     }
 
