@@ -17,11 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.chatAgentMarkName
 import io.github.kouzakiumi.dsh_pocket.chat.ChatConnectionState
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
@@ -116,36 +116,10 @@ internal fun AgentDetails(
     }
 }
 
-internal fun agentMarkName(id: String, label: String): String? = when (id) {
-    "dsh", "acp:dsh" -> "dsh"
-    "claude", "codex" -> id
-    "acp:agy" -> "antigravity"
-    "acp:qwen", "acp:opencode", "acp:pi", "acp:kiro", "acp:perch", "acp:devin" -> id.substringAfter(':')
-    else -> "goose".takeIf { label.trim().equals(it, ignoreCase = true) }
-}
+internal fun agentMarkName(id: String, label: String) = chatAgentMarkName(id, label)
 
 @Composable
-internal fun AgentMark(id: String, label: String, size: Int = 30) {
-    val name = agentMarkName(id, label)
-    if (name != null) {
-        val mono = name == "opencode" || name == "pi" || name == "goose" || name == "devin"
-        AsyncImage(
-            model = "file:///android_asset/agents/$name.png", contentDescription = null,
-            modifier = Modifier.size(size.dp),
-            colorFilter = if (mono) ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
-        )
-    } else {
-        val letters = remember(label) {
-            label.filter { it in 'a'..'z' || it in 'A'..'Z' }.take(2).uppercase().ifEmpty {
-                val trimmed = label.trim().ifEmpty { "?" }
-                trimmed.substring(0, trimmed.offsetByCodePoints(0, 1))
-            }
-        }
-        Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
-            Text(letters, style = MaterialTheme.typography.titleMedium)
-        }
-    }
-}
+internal fun AgentMark(id: String, label: String, size: Int = 30) = ChatAgentMark(id, label, size)
 
 @Composable
 internal fun AgentWelcome(

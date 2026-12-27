@@ -45,6 +45,7 @@ fun regenerableReply(
             reply = item.seq?.takeIf { it in branchable } ?: return null
         } else if (item is UserChatItem) {
             if (item.sourceKind != "user" || item.files.isNotEmpty() ||
+                item.requestId?.startsWith("peer-") == true || parsePeerDelivery(item.requestId, item.text) != null ||
                 item.text.isBlank() && item.images.isEmpty()) return null
             return RegenerableReply(reply, item)
         }

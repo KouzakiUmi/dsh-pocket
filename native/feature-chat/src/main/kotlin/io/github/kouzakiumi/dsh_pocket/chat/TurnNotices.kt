@@ -90,7 +90,8 @@ fun recoverableTurn(items: List<ChatItem>, running: Boolean, pending: Boolean, c
             is ToolChatItem -> worked = true
             is AssistantChatItem -> if (item.text.isNotBlank()) worked = true
             is UserChatItem -> {
-                if (item.seq < startSeq || item.sourceKind != "user") return null
+                if (item.seq < startSeq || item.sourceKind != "user" || item.requestId?.startsWith("peer-") == true ||
+                    parsePeerDelivery(item.requestId, item.text) != null) return null
                 return if (end.kind == "error" && !worked && item.images.isEmpty() &&
                     item.files.isEmpty() && item.text.isNotBlank())
                     RecoverableTurn(end, TurnRecovery.RepeatText, item.text)

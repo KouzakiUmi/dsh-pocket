@@ -55,6 +55,27 @@ class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun restoredPeerCardHidesProtocolAndUnfoldsRoomNewsOnlyOnTap() {
+        val source = "a2 from Codex Agent (codex/1), another agent working for the same person:\n\n" +
+            "Check the lock\n\nWhat you say last in this turn goes back as the answer; one line.\n\n" +
+            "Said in room/r1 since you last looked:\n- agy: Done [all of it: read room/r1]"
+        val item = UserChatItem(9, 1L, source, emptyList(), emptyList(), requestId = "restored")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.forTag("en")), onEdit = { error("peer edit") })
+            }
+        }
+        rule.onNodeWithTag("peer-delivery").assertExists()
+        rule.onNodeWithText("Codex").assertExists()
+        rule.onNodeWithText("Check the lock").assertExists()
+        rule.onNodeWithText("What you say last", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Done", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("peer-context").performClick()
+        rule.onNodeWithText("Antigravity: Done").assertExists()
+        rule.onNodeWithTag("peer-context").performClick()
+        rule.onNodeWithText("Antigravity: Done").assertDoesNotExist()
+    }
+
     @Test fun runningCommandBecomesOneLocalizedInlineResult() {
         val command = mutableStateOf(SessionCommandNotice("host", "plan", " off", seq = 7))
         rule.setContent {
