@@ -2,7 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -125,7 +125,7 @@ private fun DiffCounts(added: Int?, removed: Int?) {
 
 @Composable
 internal fun SessionChangesList(files: List<SessionChange>, s: L10n, modifier: Modifier = Modifier) {
-    var selected by remember { mutableStateOf<ChatFileChange?>(null) }
+    var selected by remember { mutableStateOf<ChatDiffSelection?>(null) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
         if (files.isEmpty()) {
             item { SessionEmpty(0xe091, s.hubSessionNoChanges, s.hubSessionShellChangesHint) }
@@ -140,7 +140,7 @@ internal fun SessionChangesList(files: List<SessionChange>, s: L10n, modifier: M
                     if (known) files.sumOf { it.change.removed!! } else null)
             }
         }
-        items(files, key = { it.change.path }) { file ->
+        itemsIndexed(files, key = { _, file -> file.change.path }) { index, file ->
             val change = file.change
             val top = if (file === files.first()) 18.dp else 0.dp
             val bottom = if (file === files.last()) 18.dp else 0.dp
@@ -155,7 +155,7 @@ internal fun SessionChangesList(files: List<SessionChange>, s: L10n, modifier: M
                         else ChatGlyph(0xe04c)
                     },
                     trailing = { DiffCounts(change.added, change.removed) },
-                    showChevron = true, onClick = { selected = change })
+                    showChevron = true, onClick = { selected = ChatDiffSelection(files.map { it.change }, index) })
             }
         }
         item {
@@ -166,6 +166,6 @@ internal fun SessionChangesList(files: List<SessionChange>, s: L10n, modifier: M
     selected?.let { change ->
         Dialog(onDismissRequest = { selected = null }, properties = DialogProperties(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn,
-        )) { ChatFileDiff(change, s) { selected = null } }
+        )) { ChatFileDiff(change.files, change.index, s, s.hubSessionChanges) { selected = null } }
     }
 }

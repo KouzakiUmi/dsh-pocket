@@ -51,7 +51,7 @@ internal fun sessionSpanGroups(spans: List<SessionSpan>): List<List<SessionSpan>
 
 internal data class SessionChange(val change: ChatFileChange, val edits: Int, val lastTurn: Int?)
 
-private fun String.sessionPath(): String {
+internal fun String.sessionPath(): String {
     var path = trim()
     while (path.startsWith("./")) path = path.drop(2)
     return path.removePrefix("/root/workspace/")
@@ -73,11 +73,12 @@ internal fun sessionChanges(tools: List<ToolChatItem>, turns: List<SessionTurn>)
         }
     }
     val grouped = linkedMapOf<String, MutableList<Pair<ChatFileChange, Int?>>>()
+    val positions = SessionFilePositions()
     for (tool in tools) {
         val callSeq = tool.callSeq
         val lastTurn = if (callSeq != null) dispatches[tool.callId to callSeq]
             else dispatches.entries.singleOrNull { it.key.first == tool.callId }?.value
-        for (change in chatFileChanges(tool)) {
+        for (change in positions.apply(tool)) {
             val path = change.path.sessionPath()
             if (path.isNotBlank()) grouped.getOrPut(path) { mutableListOf() }.add(change to lastTurn)
         }
@@ -88,7 +89,7 @@ internal fun sessionChanges(tools: List<ToolChatItem>, turns: List<SessionTurn>)
             path, if (complete) edits.sumOf { it.first.added!! } else null,
             if (complete) edits.sumOf { it.first.removed!! } else null,
             created = edits.first().first.created, deleted = edits.last().first.deleted,
-            hunks = edits.flatMap { it.first.hunks },
+            hunks = edits.flatMapIndexed { index, (file, _) -> file.hunks.map { it.copy(edit = index + 1) } },
         )
         SessionChange(change, edits.size, edits.last().second)
     }

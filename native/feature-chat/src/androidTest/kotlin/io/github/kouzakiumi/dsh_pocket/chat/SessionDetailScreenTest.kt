@@ -92,4 +92,24 @@ class SessionDetailScreenTest {
         rule.onNodeWithContentDescription(s.commonClose).performClick()
         rule.onNodeWithTag("chat-file-diff").assertDoesNotExist()
     }
+
+    @Test fun diffStartsAtTappedFileAndSharesWrapBetweenChipsAndSwipes() {
+        val files = sessionChanges(listOf("a", "b").map { name ->
+            ToolChatItem(name, "edit", """{"path":"lib/$name.kt","old_string":"old","new_string":"$name"}""",
+                ToolStatus.SUCCEEDED)
+        }, emptyList())
+        rule.setContent { DshTheme(darkTheme = false) { SessionChangesList(files, s) } }
+        rule.onNodeWithTag("session-change-lib/b.kt").performClick()
+        rule.onNodeWithText("lib/b.kt").assertExists()
+        rule.onNodeWithTag("diff-pages").performTouchInput { swipeRight() }
+        rule.onNodeWithText("lib/a.kt").assertExists()
+        rule.onNodeWithTag("diff-wrap").performClick()
+        rule.onNodeWithTag("diff-pages").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("lib/a.kt").assertExists()
+        rule.onNodeWithTag("diff-file-1").performClick()
+        rule.onNodeWithText("lib/b.kt").assertExists()
+        rule.onNodeWithTag("diff-wrap").performClick()
+        rule.onNodeWithContentDescription(s.commonClose).performClick()
+        rule.onNodeWithTag("chat-file-diff").assertDoesNotExist()
+    }
 }
