@@ -20,6 +20,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun taskReceiptsDescribeAppliedWorkBeforePrioritiesAndIgnoreUntrustedProgress() {
+        val strings = L10n.forTag("en")
+        val receipt = JSONObject("""{"version":1,"tree":"t","title":"Applied","before":0.5,"after":1,"total":1,
+            "tasks":[{"id":"a","title":"Published","status":"done","before":0,"after":1,"note":"first"}]}""")
+        fun summary(status: ToolStatus, receipt: Any) = checkNotNull(planToolText(ToolChatItem(
+            "id", "timeline_tasks", """{"tasks":[{"id":"a","parent":null,"done":[1,2]}]}""", status,
+            resultParts = listOf(TextPart("""{"priorities":[{"title":"Review","progress":0.25}]}""")),
+            meta = mapOf("timeline" to receipt),
+        ), strings))
+        val ok = summary(ToolStatus.SUCCEEDED, receipt)
+        assertTrue("1/2" in ok.arguments)
+        assertTrue(ok.result.startsWith("Applied · 50% → 100%"))
+        assertTrue("Published" in ok.result && "0% → 100%" in ok.result)
+        assertTrue(ok.result.indexOf("Published") < ok.result.indexOf("Review"))
+        assertTrue("first" in checkNotNull(ok.receipt))
+        assertTrue(summary(ToolStatus.FAILED, receipt).result.isEmpty())
+        val invalid = summary(ToolStatus.SUCCEEDED, receipt.put("after", 1.5))
+        assertFalse(invalid.result.contains("Applied"))
+        assertTrue(invalid.result.contains("Review · 25%"))
+        assertNull(planToolText(ToolChatItem("id", "other", "{}", ToolStatus.SUCCEEDED), strings))
+    }
+
+    @Test fun taskReadShowsControlsAndBoundsTheTaskExcerptWithoutDiscardingTheResult() {
+        val tasks = JSONArray()
+        repeat(25) { tasks.put(JSONObject().put("title", "task-" + it)) }
+        val raw = JSONObject("""{"tree":{"title":"Root"},"annotations":[{"text":"pause here",
+            "control":{"action":"pause","delivery":"unknown"},"reply":{"text":"checking"}}],
+            "report":{"summary":{"userActions":["pick a host"]}}}""").put("tasks", tasks).toString()
+        val item = ToolChatItem("id", "timeline_read", "{}", ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(raw)))
+        val text = checkNotNull(planToolText(item, L10n.forTag("zh"))).result
+        assertTrue("task-23" in text && "task-24" !in text && "task-24" in item.resultText)
+        assertTrue("pause here" in text && "checking" in text && "pick a host" in text)
+    }
+
     @Test fun selectedSpeechOmitsCredentialsEvenIfTheHandlesCutThemInHalf() {
         val key = "sk-" + "1234567890".repeat(3)
         val full = "before $key after"

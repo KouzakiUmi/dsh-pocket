@@ -435,7 +435,11 @@ private fun ToolMessage(
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
-    val summary = remember(item.callId, item.name, item.arguments) { chatToolSummary(item) }
+    val plan = remember(item, labels.visualStrings) { labels.visualStrings?.let { planToolText(item, it) } }
+    val summary = remember(item, plan) {
+        if (plan == null) chatToolSummary(item)
+        else ChatToolSummary(plan.title, plan.summary.takeIf { it.isNotBlank() })
+    }
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
     var expanded by rememberSaveable(key = itemKey) { mutableStateOf(false) }
     val media = remember(item, workspaceCwd) { chatMediaResult(item, workspaceCwd) }
@@ -513,10 +517,11 @@ private fun ToolMessage(
                 FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
             }
             if (expanded) {
-                if (item.arguments.isNotBlank()) {
-                    BoundedMessage(item.arguments, labels) {
+                val arguments = plan?.arguments?.takeIf(String::isNotBlank) ?: item.arguments
+                if (arguments.isNotBlank()) {
+                    BoundedMessage(arguments, labels) {
                         Text(
-                            text = item.arguments,
+                            text = arguments,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -533,7 +538,11 @@ private fun ToolMessage(
                         onClick = onFileAttachment?.let { callback -> { callback(part.attachment) } },
                     )
                 }
-                if (item.resultText.isNotBlank()) {
+                if (plan != null && plan.result.isNotBlank()) {
+                    BoundedMessage(plan.result, labels) {
+                        SelectionContainer { Text(plan.result, style = MaterialTheme.typography.bodySmall) }
+                    }
+                } else if (item.resultText.isNotBlank()) {
                     BoundedMessage(item.resultText, labels) {
                         ChatMarkdown(
                             labels = labels.markdown,
@@ -543,6 +552,28 @@ private fun ToolMessage(
                             onImage = onImage,
                             useReadingFont = true,
                         )
+                    }
+                }
+                if (plan != null && labels.visualStrings != null &&
+                    (plan.arguments.isNotBlank() || plan.result.isNotBlank() || plan.receipt != null)) {
+                    val strings = labels.visualStrings
+                    var original by rememberSaveable(itemKey) { mutableStateOf(false) }
+                    TextButton(onClick = { timeline.holdExpansion(); original = !original },
+                        modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-plan-wire")) {
+                        Text(if (original) labels.collapse else strings.chatViewOriginal)
+                    }
+                    if (original) for ((name, raw) in listOf(
+                        strings.chatParameters to item.arguments.takeIf { plan.arguments.isNotBlank() },
+                        strings.chatResult to item.resultText.takeIf { plan.result.isNotBlank() },
+                        strings.timelineTaskReceipt to plan.receipt,
+                    )) {
+                        if (raw.isNullOrBlank()) continue
+                        Text(name, style = MaterialTheme.typography.labelMedium)
+                        BoundedMessage(raw, labels) {
+                            SelectionContainer {
+                                Text(raw, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                            }
+                        }
                     }
                 }
                 item.failure?.let { failure ->
