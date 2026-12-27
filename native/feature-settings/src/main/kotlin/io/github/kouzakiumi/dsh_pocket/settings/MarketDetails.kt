@@ -125,6 +125,7 @@ internal fun MarketDetails(
     onConfirmed: (MarketVote) -> Unit,
     onSelect: (PluginChange) -> Unit,
     onDismiss: () -> Unit,
+    commandOnly: Boolean = false,
 ) {
     var failedShare by remember { mutableStateOf(false) }
     var shareCode by remember { mutableStateOf<String?>(null) }
@@ -188,7 +189,7 @@ internal fun MarketDetails(
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (installed?.canRemove == true) {
                 OutlinedButton(enabled = !loading, onClick = { onSelect(PluginChange(installed, null)) }) {
-                    Text(s.pluginsUninstall)
+                    Text(if (commandOnly) s.hubPluginRemoveCommand else s.pluginsUninstall)
                 }
             }
             val change = PluginChange(installed, entry)
@@ -198,6 +199,7 @@ internal fun MarketDetails(
             ) {
                 Text(when {
                     !change.allowed -> label
+                    commandOnly -> s.hubPluginInstallCommand
                     change.updating -> s.commonUpdate
                     else -> s.commonInstall
                 })

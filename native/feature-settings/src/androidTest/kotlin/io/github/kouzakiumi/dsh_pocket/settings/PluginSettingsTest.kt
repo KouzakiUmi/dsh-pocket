@@ -15,6 +15,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonLater
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRestartEngine
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSafeRestartIncomplete
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
@@ -37,6 +41,44 @@ class PluginSettingsTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun restartIsExplicitAndARejectedRestartIsNeverRetried() {
+        var visible by mutableStateOf(true)
+        var actions = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) PluginRestartDialog(en, "Test plugin", restart = {
+                    actions++
+                    error("refused")
+                }) { visible = false }
+            }
+        }
+        rule.onNodeWithText(en.commonLater).performClick()
+        rule.runOnIdle {
+            assertEquals(false, visible)
+            assertEquals(0, actions)
+            visible = true
+        }
+        rule.onNodeWithText(en.pluginsRestartEngine).performClick()
+        rule.onNodeWithText(en.phoneSafeRestartIncomplete).assertIsDisplayed()
+        rule.onNodeWithText(en.pluginsRestartEngine).assertDoesNotExist()
+        rule.onNodeWithText(en.commonClose).performClick()
+        rule.runOnIdle { assertEquals(1, actions) }
+    }
+
+    @Test fun relayRemovalOffersOnlyTheComputerCommand() {
+        var visible by mutableStateOf(true)
+        val bundle = PluginBundle(name = "fixture", installed = true, removable = true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) PluginCommandSheet(en, PluginChange(bundle, null), { true }) { visible = false }
+            }
+        }
+        rule.onNodeWithText("dsh plugin --profile web remove fixture").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("plugins-computer-copy").assertExists()
+        rule.onNodeWithText(en.commonClose).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(false, visible) }
+    }
 
     private class UnsupportedCarrier : DshCarrier {
         override val kind: String = "unsupported"

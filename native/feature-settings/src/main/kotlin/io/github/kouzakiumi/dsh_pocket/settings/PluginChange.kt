@@ -127,6 +127,7 @@ internal fun PluginPrompt(
 internal fun PluginChangeDialog(
     change: PluginChange, strings: L10n, local: Boolean, blocked: String?,
     gateway: CarrierPluginSettingsGateway, reload: () -> Unit,
+    restart: (suspend () -> Unit)? = null,
     beforeChange: (suspend () -> Unit)? = null, onDismiss: () -> Unit,
 ) = with(strings) {
     val scope = rememberCoroutineScope()
@@ -136,6 +137,7 @@ internal fun PluginChangeDialog(
     var running by remember { mutableStateOf<String?>(null) }
     var stopping by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<String?>(null) }
+    var needsRestart by remember { mutableStateOf(false) }
     var builds by remember { mutableStateOf(emptyList<String>()) }
     val approving = builds.isNotEmpty()
     val archive = change.imported?.archive
@@ -186,7 +188,8 @@ internal fun PluginChangeDialog(
                     outcome = when {
                         result.succeeded -> {
                             val done = if (change.removing) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
-                            if (result.needsRestart || change.updating) "$done\n$pluginsRestartRequired" else done
+                            needsRestart = result.needsRestart || change.updating
+                            if (needsRestart) "$done\n$pluginsRestartRequired" else done
                         }
                         result.application == PluginApplication.Cancelled -> pluginsInstallCancelled
                         change.removing -> pluginsUninstallFailed
@@ -215,7 +218,9 @@ internal fun PluginChangeDialog(
             }
         }
     }
-    if (undoWindow) {
+    if (needsRestart && local && restart != null) {
+        PluginRestartDialog(strings, pluginsRestartExplanation(change.name), restart, onDismiss)
+    } else if (undoWindow) {
         PluginRemoval(
             strings = strings, title = change.before?.title(strings.locale.tag) ?: change.name,
             owner = gateway, current = { writable && gateway.canInstall() },

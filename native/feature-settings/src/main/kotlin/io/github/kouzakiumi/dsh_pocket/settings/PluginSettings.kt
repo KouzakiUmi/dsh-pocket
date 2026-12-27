@@ -82,6 +82,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSettingsReadOnly
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSource
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonInstall
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hubPluginInstallCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hubPluginRemoveCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRestartNow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonOpenInWeb
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostInstallBlocked
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
@@ -146,6 +149,8 @@ fun PluginSettings(
     initialConfig: String? = null,
     localDirect: Boolean? = null,
     onConnectors: (() -> Unit)? = null,
+    relay: Boolean = false,
+    restart: (suspend () -> Unit)? = null,
 ) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle, initialConfig, localDirect) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
@@ -181,9 +186,20 @@ fun PluginSettings(
     val page = island
     val selected = seam
     val place = webPlace
+    val commandOnly = relay && !local && !safeMode && current() && !gateway.canInstall()
+    val restartLocal = restart?.takeIf { local && !safeMode && current() }
+    var confirmRestart by remember { mutableStateOf(false) }
+    if (confirmRestart && restartLocal != null) {
+        PluginRestartDialog(strings, strings.pluginsAfterRestart, restartLocal) {
+            confirmRestart = false
+            controller.dismissNotice()
+        }
+    }
     change?.let { selection -> key(selection) {
         selection.imported?.let { ReleasePluginImport(it) }
-        PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
+        if (commandOnly) {
+            PluginCommandSheet(strings, selection, current) { change = null }
+        } else PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load, restart = restartLocal) {
             if (selection.removing && state.bundles.none { it.name == selection.name }) controller.navigateBack()
             change = null
         }
@@ -200,7 +216,9 @@ fun PluginSettings(
             onWeb = { if (it == PluginWebPlace.Plugins) island = selected.spec.pkg else webPlace = it })
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
-            reload = controller::load, linked = linked) { if (change == null) change = it }
+            reload = controller::load, linked = linked, commandOnly = commandOnly) {
+            if (change == null && current()) change = it
+        }
     } else {
         val closeDetail = (initialBundle != null && state.page is PluginScreenPage.Detail) ||
             (initialConfig != null && state.page is PluginScreenPage.Config && !state.configSaving)
@@ -216,7 +234,11 @@ fun PluginSettings(
             onConnectors = onConnectors?.takeIf {
                 carrier.allowsEndpoint("connectorAccounts/watch") || carrier.allowsEndpoint("mcpManager/watch")
             },
-            onChange = if (blocked == null && change == null) { next -> change = next } else null,
+            commandOnly = commandOnly,
+            onRestart = restartLocal?.let { { confirmRestart = true } },
+            onChange = if ((blocked == null || commandOnly) && change == null) {
+                next -> if (current()) change = next
+            } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = { bundle ->
                 ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true)
@@ -267,6 +289,8 @@ internal fun PluginSettingsContent(
     onChange: ((PluginChange) -> Unit)? = null,
     onWeb: ((String) -> Unit)? = null,
     pluginDetails: (@Composable (PluginBundle) -> Unit)? = null,
+    commandOnly: Boolean = false,
+    onRestart: (() -> Unit)? = null,
 ) {
     val locale = strings.locale.tag
     val pageTitle = when (val page = state.page) {
@@ -303,6 +327,8 @@ internal fun PluginSettingsContent(
                     message = state.noticeMessage,
                     strings = strings,
                     onDismiss = onDismissNotice,
+                    onRestart = onRestart?.takeIf { state.noticeKind == PluginNoticeKind.RestartRequired && !state.loading &&
+                        state.busyKeys.isEmpty() && !state.configSaving },
                 )
             }
         }
@@ -500,12 +526,14 @@ internal fun PluginSettingsContent(
                     if (onChange != null) {
                         val target = bundle.onDemand()
                         if (target != null && target.allowsInstall(bundle)) item(key = "install") {
-                            DshSettingsRow(strings.commonInstall, value = target.version, onClick = {
+                            DshSettingsRow(if (commandOnly) strings.hubPluginInstallCommand else strings.commonInstall,
+                                value = target.version, onClick = {
                                 onChange(PluginChange(bundle, target))
                             })
                         }
                         if (bundle.canRemove && validPluginName(bundle.name)) item(key = "uninstall") {
-                            DshSettingsRow(strings.pluginsUninstall, danger = true, onClick = {
+                            DshSettingsRow(if (commandOnly) strings.hubPluginRemoveCommand else strings.pluginsUninstall,
+                                danger = !commandOnly, onClick = {
                                 onChange(PluginChange(bundle, null))
                             })
                         }
@@ -915,6 +943,7 @@ private fun PluginNoticeBanner(
     message: String?,
     strings: L10n,
     onDismiss: () -> Unit,
+    onRestart: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -956,6 +985,11 @@ private fun PluginNoticeBanner(
                 color = content,
                 modifier = Modifier.weight(1f),
             )
+            if (onRestart != null) {
+                TextButton(onClick = onRestart, modifier = Modifier.testTag("plugins-restart")) {
+                    Text(strings.pluginsRestartNow)
+                }
+            }
             IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                 Icon(
                     imageVector = DshIcons.Close,
