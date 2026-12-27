@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
@@ -50,6 +51,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun reviewCacheHonorsHostKindAndStoresLabelsWithoutLongLivedAuthenticationState() {
+        assertEquals("agent_known.local.local", knownAgentKey("local:local"))
+        assertEquals("agent_known.ssh.box:2022", knownAgentKey("ssh:box:2022"))
+        val signedOut = AgentBackendInfo("codex", "Codex", false, true, auth = "missing", version = "private")
+        val known = detectedAgents(listOf(signedOut, signedOut.copy(id = "no", installed = false),
+            signedOut.copy(id = "acp:gemini"), signedOut))
+        assertTrue(known.single().signInMissing)
+        assertNull(known.single().version)
+        val saved = encodeKnownAgents(known)
+        assertEquals("""[{"id":"codex","label":"Codex"}]""", saved)
+        assertFalse(decodeKnownAgents(saved).single().signInMissing)
+        assertTrue(decodeKnownAgents("""[{"id":"acp:gemini","label":"X"},{"id":123}]""").isEmpty())
+        assertTrue(decodeKnownAgents("incomplete").isEmpty())
+        assertTrue(detectedAgents(emptyList()).isEmpty())
+    }
+
     @Test fun autosaveCoalescesEditsAndRechecksTheCurrentOwnerAndText(): Unit = runBlocking {
         val writes = mutableListOf<String>()
         var draft = "partial"
