@@ -8,6 +8,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.io.ByteArrayOutputStream
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -50,5 +52,28 @@ class ShareScreenTest {
         assertEquals(1600, bounds.outWidth)
         assertEquals(800, bounds.outHeight)
         assertNull(shrinkSharedImage(byteArrayOf(0)))
+    }
+
+    @Test fun allFiveTemplatesAndMultiStripPngUseOneFrozenSelection() = runBlocking {
+        val replay = Replay("Card", Instant.EPOCH, listOf(
+            ReplayEntry("user", 0, "Question"),
+            ReplayEntry("reply", 1, "## Answer\n\n" + "Line with **emphasis**.\n\n".repeat(108), model = "model"),
+        ))
+        val accent = android.graphics.Color.BLUE
+        for (template in ShareTemplate.entries) {
+            val card = ShareCard(replay, CardStyle(template), s, accent)
+            val hidden = ShareCard(replay, CardStyle(template, questions = false, meta = false), s, accent)
+            assertTrue(hidden.height < card.height)
+            assertTrue(card.height > 2048)
+            if (template != ShareTemplate.Paper) continue
+            val out = ByteArrayOutputStream()
+            card.png(out) { true }
+            val bytes = out.toByteArray()
+            val photo = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+            assertEquals(780, photo.width)
+            assertEquals(card.height * 2, photo.height)
+            assertTrue(android.graphics.Color.alpha(photo.getPixel(0, 4096)) > 0)
+            photo.recycle()
+        }
     }
 }

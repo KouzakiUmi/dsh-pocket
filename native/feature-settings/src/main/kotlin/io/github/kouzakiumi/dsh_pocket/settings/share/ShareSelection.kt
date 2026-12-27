@@ -71,7 +71,7 @@ internal fun shareSource(
                 ReplayEntry("reply", time(begin), text, duration = if (begin != null && end != null) end - begin else null,
                     thinking = thought, interrupted = item.interrupted,
                     model = (item.model ?: span?.model)?.let { redactShare(it).limit(80) },
-                    messageKey = item.key.takeIf { text.isNotBlank() }, round = round,
+                    messageKey = item.key.takeIf { text.isNotBlank() }, round = round, step = item.step ?: span?.step,
                     turn = (item.turn ?: span?.turn)?.takeIf { it > 0 } ?: -round)
             }
             is ToolChatItem -> {
