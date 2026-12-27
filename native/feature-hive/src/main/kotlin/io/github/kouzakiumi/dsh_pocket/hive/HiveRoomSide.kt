@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -40,6 +43,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.delay
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 
+internal val LocalHiveRoomTime = compositionLocalOf { System.currentTimeMillis() }
+
 @Composable
 internal fun HiveRoomFrame(
     state: HiveRoomScreenState, view: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks, modifier: Modifier,
@@ -49,7 +54,16 @@ internal fun HiveRoomFrame(
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val dial = rememberHiveDial(state, view, strings, callbacks)
-    CompositionLocalProvider(LocalHiveDial provides dial) {
+    val owner = LocalLifecycleOwner.current
+    val now by produceState(System.currentTimeMillis(), owner, id, view != null) {
+        if (view != null && id != null) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(10_000)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalHiveDial provides dial, LocalHiveRoomTime provides now) {
         BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { dial.origin = it.positionInRoot() }) {
             val wide = maxWidth >= 960.dp && view != null
             val width = (maxWidth * .86f).coerceIn(280.dp, 380.dp).coerceAtMost(maxWidth)
@@ -153,7 +167,8 @@ private fun HiveMemberRow(
             ChatAgentMark(seat.agent, seat.label, 24)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).testTag("hive-side-seat-" + seat.id)
-                .clickable(enabled = callbacks.onManageMember != null || bound != null && callbacks.onOpenMemberChat != null) {
+                .clickable(enabled = place != null && seat.id != HIVE_ROOM_YOU &&
+                    (callbacks.onManageMember != null || bound != null && callbacks.onOpenMemberChat != null)) {
                     close?.invoke()
                     if (bound != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(bound)
                     else callbacks.onManageMember?.invoke(room, seat.id)
@@ -175,9 +190,8 @@ private fun HiveMemberRow(
                 }
             }
         }
-        if (place != null && (callbacks.onManageSeat != null || callbacks.onManageMember != null)) {
+        if (place != null && seat.id != HIVE_ROOM_YOU && (callbacks.onManageSeat != null || callbacks.onManageMember != null)) {
             fun inspect(panel: HiveSeatPanel) {
-                close?.invoke()
                 if (callbacks.onManageSeat != null) callbacks.onManageSeat.invoke(room, seat.id, panel)
                 else callbacks.onManageMember?.invoke(room, seat.id)
             }
@@ -217,9 +231,8 @@ private fun HiveRoomSide(
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(room) { mutableStateOf(false) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val now = LocalHiveRoomTime.current
     var all by remember(room) { mutableStateOf(false) }
-    LaunchedEffect(Unit) { while (true) { delay(15_000L); now = System.currentTimeMillis() } }
     LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
     val first = view.records.firstOrNull()?.time ?: now
     val bursts = remember(view) { view.roomHistory().chronicle() }
@@ -279,7 +292,8 @@ private fun HiveRoomSide(
                         Modifier.testTag("hive-copy-folder")) { Text(if (copied) s.commonCopied else s.roomSideCopyFolder) }
                 }
             }
-            if (!view.paused && callbacks.onStopRoom != null) item {
+            if (!view.paused && callbacks.onStopRoom != null &&
+                view.seats.values.any { state.host.observedSession(room, it)?.busy == true }) item {
                 TextButton({ callbacks.onStopRoom.invoke(room) }, Modifier.testTag("hive-side-stop")) {
                     Text(s.roomStopAll, color = MaterialTheme.colorScheme.error)
                 }

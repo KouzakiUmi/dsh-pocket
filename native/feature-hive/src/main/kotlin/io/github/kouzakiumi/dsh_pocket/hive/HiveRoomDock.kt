@@ -31,7 +31,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -59,8 +58,7 @@ internal fun HiveRoomDock(
         for (value in changes) withContext(Dispatchers.IO) { runCatching { prefs.putBoolean(dockPreference, value) } }
     }
     val haptic = LocalHapticFeedback.current
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
+    val now = LocalHiveRoomTime.current
     val workers = view.seats.values.mapNotNull { seat ->
         val session = state.host.observedSession(room, seat)?.takeIf { it.busy } ?: return@mapNotNull null
         seat to session
@@ -163,8 +161,8 @@ internal fun HiveRoomDock(
             val (seat, session) = lead
             val detail = liveWords(session, traces[seat.id], now, s)
             HiveDockCard(Modifier.weight(1f).then(gesture), stack, live && !stack && !board, maxDetail,
-                tag = "hive-live-toggle", label = s.hiveNowTitle, title = seat.displayName + "  " + detail,
-                extra = if (workers.size > 1) "+" + (workers.size - 1) else null, member = seat, progress = null,
+                tag = "hive-live-toggle", label = s.hiveNowTitle, title = if (live) s.hiveNowTitle else seat.displayName + "  " + detail,
+                extra = if (!live && workers.size > 1) "+" + (workers.size - 1) else null, member = seat, progress = null,
                 toggle = {
                     if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
                     live = !live
@@ -243,10 +241,17 @@ private fun LiveWorker(
                 if (direct != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(direct)
                 else callbacks.onManageMember?.invoke(room, seat.id)
             }.padding(vertical = 4.dp)) {
-            Text(seat.displayName + "  " + s.roomSpan(task?.since ?: trace?.since ?: now, now),
+            val since = trace?.since ?: now
+            Text(seat.displayName + if (now - since >= 60_000) "  " + s.roomSpan(since, now) else "",
                 style = MaterialTheme.typography.titleSmall)
-            if (task != null) Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall)
+            if (task != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(task.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
+                if (task.steps.size in 2..8) repeat(task.steps.size) { index ->
+                    val tint = if (index < task.step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    Spacer(Modifier.padding(start = 2.dp).size(8.dp, 4.dp).background(tint, MaterialTheme.shapes.small))
+                }
+            }
             Text(liveWords(session, trace, now, s), style = MaterialTheme.typography.bodySmall)
             trace?.earlier?.asReversed()?.forEach {
                 Text(s.roomLiveBefore(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
@@ -278,9 +283,14 @@ internal fun HiveWaitingRoom(
     for (session in sessions) {
         if (session.waiting && session.asks.isEmpty()) {
             val name = view.seats[session.seat]?.displayName ?: session.label
-            Text(strings.roomHeldUp(name), Modifier.fillMaxWidth().clickable(enabled = callbacks.onOpenMemberChat != null) {
-                callbacks.onOpenMemberChat?.invoke(session)
-            }.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().testTag("hive-held-" + session.key)
+                .clickable(enabled = callbacks.onOpenMemberChat != null) { callbacks.onOpenMemberChat?.invoke(session) }
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                ChatAgentMark(session.agent, session.label, 22)
+                Text(strings.roomHeldUp(name), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(strings.roomSee, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
     if (!view.settled && !view.paused) {
