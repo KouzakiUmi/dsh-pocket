@@ -12,6 +12,12 @@ import java.io.RandomAccessFile
 
 /** Read only from a worker. The rotating log already has the storage redaction policy applied. */
 internal class AndroidDiagnostics(private val context: Context) {
+    /** Intentionally excludes logs, the runtime manifest and speech service details. */
+    fun analysisInfo() = mapOf(
+        "app" to app(), "device" to device(), "evidence" to DiagnosticsEvidence.snapshot(context),
+        "version" to io.github.kouzakiumi.dsh_pocket.BuildConfig.DIAGNOSTIC_APP_VERSION,
+    )
+
     fun info() = mapOf(
         "app" to app(), "device" to device(), "manifest" to manifest(),
         "voice" to VoiceDiagnostics.snapshot(context), "evidence" to DiagnosticsEvidence.snapshot(context),

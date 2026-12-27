@@ -14,6 +14,7 @@ import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
 import io.github.kouzakiumi.dsh_pocket.runtime.LogRedactor
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceReport
+import io.github.kouzakiumi.dsh_pocket.shell.AutomaticDiagnosticHost
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
 import io.github.kouzakiumi.dsh_pocket.shell.PhoneTraceHost
 import io.github.kouzakiumi.dsh_pocket.shell.PhoneTraceEntry
@@ -26,7 +27,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
-internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHost, PhoneTraceHost {
+internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHost, PhoneTraceHost, AutomaticDiagnosticHost {
     init {
         RuntimeController.withReady(app) { it.attachDiagnosticsRefresh(::publishDiagnostics) }
     }
@@ -91,6 +92,19 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
         LiveActivity.blockedChannelSettingsIntent(app)
             ?: LiveActivity.settingsIntent(app).takeIf { it.resolveActivity(app.packageManager) != null }
     }.getOrNull() ?: Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+
+    override val diagnosticForeground get() = io.github.kouzakiumi.dsh_pocket.phone.AppVisibility.diagnosticForeground
+
+    override fun diagnosticFacts(): Map<String, Any?> {
+        val status = RuntimeController.get(app).statusSnapshot()
+        val failure = status["failure"] as? Map<*, *>
+        // Keep even the intermediate map free of login tokens, user paths and crash text.
+        val runtime = mapOf(
+            "phase" to status["phase"], "mode" to status["mode"],
+            "failure" to failure?.filterKeys { it == "at" || it == "kind" || it == "exitCode" },
+        )
+        return AndroidDiagnostics(app).analysisInfo() + ("runtime" to runtime)
+    }
 
     override fun diagnostics(): DeviceReport {
         val source = AndroidDiagnostics(app)

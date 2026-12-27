@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.automaticDiagnosticsReportTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplayQueued
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySourceChanged
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySendUncertain
@@ -321,6 +322,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     var selection by mutableStateOf<Conversation?>(null)
         private set
     var error by mutableStateOf<String?>(null)
+
+    /** Activity foreground is separate from chat visibility: settings pause the chat directory. */
+    fun diagnosticLogin(): DshCarrier? {
+        if (connecting || status == ChatHomeStatus.SignInRequired ||
+            selection?.session?.state?.value?.phase == NativeChatFrame.Phase.SIGN_IN_REQUIRED
+        ) return null
+        return host?.connection?.localExecCarrier()
+    }
+
+    val automaticDiagnostics = ((app as? StandaloneChatHost)?.deviceSettings as? AutomaticDiagnosticHost)?.let { device ->
+        AutomaticDiagnostics(
+            viewModelScope, device, DiagnosticStorage(prefs), ::diagnosticLogin,
+            DiagnosticSessionSender { (shortcutStrings ?: L10n.forTag(java.util.Locale.getDefault().toLanguageTag())).automaticDiagnosticsReportTitle },
+        )
+    }
 
     fun connect(port: Int, token: String) = signIn(port, token, null)
 
