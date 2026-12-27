@@ -997,7 +997,7 @@ private fun SessionRow(
             Spacer(Modifier.width(10.dp))
         }
         Text(
-            chatHomeTitle(session, labels.untitled),
+            labels.showTitle(chatHomeTitle(session, labels.untitled)),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp,
                 fontWeight = if (current && checked == null) FontWeight.SemiBold else FontWeight.Normal),

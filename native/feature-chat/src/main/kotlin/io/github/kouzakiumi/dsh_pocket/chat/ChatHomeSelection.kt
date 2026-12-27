@@ -167,7 +167,7 @@ internal class DrawerSelection(val actions: ChatDrawerActions, private val scope
         val message = if (single == null) {
             if (matching.any { it.running }) s.shellChatsStoppedArchived(count) else s.shellChatsArchived(count)
         } else {
-            val title = chatHomeTitle(single, s.commonUntitledChat)
+            val title = chatTitleShown(chatHomeTitle(single, s.commonUntitledChat), s)
             if (single.running) s.shellChatStoppedArchived(title) else s.shellChatArchived(title)
         }
         val receipt = DrawerNotice(message) {

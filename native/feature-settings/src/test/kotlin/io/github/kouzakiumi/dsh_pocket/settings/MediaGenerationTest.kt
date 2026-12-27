@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
+import io.github.kouzakiumi.dsh_pocket.chat.GenerateHeader
 import org.junit.Test
 
 class MediaGenerationTest {
@@ -17,6 +18,18 @@ class MediaGenerationTest {
     private val video = GenerationModel("video", "v1", "Motion", true, data, 1, "ns", "b")
     private val result = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf("a.png"),
         request = ChatMediaRequest("v1", null, "a", "1:2", 10, "high"))
+
+    @Test fun editingPinsTheOriginalServiceAndNeverGuessesFromAnAmbiguousLabel() {
+        val peer = GenerationModel("other", "v1", "Light", false, data, 4, "ns", "a")
+        val choices = listOf(peer, image, video)
+        fun restore(text: String) = choices.restore(
+            requireNotNull(GenerateHeader.parse(text + "\ncat")).first, emptyList())
+        assertEquals("〔生成图像 · 1:1 · 2 张 · 质量=high · Light〈one/v1〉〕",
+            restore("〔生成图像 · 2:3 · 4 张 · 质量=high · Old〈one/v1〉〕")?.header)
+        assertEquals("", restore("〔生成图像 · Light〕")?.header)
+        assertEquals("", restore("〔生成图像 · Light〈retired/v1〉〕")?.header)
+        assertEquals("〔生成视频 · 16:9 · 4 秒 · 720p · Motion〈video/v1〉〕", restore("〔生成视频〕")?.header)
+    }
 
     @Test fun onlyAnUnambiguousLiveModelCanSendWithoutGoingBackToThePicker() {
         val peer = GenerationModel("other", "v1", "Light", false, data, 4, "ns", "a")

@@ -1595,7 +1595,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         current = { picking && model.selection === chat && !chat.busy })
     if (chooseMedia && actions != null) {
         fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
-        MediaGenerationSheet(host, strings, current = ::active, onClose = { chooseMedia = false },
+        MediaGenerationSheet(host, strings, initial = generation, current = ::active, onClose = { chooseMedia = false },
             onSettings = {
                 if (active()) inbox.offer(ShellEntry.Page(ShellPage.Media))
                 chooseMedia = false
@@ -1664,7 +1664,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         sessionKey = chat.key,
         quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
-        title = frame.title ?: row?.title.orEmpty(),
+        title = chatTitleShown(frame.title ?: row?.title.orEmpty(), strings),
         subtitle = header.joinToString(" · "),
         items = frame.items,
         pendingRequests = manualRequests,

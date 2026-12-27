@@ -39,6 +39,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.NewChatChoice
 import io.github.kouzakiumi.dsh_pocket.settings.newChatPermissions
 import io.github.kouzakiumi.dsh_pocket.settings.restoreNewChatPreset
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
+import io.github.kouzakiumi.dsh_pocket.settings.restoreGeneration
 import io.github.kouzakiumi.dsh_pocket.ssh.savedExecHosts
 import java.io.Closeable
 import java.util.UUID
@@ -262,7 +263,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             .filterNot { it.blank || it.isSubagent || it.sessionId in archived }
             .distinctBy { it.sessionId }
             .take(3)
-            .map { ShellRecent(owner, it.sessionId, chatHomeTitle(it, strings.commonUntitledChat)) }
+            .map { ShellRecent(owner, it.sessionId, chatTitleShown(chatHomeTitle(it, strings.commonUntitledChat), strings)) }
             .toList()
         ShellShortcuts.publish(getApplication<Application>(), strings, recent)
     }
@@ -1435,11 +1436,18 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (chat.session.state.value.items.none { it is UserChatItem && it.seq == item.seq && it.messageId == item.messageId }) return
         chat.busy = true
         chat.runOperation(actions, strings.stateChatForkUnavailable, { chat.busy = false }) {
+            val text = withoutAppNotes(item.text)
+            val request = GenerateHeader.parse(text)
+            val mode = if (request == null) null else restoreGeneration(checkNotNull(carrier), request.first) {
+                current(chat, actions)
+            }
+            checkCurrent(chat, actions)
             val result = checkNotNull(chat.session.forkFrom(actions, item.seq))
             checkCurrent(chat, actions)
             val message = if (item.images.isNotEmpty() || item.files.isNotEmpty()) strings.chatOpenedInNewChatReattach
                 else strings.chatOpenedInNewChat
-            openFork(chat, result, withoutAppNotes(item.text), message, item.seq, edited = true)
+            val body = if (mode == null) text else checkNotNull(request).second
+            openFork(chat, result, body, message, item.seq, edited = true)?.generation = mode
         }
     }
 

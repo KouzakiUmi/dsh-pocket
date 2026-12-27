@@ -13,6 +13,7 @@ tasks.named("preBuild") { dependsOn(pocketArt) }
 
 android {
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/chat-assets").get().asFile)
+    sourceSets.getByName("test").resources.srcDir("../../app/test/media/fixtures")
     namespace = "io.github.kouzakiumi.dsh_pocket.chat"
     compileSdk = 36
     defaultConfig {

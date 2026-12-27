@@ -160,13 +160,14 @@ private fun UserMessage(
 ) {
     val style = DshThemeTokens.style
     val visible = remember(item.text) { withoutAppNotes(item.text) }
-    val presentation = labels.visualStrings?.let { visualReplyChip(visible, it) } ?: visible
+    val generation = remember(visible) { GenerateHeader.parse(visible) }
+    val presentation = generation?.second ?: labels.visualStrings?.let { visualReplyChip(visible, it) } ?: visible
     val body = remember(presentation) { chatBubbleText(presentation) }
     var menu by remember(visible) { mutableStateOf(false) }
     val edit = onEdit?.takeIf { item.sourceKind == "user" }?.let { edit -> { edit(item) } }
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     if (menu) MessageMenu(
-        itemKey, visible, labels, onQuote, wholeQuote = body.body,
+        itemKey, generation?.second ?: visible, labels, onQuote, wholeQuote = body.body,
         onEdit = edit, messageId = item.messageId, onClose = { menu = false },
     )
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -185,7 +186,7 @@ private fun UserMessage(
                         labels, onTap = { timeline.toggleStamp(itemKey) }, onMenu = { menu = true }, onEdit = edit,
                     ),
                 ) {
-                    BoundedMessage(visible, labels, maskPreview = true) {
+                    BoundedMessage(presentation, labels, maskPreview = true) {
                         body.quote?.let { quote ->
                             val line = remember(quote) { chatQuotePreview(quote) }
                             val ink = LocalContentColor.current
@@ -216,6 +217,17 @@ private fun UserMessage(
                             }
                         }
                     }
+                }
+            }
+        }
+        generation?.first?.let { header ->
+            labels.visualStrings?.let { strings ->
+                val muted = DshThemeTokens.colors.textTertiary
+                Row(Modifier.padding(top = 4.dp, end = 8.dp).testTag("$tag-generation"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChatGlyph(if (header.video) 0xe094 else 0xe01d, size = 12, color = muted)
+                    Text(header.summary(strings), style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = muted)
                 }
             }
         }

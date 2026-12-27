@@ -217,7 +217,7 @@ internal fun NewChatPage(
         Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picker = null },
             onGenerate = if (enabled && host.allowsEndpoint("settings/describe")) ({ picker = Picker.Media }) else null,
             current = { current() && !draft.busy && picker == Picker.Attachments })
-        Picker.Media -> MediaGenerationSheet(host, strings,
+        Picker.Media -> MediaGenerationSheet(host, strings, initial = draft.generation,
             current = { current() && !draft.busy && picker == Picker.Media }, onClose = { picker = null },
             onSettings = { picker = null; if (current()) onMediaSettings() },
             onChoose = { if (current() && !draft.busy) draft.generation = it; picker = null })

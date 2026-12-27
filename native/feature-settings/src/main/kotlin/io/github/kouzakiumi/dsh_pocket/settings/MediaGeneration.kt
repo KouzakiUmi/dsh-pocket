@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
+import io.github.kouzakiumi.dsh_pocket.chat.GenerateHeader
+import io.github.kouzakiumi.dsh_pocket.chat.generationSummary
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -20,7 +22,8 @@ import kotlinx.serialization.json.*
 /** The selected plugin adds a v1 header to the existing chat prompt. No separate submit path. */
 class MediaGeneration internal constructor(
     val header: String, private val references: Int, private val video: Boolean, private val lastFrame: Boolean,
-    private val name: String, private val ratio: String?, private val amount: Int?, private val detail: String?,
+    internal val ratio: String?, internal val amount: Int?, internal val detail: String?,
+    internal val service: String?, internal val model: String?, private val needsModel: Boolean = false,
 ) {
     fun hint(s: L10n, withImages: Boolean) = when {
         video -> s.mediaHintVideo
@@ -28,12 +31,10 @@ class MediaGeneration internal constructor(
         else -> s.mediaHintImage
     }
 
-    fun summary(s: L10n) = listOfNotNull(
-        if (video) s.mediaKindVideo else s.mediaKindImage, name, ratio,
-        amount?.let { if (video) s.mediaSeconds(it.toLong()) else s.mediaCount(it.toLong()) }, detail,
-    ).joinToString(" · ")
+    fun summary(s: L10n) = generationSummary(s, video, ratio, amount, detail)
 
     fun problem(prompt: String, images: Int, s: L10n): String? = when {
+        needsModel -> s.mediaPickModelFirst
         prompt.isBlank() -> s.mediaNoDescription
         prompt.length > 4096 || prompt.encodeToByteArray().size > 4096 -> s.mediaDescriptionTooLong
         images > 0 && references == 0 -> s.mediaNoRefs
@@ -44,7 +45,6 @@ class MediaGeneration internal constructor(
 }
 
 private val modelId = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}")
-private val reservedLabel = Regex("[0-9]+(?::[0-9]+|\\s*(?:张|秒|[pPkK]))")
 private val aspect = Regex("[1-9][0-9]?:[1-9][0-9]?")
 private val quality = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
 private val resolution = Regex("[1-9][0-9]{2,3}p")
@@ -70,7 +70,7 @@ internal class GenerationModel(
         )
         return MediaGeneration(tokens.joinToString(" · ", "〔", "〕"),
             (data.integer("maxRefs") ?: if (supportsInput) 1 else 0).coerceIn(0, 99), video,
-            (data["frames"] as? JsonObject)?.engineBool("last") == true, name, ratio, amount, detail)
+            (data["frames"] as? JsonObject)?.engineBool("last") == true, ratio, amount, detail, service, id)
     }
 }
 
@@ -91,10 +91,7 @@ internal fun generationModels(plugins: List<MediaPlugin>): List<GenerationModel>
                 if (caps != null && kind in caps && caps.engineBool(kind) != true) continue
                 if (!data.acceptsProfile(row.profile)) continue
                 val label = data.engineText("label") ?: continue
-                if (!modelId.matches(id) || label.isBlank() || label != label.trim() ||
-                    label.length > 160 || label.encodeToByteArray().size > 160 ||
-                    label.any { it.isISOControl() || it in "〔〕·〈〉" } ||
-                    reservedLabel.matches(label) || label.startsWith("质量=")) continue
+                if (!modelId.matches(id) || !GenerateHeader.validLabel(label)) continue
                 val max = minOf(data.integer("maxN") ?: 1, hostLimit, plugin.maxImages ?: 4).coerceIn(1, 4)
                 choices.add(GenerationModel(service, id, label, kind == "video", data, max, plugin.ns, row.provider))
             }
@@ -114,26 +111,74 @@ internal fun List<GenerationModel>.fitMedia(source: ChatMediaResult): MediaGener
         spec.label != null -> candidates.singleOrNull { it.name == spec.label }
         else -> candidates.singleOrNull()
     } ?: return null
-    val ratios = match.data.options("ratios", aspect)
+    return match.fit(spec.ratio, spec.amount ?: if (match.video) null else source.files.size, spec.detail)
+}
+
+private fun GenerationModel.fit(ratioValue: String?, count: Int?, qualityValue: String?): MediaGeneration {
+    val ratios = data.options("ratios", aspect)
     fun choose(value: String?, allowed: List<String>, preferred: String) =
         value?.takeIf { it in allowed } ?: preferred.takeIf { it in allowed } ?: allowed.firstOrNull()
-    val ratio = choose(spec.ratio, ratios, if (source.video) "16:9" else "1:1")
-    val amount = if (source.video) {
-        val allowed = (match.data["durations"] as? JsonArray).orEmpty().mapNotNull {
+    val ratio = choose(ratioValue, ratios, if (video) "16:9" else "1:1")
+    val amount = if (video) {
+        val allowed = (data["durations"] as? JsonArray).orEmpty().mapNotNull {
             (it as? JsonPrimitive)?.takeUnless { n -> n.isString }?.intOrNull?.takeIf { n -> n in 1..60 }
         }
-        allowed.minByOrNull { kotlin.math.abs(it - (spec.amount ?: 0)) }
-    } else (spec.amount ?: source.files.size).coerceIn(1, match.limit)
-    val detail = if (source.video) choose(spec.detail, match.data.options("resolutions", resolution), "720p")
-        else spec.detail?.takeIf { it in match.data.options("qualities", quality) }
-    return match.selection(ratio, amount, detail)
+        allowed.minByOrNull { kotlin.math.abs(it - (count ?: 0)) }
+    } else (count ?: 1).coerceIn(1, limit)
+    val detail = if (video) choose(qualityValue, data.options("resolutions", resolution), "720p")
+        else qualityValue?.takeIf { it in data.options("qualities", quality) }
+    return selection(ratio, amount, detail)
 }
+
+// Match Flutter's GenerateParams.fromHeader. A removed or ambiguous model must be
+// chosen by the user. It must never silently switch to the host default on resend.
+internal fun List<GenerationModel>.restore(header: GenerateHeader, plugins: List<MediaPlugin>): MediaGeneration? {
+    if (isEmpty()) return null
+    val choices = filter { it.video == header.video }
+    fun defaults(prefix: String): Triple<String, String, String?>? {
+        val (service, model) = mediaPair(prefix)
+        return plugins.firstNotNullOfOrNull { plugin ->
+            plugin.defaults.engineText(service)?.takeIf { it.isNotEmpty() }?.let {
+                Triple(plugin.ns, it, plugin.defaults.engineText(model))
+            }
+        }
+    }
+    fun target(pair: Triple<String, String, String?>?) = choices.firstOrNull {
+        it.ns == pair?.first && it.service == pair.second
+    }
+    val chosen = when {
+        header.service != null -> choices.singleOrNull { it.service == header.service && it.id == header.model }
+        header.label != null -> choices.singleOrNull { it.name == header.label }
+        else -> {
+            val byKind = defaults(if (header.video) "video" else "image")
+            val legacy = defaults("")
+            val first = target(byKind) ?: target(legacy) ?: choices.firstOrNull()
+            val options = choices.filter { it.ns == first?.ns && it.service == first.service }
+            listOfNotNull(byKind, legacy).firstNotNullOfOrNull { d ->
+                options.firstOrNull { it.ns == d.first && it.id == d.third }
+            } ?: first
+        }
+    }
+    return chosen?.fit(header.ratio, header.amount, header.detail) ?: MediaGeneration(
+        "", 0, header.video, false, header.ratio, header.amount, header.detail, null, null, needsModel = true)
+}
+
+suspend fun restoreGeneration(carrier: DshCarrier, header: GenerateHeader, current: () -> Boolean): MediaGeneration? =
+    try {
+        val plugins = loadMediaPlugins(carrier, current)
+        if (current()) generationModels(plugins).restore(header, plugins) else null
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: EngineFailure) {
+        // The host does not offer generation. Keep the entire original message in the editor.
+        null
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaGenerationSheet(
     carrier: DshCarrier, strings: L10n, current: () -> Boolean, onClose: () -> Unit,
-    onSettings: () -> Unit, onChoose: (MediaGeneration) -> Unit,
+    onSettings: () -> Unit, onChoose: (MediaGeneration) -> Unit, initial: MediaGeneration? = null,
 ) {
     var models by remember(carrier) { mutableStateOf<List<GenerationModel>?>(null) }
     var failed by remember(carrier) { mutableStateOf(false) }
@@ -158,14 +203,15 @@ fun MediaGenerationSheet(
                 entries == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 entries.isEmpty() -> Text(strings.mediaUnavailableTitle)
                 else -> {
-                    var selected by remember(entries) { mutableStateOf<GenerationModel?>(null) }
+                    val prior = entries.singleOrNull { it.service == initial?.service && it.id == initial.model }
+                    var selected by remember(entries) { mutableStateOf(prior) }
                     GenerationOption(strings.mediaParamModel, entries, selected, strings.mediaModelPick,
                         { (if (it.video) strings.mediaKindVideo else strings.mediaKindImage) +
                             " · ${it.name} · ${it.service}/${it.id}" }) { selected = it }
                     selected?.let { model -> key(model) {
-                        var ratio by remember { mutableStateOf<String?>(null) }
-                        var amount by remember { mutableStateOf<Int?>(null) }
-                        var detail by remember { mutableStateOf<String?>(null) }
+                        var ratio by remember { mutableStateOf(initial?.ratio?.takeIf { model === prior }) }
+                        var amount by remember { mutableStateOf(initial?.amount?.takeIf { model === prior }) }
+                        var detail by remember { mutableStateOf(initial?.detail?.takeIf { model === prior }) }
                         val video = model.video
                         val sizes = if (video) (model.data["durations"] as? JsonArray).orEmpty()
                             .mapNotNull { (it as? JsonPrimitive)?.takeUnless { p -> p.isString }?.intOrNull }

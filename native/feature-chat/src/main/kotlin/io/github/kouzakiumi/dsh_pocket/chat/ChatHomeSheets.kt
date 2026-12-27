@@ -132,7 +132,7 @@ internal fun DrawerSheets(
         is DrawerSheet.Folder -> dialog.folder.name
         is DrawerSheet.Move -> return
         is DrawerSheet.Edit -> if (dialog.folder != null) s.shellEditFolder else s.shellNewFolder
-        is DrawerSheet.Session -> dialog.row.title ?: s.commonUntitledChat
+        is DrawerSheet.Session -> chatTitleShown(dialog.row.title ?: s.commonUntitledChat, s)
         is DrawerSheet.Delete -> return
     }
     key(dialog) {

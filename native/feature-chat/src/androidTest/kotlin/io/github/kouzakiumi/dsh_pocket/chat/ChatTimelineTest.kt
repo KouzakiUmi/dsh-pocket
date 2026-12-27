@@ -48,6 +48,20 @@ class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun generationShowsTheDescriptionAndLocalizedParametersOnlyForValidRequests() {
+        val good = UserChatItem(1, 0, "〔生成图像 · 1:1 · 2 张 · Light〈one/v1〉〕\ncat", emptyList(), emptyList())
+        val bad = UserChatItem(2, 0, "〔生成视频 · 2 张〕\ndog", emptyList(), emptyList())
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(good, bad), buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithText("cat").assertExists()
+        rule.onNodeWithText("Image · 1:1 · 2 images").assertExists()
+        rule.onNodeWithText("Light〈one/v1〉", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(bad.text).assertExists()
+    }
+
     @Test fun storedPicturesOpenAtTappedIndexRetainOriginalBytesAndRetireWithTheReader() {
         val s = L10n.forTag("en")
         val source = java.io.ByteArrayOutputStream().also {

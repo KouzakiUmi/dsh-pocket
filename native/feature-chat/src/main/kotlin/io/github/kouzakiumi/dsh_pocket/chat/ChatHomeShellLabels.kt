@@ -96,9 +96,11 @@ data class ChatHomeLabels(
     val defaultWorkspace: String,
     val phoneStorage: String,
     val phonePath: (String) -> String,
+    val showTitle: (String) -> String,
 ) {
     companion object {
         fun from(l10n: L10n) = ChatHomeLabels(
+            showTitle = { chatTitleShown(it, l10n) },
             chatList = l10n.shellChatList,
             newChat = l10n.commonNewChat,
             settings = l10n.commonSettings,
