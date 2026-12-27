@@ -209,6 +209,23 @@ class HttpWsCarrier(
         }
     }
 
+    /** The Host may prepare a DeepSeek export for minutes before its next progress line.
+     * Share the login's dispatcher so close() still tears down this one-shot POST. */
+    internal fun workspaceImportCall(archiveWorkspace: String?, body: RequestBody): Call {
+        checkOpen()
+        val route = if (archiveWorkspace == null) "account" else "archive"
+        val base = request("api/deepseek-chat-import/$route")
+            .header("Accept", "application/x-ndjson").post(body).build()
+        val request = if (archiveWorkspace == null) base else base.newBuilder().url(
+            base.url.newBuilder().addQueryParameter("workspaceId", archiveWorkspace).build(),
+        ).build()
+        return client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain ->
+                if (closed.get()) throw java.io.IOException("Retired import")
+                chain.proceed(chain.request())
+            }.build().newCall(request)
+    }
+
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
         checkOpen()
         val opened = CompletableDeferred<Unit>()
