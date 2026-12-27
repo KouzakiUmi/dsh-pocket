@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.hive
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -111,6 +112,46 @@ class HiveSeatScreenTest {
     private fun sheet(tag: String): SemanticsNodeInteraction {
         node("hive-member-sheet").performScrollToNode(hasTestTag(tag))
         return node(tag)
+    }
+
+    @Test
+    fun backClosesRoomDetailsFirstAndMemberShortcutKeepsTheRecipient() {
+        show()
+        node("hive-side-show").performClick()
+        node("hive-side").assertExists()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("hive-side").fetchSemanticsNodes().isEmpty() }
+        node(HiveRoomTags.Timeline).assertExists()
+        node("hive-members-key").performClick()
+        node("hive-side-to-d").performScrollTo().performClick()
+        node("hive-recipient-clear").assertTextContains("Idle", substring = true)
+        node("hive-members-key").performTouchInput { longClick() }
+        node("hive-to-all").performClick()
+        node("hive-recipient-clear").assertDoesNotExist()
+        node("hive-side-show").performClick()
+        node("hive-side-list").performScrollToNode(hasTestTag("hive-side-seat-s"))
+        node("hive-side-seat-s").performClick()
+        node("hive-side").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf("codex/one"), opened) }
+    }
+
+    @Test
+    fun restoresTheRoomAfterMemberChatWithoutPersistingMessageDrafts() {
+        val restore = StateRestorationTester(rule)
+        restore.setContent {
+            val client = androidx.compose.runtime.remember {
+                HiveWatchClient(host, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+            }
+            DshTheme(darkTheme = false) { HiveConnected(client, strings, {}) }
+        }
+        rule.waitForIdle()
+        click(HiveRoomTags.roomItem("r"))
+        node(HiveRoomTags.ComposerInput).performTextInput("draft")
+        restore.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        node(HiveRoomTags.Timeline).assertExists()
+        node(HiveRoomTags.ComposerSend).assertIsNotEnabled()
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
@@ -66,7 +67,17 @@ internal fun HiveConnected(
 
     // The hive feed and room feeds arrive independently. Never substitute the
     // first announced room for either the overview or a pending deep link.
-    var selectedRoomId by remember(client, host.id, initialRoom) { mutableStateOf(initialRoom) }
+    var savedHost by rememberSaveable(initialRoom) { mutableStateOf<String?>(null) }
+    var savedRoom by rememberSaveable(initialRoom) { mutableStateOf<String?>(null) }
+    var selectedRoomId by remember(client, host.id, initialRoom) {
+        mutableStateOf(if (host.id.isNotBlank() && savedHost == host.id) savedRoom else initialRoom)
+    }
+    LaunchedEffect(host.id, selectedRoomId) {
+        if (host.id.isNotBlank()) {
+            savedHost = host.id
+            savedRoom = selectedRoomId
+        }
+    }
     var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Timeline) }
     var selectedCellId by remember(client, host.id) { mutableStateOf<String?>(null) }
     var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
@@ -344,6 +355,17 @@ internal fun HiveConnected(
                     }) else null,
                     onMessageDraftChange = { id, text -> if (text.length <= 100_000) drafts[id] = text },
                     onClearRecipient = { recipients.remove(it) },
+                    onSelectRecipient = if (roomOwner != null) ({ id, seat ->
+                        if (id == selectedRoomId && id == roomId && client.connection.value === roomOwner) {
+                            val latest = client.view.value
+                            val member = latest.rooms[id]?.view()?.seats?.get(seat)
+                            if (member != null && member == room?.seats?.get(seat) &&
+                                latest.canAddress(member, latestDisabled)) {
+                                recipients[id] = seat
+                                activeTab = HiveRoomTab.Timeline
+                            } else actionError = strings.sessionModelUnavailable
+                        }
+                    }) else null,
                     onSendMessage = if (writable) ({ id, text ->
                         if (id == selectedRoomId && id == roomId && (text.isNotBlank() || held.isNotEmpty())) {
                             val error = if (held.isNotEmpty()) strings.hiveFilesFailed else strings.hiveAskFailed
