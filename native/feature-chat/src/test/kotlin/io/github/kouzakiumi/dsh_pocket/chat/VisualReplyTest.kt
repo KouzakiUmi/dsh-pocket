@@ -52,6 +52,55 @@ class VisualReplyTest {
 
     private fun graph(content: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", content))!!.body as ReplyGraph
 
+    @Test fun stackedBarsKeepPositiveAndNegativeBaselinesIndependentFromTheRightAxis() {
+        val raw = """{"type":"chart","kind":"stacked","categories":["A","B"],"unit":"kWh","unitRight":"%",
+            "series":[{"values":[1,-2]},{"values":[5,-6]},{"kind":"line","axis":"right","values":["10%","1,000"]}]}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", raw)
+        val chart = parseVisualReply(block)!!.body as ReplyPart.Chart
+        assertTrue(chart.stacked)
+        val geo = chart.geometry()
+        assertEquals(1, geo.lanes)
+        assertEquals(listOf(1.0, -2.0), geo.layers[1].baseline)
+        assertEquals(listOf(6.0, -8.0), geo.layers[1].top)
+        assertEquals(PlotAxis(-8.0, 6.0), geo.left)
+        assertEquals(PlotAxis(0.0, 1000.0), geo.right)
+        assertTrue(geo.layers.last().source.line)
+        assertEquals("10%", chart.label(chart.series.last(), 0))
+        assertEquals("-6kWh", chart.label(chart.series[1], 1))
+        assertNull(parseVisualReply(block, model = false))
+    }
+
+    @Test fun gapsStayDistinctFromRealZeroAndAnAllRightSeriesBecomesTheOnlyAxis() {
+        val raw = """{"type":"chart","kind":"line","categories":["A","B","C","D"],"rightUnit":"kg",
+            "series":{"axis":"y2","values":[0,null,3]}}"""
+        val chart = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", raw))!!.body as ReplyPart.Chart
+        val line = chart.series.single()
+        assertFalse(line.right)
+        assertEquals("kg", chart.unit)
+        assertEquals("", chart.rightUnit)
+        assertEquals(setOf(1, 3), line.gaps)
+        assertNull(line.at(1))
+        assertEquals("0kg", chart.label(line, 0))
+        assertEquals("—", chart.label(line, 3))
+    }
+
+    @Test fun radarRespectsTheAxisRangeUsesClockwiseSpokesAndLimitsSeries() {
+        val raw = """{"type":"chart","kind":"spider","categories":["A","B","C","D"],"min":1,"max":10,
+            "series":[[1,2,3,4],[5,6,7,8],[2,3,4,5],[3,4,5,6],[4,5,6,7]]}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", raw)
+        val chart = parseVisualReply(block)!!.body as ReplyPart.Chart
+        assertEquals("radar", chart.kind)
+        assertEquals(4, chart.series.size)
+        assertTrue(chart.trimmedSeries)
+        assertEquals(PlotAxis(1.0, 10.0), chart.geometry().left)
+        assertEquals(0, chart.hit(50f, 0f, 100f, 100f))
+        assertEquals(1, chart.hit(99f, 50f, 100f, 100f))
+        assertEquals(3, chart.hit(1f, 50f, 100f, 100f))
+        val short = block.copy(code = raw.replace(",\"C\",\"D\"", ""))
+        assertEquals("bar", (parseVisualReply(short)!!.body as ReplyPart.Chart).kind)
+        assertNull(parseVisualReply(block, model = false))
+    }
+
     @Test fun gaugeBandsAndHeatmapRowsRespectTheOriginalProfileAndItemLimits() {
         val gauge = graph("""{"type":"chart","kind":"meter","value":175,"target":180,
             "ranges":[{"to":190,"color":"red"},{"to":120,"tone":"good"},{"to":120,"tone":"bad"}]}""")
