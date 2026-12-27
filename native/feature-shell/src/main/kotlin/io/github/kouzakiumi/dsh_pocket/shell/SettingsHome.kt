@@ -238,8 +238,10 @@ internal fun SettingsAppearance(
         if (model.launcherIcons != null) item { LauncherOptions(strings, model.launcherIcons) }
         item {
             DshSettingsSection {
-                DshSettingsRow(strings.wallpaperTitle, onClick = { navigate(ShellPage.Wallpaper) })
-                DshSettingsRow(strings.launchScreenTitle, onClick = { navigate(ShellPage.LaunchScreen) })
+                DshSettingsRow(strings.launchScreenTitle, subtitle = strings.launchFooter,
+                    onClick = { navigate(ShellPage.LaunchScreen) })
+                DshSettingsRow(strings.wallpaperTitle, subtitle = strings.wallpaperFooterMedia,
+                    onClick = { navigate(ShellPage.Wallpaper) })
             }
         }
     }

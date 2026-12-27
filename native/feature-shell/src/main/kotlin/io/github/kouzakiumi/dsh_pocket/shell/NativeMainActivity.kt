@@ -413,7 +413,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             },
                         )
                     } else if (standalone && destination == ShellPage.Appearance) {
-                        SettingsAppearance(strings, model, config, mode, ::go, ::leave)
+                        CompositionLocalProvider(LocalSettingFocus provides page.focus) {
+                            SettingsAppearance(strings, model, config, mode, ::go, ::leave)
+                        }
                     } else if (standalone && destination == ShellPage.Search) {
                         SettingsSearch(
                             strings, model, options.recentSearches,

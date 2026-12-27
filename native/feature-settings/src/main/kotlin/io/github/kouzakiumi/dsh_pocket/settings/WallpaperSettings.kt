@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +20,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
+
+internal fun launchMediaSize(bytes: Long): String {
+    if (bytes < 1024 * 1024) return "${(bytes + 1023L) / 1024L} KB"
+    val mb = bytes / (1024.0 * 1024)
+    return if (mb >= 10) "${mb.roundToInt()} MB" else "%.1f MB".format(java.util.Locale.ROOT, mb)
+}
 
 @Composable
 fun WallpaperSettings(
@@ -93,8 +100,19 @@ private fun L10n.MediaSettings(
         busy = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { files.save(before, next) }
+                val changed = withContext(Dispatchers.IO) {
+                    files.save(before, next)
+                    next?.file?.takeIf { it != before?.file }?.length()
+                }
                 original = next
+                if (changed != null) {
+                    val message = when {
+                        !launch -> wallpaperChanged
+                        changed <= 0 -> launchChanged
+                        else -> launchChangedSize(launchMediaSize(changed))
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
                 onBack()
             } catch (cancel: CancellationException) {
                 throw cancel
