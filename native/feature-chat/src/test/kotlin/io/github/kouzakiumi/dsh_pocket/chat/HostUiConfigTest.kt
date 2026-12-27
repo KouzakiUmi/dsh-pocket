@@ -38,7 +38,11 @@ class HostUiConfigTest {
         assertTrue(checkNotNull(load("header-empty").headerActions).isEmpty())
         assertNull(load("header-all-invalid").headerActions)
         val full = load("valid-full")
-        assertEquals(15, full.appliedCount)
+        // The saved Root build dropped the pet entry (1efc5e128, parser_test.dart).
+        assertEquals(14, full.appliedCount)
+        val mixed = load("errors-mixed")
+        assertEquals("ignored", mixed.issues.single { it.pointer.startsWith("/pet") }.kind)
+        assertEquals(listOf("总结", "命令", "多余"), mixed.quickActions?.map { it.label })
         assertEquals("schedule", full.headerActions?.first()?.builtin)
         assertEquals(0xe06b, hostUiIcon(full.headerActions?.last()?.icon))
         assertEquals("send", full.quickActions?.first()?.action?.type)
