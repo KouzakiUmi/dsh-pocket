@@ -82,7 +82,7 @@ internal fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Interface -> s.hubSettingsInterface
     ShellPage.Notifications -> s.pluginsNotifications
     ShellPage.Performance -> s.performanceTitle
-    ShellPage.Background -> s.phoneEngineKeepAlive
+    ShellPage.Background -> s.pluginsBackgroundTitle
     ShellPage.SystemAccess -> s.accessPageTitle
     ShellPage.Privacy -> s.hubPrivacy
     ShellPage.Diagnostics -> s.phoneEngineDiagnostics
@@ -132,7 +132,8 @@ internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Launcher -> s.searchKwAppIcon
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
-    ShellPage.Background -> "${s.searchKwBackground},${s.searchSuggestBackground}"
+    ShellPage.Background -> listOf(s.searchKwBackground, s.searchSuggestBackground, s.phoneEngineKeepAlive,
+        s.pluginsSystemBatteryOptimization, s.backgroundProtectionAudio, s.backgroundProtectionLocation).joinToString(",")
     ShellPage.Remote -> "${s.searchKwRemote},${s.remoteSshHosts},${s.computerSectionTitle},${s.remotePathRelay},${s.remoteManageHosts},${s.backupTitle},${s.backupSearchKeywords},${s.remoteAutoConnectOnStartup},${s.remoteCompactHistory},${s.searchKwRemoteAutoConnect},${s.searchKwRemoteCompactHistory},${s.remoteWebConsole}"
     ShellPage.Account -> s.searchKwAccount
     ShellPage.Personalization -> s.searchKwPersonalization
@@ -359,8 +360,7 @@ internal fun DeviceSettingsPage(
             }
             ShellPage.Background -> item {
                 if (device != null) {
-                    ProtectionRows(strings, device, ::launch)
-                    device.remoteProtection?.let { RemoteProtectionRows(strings, it, ::launch) }
+                    BackgroundSettings(strings, device, ::launch)
                 }
                 else Text(strings.backgroundProtectionUnavailable, Modifier.padding(16.dp))
             }
@@ -460,45 +460,6 @@ internal fun settingFocus(key: String): Modifier =
 
 internal fun appInfo(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-
-@Composable
-private fun ProtectionRows(strings: L10n, device: DeviceSettingsHost, launch: (Intent) -> Unit) {
-    val context = LocalContext.current
-    var status by remember { mutableStateOf<Map<String, Any?>>(emptyMap()) }
-    var failed by remember { mutableStateOf(false) }
-    fun refresh() {
-        failed = runCatching { status = device.background() }.isFailure
-    }
-    LifecycleResumeEffect(device) {
-        refresh()
-        onPauseOrDispose {}
-    }
-    fun save(audio: Boolean? = null, location: Boolean? = null) {
-        if (runCatching { device.protection(audio, location) }.isSuccess) refresh() else failed = true
-    }
-    DshSettingsSection(title = strings.androidBackgroundProtectionTitle, footer = strings.backgroundProtectionDescription) {
-        DshSettingsSwitchRow(strings.backgroundProtectionAudio, status["audioEnabled"] == true,
-            { save(audio = it) }, subtitle = strings.androidBackgroundProtectionAudioHint)
-        val always = status["locationAuthorization"] == "authorizedAlways"
-        val locationOff = status["error"] == "android_background_location_services_disabled"
-        DshSettingsSwitchRow(strings.backgroundProtectionLocation, status["locationEnabled"] == true, {
-            when {
-                !it -> save(location = false)
-                !always -> launch(appInfo(context))
-                locationOff -> launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                else -> save(location = true)
-            }
-        }, subtitle = when {
-            !always -> strings.androidBackgroundProtectionNeedsAlways
-            locationOff -> strings.backgroundProtectionLocationServicesOff
-            else -> strings.androidBackgroundProtectionLocationHint
-        })
-        if (failed) DshSettingsRow(strings.backgroundProtectionUpdateFailed, onClick = ::refresh)
-        DshSettingsRow(strings.accessBatteryTitle, subtitle = strings.accessBatteryWhy, onClick = {
-            launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        })
-    }
-}
 
 @Composable
 private fun Licenses(selected: String?, strings: L10n, select: (String) -> Unit) {

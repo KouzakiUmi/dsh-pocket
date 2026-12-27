@@ -34,11 +34,12 @@ internal fun PhoneDevice.restrictedStep(tried: Boolean, wasRestricted: Boolean, 
         else -> if (!showGuide || !tried) null else if (visitedInfo) 3 else 2
     }
 
-private fun AccessItem.path(s: L10n, vendor: String?, app: String) = when (this) {
+internal fun AccessItem.path(s: L10n, vendor: String?, app: String) = when (this) {
     AccessItem.vendorBackground -> when (vendor) {
         "vivo" -> s.pluginsVivoBatteryPath(app)
         "xiaomi" -> s.pluginsXiaomiBatteryPath(app)
         "oppo" -> s.pluginsOppoBatteryPath(app)
+        "samsung" -> s.pluginsSamsungBatteryPath(app)
         else -> s.pluginsHuaweiBatteryPath(app)
     }
     AccessItem.autostart -> if (vendor == "vivo") s.accessVivoAutostartPath(app) else s.accessXiaomiAutostartPath(app)

@@ -26,6 +26,43 @@ class NotificationSettingsTest {
 
     @After fun cleanup() { store.clear() }
 
+    @Test fun localProtectionRereadsAfterWritesAndNeverEnablesOnJustOpeningSettings() {
+        var audio = false
+        var location = false
+        var permission = RemoteLocation.Foreground
+        var reject = true
+        var opened = 0
+        val s = L10n.forTag("en")
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalProtectionRows(s, read = {
+                        LocalProtection(mapOf("supported" to true, "audioEnabled" to audio, "locationEnabled" to location))
+                    }, location = { permission }, save = { sound, on ->
+                        if (!reject) {
+                            if (sound != null) audio = sound
+                            if (on != null) location = on
+                        }
+                    }, launch = { opened++ })
+                }
+            }
+        }
+        row("background-protection-audio").performClick()
+        row("background-protection-retry").assertExists().performClick()
+        compose.runOnIdle { reject = false }
+        row("background-protection-location").performClick()
+        row("background-protection-status").assertTextContains(s.androidBackgroundProtectionNeedsAlways).performClick()
+        compose.runOnIdle {
+            assertEquals(2, opened)
+            assertFalse(location)
+            permission = RemoteLocation.Ready
+        }
+        row("background-protection-location").performClick()
+        row("background-protection-audio").performClick()
+        row("background-protection-status").assertTextContains(s.backgroundProtectionReady)
+        compose.runOnIdle { assertTrue(location && audio) }
+    }
+
     @Test fun masterDisablesChildAndTestWhileKeepingTheSystemRouteAndSavedChoicesOnReentry() {
         store.clear()
         var visits by mutableIntStateOf(0)

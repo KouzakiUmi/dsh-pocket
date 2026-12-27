@@ -99,6 +99,7 @@ internal fun AccessItem.labels(s: L10n, vendor: String? = null) = when (this) {
         "vivo" -> s.pluginsAllowHighPower
         "xiaomi" -> s.pluginsXiaomiBatterySetting
         "oppo" -> s.pluginsOppoBatterySetting
+        "samsung" -> s.pluginsSamsungBatterySetting
         else -> s.pluginsHuaweiBatterySetting
     } to s.accessVendorBackgroundWhy
     AccessItem.autostart -> s.accessAutostartTitle to s.accessAutostartWhy

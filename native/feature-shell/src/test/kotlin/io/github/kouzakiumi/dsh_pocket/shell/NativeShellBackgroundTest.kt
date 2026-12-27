@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTransportRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -10,6 +11,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeShellBackgroundTest {
+    @Test fun backgroundGuideListsOtherBrandsAndKeepsAuthorizationSeparateFromAWorkingSignal() {
+        val s = L10n.forTag("en")
+        assertEquals(5, batteryGuides(s, "Pocket", null).size)
+        val honor = batteryGuides(s, "Pocket", "honor")
+        assertEquals(4, honor.size)
+        assertTrue(honor.none { it.first == s.brandHuaweiOs })
+        assertTrue(honor.all { "Pocket" in it.second })
+        assertEquals(s.pluginsSamsungBatteryPath("Pocket"), AccessItem.vendorBackground.path(s, "samsung", "Pocket"))
+        val active = LocalProtection(mapOf("supported" to true, "audioActive" to true,
+            "locationEnabled" to true, "locationAuthorization" to "authorizedWhenInUse"))
+        assertEquals(RemoteLocation.Foreground, active.permission)
+        assertEquals(s.backgroundProtectionAudioActive + " · " + s.androidBackgroundProtectionNeedsAlways,
+            active.description(s, active.permission))
+        assertEquals(s.backgroundProtectionOff, LocalProtection(emptyMap()).description(s, null))
+        assertEquals(s.backgroundProtectionReady,
+            LocalProtection(mapOf("audioEnabled" to true)).description(s, null))
+    }
+
     @Test fun remoteProtectionBalancesOnlyRealVisibilityChangesAndRetiresBeforeLastStop() {
         val events = mutableListOf<String>()
         val service = object : RemoteProtectionHost {
