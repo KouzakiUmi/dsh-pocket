@@ -331,6 +331,19 @@ class ChatTimelineTest {
         rule.runOnIdle { assertFalse(dismissed) }
     }
 
+    @Test fun teamTaskTogglesFromHistoricalStatusToOriginalReceipt() {
+        val task = ToolChatItem("team", "team_task_get", """{"task_id":"t1"}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("""{"id":"t1","subject":"Review","revision":7,"status":"deleted"}""")))
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatTimeline(listOf(task), buildChatTimelineLabels(L10n.forTag("en"))) }
+        }
+        rule.onNodeWithText("Review · Deleted").assertExists()
+        rule.onNodeWithTag("chat_item-tteam-tool").performClick()
+        rule.onNodeWithText("Revision · 7", substring = true).assertExists()
+        rule.onNodeWithTag("chat_item-tteam-plan-wire").performScrollTo().performClick()
+        rule.onNodeWithText("\"revision\":7", substring = true).assertExists()
+    }
+
     @Test fun standaloneImageReadAndFoldedToolThumbnailsOpenTheirOriginalAttachments() {
         fun tool(id: String, name: String, image: String) =
             ToolChatItem(id, name, "{}", ToolStatus.SUCCEEDED, resultParts = listOf(ImagePart(ImageAttachment(image, "image/png"))))

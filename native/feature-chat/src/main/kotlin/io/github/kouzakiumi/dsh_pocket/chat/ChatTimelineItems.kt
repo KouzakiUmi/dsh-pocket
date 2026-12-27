@@ -454,7 +454,9 @@ private fun ToolMessage(
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
-    val plan = remember(item, labels.visualStrings) { labels.visualStrings?.let { planToolText(item, it) } }
+    val plan = remember(item, labels.visualStrings) {
+        labels.visualStrings?.let { planToolText(item, it) ?: teamToolText(item, it) }
+    }
     val summary = remember(item, plan) {
         if (plan == null) chatToolSummary(item)
         else ChatToolSummary(plan.title, plan.summary.takeIf { it.isNotBlank() })
@@ -574,7 +576,7 @@ private fun ToolMessage(
                 if (brokenCard && language != null) {
                     Text(language.plugViewInvalid, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                val arguments = plan?.arguments?.takeIf(String::isNotBlank) ?: item.arguments
+                val arguments = plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: item.arguments
                 if (arguments.isNotBlank()) {
                     BoundedMessage(arguments, labels) {
                         Text(
