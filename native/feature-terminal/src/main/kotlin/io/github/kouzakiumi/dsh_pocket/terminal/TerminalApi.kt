@@ -83,7 +83,7 @@ class TerminalApi(private val carrier: DshCarrier, private val current: () -> Bo
                     put("id", id)
                     put("cols", cols)
                     put("rows", rows)
-                    if (shellPath != null) put("shellPath", shellPath)
+                    if (owner != HOST_TERMINAL_OWNER && shellPath != null) put("shellPath", shellPath)
                     if (owner == HOST_TERMINAL_OWNER && cwd != null) put("cwd", cwd)
                 }
             },

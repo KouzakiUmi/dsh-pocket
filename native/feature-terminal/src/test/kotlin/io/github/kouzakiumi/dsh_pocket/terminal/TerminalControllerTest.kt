@@ -31,6 +31,9 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
     val calls = mutableListOf<Pair<String, JsonObject>>()
     var listed = """[{"id":"t1","title":"bash","cols":80,"rows":24}]"""
     var suspendWrite: CompletableDeferred<Unit>? = null
+    var availableShells = """[{"name":"bash","path":"/bin/bash"}]"""
+    var delayedShells: CompletableDeferred<String>? = null
+    var shellFailure = false
     var createError: DshRemoteException? = null
     var hostCapability: DshRpcResult = DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
     val links = mutableListOf<Link>()
@@ -80,6 +83,10 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
         if (endpoint.endsWith("/write")) suspendWrite?.await()
         if (endpoint.endsWith("/create")) createError?.let { return DshRpcResult.Error(it) }
         val reply = when {
+            endpoint == "terminal/shells" -> {
+                check(!shellFailure)
+                delayedShells?.await() ?: availableShells
+            }
             endpoint.endsWith("/list") -> listed
             endpoint.endsWith("/create") -> """{"id":"new","title":"sh","cols":80,"rows":24}"""
             else -> "{}"
@@ -91,6 +98,14 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
 }
 
 class TerminalControllerTest {
+    private class Choices(var saved: String? = "/bin/bash", var pixels: Double? = 15.5) : TerminalPreferences {
+        var shellReads = 0
+        override suspend fun shell() = saved.also { shellReads++ }
+        override suspend fun fontSize() = pixels
+        override suspend fun rememberShell(path: String) { saved = path }
+        override suspend fun rememberSize(size: Double) { pixels = size }
+    }
+
     private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
     private lateinit var carrier: FakeCarrier
     private lateinit var controller: TerminalController
@@ -134,6 +149,73 @@ class TerminalControllerTest {
         start { listed = "[]" }
         assertEquals("new", tab.id)
         assertEquals(1, calls("terminal/create").size)
+    }
+
+    @Test fun shellMenuAndAutomaticCreationShareOnlyTheCurrentHostsList() {
+        val saved = Choices()
+        carrier = FakeCarrier().apply { listed = "[]" }
+        controller = TerminalController(TerminalApi(carrier), "session", scope, Dispatchers.Unconfined,
+            preferences = saved) { "new" }
+        controller.load()
+        assertEquals(15.5, controller.state.value.fontSize, 0.0)
+        assertEquals("/bin/bash", (calls("terminal/create").single().second["request"] as JsonObject).text("shellPath"))
+        controller.loadShells()
+        controller.loadShells()
+        assertEquals(1, calls("terminal/shells").size)
+        controller.create("/unknown")
+        assertEquals(1, calls("terminal/create").size)
+        controller.resizeFont(21.29)
+        controller.shutdown()
+        assertEquals(21.5, requireNotNull(saved.pixels), 0.0)
+        assertEquals(24.0, terminalPinchSize(40.0), 0.0)
+        assertEquals(8.0, terminalPinchSize(2.0), 0.0)
+        assertEquals(13.0, terminalFontSize(Double.NaN), 0.0)
+    }
+
+    @Test fun aLateShellLookupCannotStartThePreviousTabOrReplaceTheNewList() {
+        val deferred = CompletableDeferred<String>()
+        carrier = FakeCarrier().apply { listed = "[]"; delayedShells = deferred }
+        controller = TerminalController(TerminalApi(carrier), "session", scope, Dispatchers.Unconfined,
+            preferences = Choices()) { "new" }
+        controller.load()
+        assertTrue(calls("terminal/create").isEmpty())
+        carrier.delayedShells = null
+        carrier.availableShells = """[{"name":"fish","path":"/usr/bin/fish"}]"""
+        controller.load()
+        deferred.complete("""[{"name":"bash","path":"/bin/bash"}]""")
+        controller.loadShells()
+        assertEquals("/usr/bin/fish", controller.state.value.shells.single().path)
+        assertEquals(2, calls("terminal/shells").size)
+        assertFalse("shellPath" in (calls("terminal/create").single().second["request"] as JsonObject))
+    }
+
+    @Test fun shellFailureCanBeRetriedAndAnExplicitPickIsRemembered() {
+        val saved = Choices(null)
+        carrier = FakeCarrier().apply { shellFailure = true }
+        controller = TerminalController(TerminalApi(carrier), "session", scope, Dispatchers.Unconfined,
+            preferences = saved) { "new" }
+        controller.load()
+        controller.loadShells()
+        assertTrue(controller.state.value.shellsFailed)
+        carrier.shellFailure = false
+        controller.loadShells()
+        assertFalse(controller.state.value.shellsFailed)
+        controller.create("/bin/bash")
+        assertEquals("/bin/bash", saved.saved)
+        assertEquals("/bin/bash", (calls("terminal/create").single().second["request"] as JsonObject).text("shellPath"))
+    }
+
+    @Test fun hostTerminalsNeverReadOrForwardTheSavedShell() {
+        val saved = Choices()
+        carrier = FakeCarrier().apply { listed = "[]" }
+        controller = TerminalController(TerminalApi(carrier), HOST_TERMINAL_OWNER, scope, Dispatchers.Unconfined,
+            preferences = saved) { "new" }
+        controller.load()
+        controller.loadShells()
+        controller.create("/bin/bash")
+        assertEquals(0, saved.shellReads)
+        assertTrue(calls("terminal/shells").isEmpty())
+        assertFalse("shellPath" in (calls("hostTerminal/create").single().second["request"] as JsonObject))
     }
 
     private fun openAgent(origin: AgentTerminal) {

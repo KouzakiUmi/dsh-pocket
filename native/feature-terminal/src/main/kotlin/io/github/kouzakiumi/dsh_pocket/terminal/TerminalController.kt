@@ -6,15 +6,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class TerminalPhase { STARTING, CONNECTING, LIVE, ENDED, DISCONNECTED, MISSING, FAILED }
@@ -45,6 +50,9 @@ data class TerminalUiState(
     val alternate: Boolean = false,
     /** Scrollback and screen of the selected terminal. */
     val lines: List<TermLine> = emptyList(),
+    val fontSize: Double = 13.0,
+    val loadingShells: Boolean = false,
+    val shellsFailed: Boolean = false,
 ) {
     val current: TerminalTab? get() = tabs.firstOrNull { it.id == selected }
 }
@@ -75,6 +83,7 @@ class TerminalController(
     // Parse and snapshot one screen serially, away from Android's main dispatcher.
     private val parser: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val origin: AgentTerminal? = null,
+    private val preferences: TerminalPreferences? = null,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     private val mutable = MutableStateFlow(TerminalUiState())
@@ -87,18 +96,33 @@ class TerminalController(
     private var attached: Attached? = null
     private val holds = HashMap<String, Hold>()
     private val shellChoices = HashMap<String, String?>()
+    private var preferredShell: String? = null
+    private var shellCache: List<TerminalShell>? = null
+    private var shellLoad = Mutex()
+    private var savingSize: Job? = null
+    private var preferencesRead = false
     private var epoch = 0
 
     fun load() {
         val read = ++epoch
+        shellLoad = Mutex()
+        shellCache = null
         detach()
         if (!api.supports(owner)) {
             mutable.value = TerminalUiState(loading = false, unsupported = true)
             return
         }
-        mutable.update { it.copy(loading = true, failure = null) }
+        mutable.update { it.copy(loading = true, failure = null, shells = emptyList(), loadingShells = false, shellsFailed = false) }
         scope.launch {
             try {
+                if (!preferencesRead && preferences != null) {
+                    val size = terminalFontSize(optional { preferences.fontSize() })
+                    val path = if (owner == HOST_TERMINAL_OWNER) null else optional { preferences.shell() }
+                    if (read != epoch || !api.supports(owner)) return@launch
+                    preferredShell = path
+                    mutable.update { it.copy(fontSize = size) }
+                    preferencesRead = true
+                }
                 val limits = api.environment(owner)
                 val listed = api.list(owner)
                 if (read != epoch) return@launch
@@ -131,24 +155,55 @@ class TerminalController(
         }
     }
 
+    private suspend fun <T> optional(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) { null }
+
+    private suspend fun installedShells(read: Int): List<TerminalShell> = shellLoad.withLock {
+        if (read != epoch || owner == HOST_TERMINAL_OWNER || !api.supports(owner)) return@withLock emptyList()
+        shellCache?.let { return@withLock it }
+        val result = api.shells(owner)
+        currentCoroutineContext().ensureActive()
+        if (read != epoch || !api.supports(owner)) return@withLock emptyList()
+        result.also { shellCache = it }
+    }
+
     fun loadShells() {
+        if (mutable.value.loadingShells || !api.supports(owner)) return
+        val read = epoch
+        mutable.update { it.copy(loadingShells = true, shellsFailed = false) }
         scope.launch {
-            val shells = try {
-                api.shells(owner)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // The default shell is still offered.
-                emptyList()
+            val options = optional { installedShells(read) }
+            if (read == epoch && api.supports(owner)) mutable.update {
+                it.copy(shells = options.orEmpty(), loadingShells = false, shellsFailed = options == null)
             }
-            mutable.update { it.copy(shells = shells) }
+        }
+    }
+
+    fun resizeFont(value: Double) {
+        val size = terminalPinchSize(value)
+        if (size == mutable.value.fontSize) return
+        mutable.update { it.copy(fontSize = size) }
+        val store = preferences ?: return
+        savingSize?.cancel()
+        savingSize = scope.launch {
+            delay(400)
+            savingSize = null
+            optional { store.rememberSize(size) }
         }
     }
 
     fun create(shellPath: String? = null) = createTab(shellPath, null)
 
     private fun createTab(shellPath: String?, input: String?) {
-        if (mutable.value.loading || mutable.value.unsupported) return
+        if (mutable.value.loading || mutable.value.unsupported || !api.supports(owner)) return
+        if (shellPath != null) {
+            if (owner == HOST_TERMINAL_OWNER || shellCache.orEmpty().none { it.path == shellPath }) return
+            preferredShell = shellPath
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { optional { preferences?.rememberShell(shellPath) } }
+        }
         val id = newId()
         shellChoices[id] = shellPath
         detach()
@@ -228,6 +283,12 @@ class TerminalController(
 
     /** Detaches and releases everything; the programs keep running. */
     fun shutdown() {
+        if (savingSize?.isActive == true) {
+            savingSize?.cancel()
+            savingSize = null
+            val size = mutable.value.fontSize
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { optional { preferences?.rememberSize(size) } }
+        }
         epoch++
         detach()
         holds.keys.toList().forEach(::release)
@@ -249,10 +310,18 @@ class TerminalController(
 
     private fun start(id: String, input: String? = null) {
         update(id) { it.copy(phase = TerminalPhase.STARTING, failure = null) }
+        val read = epoch
         scope.launch {
             try {
+                val preferred = preferredShell
+                if (shellChoices[id] == null && preferred != null && owner != HOST_TERMINAL_OWNER) {
+                    val options = optional { installedShells(read) }
+                    if (read != epoch || id !in shellChoices || !api.supports(owner)) return@launch
+                    shellChoices[id] = preferred.takeIf { path -> options.orEmpty().any { it.path == path } }
+                }
                 val (width, height) = environment.size(columns, rows)
                 val info = api.create(owner, id, width, height, shellChoices[id], origin?.cwd)
+                if (read != epoch || !api.supports(owner)) return@launch
                 check(info.id == id)
                 if (mutable.value.tabs.none { it.id == id }) {
                     // Closed while starting: end what was just created.
@@ -264,6 +333,7 @@ class TerminalController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                if (read != epoch || !api.supports(owner)) return@launch
                 val failure = failureOf(error).let { if (error is DshRemoteException && it == TerminalFailure.OFFLINE) TerminalFailure.START else it }
                 update(id) { it.copy(phase = TerminalPhase.FAILED, failure = failure) }
             }

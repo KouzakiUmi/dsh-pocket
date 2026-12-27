@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -48,6 +49,7 @@ data class TerminalScreenActions(
     val onPaste: (String) -> Boolean = { false },
     val onKey: (TerminalKey) -> Unit = {},
     val onResize: (columns: Int, rows: Int) -> Unit = { _, _ -> },
+    val onFontSize: (Double) -> Unit = {},
 )
 
 object TerminalTags {
@@ -160,21 +162,29 @@ private fun Header(state: TerminalUiState, strings: L10n, actions: TerminalScree
                     Modifier.testTag(TerminalTags.New),
                 ) { Text(strings.botsTerminalNew) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(strings.botsTerminalDefaultShell) },
-                        onClick = {
-                            menu = false
-                            actions.onCreate(null)
-                        },
-                    )
-                    for (shell in state.shells) {
-                        DropdownMenuItem(
-                            text = { Text(shell.name) },
-                            onClick = {
-                                menu = false
-                                actions.onCreate(shell.path)
-                            },
+                    when {
+                        state.loadingShells -> CircularProgressIndicator(Modifier.padding(16.dp))
+                        state.shellsFailed -> DropdownMenuItem(
+                            text = { Text(strings.botsTerminalShellFailed + " · " + strings.commonRetry) },
+                            onClick = actions.onLoadShells,
                         )
+                        state.shells.isEmpty() -> DropdownMenuItem(
+                            text = { Text(strings.botsTerminalDefaultShell) },
+                            onClick = { menu = false; actions.onCreate(null) },
+                        )
+                        else -> {
+                            for (shell in state.shells) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(shell.name)
+                                            Text(shell.path, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
+                                    onClick = { menu = false; actions.onCreate(shell.path) },
+                                )
+                            }
+                        }
                     }
                 }
             }
