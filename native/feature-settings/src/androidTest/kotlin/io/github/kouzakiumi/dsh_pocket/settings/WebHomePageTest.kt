@@ -207,6 +207,7 @@ class WebHomePageTest {
 
     @Test fun compactKeyboardRaisesTheRootAndSettingsThenRestoresTheirBounds() {
         assertIsolatedScript("""
+            requestAnimationFrame(function() {
             const root = document.getElementById("root");
             const layer = document.createElement("div");
             layer.setAttribute("role","presentation");
@@ -214,18 +215,21 @@ class WebHomePageTest {
             layer.innerHTML='<div role="dialog" aria-modal="true"></div>';
             document.body.appendChild(layer);
             ${WebChrome.Seat.layout()}
-            const bottom=root.getBoundingClientRect().bottom;
-            let ok=bottom>120 && layer.getBoundingClientRect().top===45;
+            const bounds = () => [root.getBoundingClientRect().bottom, layer.getBoundingClientRect().top,
+                layer.getBoundingClientRect().bottom, document.documentElement.hasAttribute("data-dsh-app-compact")];
+            const seat=bounds();
             ${WebChrome.Compact.layout(96)}
-            ok=ok && document.documentElement.hasAttribute("data-dsh-app-compact")
-                && Math.abs(root.getBoundingClientRect().bottom-bottom+96)<1
-                && Math.abs(layer.getBoundingClientRect().bottom-bottom+96)<1;
+            const compact=bounds();
             ${WebChrome.Drawer.layout()}
-            ok=ok && !document.documentElement.hasAttribute("data-dsh-app-compact")
-                && root.getBoundingClientRect().bottom===bottom
-                && layer.getBoundingClientRect().top===56
-                && layer.getBoundingClientRect().bottom===bottom;
-            document.title=ok ? "booted" : "unsafe";
+            const drawer=bounds();
+            // Rectangles use fractional CSS pixels at the emulator's non-integer density.
+            const at = (value,expected) => Math.abs(value-expected)<1;
+            const bottom=seat[0];
+            const ok=bottom>120 && at(seat[1],45) && at(seat[2],bottom) && !seat[3]
+                && at(compact[0],bottom-96) && at(compact[1],0) && at(compact[2],bottom-96) && compact[3]
+                && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3];
+            document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,innerHeight,devicePixelRatio]);
+            });
         """)
     }
 
@@ -247,7 +251,7 @@ class WebHomePageTest {
                     settings.blockNetworkLoads = true
                     webChromeClient = object : WebChromeClient() {
                         override fun onReceivedTitle(view: WebView, title: String?) {
-                            if (title == "booted" || title == "unsafe") result.set(title)
+                            if (title == "booted" || title?.startsWith("unsafe") == true) result.set(title)
                         }
                     }
                     doOnLayout { loadDataWithBaseURL("https://web.invalid/", html, "text/html", "UTF-8", null) }
