@@ -293,6 +293,7 @@ internal fun decodeShare(raw: String, strings: L10n, expected: ShareLink? = null
         val row = rawRow.jsonObject
         val type = row.str("type") ?: return@mapNotNull null
         val text = when (type) {
+            "turn" -> ""
             "user", "reply", "notice", "goal" -> row.str("text")
             "tool" -> listOfNotNull(row.str("name"), row.str("summary"), row.str("status"), row.str("result")?.limit(64000))
                 .joinToString("\n")
