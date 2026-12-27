@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.noise.identityFingerprint
 import java.util.TimeZone
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
@@ -51,7 +52,11 @@ internal suspend fun connectRelay(
         val capabilities = describe(rpc, compact)
         currentCoroutineContext().ensureActive()
         if (!current() || rpc.lost.value) throw RelayFailure("CLIENT_CLOSED")
-        val carrier = RelayCarrier(rpc, capabilities, fresh.version, current)
+        val peer = BackupPeer(
+            account.api.origin, host.id, host.name, identityFingerprint(host.key).chunked(4).joinToString(" "),
+            phone.device.id,
+        )
+        val carrier = RelayCarrier(rpc, capabilities, fresh.version, current, peer)
         carrier.watchAccount(account.changes, generation)
         return RelaySession(host.id, carrier)
     } catch (failure: Throwable) {

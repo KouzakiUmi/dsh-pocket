@@ -38,10 +38,12 @@ internal class RelayCarrier(
     private val negotiated: Set<String>,
     private val version: String?,
     private val valid: () -> Boolean = { true },
+    backupPeer: BackupPeer? = null,
 ) : WorkspaceFileUploadCarrier {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val transfers = RelayTransfers(rpc, negotiated)
     private val closed = AtomicBoolean()
+    internal val backup = backupPeer?.let { WorkspaceBackupTransfer(rpc, negotiated, it, ::current) }
     private val streams = mutableMapOf<String, Stream>()
     private val links = mutableSetOf<Link>()
     private val buffered = AtomicInteger()
