@@ -39,7 +39,12 @@ class MarketEngagementTest {
             "risk":{"level":"low","flags":[]}}}}""").jsonObject
         val pin = parseMarket(index, sidecar, "en", "2.3.25").single()
         val code = marketShareCode(pin)
-        val link = checkNotNull(parseLink("https://go.chimneys.ai/share/#p=$code"))
+        val communityEntry = pin.copy(listed = false)
+        val webLink = checkNotNull(marketShareLink(communityEntry, code))
+        val link = checkNotNull(parseLink(webLink))
+        assertNull(marketShareLink(communityEntry, "x".repeat(1801)))
+        val matrix = shareQrMatrix(webLink)
+        assertTrue(matrix.width == matrix.height && matrix.width >= 21)
         val strings = L10n.forTag("en")
         assertEquals(strings.pluginsPluginShareTitle, decodeShare(checkNotNull(link.code), strings, link).title)
         assertTrue(runCatching { marketShareCode(pin.copy(target = MarketTarget("1.0.0", "file:/data/db"))) }.isFailure)

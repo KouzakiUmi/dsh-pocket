@@ -46,6 +46,8 @@ internal data class MarketEntry(
     val features: List<String> = emptyList(),
     val screenshots: List<String> = emptyList(),
     val listed: Boolean = false,
+    val stars: Long? = null,
+    val homepage: String? = null,
 ) {
     val version get() = target.version
     fun allowsInstall(over: PluginBundle?): Boolean {
@@ -201,6 +203,12 @@ internal fun parseMarket(
         val tags = metadata?.strings("labels").orEmpty().distinct().mapNotNull(labels::get)
         val go = details?.get("dshGo") as? JsonObject
         val features = go?.strings("features").orEmpty()
+        val homepage = listOfNotNull(plugin.text("homepage"), (plugin["repository"] as? JsonObject)?.text("url"))
+            .firstOrNull { raw ->
+                raw.length <= 1024 && runCatching {
+                    URI(raw).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+                }.getOrDefault(false)
+            }
         val search = listOfNotNull(name, plugin.text("author"), category, names?.all, desc?.all, tag?.title?.all,
             LocalizedPluginText.fromJson(plugin["title"])?.all, LocalizedPluginText.fromJson(plugin["description"])?.all,
             metadata?.strings("keywords"), metadata?.strings("labels"), tags.mapNotNull { it.title?.all }, features)
@@ -225,6 +233,9 @@ internal fun parseMarket(
             },
             category = tag, tags = tags, author = plugin.text("author"), features = features,
             listed = details != null,
+            stars = ((metadata?.get("sortKeys") as? JsonObject)?.get("stars") as? JsonPrimitive)
+                ?.longOrNull?.takeIf { it >= 0 },
+            homepage = homepage,
             screenshots = details?.strings("screenshots").orEmpty().filter { raw ->
                 runCatching { URI(raw).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }
                     .getOrDefault(false)

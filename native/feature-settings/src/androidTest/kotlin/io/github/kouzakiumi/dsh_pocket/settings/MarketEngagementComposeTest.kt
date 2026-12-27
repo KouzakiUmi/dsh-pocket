@@ -16,6 +16,23 @@ class MarketEngagementComposeTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.forTag("en")
 
+    @Test fun imageCardUsesThePublicScopedLinkAndOriginalExportWidth() {
+        val entry = MarketEntry(
+            "@dsh-go/test", "Example", "Sample description", "", MarketTarget("1.2.0", "@dsh-go/test@1.2.0"),
+            false, "low", emptyList(), null, null, emptyList(), true, listed = true,
+        )
+        val link = checkNotNull(marketShareLink(entry, "unused"))
+        assertEquals("https://go.chimneys.ai/p/%40dsh-go%2Ftest", link)
+        assertEquals(entry.name, marketPluginLinkName(link))
+        val card = marketImage(entry, link, s, androidx.compose.material3.lightColorScheme())
+        try {
+            assertEquals(1170, card.width)
+            assertTrue(card.height > 900)
+        } finally {
+            card.recycle()
+        }
+    }
+
     @Test fun pendingLikeCannotRepeatAndRateLimitRestoresTheOriginalChoice() {
         val reply = CompletableDeferred<MarketVote>()
         val requests = AtomicInteger()
