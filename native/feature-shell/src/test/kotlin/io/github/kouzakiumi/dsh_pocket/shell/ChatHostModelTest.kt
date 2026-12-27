@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
+import io.github.kouzakiumi.dsh_pocket.chat.TurnRecovery
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
@@ -51,6 +52,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun explicitRecoveryReusesOneRequestAndReleasesOnARealNewRunOrAChangedEnding(): Unit = runBlocking {
+        val ledger = ComposerPromptLedger<RecoveryTarget>()
+        val target = RecoveryTarget(9, "error", 2, 100, 200)
+        val mode = TurnRecovery.RepeatText
+        var request = ""
+        assertTrue(runCatching {
+            ledger.submit("a", target, mode) { id ->
+                request = id
+                assertEquals(ComposerReceipt.Sending, ledger.state("a", target, mode))
+                assertFalse(ledger.submit("a", target, mode) { error("concurrent replay") })
+                throw DshTransportException("lost")
+            }
+        }.isFailure)
+        assertEquals(ComposerReceipt.Unknown, ledger.state("a", target, mode))
+        assertFalse(ledger.submit("a", target, TurnRecovery.Rerun) { error("changed method") })
+        assertNull(ledger.state("b", target, mode))
+        assertTrue(ledger.submit("a", target, mode) { assertEquals(request, it) })
+        assertEquals(ComposerReceipt.Accepted, ledger.state("a", target, mode))
+        assertFalse(ledger.submit("a", target, mode) { error("accepted twice") })
+        assertTrue(ledger.submit("a", target.copy(end = 300), mode) { assertNotEquals(request, it) })
+        ledger.advanced("a")
+        assertTrue(ledger.submit("a", target.copy(end = 300), TurnRecovery.Rerun) { assertNotEquals(request, it) })
+        val again = target.copy(seq = 11)
+        assertTrue(runCatching {
+            ledger.submit("a", again, mode) { throw DshRemoteException("rejected", "test") }
+        }.isFailure)
+        assertNull(ledger.state("a", again, mode))
+        assertTrue(ledger.submit("a", again, mode) { ledger.advanced("a") })
+        assertNull(ledger.state("a", again, mode))
+    }
+
     @Test fun replyPromptLocksSurviveLostReceiptsAndOnlyARejectionAllowsResubmission(): Unit = runBlocking {
         val ledger = ComposerReplyPrompts()
         var request = ""
