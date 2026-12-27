@@ -856,7 +856,12 @@ class NativeChatDeviceTest {
             node("hive-room-back").performClick()
             node("hive-home").assertExists()
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-            node("composer-field").assertExists()
+            // The host sheet was presented over the drawer. Dismissing Hive
+            // returns to that drawer, where the selected conversation changed.
+            node("home-session-member").assertIsSelected()
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            compose.waitUntil(10_000) { gone("home-sidebar") }
+            node("composer-field").assertIsDisplayed()
             assertEquals("member", take(selectedSessions))
             assertTrue(prompts.isEmpty())
         }

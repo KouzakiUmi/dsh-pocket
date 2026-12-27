@@ -339,9 +339,12 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 if (model.inbox.current == null) model.inbox.offer(ShellEntry.Guide(topic, question))
             }
         }
-        CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles) {
+        val motion = remember(options.animations, options.chat.motion.fluid) {
+            ShellPageMotion(options.animations, options.chat.motion.fluid)
+        }
+        CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles,
+            LocalPageMotion provides motion) {
         HostUiBox(ui, model.hostUi.restored) {
-            val motion = ShellPageMotion(options.animations, options.chat.motion.fluid)
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { motion.enter(pop = false) },
                 exitTransition = { motion.exit(pop = false) },

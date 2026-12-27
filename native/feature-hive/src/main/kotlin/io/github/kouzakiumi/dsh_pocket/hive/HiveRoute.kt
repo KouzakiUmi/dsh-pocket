@@ -40,6 +40,9 @@ fun HiveRoute(
     privateLog: HivePrivateLog? = null,
     onNewMemberChat: ((String) -> Unit)? = null,
 ) {
+    // A new feed client is created when this back stack entry comes back. Save only
+    // the location outside key(client), never editor contents or a previous login.
+    val location = rememberHiveLocation(initialRoom)
     if (!mesh.loaded) {
         HiveRoomScreen(HiveRoomScreenState(loading = true), strings, HiveRoomCallbacks(onBack = onBack), modifier)
         return
@@ -49,10 +52,20 @@ fun HiveRoute(
     CompositionLocalProvider(LocalHiveAcross provides mesh, LocalHivePrivateLog provides privateLog) {
         key(client) {
             HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost,
-                initialRoom, defaultCwd, onNewMemberChat)
+                initialRoom, defaultCwd, onNewMemberChat, location)
         }
     }
 }
+
+internal class HiveLocation(
+    val host: MutableState<String?>, val room: MutableState<String?>,
+)
+
+@Composable
+private fun rememberHiveLocation(initial: String?) = HiveLocation(
+    rememberSaveable(initial) { mutableStateOf<String?>(null) },
+    rememberSaveable(initial) { mutableStateOf<String?>(null) },
+)
 
 private data class StopTarget(val room: String, val name: String, val member: HiveMemberStop? = null)
 
@@ -69,6 +82,7 @@ internal fun HiveConnected(
     initialRoom: String? = null,
     defaultCwd: String? = null,
     onNewMemberChat: ((String) -> Unit)? = null,
+    location: HiveLocation = rememberHiveLocation(initialRoom),
 ) {
     // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
@@ -93,8 +107,8 @@ internal fun HiveConnected(
 
     // The hive feed and room feeds arrive independently. Never substitute the
     // first announced room for either the overview or a pending deep link.
-    var savedHost by rememberSaveable(initialRoom) { mutableStateOf<String?>(null) }
-    var savedRoom by rememberSaveable(initialRoom) { mutableStateOf<String?>(null) }
+    var savedHost by location.host
+    var savedRoom by location.room
     var selectedRoomId by remember(client, host.id, initialRoom) {
         mutableStateOf(if (host.id.isNotBlank() && savedHost == host.id) savedRoom else initialRoom)
     }

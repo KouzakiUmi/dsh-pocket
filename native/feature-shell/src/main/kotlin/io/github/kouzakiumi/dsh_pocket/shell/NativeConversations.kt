@@ -441,7 +441,7 @@ private fun HostDestinations(
         )
     }
     val firstPage = remember(menu?.page) { menu?.page?.menuRoute() ?: ChatListRoute() }
-    val motion = ShellPageMotion(options.animations, options.chat.motion.fluid)
+    val motion = LocalPageMotion.current
     NavHost(nav, startDestination = firstPage,
         enterTransition = { motion.enter(pop = false) },
         exitTransition = { motion.exit(pop = false) },
@@ -1652,7 +1652,7 @@ private fun ChatListContent(
         // Keep the catalogue in this window. A dialog window stays above pushed
         // destinations during the transition and obscures their first frames.
         androidx.activity.compose.BackHandler(enabled = catalogueOpen) { features = false }
-        val catalogueMotion = ShellPageMotion(!reducedMotion, LocalChatPreferences.current.motion.fluid)
+        val catalogueMotion = LocalPageMotion.current
         androidx.compose.animation.AnimatedVisibility(
             visible = catalogueOpen,
             enter = catalogueMotion.enter(pop = false),

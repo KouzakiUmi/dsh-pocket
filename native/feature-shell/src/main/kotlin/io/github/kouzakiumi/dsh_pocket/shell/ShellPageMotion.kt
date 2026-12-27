@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 
+internal val LocalPageMotion = androidx.compose.runtime.staticCompositionLocalOf { ShellPageMotion(false, false) }
+
 /** Flutter 2.3.25 AppMotion.push, pushFluid and _Recede. Both navigation stacks use this. */
 internal class ShellPageMotion(enabled: Boolean, fluid: Boolean) {
     val duration = when {

@@ -166,13 +166,25 @@ internal fun RemoteHostPicker(
                 }
             }
         }
-        Destination.BACKUP -> WorkspaceBackupPage(source, strings, ::leavePage,
-            current = { page == Destination.BACKUP && model.carrier === source && (source == null || model.owns(source)) },
-            onChanged = { if (source != null && model.owns(source)) model.refresh() })
-        Destination.DEVICES -> DevicesPage(source, strings, ::leavePage,
-            current = { page == Destination.DEVICES && source != null && model.owns(source) })
-        Destination.CONSOLE -> RemoteConsole(strings, ::leavePage)
         else -> Unit
+    }
+    val motion = LocalPageMotion.current
+    androidx.compose.animation.AnimatedVisibility(
+        visible = page == Destination.BACKUP || page == Destination.DEVICES || page == Destination.CONSOLE,
+        enter = motion.enter(pop = false), exit = motion.exit(pop = true),
+    ) {
+        // Hold the outgoing content until it leaves the screen. The callbacks keep using
+        // the live page so a departing editor cannot start work on the new destination.
+        val previousPage = remember { page }
+        when (page ?: previousPage) {
+            Destination.BACKUP -> WorkspaceBackupPage(source, strings, ::leavePage,
+                current = { page == Destination.BACKUP && model.carrier === source && (source == null || model.owns(source)) },
+                onChanged = { if (source != null && model.owns(source)) model.refresh() })
+            Destination.DEVICES -> DevicesPage(source, strings, ::leavePage,
+                current = { page == Destination.DEVICES && source != null && model.owns(source) })
+            Destination.CONSOLE -> RemoteConsole(strings, ::leavePage)
+            else -> Unit
+        }
     }
 }
 
@@ -378,7 +390,10 @@ internal fun RemoteComputerRows(
 
 @Composable
 internal fun RemoteDirectoryFrame(history: SaveableStateHolder, visible: Boolean, content: @Composable () -> Unit) {
-    if (visible) history.SaveableStateProvider("remote-directory", content)
+    val motion = LocalPageMotion.current
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible, enter = motion.enter(pop = true), exit = motion.exit(pop = false),
+    ) { history.SaveableStateProvider("remote-directory", content) }
 }
 
 @Composable
