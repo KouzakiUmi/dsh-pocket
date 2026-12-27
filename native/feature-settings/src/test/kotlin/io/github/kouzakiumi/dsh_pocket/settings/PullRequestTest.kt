@@ -1,7 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import okhttp3.FormBody
 import okhttp3.Headers
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,7 +17,120 @@ class PullRequestTest {
 
     private fun reply(code: Int = 200, text: String? = null, vararg headers: Pair<String, String>) =
         PullReply(code, Headers.Builder().apply { for ((k, v) in headers) add(k, v) }.build(),
-            text?.let(Json::parseToJsonElement))
+            text?.let { Json.parseToJsonElement(it) })
+
+    private class PrSecrets(var value: String? = null) : SecretStore {
+        var failDelete = false
+        var afterWrite = {}
+        private fun verify(key: String) = assertEquals("github.pulls.account.v1", key)
+        override suspend fun read(key: String): String? { verify(key); return value }
+        override suspend fun write(key: String, value: String) { verify(key); this.value = value; afterWrite() }
+        override suspend fun delete(key: String) { verify(key); check(!failDelete); value = null }
+        override suspend fun readAll(): Map<String, String> = error("do not inspect other grants")
+        override suspend fun deleteAll(): Unit = error("do not delete other grants")
+        override suspend fun contains(key: String): Boolean = error("unexpected access")
+    }
+
+    private val code = """{"verification_uri":"https://github.com/login/device","device_code":"device","user_code":"A-B","expires_in":900}"""
+
+    @Test fun deviceGrantIsExplicitAndPrivateSlowDownAndSignOutMatchOriginal(): Unit = runBlocking {
+        val secrets = PrSecrets()
+        var polls = 0
+        val delays = mutableListOf<Long>()
+        val account = PullAccount(secrets, PullTransport { request ->
+            val path = request.url.encodedPath
+            if (path == "/user") {
+                assertEquals("api.github.com", request.url.host)
+                assertEquals("Bearer test_grant", request.header("Authorization"))
+                reply(200, """{"id":1,"login":"me"}""")
+            } else {
+                assertNull(request.header("Authorization"))
+                assertEquals("github.com", request.url.host)
+                val form = request.body as FormBody
+                val fields = (0 until form.size).associate { form.name(it) to form.value(it) }
+                if (path == "/login/device/code") {
+                    assertEquals("repo", fields["scope"])
+                    reply(200, code)
+                } else {
+                    assertEquals("/login/oauth/access_token", path)
+                    assertEquals("device", fields["device_code"])
+                    reply(200, when (++polls) {
+                        1 -> """{"error":"slow_down"}"""
+                        2 -> """{"error":"authorization_pending"}"""
+                        else -> """{"access_token":"test_grant"}"""
+                    })
+                }
+            }
+        }, wait = { delays.add(it) })
+        account.restore()
+        assertNull(account.grant)
+        assertEquals(0, polls)
+        account.signIn({ true }) { assertEquals("A-B", it.code) }
+        assertEquals(listOf(5000L, 10000L, 10000L), delays)
+        val grant = checkNotNull(account.grant)
+        assertEquals("me", grant.login)
+        assertFalse(grant.toString().contains("test_grant"))
+        assertNotNull(secrets.value)
+        secrets.failDelete = true
+        assertTrue(runCatching { account.signOut(grant) }.isFailure)
+        assertSame(grant, account.grant)
+        secrets.failDelete = false
+        account.signOut(grant)
+        assertNull(secrets.value)
+        assertNull(account.grant)
+    }
+
+    @Test fun rejectsUntrustedApprovalUrlsAndCancelsWhenPanelLeavesDuringWrite(): Unit = runBlocking {
+        var valid = false
+        var live = true
+        val storage = PrSecrets().apply { afterWrite = { live = false } }
+        val account = PullAccount(storage, PullTransport {
+            reply(200, when (it.url.encodedPath) {
+                "/login/device/code" -> if (valid) code else code.replace("github.com", "github.com@elsewhere.test")
+                "/login/oauth/access_token" -> """{"access_token":"example"}"""
+                "/user" -> """{"id":1,"login":"octo"}"""
+                else -> error("unexpected path")
+            })
+        }, wait = {})
+        account.restore()
+        assertTrue(runCatching { account.signIn({ true }) { error("untrusted") } }.exceptionOrNull() is PullError)
+        valid = true
+        account.signIn({ live }) {}
+        assertNull(account.grant)
+        assertNull(storage.value)
+        live = true
+        assertTrue(runCatching { account.signIn({ live }) { live = false } }.exceptionOrNull() is CancellationException)
+    }
+
+    @Test fun revokedOrReplacedGrantCannotInvalidateTheNextSession(): Unit = runBlocking {
+        val backing = PrSecrets("""{"id":2,"login":"octo","token":"old","refresh_token":"r","expires_at":1}""")
+        var calls = 0
+        val account = PullAccount(backing, PullTransport {
+            assertEquals("github.com", it.url.host)
+            assertNull(it.header("Authorization"))
+            when (++calls) {
+                1 -> throw PullError()
+                2 -> reply(200, """{"access_token":"new","refresh_token":"r2","expires_in":3600}""")
+                else -> reply(400, """{"error":"invalid_grant"}""")
+            }
+        })
+        account.restore()
+        val old = checkNotNull(account.grant)
+        assertTrue(runCatching { account.fresh(old) }.isFailure)
+        assertSame(old, account.grant)
+        account.fresh(old)
+        val next = checkNotNull(account.grant)
+        assertSame(old.session, next.session)
+        assertNotSame(old, next)
+        account.fresh(old, refused = true)
+        assertSame(next, account.grant)
+        assertEquals(2, calls)
+        account.fresh(next, refused = true)
+        assertNull(account.grant)
+        assertNull(backing.value)
+        assertNull(PullGrant.decode("""{"id":1,"login":"x","token":"bad token"}"""))
+        assertNull(PullGrant.decode("""{"id":1,"login":"x","token":"old","refresh_token":false}"""))
+    }
 
     @Test fun detailSupersedesListAndSummarizesReviewMergeChecksAndStatuses(): Unit = runBlocking {
         val api = PullApi(null, PullTransport { request ->
@@ -127,7 +243,7 @@ class PullRequestTest {
     }
 
     @Test fun resolvesExplicitPushUrlOnceWithLongestAliasFirstAndChecksFinalHost(): Unit = runBlocking {
-        suspend fun checkout(rewrite: String) = workspaceGit("/repo") {
+        suspend fun checkout(rewrite: String, repeated: String = "https://later.test/") = workspaceGit("/repo") {
             when (it) {
                 "/repo/.git/HEAD" -> "ref: refs/heads/main"
                 "/repo/.git/config" -> origin + """
@@ -136,7 +252,7 @@ class PullRequestTest {
                     [url "$rewrite"] # alias
                     insteadOf=work:org/
                     insteadOf=something-else:
-                    [url "https://other.test/"] insteadOf=work:org/
+                    [url "$repeated"] insteadOf=work:org/
                     [url "https://other.test/"] insteadOf=git@github.com:
                 """
                 "/repo/.git/refs/heads/main" -> sha
@@ -145,6 +261,8 @@ class PullRequestTest {
         }
         assertEquals("mine/app", checkout("git@github.com:mine/")?.head.toString())
         assertNull(checkout("https://elsewhere.test/mine/"))
+        // Reopening the first base appends to that earlier group, so it wins equal lengths.
+        assertNull(checkout("git@github.com:mine/", repeated = "https://other.test/"))
     }
 
     @Test fun detachedUnsafeOrAbsentCheckoutsDoNotReadArbitraryPaths(): Unit = runBlocking {
