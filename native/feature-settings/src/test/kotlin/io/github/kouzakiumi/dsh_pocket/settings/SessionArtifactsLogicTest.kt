@@ -1,10 +1,120 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionArtifactInput.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import kotlinx.coroutines.*
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.*
 import org.junit.Test
 
 class SessionArtifactsLogicTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun outputsRequireBothGrantsAndStayWithinTwoDownloadTrees() = runBlocking {
+        val root = temporary.newFolder("Download").canonicalFile
+        val local = object : PermissionLocalHost {
+            var enabled = false
+            var granted = true
+            override fun read() = PermissionDevice(enabled, granted, false)
+            override fun canOpenAllFilesSettings() = false
+            override fun setStorage(enabled: Boolean, current: () -> Boolean) = error("read-only")
+            override fun clearLegacyOverride(current: () -> Boolean) = error("read-only")
+            override fun repair(version: String, current: () -> Boolean) = error("read-only")
+        }
+        for (name in listOf("DSH-Go/out.txt", "DSH/a/b/image.jpg", "DSH/a/b/c/too-deep.png",
+            "DSH-Go/.key", "DSH/.folder/missing.jpg", "elsewhere/report.pdf")) {
+            root.resolve(name).apply { parentFile?.mkdirs(); writeText("ok") }
+        }
+        runCatching { Files.createSymbolicLink(root.resolve("DSH-Go/link").toPath(), root.resolve("elsewhere").toPath()) }
+        assertTrue(phoneArtifacts(root, local) { true }.isEmpty())
+        local.enabled = true
+        local.granted = false
+        assertTrue(phoneArtifacts(root, local) { true }.isEmpty())
+        local.granted = true
+        assertTrue(phoneArtifacts(root, local) { false }.isEmpty())
+        val outputs = phoneArtifacts(root, local) { true }
+        assertEquals(setOf("/sdcard/Download/DSH-Go/out.txt", "/sdcard/Download/DSH/a/b/image.jpg"),
+            outputs.map { it.path }.toSet())
+        assertFalse(PhoneArtifact("/sdcard/Download/DSH/../private", 1, 0).valid)
+        val output = outputs.first()
+        val bytes = ByteArrayOutputStream()
+        output.copyPhoneFile(root, local, bytes, 32, { true }) { _, _ -> }
+        assertEquals("ok", bytes.toString("UTF-8"))
+        local.enabled = false
+        assertTrue(runCatching { output.copyPhoneFile(root, local, bytes, 32, { true }) { _, _ -> } }.isFailure)
+        local.enabled = true
+        root.resolve(output.suffix).writeText("changed")
+        assertTrue(runCatching { output.copyPhoneFile(root, local, bytes, 32, { true }) { _, _ -> } }.isFailure)
+        assertEquals(2, bytes.size())
+    }
+
+    @Test fun completedTurnWindowIncludesOneSecondBeforeAndTwoAfterUnlessExplicitlyPresented() {
+        val windows = phoneArtifactWindows(listOf(
+            SessionTraceEvent(SessionTraceEvent.Kind.Start, 1, 10_000, 1),
+            SessionTraceEvent(SessionTraceEvent.Kind.End, 2, 11_000, 1),
+            SessionTraceEvent(SessionTraceEvent.Kind.Start, 3, 20_000, 2),
+        ))
+        assertEquals(mapOf(1 to 9_000L..13_000L), windows)
+        val outputs = listOf(13_000L, 8_999L, 9_000L, 13_001L).map {
+            PhoneArtifact("/sdcard/Download/DSH-Go/report-$it.txt", it, 8L)
+        }
+        val events = listOf(Start(1), End(1, 2), Start(2))
+        val group = sessionArtifacts(events, "/work", outputs, windows).single()
+        assertEquals(listOf(9_000L, 13_000L), group.files.map { it.phone?.modified })
+        assertTrue(group.files.all { it.scoped("/work") })
+        val explicit = events + Presented(1, listOf(File(outputs[1].path, "delivered")))
+        assertEquals(outputs[1], sessionArtifacts(explicit, "/work", outputs, windows).single().files.single().phone)
+        assertTrue(sessionArtifacts(explicit, "/work").isEmpty())
+    }
+
+    @Test fun imageSnapshotsKeepFirstBytesAcrossReadersAndNeverReloadAnEvictedTurn() = runBlocking {
+        val root = temporary.newFolder("app").canonicalFile
+        val snapshots = SessionImageSnapshots(root, budget = 4)
+        var reads = 0
+        suspend fun read(store: SessionImageSnapshots, turn: Int, content: String, host: String = "local:"): String =
+            store.get(host, "s", turn, "/report.png", { true }) {
+                reads++
+                val bytes = content.toByteArray()
+                it.write(bytes)
+                bytes.size.toLong()
+            }.readText()
+        assertEquals("ab", read(snapshots, 1, "ab"))
+        val restarted = SessionImageSnapshots(root, budget = 4)
+        assertEquals("ab", read(restarted, 1, "zz"))
+        assertEquals(1, reads)
+        assertEquals("cd", read(restarted, 2, "cd"))
+        assertEquals("ef", read(restarted, 1, "ef", "ssh:other"))
+        val missing = runCatching { read(snapshots, 1, "xx") }.exceptionOrNull()
+        assertEquals("workspace-file/not-found", (missing as? DshRemoteException)?.code)
+        assertEquals(3, reads)
+        assertEquals("cd", read(snapshots, 2, "xx"))
+    }
+
+    @Test fun cancelledSnapshotDoesNotLeaveOrPublishAStagingFile() = runBlocking {
+        val root = temporary.newFolder("app").canonicalFile
+        val snapshots = SessionImageSnapshots(root)
+        val started = CompletableDeferred<Unit>()
+        val loading = launch {
+            snapshots.get("h", "s", 1, "/image.png", { true }) {
+                it.write(1)
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(5_000) { started.await() }
+        loading.cancelAndJoin()
+        assertTrue(root.walkTopDown().none { it.isFile })
+        val file = snapshots.get("h", "s", 1, "/image.png", { true }) {
+            it.write(2)
+            1L
+        }
+        assertArrayEquals(byteArrayOf(2), file.readBytes())
+    }
+
     @Test fun lateDeclarationsOverrideGeneratedFilesWithoutLosingOrderOrRepeatsInOtherTurns() {
         val groups = sessionArtifacts(listOf(
             Start(1),

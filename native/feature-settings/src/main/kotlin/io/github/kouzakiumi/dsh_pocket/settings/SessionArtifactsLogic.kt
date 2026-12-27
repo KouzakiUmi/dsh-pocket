@@ -26,7 +26,12 @@ internal enum class ArtifactKind(val glyph: Int) {
     }
 }
 
-internal data class SessionArtifact(val path: String, val description: String? = null) {
+internal data class SessionArtifact(
+    val path: String, val description: String? = null, val phone: PhoneArtifact? = null,
+) {
+    fun scoped(cwd: String?): Boolean = if (phone == null) sessionArtifactPath(path, cwd) == path
+        else phone.valid && path == phone.path
+    fun absolute(cwd: String?): String = phone?.path ?: artifactCopyPath(path, cwd)
     val name = path.substringAfterLast('/')
     private val extension = name.substringAfterLast('.', "").takeIf { name.lastIndexOf('.') > 0 }.orEmpty().lowercase()
     val kind = when (extension) {
@@ -167,7 +172,11 @@ private class TurnScan {
 
 /** Use only complete loaded turns. An explicit presentation replaces all fallback rules
  * for that turn, including when its paths are outside the current workspace. */
-internal fun sessionArtifacts(events: List<SessionArtifactInput>, cwd: String?): List<ArtifactTurn> {
+internal fun sessionArtifacts(
+    events: List<SessionArtifactInput>, cwd: String?,
+    outputs: List<PhoneArtifact> = emptyList(), windows: Map<Int, LongRange> = emptyMap(),
+): List<ArtifactTurn> {
+    val phone = outputs.filter { it.valid }.sortedBy { it.modified }.associateBy { it.path }
     val turns = mutableMapOf<Int, TurnScan>()
     for (event in events) {
         val turn = event.turn
@@ -185,8 +194,9 @@ internal fun sessionArtifacts(events: List<SessionArtifactInput>, cwd: String?):
             is SessionArtifactInput.Reply -> if (event.text.isNotBlank()) scan.reply = event.text
             is SessionArtifactInput.Presented -> for (file in event.files) {
                 scan.declared = true
-                val path = sessionArtifactPath(file.path, cwd) ?: continue
-                scan.presented[path] = SessionArtifact(path, file.description?.trim()?.takeIf(String::isNotEmpty))
+                val output = phone[file.path]
+                val path = output?.path ?: sessionArtifactPath(file.path, cwd) ?: continue
+                scan.presented[path] = SessionArtifact(path, file.description?.trim()?.takeIf(String::isNotEmpty), output)
             }
         }
     }
@@ -195,6 +205,15 @@ internal fun sessionArtifacts(events: List<SessionArtifactInput>, cwd: String?):
         if (!scan.declared) for (path in artifactLinks(scan.reply.orEmpty(), cwd)) {
             val file = SessionArtifact(path)
             if (file.generated && scan.names.any { file.name in it }) scan.generated.putIfAbsent(path, file)
+        }
+        val window = windows[number]
+        if (!scan.declared && window != null) {
+            for (output in phone.values) {
+                if (output.modified !in window) continue
+                val relative = sessionArtifactPath(output.path, cwd)
+                if (relative != null && relative in scan.generated) continue
+                scan.generated[output.path] = SessionArtifact(output.path, phone = output)
+            }
         }
         val files = if (scan.declared) scan.presented else scan.generated
         if (files.isEmpty()) null else ArtifactTurn(number, end, scan.declared, files.values.toList())

@@ -112,10 +112,11 @@ private suspend fun Context.export(
     file: Export,
     uri: Uri,
     files: WorkspaceFileClient,
+    image: ArtifactCopy?,
     progress: (Long, Long?) -> Unit,
 ) {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-    publishWorkspaceFile(cacheDir, files, file.path, file.expected, progress) {
+    publishWorkspaceFile(cacheDir, files, file.path, file.expected, progress, image) {
         checkNotNull(contentResolver.openOutputStream(uri, "wt"))
     }
 }
@@ -127,14 +128,16 @@ internal suspend fun publishWorkspaceFile(
     path: String,
     expected: WorkspaceFileStat?,
     progress: (Long, Long?) -> Unit = { _, _ -> },
+    image: ArtifactCopy? = null,
     destination: () -> OutputStream,
 ) {
     directory.staging { sink, source ->
-        val stat = files.copyTo(path, sink, expected, progress = progress)
+        val size = if (image == null) files.copyTo(path, sink, expected, progress = progress).bytes
+            else image.copyTo(path, sink, progress)
         sink.flush()
         currentCoroutineContext().ensureActive()
         destination().use {
-            check(copyWorkspaceStream(source, it, WORKSPACE_FILE_TRANSFER_LIMIT) == stat.bytes)
+            check(copyWorkspaceStream(source, it, WORKSPACE_FILE_TRANSFER_LIMIT) == size)
         }
     }
 }
@@ -177,6 +180,7 @@ internal fun workspaceFileActions(
     files: WorkspaceFileClient,
     strings: L10n,
     current: () -> Boolean,
+    image: ArtifactCopy? = null,
     uploaded: () -> Unit,
 ): WorkspaceFileActions {
     val context = LocalContext.current
@@ -203,7 +207,7 @@ internal fun workspaceFileActions(
             transfer {
                 try {
                     withContext(Dispatchers.IO) {
-                        context.export(target, uri, files) { done, total ->
+                        context.export(target, uri, files, image) { done, total ->
                             if (current() && job?.isActive == true) notice = if (total == null) "$done B" else "$done / $total B"
                         }
                     }
