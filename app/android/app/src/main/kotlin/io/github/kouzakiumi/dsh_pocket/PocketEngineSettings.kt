@@ -117,7 +117,10 @@ internal class PocketEngineSettings(context: android.content.Context) : RootMain
         }
         synchronized(controller) {
             validate()
-            if (action == EngineAction.STOP) {
+            if (action == EngineAction.RECHECK) {
+                // This only observes the existing marker. Even success requires a separate start decision.
+                check(controller.recheckRootCleanup())
+            } else if (action == EngineAction.STOP) {
                 controller.stop()
             } else {
                 val mode = when (action) {

@@ -12,6 +12,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Only the public handoff phase is for display. The owner and marker stay in the runtime. */
+enum class RootProgress(val wire: String) {
+    Stopping("stopping"), CleanupRetry("cleanupRetry"), Slow("stopSlow"), Waiting("waiting"),
+    Timeout("timeout"), Review("review");
+
+    internal fun hint(s: L10n): String = when (this) {
+        Stopping -> s.rootStopWaiting
+        CleanupRetry -> s.rootCleanupRetry
+        Slow -> s.rootStopSlow
+        Waiting -> s.rootRestartWaiting
+        Timeout -> s.rootRestartTimeout
+        Review -> s.rootRestartReview
+    }
+}
+
 /** No environment, access token, log text or login URL crosses this screen boundary. */
 data class EngineReport(
     val phase: String,
@@ -21,9 +36,12 @@ data class EngineReport(
     val safe: Boolean,
     val automatic: Boolean,
     val maintenance: Boolean,
+    val rootProgress: RootProgress? = null,
 ) {
     fun actions(): List<EngineAction> = when {
         maintenance -> emptyList()
+        rootProgress == RootProgress.Review && phase == "error" -> listOf(EngineAction.RECHECK)
+        rootProgress != null -> emptyList()
         phase == "running" -> listOf(EngineAction.STOP)
         phase !in setOf("installed", "error", "notInstalled") || bundled.isNullOrBlank() -> emptyList()
         installed == null || installed != bundled || phase == "notInstalled" -> listOf(EngineAction.INSTALL)
@@ -50,12 +68,13 @@ data class EngineReport(
             safe = status["mode"] == "safe",
             automatic = status["autoSafe"] as? Boolean ?: error("Missing recovery preference"),
             maintenance = status["rootMaintenanceEnabled"] == true,
+            rootProgress = RootProgress.entries.firstOrNull { it.wire == status["rootRestartStep"] },
         )
     }
 }
 
 enum class EngineAction {
-    INSTALL, START, STOP, SAFE, NORMAL;
+    INSTALL, START, STOP, SAFE, NORMAL, RECHECK;
 
     internal fun label(strings: L10n, report: EngineReport) = when (this) {
         INSTALL -> if (report.installed == null) strings.phoneEngineInstallRuntime else strings.commonUpdate
@@ -63,6 +82,7 @@ enum class EngineAction {
         STOP -> strings.commonStop
         SAFE -> strings.phoneSafeStartSettings
         NORMAL -> strings.phoneSafeLeave
+        RECHECK -> strings.rootRestartCheck
     }
 }
 
@@ -95,7 +115,8 @@ internal fun EngineStatus(
         val write = requested
         val action = command
         val restart = leaveMaintenance
-        if ((action != null && action != EngineAction.STOP) || restart == true) manualStart = true
+        if ((action != null && action != EngineAction.STOP && action != EngineAction.RECHECK) ||
+            restart == true) manualStart = true
         val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
@@ -113,7 +134,7 @@ internal fun EngineStatus(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (restart != null) {
+            if (restart != null || action != null) {
                 report = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() } ?: report
             }
             failed = true
@@ -146,7 +167,8 @@ internal fun EngineStatus(
     }
     val snapshot = report
     LaunchedEffect(snapshot, setup, busy, failed) {
-        if (login == null || snapshot == null || busy || failed || snapshot.maintenance) return@LaunchedEffect
+        if (login == null || snapshot == null || busy || failed || snapshot.maintenance ||
+            snapshot.rootProgress != null) return@LaunchedEffect
         if ((setup == LaunchPage.Runtime || setup == LaunchPage.Finishing) && snapshot.installed != null &&
             snapshot.bundled == snapshot.installed && snapshot.phase in setOf("installed", "starting", "running")) {
             refreshSetup()
@@ -209,6 +231,10 @@ internal fun EngineStatus(
         item {
             DshSettingsSection(title = strings.phoneEngineRuntime) {
                 DshSettingsValueRow(strings.webEngineStatus, current.statusLabel(strings), Modifier.testTag("engine-phase"))
+                current.rootProgress?.let {
+                    DshSettingsRow(it.hint(strings), Modifier.testTag("engine-root-progress"),
+                        danger = it == RootProgress.Review || it == RootProgress.Timeout)
+                }
                 current.abi?.let { DshSettingsValueRow(strings.phoneEngineArchitecture, it) }
                 current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
                 current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }
@@ -220,7 +246,7 @@ internal fun EngineStatus(
                         }
                     }
                 } else if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
-                if (login != null && current.phase == "running" && !current.maintenance) {
+                if (login != null && current.phase == "running" && !current.maintenance && current.rootProgress == null) {
                     DshSettingsRow(
                         title = when {
                             login.connecting -> strings.chatConnecting
@@ -239,10 +265,10 @@ internal fun EngineStatus(
                     DshSettingsRow(
                         title = action.label(strings, current),
                         modifier = Modifier.testTag("engine-" + action.name.lowercase()),
-                        enabled = !busy && !failed && login?.connecting != true,
+                        enabled = !busy && (!failed || action == EngineAction.RECHECK) && login?.connecting != true,
                         onClick = {
-                            if (!busy && !failed) {
-                                if (action == EngineAction.START) {
+                            if (!busy && (!failed || action == EngineAction.RECHECK)) {
+                                if (action == EngineAction.START || action == EngineAction.RECHECK) {
                                     command = action
                                     refresh()
                                 } else confirm = action
