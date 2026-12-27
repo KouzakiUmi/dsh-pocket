@@ -11,6 +11,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun localFormReplyUsesVisibleLabelsAndFormattedValuesAndSkipsReadOnlyFields() {
+        val s = L10n.forTag("zh")
+        val block = MarkdownBlock.CodeBlock("dsh-ui", """{"v":2,"type":"form","title":"旅行偏好","submitLabel":"生成行程",
+          "children":[{"type":"segmented","label":"节奏","bind":"pace","value":"easy",
+            "options":[{"label":"悠闲","value":"easy"},{"label":"紧凑","value":"tight"}]},
+            {"type":"stepper","label":"天数","bind":"days","value":3,"min":1,"max":9,"unit":"天"},
+            {"type":"toggle","label":"带小孩","bind":"kids"},
+            {"type":"textField","label":"Hidden","readOnly":true,"value":"not an answer"}]}""")
+        val changes = Json.parseToJsonElement("""{"data.days":4,"data.pace":"tight"}""").jsonObject
+        val card = parseVisualReply(block, changes = changes)!!
+        val form = card.body as ReplyForm
+        val data = card.live!!.data
+        assertTrue(form.fields.all { it.node.validate(it.value, data, s) == null })
+        val answer = card.answer(form.submission(data, s))
+        assertEquals("[dsh-ui reply] 旅行偏好\n提交：节奏=紧凑；天数=4 天；带小孩=否", answer)
+        assertEquals("已提交：节奏=紧凑；天数=4 天；带小孩=否", visualReplyChip(answer, s))
+        assertNull(parseVisualReply(block, model = false))
+    }
+
+    @Test fun localEditsRefreshDerivedValuesAndPlotsWhileRejectingOpaqueInputsAndDuplicateDestinations() {
+        val block = MarkdownBlock.CodeBlock("dsh-ui", """{"type":"stack","data":{"price":5000},"calc":{"total":"price*qty"},
+            "children":[{"type":"metric","label":"Total","value":{"=":"total","prefix":"¥","digits":0}},
+              {"type":"stepper","label":"Qty","bind":"qty","value":2,"min":1,"max":9},
+              {"type":"plot","fn":"qty*x"}]}""")
+        fun changed(n: Int) = parseVisualReply(block,
+            changes = Json.parseToJsonElement("""{"data.qty":$n}""").jsonObject)!!.body as ReplyPart.Group
+        assertEquals("¥10,000", (changed(2).items.first() as ReplyPart.Metric).value)
+        assertEquals("¥15,000", (changed(3).items.first() as ReplyPart.Metric).value)
+        assertEquals(6.0, (changed(3).items.last() as ReplyPlot).curves.first().at(2.0)!!, 0.0)
+        fun part(json: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", json))
+        assertNull(part("""{"type":"textField","label":"Password","password":true}"""))
+        assertNull(part("""{"type":"toggle","label":"Go","onChange":{"action":"send"}}"""))
+        assertNull(part("""{"type":"slider","label":"A","bind":"a.__proto__"}"""))
+        assertNull(part("""{"type":"stack","children":[{"type":"toggle","label":"A","bind":"a"},
+            {"type":"toggle","label":"B","bind":"a.b"}]}"""))
+        assertNull(part("""{"type":"date","label":"A","minDate":"2026-01-01","maxDate":"2000-01-01"}"""))
+        assertNull(part("""{"type":"slider","label":"A","step":0}"""))
+    }
+
     @Test fun boundedFormulaUsesTheOriginalPrecedenceDataLimitsAndLazyConditionals() {
         val data = Json.parseToJsonElement("""{"qty":"4","items":[{"price":5}],"ready":true}""")
         fun evaluate(text: String) = VisualFormula.compile(text, data)?.at(3.0)

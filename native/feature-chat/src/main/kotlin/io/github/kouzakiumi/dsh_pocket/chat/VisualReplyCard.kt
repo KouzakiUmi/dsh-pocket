@@ -73,9 +73,7 @@ internal fun VisualReplyCard(
             TextButton(onClick = { raw = !raw }) { Text(if (raw) strings.commonClose else strings.viewShowSource) }
         }
         if (raw) source() else memory.SaveableStateProvider("visual") {
-            VisualPart(card.body, strings, draft?.let { add ->
-                { answer: String, other: String? -> add(card.answer(answer, other)) }
-            }, card.title)
+            VisualBody(card, strings, draft)
         }
     }
 }
@@ -96,6 +94,8 @@ private fun tone(name: String?): Color = with(DshThemeTokens.colors) {
 internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> Unit)?, title: String? = null) {
     val type = MaterialTheme.typography
     when (part) {
+        is ReplyInput -> LiveInput(part, s)
+        is ReplyForm -> LiveForm(part, s, draft, title)
         is ReplyPart.Group -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (part.row) {
                 for (pair in part.items.chunked(2)) {

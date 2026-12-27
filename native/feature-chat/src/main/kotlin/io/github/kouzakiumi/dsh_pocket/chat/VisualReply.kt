@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Only recognised declarative nodes can act. Unrecognised data remains readable as Markdown. */
-internal data class VisualReply(val title: String?, val body: ReplyPart)
+internal data class VisualReply(val title: String?, val body: ReplyPart, val live: LiveReply? = null)
 
 internal sealed interface ReplyPart {
     data class Group(val row: Boolean, val items: List<ReplyPart>) : ReplyPart
@@ -58,12 +58,16 @@ private fun JsonObject.value(key: String, limit: Int = 200) = getValue(key).labe
 private fun JsonObject.itemsOf(key: String, max: Int) = getValue(key).jsonArray.also { require(it.size in 1..max) }
 private fun JsonObject.tone() = get("tone")?.label()?.also { require(it in setOf("good", "warn", "bad", "info")) }
 
-internal fun parseVisualReply(block: MarkdownBlock.CodeBlock, model: Boolean = true): VisualReply? {
+internal fun parseVisualReply(
+    block: MarkdownBlock.CodeBlock, model: Boolean = true, changes: JsonObject = JsonObject(emptyMap()),
+): VisualReply? {
     if (!block.closed || block.language != "dsh-ui" || !boundedJson(block.code)) return null
     return try {
         val json = Json.parseToJsonElement(block.code)
-        val source = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
+        val original = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
             else json.jsonObject
+        val bound = if (model) prepareLiveReply(original, changes) else null
+        val source = bound ?: original
         val data = if (model) visualData(source) else null
         val root = if (data == null) source else resolveVisualValues(JsonObject(source - "data" - "calc"), data)
         if ("v" in root) require(root.getValue("v").jsonPrimitive.int in 1..2)
@@ -74,6 +78,13 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock, model: Boolean = t
             val type = raw.value("type")
             val obj = JsonObject(raw - "type")
             return when (type) {
+                in visualInputTypes -> replyInput(type, obj, requireNotNull(data))
+                "form" -> {
+                    require(model && bound != null)
+                    obj.only("children", "submitLabel")
+                    val children = obj.itemsOf("children", 16).map { part(it.jsonObject, depth + 1) }
+                    ReplyForm(children, obj["submitLabel"]?.label(40)).also { require(it.fields.isNotEmpty()) }
+                }
                 "stack", "row" -> {
                     obj.only("children")
                     ReplyPart.Group(type == "row", obj.itemsOf("children", 16).map { part(it.jsonObject, depth + 1) })
@@ -184,7 +195,8 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock, model: Boolean = t
                 else -> error("Unsupported component")
             }
         }
-        VisualReply(title, part(JsonObject(root - "title" - "v"), 1))
+        VisualReply(title, part(JsonObject(root - "title" - "v"), 1),
+            if (bound != null && data != null) LiveReply(block, data) else null)
     } catch (_: Exception) { null }
 }
 
