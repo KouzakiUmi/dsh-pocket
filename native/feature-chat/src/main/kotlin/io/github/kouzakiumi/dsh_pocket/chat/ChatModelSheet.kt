@@ -1,7 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
-import android.animation.ValueAnimator
-import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -38,6 +36,9 @@ object ChatModelSheetTags {
     const val Channel = "model-channel-control"
     const val ChannelMenu = "model-channel-menu"
     const val EffortBar = "chat-model-effort-bar"
+    const val Team = "chat-model-team"
+    const val VerifyAgain = "chat-model-verify-again"
+    fun window(id: String) = "chat-model-window:$id"
     fun channelItem(provider: String) = "chat-model-channel:$provider"
     const val Loading = "chat-model-loading"
     const val LoadError = "chat-model-load-error"
@@ -55,12 +56,17 @@ object ChatModelSheetTags {
 
 // The 2.3.25 Android sheet closes immediately for a card, but lets the effort
 // thumb land first. A new gesture supersedes only the close, never the write.
-private class PickerDismissal(private val scope: CoroutineScope, val dismiss: () -> Unit) {
+internal class PickerDismissal(
+    private val scope: CoroutineScope, private val animate: Boolean, private val dismiss: () -> Unit,
+) {
     private var pending: Any? = null
+    private var closed = false
 
     fun interrupt() { pending = null }
 
     fun close() {
+        if (closed) return
+        closed = true
         interrupt()
         dismiss()
     }
@@ -68,10 +74,10 @@ private class PickerDismissal(private val scope: CoroutineScope, val dismiss: ()
     fun afterEffort(): () -> Unit {
         val ticket = Any()
         pending = ticket
-        val deadline = SystemClock.uptimeMillis() + if (ValueAnimator.areAnimatorsEnabled()) 360 else 0
+        val started = System.nanoTime()
         return {
             scope.launch {
-                delay(deadline - SystemClock.uptimeMillis())
+                if (animate) delay(360L - (System.nanoTime() - started) / 1_000_000)
                 if (pending === ticket) close()
             }
         }
@@ -82,7 +88,8 @@ private class PickerDismissal(private val scope: CoroutineScope, val dismiss: ()
 private fun rememberPickerDismissal(owner: Any, onDismiss: () -> Unit): PickerDismissal {
     val latest by rememberUpdatedState(onDismiss)
     val scope = rememberCoroutineScope()
-    val dismissal = remember(owner, scope) { PickerDismissal(scope) { latest() } }
+    val animate = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val dismissal = remember(owner, scope, animate) { PickerDismissal(scope, animate) { latest() } }
     DisposableEffect(dismissal) { onDispose { dismissal.interrupt() } }
     return dismissal
 }
@@ -146,20 +153,20 @@ fun ChatModelSheet(
             onSelect = { selection ->
                 controller.select(selection) { confirmed ->
                     currentOnSelected(confirmed)
-                    dismissal.close()
+                    if (!controller.state.value.defaultSaveFailed) dismissal.close()
                 }
             },
             onEffort = { selection ->
                 val finish = dismissal.afterEffort()
                 controller.select(selection) { confirmed ->
                     currentOnSelected(confirmed)
-                    finish()
+                    if (!controller.state.value.defaultSaveFailed) finish()
                 }
             },
             onRetrySelect = {
                 controller.retrySelection { confirmed ->
                     currentOnSelected(confirmed)
-                    dismissal.close()
+                    if (!controller.state.value.defaultSaveFailed) dismissal.close()
                 }
             },
             onDismissActionError = controller::dismissActionError,
@@ -177,9 +184,12 @@ fun NewChatModelSheet(
     onDismiss: () -> Unit,
     // Bot editors own their asynchronous save and close only after it succeeds.
     autoDismiss: Boolean = false,
+    readOnly: Boolean = false,
+    saveError: String? = null,
     onSelected: (ModelSelection) -> Unit,
 ) {
     val dismissal = rememberPickerDismissal(directory, onDismiss)
+    var submitted by remember(directory) { mutableStateOf(false) }
     var state by remember(directory) { mutableStateOf(ChatModelSheetState()) }
     var attempt by remember(directory) { mutableStateOf(0) }
     LaunchedEffect(directory, attempt) {
@@ -194,22 +204,26 @@ fun NewChatModelSheet(
         }
     }
     DshBottomSheet(
-        onDismissRequest = onDismiss, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
+        onDismissRequest = dismissal::close, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
         title = strings.viewModelSelect.takeUnless { state.picking }, closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
-            state, strings, { state = state.copy(query = it) }, { attempt++ },
+            if (submitted) state.copy(actionError = saveError) else state,
+            strings, { state = state.copy(query = it) }, { attempt++ },
+            readOnly = readOnly,
             onSelect = {
+                submitted = true
                 onSelected(it)
                 if (autoDismiss) dismissal.close()
             },
             onRetrySelect = {},
-            onDismissActionError = {},
+            onDismissActionError = { submitted = false },
             onReselect = dismissal::close,
             interruptClose = dismissal::interrupt,
             onEffort = { next ->
                 val ready = state.phase as? ChatModelPhase.Ready
                 if (ready != null) {
+                    submitted = true
                     if (autoDismiss) state = state.copy(phase = ready.copy(currentSelection = next))
                     onSelected(next)
                     if (autoDismiss) dismissal.afterEffort().invoke()
@@ -275,10 +289,11 @@ internal fun ChatModelSheetContent(
     onReselect: () -> Unit = {},
     onEffort: (ModelSelection) -> Unit = onSelect,
     interruptClose: () -> Unit = {},
+    readOnly: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
-    val busy = state.selecting != null
+    val busy = state.selecting != null || readOnly
     val interrupt by rememberUpdatedState(interruptClose)
 
     Column(
@@ -380,6 +395,7 @@ internal fun ChatModelSheetContent(
                     query = state.query,
                     strings = strings,
                     sessionId = sessionId,
+                    readOnly = readOnly,
                     onQueryChange = onQueryChange,
                     onSelect = onSelect,
                     onEffort = onEffort,

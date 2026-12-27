@@ -427,11 +427,13 @@ private fun BotSession(
                         current = { onTarget() && screen == BotScreen.Details }, refresh = ::refresh, open = ::open,
                         created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
                         record = { if (onTarget()) screen = BotScreen.Record },
+                        saveError = problem ?: actionError,
                     )
                     BotScreen.Chat -> BotThread(client, s, data, target, title,
                         drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
                         feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
                         current = { onTarget() && screen == BotScreen.Chat },
+                        saveError = problem ?: actionError,
                         openWeb = { if (onTarget()) webOpen = true })
                 }
             }
@@ -444,6 +446,7 @@ private fun BotThread(
     client: BotClient, s: L10n, state: JsonObject, address: BotAddress, title: String, draft: BotDraft,
     writable: Boolean, busy: Boolean, perform: BotPerform, feed: BotFeed, connected: Boolean,
     catalog: SessionDirectory, open: (BotAddress) -> Unit, current: () -> Boolean, openWeb: () -> Unit,
+    saveError: String?,
 ) {
     var more by remember { mutableStateOf(false) }
     var pages by remember { mutableIntStateOf(1) }
@@ -597,11 +600,12 @@ private fun BotThread(
     }
     post?.let { BotPostSheet(client, feed, it, s, current) { post = null } }
     modelPicker?.let { profile ->
-        NewChatModelSheet(catalog, profile.item.botModel(), s, { modelPicker = null }) { next ->
+        NewChatModelSheet(catalog, profile.item.botModel(), s, { modelPicker = null },
+            readOnly = !canWrite, saveError = saveError) { next ->
             perform { fresh ->
                 check(current() && modelPicker === profile)
                 client.call("update-bot", profile.model(fresh, next))
-                modelPicker = null
+                if (modelPicker === profile) modelPicker = null
             }
         }
     }

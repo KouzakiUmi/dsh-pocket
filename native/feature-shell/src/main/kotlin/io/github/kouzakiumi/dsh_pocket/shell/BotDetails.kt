@@ -27,7 +27,7 @@ internal fun BotDetails(
     client: BotClient, directory: SessionDirectory, s: L10n, profile: BotProfile, hello: JsonObject,
     revision: Int, writable: Boolean, ready: Boolean, perform: BotPerform, current: () -> Boolean,
     refresh: () -> Unit, open: (BotAddress) -> Unit, created: suspend (String) -> Unit,
-    deleted: () -> Unit, record: () -> Unit,
+    deleted: () -> Unit, record: () -> Unit, saveError: String? = null,
 ) {
     val team = profile.state
     val address = profile.address
@@ -116,7 +116,8 @@ internal fun BotDetails(
     val owner = modal.owner
     fun close() { if (editor === modal) editor = null }
     when (modal.field) {
-        "model" -> NewChatModelSheet(directory, owner.item.botModel(), s, ::close) { next ->
+        "model" -> NewChatModelSheet(directory, owner.item.botModel(), s, ::close,
+            readOnly = !writable, saveError = saveError) { next ->
             perform { live ->
                 check(current() && editor === modal)
                 client.call("update-bot", owner.model(live, next))

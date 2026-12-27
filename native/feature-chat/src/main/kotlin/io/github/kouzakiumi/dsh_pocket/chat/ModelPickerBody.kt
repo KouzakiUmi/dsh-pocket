@@ -45,6 +45,7 @@ internal fun ModelPickerBody(
     query: String,
     strings: L10n,
     sessionId: String?,
+    readOnly: Boolean,
     onQueryChange: (String) -> Unit,
     onSelect: (ModelSelection) -> Unit,
     onEffort: (ModelSelection) -> Unit,
@@ -60,11 +61,18 @@ internal fun ModelPickerBody(
     val visible = remember(index, query) { index.visible(query) }
     var expanded by remember(groups) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val enabled = selecting == null && !expanded
+    val enabled = selecting == null && !expanded && !readOnly
+    val pickCard by rememberUpdatedState<(ModelInfo) -> Unit> { model ->
+        if (enabled && visible.any { it.model === model }) {
+            interruptClose()
+            if (isSameModel(current, model)) onReselect()
+            else onSelect(ModelSelection(model.provider, model.id, defaultEffortForModel(model, current)))
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val height = maxOf(40.dp, with(LocalDensity.current) { 19.6.sp.toDp() + 14.dp })
-            ModelSearch(query, strings, onQueryChange, Modifier.weight(1f).height(height))
+            ModelSearch(query, strings, { interruptClose(); onQueryChange(it) }, Modifier.weight(1f).height(height))
             if (groups.size > 1) {
                 Channels(groups, shown, height, expanded, onOpen = {
                     interruptClose()
@@ -89,18 +97,16 @@ internal fun ModelPickerBody(
             }
         } else {
             key(shown.id, visible) {
-                ModelCards(visible, index, current, selecting, enabled) { model ->
-                    interruptClose()
-                    if (isSameModel(current, model)) onReselect()
-                    else onSelect(ModelSelection(model.provider, model.id, defaultEffortForModel(model, current)))
-                }
+                ModelCards(visible, index, current, selecting, enabled) { pickCard(it) }
             }
         }
         // Browsing another channel or filtering out the active card must not change the effort target.
         if (active != null && active.efforts.size > 1) {
             val effective = selecting?.takeIf { isSameModel(it, active) } ?: current
             EffortBar(active, defaultEffortForModel(active, effective), enabled, strings) { id ->
-                onEffort(ModelSelection(active.provider, active.id, id))
+                if (enabled && active.efforts.any { it.id == id }) {
+                    onEffort(ModelSelection(active.provider, active.id, id))
+                }
             }
         }
         LocalChatModelExtras.current?.let { extras ->
@@ -168,7 +174,8 @@ private fun Channels(
     val colors = MaterialTheme.colorScheme
     val surfaces = DshThemeTokens.surfaces
     val config = LocalConfiguration.current
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Model channel")
+    val animate = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(if (animate) 160 else 0), label = "Model channel")
     Box {
         Row(Modifier.widthIn(max = 150.dp).height(height).clip(pickerPill(height)).background(pickerFill())
             .testTag(ChatModelSheetTags.Channel).clickable(role = Role.Button, onClick = onOpen)
@@ -354,7 +361,8 @@ private fun EffortBar(
         val scale = ((px - 6) / widest).coerceIn(0.25f, 1f)
         var drag by remember(model, target, enabled) { mutableStateOf<Float?>(null) }
         val at = drag ?: target.toFloat()
-        val position by animateFloatAsState(at, tween(if (drag == null) 240 else 0), label = "Thinking effort")
+        val animate = LocalChatPreferences.current.animations && systemMotionAllowed()
+        val position by animateFloatAsState(at, tween(if (animate && drag == null) 240 else 0), label = "Thinking effort")
         val pick by rememberUpdatedState(onPick)
         fun commit(index: Int) {
             if (enabled && index != target) {
