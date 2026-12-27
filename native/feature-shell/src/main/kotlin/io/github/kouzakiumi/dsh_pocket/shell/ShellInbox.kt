@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.design.*
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -123,6 +124,7 @@ internal sealed interface ShellEntry {
         val share: IncomingShare? = null, val voice: Boolean = false,
         val replay: IncomingShareFile? = null,
     ) : ShellEntry
+    class Guide(val topic: GuideTopic, val question: String) : ShellEntry
     class Recent(val host: String, val sessionId: String) : ShellEntry
 }
 
@@ -142,7 +144,7 @@ internal class ShellInbox {
     private val queue = mutableStateListOf<ShellDelivery>()
     val current: ShellDelivery? get() = queue.firstOrNull()
     val awaitingSelection get() = when (current?.entry) {
-        ShellEntry.Loading, is ShellEntry.Compose, is ShellEntry.Recent -> true
+        ShellEntry.Loading, is ShellEntry.Compose, is ShellEntry.Guide, is ShellEntry.Recent -> true
         else -> false
     }
 

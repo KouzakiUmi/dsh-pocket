@@ -323,6 +323,10 @@ internal fun DeviceSettingsPage(
                     @Suppress("DEPRECATION")
                     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
                     DshSettingsValueRow(strings.commonVersion, version.orEmpty())
+                    LocalAskGuide.current?.let { guide ->
+                        DshSettingsRow(strings.askAiHelpTitle, Modifier.testTag("about-ask"), subtitle = strings.askAiHelpSubtitle,
+                            onClick = { guide.open(GuideTopic.Overview) })
+                    }
                     DshSettingsRow(strings.shellOfficialGithubRepo, onClick = {
                         launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KouzakiUmi/dsh-pocket")))
                     })

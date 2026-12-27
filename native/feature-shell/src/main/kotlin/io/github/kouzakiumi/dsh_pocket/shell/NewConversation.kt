@@ -15,6 +15,8 @@ internal const val NEW_DRAFT = "new"
 internal class NewConversation(initial: String = "") {
     val key = UUID.randomUUID().toString()
     val field = TextFieldState(initialText = initial)
+    var question by mutableStateOf<ShellEntry.Guide?>(null)
+    var guideNote by mutableStateOf<String?>(null)
     var generation by mutableStateOf<MediaGeneration?>(null)
     var model by mutableStateOf<ModelSelection?>(null)
     var preset by mutableStateOf<NewChatChoice?>(null)

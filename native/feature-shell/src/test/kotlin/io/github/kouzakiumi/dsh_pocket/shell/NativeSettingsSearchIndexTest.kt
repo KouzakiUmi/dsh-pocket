@@ -9,6 +9,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeSettingsSearchIndexTest {
+    @Test fun guideQuestionsReachTheEditableDraftWithTheOriginalHostAndLocaleRules() {
+        val topic = io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic.PhoneControl
+        val strings = L10n.forTag("zh")
+        val question = ShellEntry.Guide(topic, topic.question(strings))
+        val local = question.prepare(strings, true, true) { error("local uses the installed skill") }
+        assertEquals("/dsh-go-guide " + strings.askAiQuestionPhoneControl, local.text)
+        assertNull(local.file)
+        val attached = question.prepare(strings, false, true) { path ->
+            assertEquals("skills/dsh-go-guide/zh-04-phone-control.md", path)
+            byteArrayOf(1)
+        }
+        assertEquals("dsh-go-guide-phone-control.md", attached.file?.name)
+        assertEquals("text/markdown", attached.file?.mime)
+        val none = question.prepare(strings, false, false) { error("files unavailable") }
+        assertEquals(strings.askAiNoGuide, none.note)
+        assertEquals("draft\n\n" + strings.askAiAboutApp(question.question), mergeGuideText("draft  ", none.text))
+        val english = L10n.forTag("ko")
+        val missing = question.prepare(english, false, true) { path ->
+            assertEquals("skills/dsh-go-guide/en-04-phone-control.md", path)
+            throw java.io.FileNotFoundException()
+        }
+        assertNull(missing.file)
+        assertEquals(english.askAiNoGuide, missing.note)
+    }
+
     private val full = SettingsAvailability(engine = true, device = true, launcher = true, simple = false)
 
     @Test fun androidHubKeepsItsOriginalGroupOrderAndNestedDestinations() {

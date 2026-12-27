@@ -49,6 +49,26 @@ internal fun NewChatPage(
         draft.field.setTextAndPlaceCursorAtEnd(text)
         focus.requestFocus()
     }
+    val assets = androidx.compose.ui.platform.LocalContext.current.assets
+    LaunchedEffect(draft, draft.question, images, ready, host, strings) {
+        val request = draft.question ?: return@LaunchedEffect
+        if (!ready || !current() || draft.busy) return@LaunchedEffect
+        val local = model.managedLocal
+        val accepts = host.acceptsGuide()
+        val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            request.prepare(strings, local, accepts) { path -> assets.open(path).use { it.readBytes() } }
+        }
+        if (!current() || draft.question !== request || draft.busy) return@LaunchedEffect
+        val file = prepared.file
+        val fill = if (file == null || host.acceptsGuide() && images.receiveMarkdown(file)) prepared
+            else request.prepare(strings, false, false) { error("No guide available") }
+        draft.question = null
+        draft.generation = null
+        draft.guideNote = fill.note
+        draft.field.setTextAndPlaceCursorAtEnd(mergeGuideText(draft.field.text.toString(), fill.text))
+        androidx.compose.runtime.withFrameNanos { }
+        if (current()) focus.requestFocus()
+    }
     val voice = rememberVoiceSession(
         strings, owner = draft, localCarrier = host.takeIf { model.managedLocal },
         remoteCarrier = host.takeIf { model.relayHost && !model.agentOnly },
@@ -187,6 +207,11 @@ internal fun NewChatPage(
                     SuggestionChip(onClick = { item.action?.let(fire) }, enabled = enabled, label = { Text(item.label) })
                 }
             }
+        }
+        draft.guideNote?.let { note ->
+            if (draft.field.text.isNotBlank()) Text(note, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else SideEffect { draft.guideNote = null }
         }
         ChatComposer(draft.field, ChatComposerLabels.from(strings), onSend = {
             if (current() && enabled && !candidates.pick()) {

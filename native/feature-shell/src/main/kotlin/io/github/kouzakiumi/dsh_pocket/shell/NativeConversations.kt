@@ -1044,6 +1044,14 @@ private fun ChatListContent(
             } else LaunchedEffect(delivery, entry, workspaceActions, drawerStatus) {
                 if (inbox.current !== delivery || model.drawer !== shell) return@LaunchedEffect
                 when (entry) {
+                    is ShellEntry.Guide -> {
+                        val editor = model.newChat
+                        if (editor != null && !editor.busy && !model.agentOnly) {
+                            model.showNewChat(model.selection)
+                            if (model.selection == null && editor === model.newChat) editor.question = entry
+                        } else model.error = strings.commonFailedTryAgain
+                        model.finishEntry(delivery)
+                    }
                     is ShellEntry.Recent -> if (drawerStatus == ChatHomeStatus.Ready) {
                         model.openRecent(delivery, strings.shellChatGone)
                     }

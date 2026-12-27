@@ -128,7 +128,20 @@ internal fun SettingsSearch(
                     }
                 }
             } else if (hits.isEmpty()) {
-                item { DshSettingsSection { Text(strings.searchNoResults, Modifier.padding(20.dp)) } }
+                item {
+                    DshSettingsSection {
+                        Text(strings.searchNoResults, Modifier.padding(20.dp))
+                        LocalAskGuide.current?.let { guide ->
+                            val term = query.text.trim()
+                            if (term.isNotEmpty()) DshSettingsRow(strings.searchAskAi(term),
+                                Modifier.testTag("settings-ask"), showChevron = false, onClick = {
+                                    keyboard?.hide()
+                                    model.change { rememberSearch(term) }
+                                    guide.question(GuideTopic.Overview, term)
+                                })
+                        }
+                    }
+                }
             } else {
                 for (features in listOf(false, true)) {
                     val group = hits.filter { it.feature == features }

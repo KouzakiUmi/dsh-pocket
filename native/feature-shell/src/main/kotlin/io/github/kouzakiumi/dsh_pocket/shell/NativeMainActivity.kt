@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.design.*
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
@@ -325,6 +326,13 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
             }
         }
+        val guide = remember(model, strings, managed, options.webHome) {
+            if (!managed || options.webHome) null else AskGuide { topic, query ->
+                val question = query?.trim()?.takeIf(String::isNotEmpty) ?: topic.question(strings)
+                if (model.inbox.current == null) model.inbox.offer(ShellEntry.Guide(topic, question))
+            }
+        }
+        CompositionLocalProvider(LocalAskGuide provides guide) {
         HostUiBox(ui, model.hostUi.restored) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
@@ -544,6 +552,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             if (standalone) editor?.let { target ->
                 SettingsEditor(target, strings, model, config) { editor = null }
             }
+        }
         }
         val delivery = model.inbox.current
         val entry = delivery?.entry

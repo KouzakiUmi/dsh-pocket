@@ -246,9 +246,11 @@ class ChatImageInput internal constructor(
         }
     }
 
-    /** Only a constructed, confirmed replay draft uses this path. Never turn an arbitrary
-     * incoming URI into an internal attachment or bypass the external provider checks. */
-    fun receiveReplay(file: IncomingShareFile): Boolean {
+    fun receiveReplay(file: IncomingShareFile): Boolean = receiveMarkdown(file)
+
+    /** Only a confirmed replay or bundled guide uses this path. Incoming provider URIs
+     * must go through the normal permission and size checks. */
+    fun receiveMarkdown(file: IncomingShareFile): Boolean {
         val remaining = MaxChatImagesTotalBytes - entries.sumOf { it.loaded.byteCount }
         if (closed || busy || entries.size >= MaxChatImages || file.mime != "text/markdown" ||
             !file.name.endsWith(".md") || file.name.length !in 4..128 ||
