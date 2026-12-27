@@ -284,7 +284,7 @@ internal class ExecHostBridge(
             val phase = frame.string("phase")
             require(phase in setOf("connecting", "preparing", "ready", "error"))
             if (phases.put(hostId, phase) == phase) return
-            changed(ExecHostUpdate(published.size, phases.toMap()))
+            changed(ExecHostUpdate(published.size, phases.toMap(), rosterChanged = false))
             return
         }
         val id = frame.string("id")

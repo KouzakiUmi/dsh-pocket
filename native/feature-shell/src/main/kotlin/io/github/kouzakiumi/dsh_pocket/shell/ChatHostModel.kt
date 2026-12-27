@@ -166,7 +166,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (isActive && visible && host === source && source.connection.localExecCarrier() === local) {
                     execHostCount = update.count
                     execHostPhases = update.phases
-                    execHostRevision++
+                    if (update.rosterChanged) execHostRevision++
                 }
             }
         }

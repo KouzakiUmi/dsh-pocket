@@ -188,7 +188,11 @@ internal class SshBook(
 internal class SavedExecProfile(val host: SshHost, val origin: SshOrigin)
 
 /** Local status only. Never publish credentials, trust prompts or raw transport errors. */
-data class ExecHostUpdate(val count: Int, val phases: Map<String, String> = emptyMap())
+data class ExecHostUpdate(
+    val count: Int,
+    val phases: Map<String, String> = emptyMap(),
+    val rosterChanged: Boolean = true,
+)
 
 /** Display-only rows. A subsequent connect must resolve the ID again in the current book. */
 data class SshBookmark(val id: String, val name: String, val address: String)
