@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -88,6 +88,9 @@ fun WorkspaceManager(
     onPinWorkspace: ((Workspace, Boolean) -> Unit)? = null,
     onGroupWorkspace: ((Workspace, String?) -> Unit)? = null,
     onImport: ((Workspace) -> Unit)? = null,
+    initialWorkspace: Workspace? = null,
+    initialChatCount: Int = 0,
+    local: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
@@ -137,7 +140,55 @@ fun WorkspaceManager(
     val pending = editor
     val choice = grouping
     val canEdit = enabled && !busy && pending == null && choice == null
-    DshBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("workspace-manager")) {
+    if (initialWorkspace != null) {
+        val row = initialWorkspace
+        // Never let an old action or confirmation follow a reused workspace id into a new path.
+        if (row !in workspaces && !busy) {
+            LaunchedEffect(row) { onDismiss() }
+            return
+        }
+        val id = row.workspaceId
+        val pinned = id in prefs.pinned
+        val group = prefs.groups[id]
+        val labels = remember(strings) { ChatHomeLabels.from(strings) }
+        DrawerBottomSheet(onDismiss, Modifier.testTag("workspace-actions"), title = row.label(strings)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Text(drawerPath(row.path, local, labels.phoneStorage, labels.phonePath),
+                    Modifier.padding(horizontal = DshSheetGutter), style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (initialChatCount > 0) strings.remoteWorkspaceChatCount(initialChatCount.toLong())
+                    else strings.remoteWorkspaceNoChats, Modifier.padding(horizontal = DshSheetGutter).padding(bottom = 16.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (pending == null) error?.let { WorkspaceError(it, Modifier.padding(horizontal = DshSheetGutter)) }
+                DshSheetGroup {
+                    if (onImport != null) DrawerAction(strings.dsImportTitle, 0xe02d, "workspace-import-$id", canEdit) {
+                        if (active(row) && grouping == null) importChats?.invoke(row)
+                    }
+                    DrawerAction(strings.commonRename, 0xe034, "workspace-rename-$id", canEdit) {
+                        begin(WorkspaceEdit.Rename(row, row.label(strings)))
+                    }
+                    if (onPinWorkspace != null) key(pinned) {
+                        val lifetime = rememberCoroutineScope()
+                        DrawerAction(if (pinned) strings.remoteWorkspaceUnpin else strings.commonPin,
+                            if (pinned) 0xe046 else 0xe045, if (pinned) "workspace-unpin-$id" else "workspace-pin-$id", canEdit) {
+                            if (lifetime.isActive && active(row) && grouping == null && (id in currentPrefs.pinned) == pinned)
+                                pin?.invoke(row, !pinned)
+                        }
+                    }
+                    if (onGroupWorkspace != null) DrawerAction(strings.remoteWorkspaceGroup, 0xe08b,
+                        "workspace-group-$id", canEdit, group ?: strings.remoteWorkspaceUngrouped) {
+                        if (active(row) && grouping == null && currentPrefs.groups[id] == group) grouping = GroupChoice(row, group)
+                    }
+                }
+                DshSheetGroup(Modifier.padding(top = 12.dp)) {
+                    DrawerAction(strings.remoteWorkspaceRemoveAction, 0xe033, "workspace-remove-$id", canEdit, danger = true) {
+                        begin(WorkspaceEdit.Remove(row))
+                    }
+                }
+            }
+        }
+    } else DrawerBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("workspace-manager")) {
         Row(
             Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = DshSpace.sm),
             verticalAlignment = Alignment.CenterVertically,

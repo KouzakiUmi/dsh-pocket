@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +43,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -87,7 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellFolders
@@ -205,6 +207,7 @@ fun ChatHomeShell(
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)? = null,
     drawerActions: ChatDrawerActions? = null,
     onShare: ((SessionSummary) -> Unit)? = null,
+    onWorkspaceLongPress: ((Workspace) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -322,6 +325,7 @@ fun ChatHomeShell(
             onSettingsSearch = leave(onSettingsSearch),
             onOpenFeatures = leave(onOpenFeatures),
             onAddWorkspace = onAddWorkspace,
+            onWorkspaceLongPress = onWorkspaceLongPress,
             leading = leading.takeIf { state.filter == ChatHomeFilter.All && query.isBlank() },
             closeDrawer = closeDrawer,
         )
@@ -423,6 +427,7 @@ private fun Sidebar(
     onSettingsSearch: (() -> Unit)?,
     onOpenFeatures: (() -> Unit)?,
     onAddWorkspace: (() -> Unit)?,
+    onWorkspaceLongPress: ((Workspace) -> Unit)?,
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)?,
     closeDrawer: () -> Unit,
 ) {
@@ -440,7 +445,7 @@ private fun Sidebar(
                 if (onWorkspaceSelected == null) state.workspaceId = id else onWorkspaceSelected(id)
             },
             onAdd = onAddWorkspace, onManage = onManageWorkspaces, sessions = sessions, archivedIds = archivedIds,
-            local = hostKind == "local",
+            local = hostKind == "local", onWorkspaceLongPress = onWorkspaceLongPress,
         )
     }
     val header: @Composable () -> Unit = {
@@ -792,6 +797,7 @@ fun ChatHomeWorkspaceSheet(
     sessions: List<SessionSummary> = emptyList(),
     archivedIds: Set<String> = emptySet(),
     local: Boolean = false,
+    onWorkspaceLongPress: ((Workspace) -> Unit)? = null,
 ) {
     val search = remember { TextFieldState() }
     val query = search.text.toString().trim()
@@ -816,16 +822,20 @@ fun ChatHomeWorkspaceSheet(
     }
     val list = rememberLazyListState()
     LaunchedEffect(list, query) { list.scrollToItem(0) }
-    DshBottomSheet(onDismissRequest = { finish() }, title = labels.workspace, closeContentDescription = labels.close) {
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * .8f
+    DrawerBottomSheet(onDismissRequest = { finish() }, title = labels.workspace, closeContentDescription = labels.close,
+        modifier = Modifier.heightIn(max = maxHeight)) {
         if (searchable) SearchField(search, labels, "home-workspace-search", labels.workspace)
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f, fill = searchable).imePadding().testTag("home-workspace-options"),
-            state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            state = list, contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (query.isEmpty()) {
                 item(key = "all") {
-                    WorkspaceChoice(labels.allChats, 0xe0c5, "home-workspace-all", selectedId == null,
-                        listed.size.takeIf { it > 0 }?.toString()) { finish { onSelected(null) } }
+                    DshSheetGroup(Modifier.padding(bottom = 12.dp)) {
+                        WorkspaceChoice(labels.allChats, 0xe0c5, "home-workspace-all", selectedId == null,
+                            count = listed.size) { finish { onSelected(null) } }
+                    }
                 }
             } else if (sections.isEmpty()) item(key = "no-matches") {
                 EmptyList(labels.noResults, null, 0xe06f)
@@ -834,54 +844,77 @@ fun ChatHomeWorkspaceSheet(
                 section.title?.let { title ->
                     item(key = "section-$index") {
                         Text(
-                            title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            title, Modifier.padding(start = DshSheetGutter + 8.dp, end = DshSheetGutter, bottom = 8.dp)
                                 .testTag("home-workspace-section-$index").semantics { heading() },
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleSmall, color = DshThemeTokens.colors.textTertiary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                items(section.rows, key = { "workspace-${it.workspaceId}" }) { workspace ->
+                itemsIndexed(section.rows, key = { _, row -> "workspace-${row.workspaceId}" }) { position, workspace ->
                     val count = remember(workspace.sessionIds, listed) { workspace.sessionIds.toSet().count { it in listed } }
                     val path = displayPath(workspace.path)
-                    val subtitle = if (count == 0) path else "$path · $count"
-                    WorkspaceChoice(
-                        workspace.drawerTitle(labels.defaultWorkspace), 0xe089, "home-workspace-${workspace.workspaceId}",
-                        selectedId == workspace.workspaceId, subtitle,
-                    ) { finish { onSelected(workspace.workspaceId) } }
+                    val style = DshThemeTokens.style
+                    val top = if (position == 0) style.groupRadius else 0f
+                    val last = position == section.rows.lastIndex
+                    val bottom = if (last) style.groupRadius else 0f
+                    val surfaces = DshThemeTokens.surfaces
+                    Surface(
+                        Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).padding(bottom = if (last) 12.dp else 0.dp),
+                        shape = DshShapeTokens.cornerShape(top, top, bottom, bottom, style.shapes.cornerStyle),
+                        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+                    ) {
+                        WorkspaceChoice(
+                            workspace.drawerTitle(labels.defaultWorkspace), 0xe089, "home-workspace-${workspace.workspaceId}",
+                            selectedId == workspace.workspaceId, path, count,
+                            onLongPress = onWorkspaceLongPress?.let { open -> { finish { open(workspace) } } },
+                        ) { finish { onSelected(workspace.workspaceId) } }
+                    }
                 }
             }
             if (onAdd != null || onManage != null) item(key = "actions") {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                if (onAdd != null) {
-                    WorkspaceChoice(labels.addWorkspace, 0xe040, ChatHomeTags.AddWorkspace) { finish(onAdd) }
-                }
-                if (onManage != null && (workspaces.isNotEmpty() || onAdd == null)) {
-                    WorkspaceChoice(labels.manageWorkspaces, 0xe03b, ChatHomeTags.ManageWorkspaces) { finish(onManage) }
+                DshSheetGroup {
+                    if (onAdd != null) {
+                        WorkspaceChoice(labels.addWorkspace, 0xe040, ChatHomeTags.AddWorkspace) { finish(onAdd) }
+                    }
+                    if (onManage != null && (workspaces.isNotEmpty() || onAdd == null)) {
+                        WorkspaceChoice(labels.manageWorkspaces, 0xe03b, ChatHomeTags.ManageWorkspaces,
+                            chevron = true) { finish(onManage) }
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceChoice(
-    title: String, glyph: Int, tag: String, current: Boolean = false, hint: String? = null, pick: () -> Unit,
+    title: String, glyph: Int, tag: String, current: Boolean = false, hint: String? = null,
+    count: Int? = null, chevron: Boolean = false, onLongPress: (() -> Unit)? = null, pick: () -> Unit,
 ) {
+    val muted = DshThemeTokens.colors.textTertiary
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
-            .clickable(role = Role.Button, onClick = pick).testTag(tag).semantics { selected = current }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (hint == null) 56.dp else 72.dp)
+            .combinedClickable(role = Role.Button, onClick = pick, onLongClick = onLongPress)
+            .testTag(tag).semantics { selected = current }.padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatGlyph(if (current) 0xe02f else glyph, size = 20, color = if (current) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ChatGlyph(glyph, size = 22, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!hint.isNullOrBlank()) {
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (count != null && count > 0) Text(count.toString(), Modifier.padding(end = 14.dp),
+            style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1)
+        when {
+            current -> ChatGlyph(0xe02f, size = 20, color = MaterialTheme.colorScheme.primary)
+            chevron -> ChatGlyph(0xe006, size = 20, color = muted)
+            count != null -> Spacer(Modifier.width(20.dp))
         }
     }
 }
