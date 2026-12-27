@@ -34,11 +34,25 @@ internal class RelayTransfers(private val rpc: TunnelRpc, private val capabiliti
         return try { action() } finally { reserved.addAndGet(-bytes) }
     }
 
-    suspend fun call(endpoint: String, args: JsonObject, timeout: Duration): JsonObject {
-        val request = buildJsonObject {
-            put("endpoint", endpoint)
-            putJsonObject("payload") { put("args", args) }
+    private fun request(endpoint: String, args: JsonObject) = buildJsonObject {
+        put("endpoint", endpoint)
+        putJsonObject("payload") { put("args", args) }
+    }
+
+    fun fitsInlineFile(session: String, name: String, size: Int, receiptsSupported: Boolean): Boolean {
+        if (size !in 1..30 * 1024 * 1024) return false
+        val encodedBytes = (size + 2) / 3 * 4
+        val args = buildJsonObject {
+            put("agentId", session)
+            putJsonObject("request") { put("name", name); put("data", "") }
         }
+        val total = request("fileUploads/upload", args).toString().encodeToByteArray().size + encodedBytes
+        return total <= DIRECT || TRANSFER in capabilities && total <= budget &&
+            ("workspace.upload.v1" !in capabilities || receiptsSupported)
+    }
+
+    suspend fun call(endpoint: String, args: JsonObject, timeout: Duration): JsonObject {
+        val request = request(endpoint, args)
         if (endpoint == "workspaceFiles/readBytes" && "workspace.read.binary.v1" in capabilities &&
             listOf("range", "offset", "length").none { it in args } &&
             (args["options"] as? JsonObject)?.containsKey("range") != true) {

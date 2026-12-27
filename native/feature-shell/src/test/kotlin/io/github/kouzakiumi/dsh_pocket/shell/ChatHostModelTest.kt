@@ -318,16 +318,16 @@ class ChatHostModelTest {
             first.stage(files) { file ->
                 sent.add(file.id)
                 if (file.id == "b") throw DshTransportException("lost")
-                "first"
+                StagedPromptFile("first")
             }
         }
         assertTrue(failure.exceptionOrNull() is DshTransportException)
         val again = first.forSubmission(first.text, first.attachments)
-        assertEquals(listOf("first", "second"), again.stage(files) { sent.add(it.id); "second" })
+        assertEquals(listOf("first", "second"), again.stage(files) { sent.add(it.id); StagedPromptFile("second") }.map { it.value })
         assertEquals(listOf("a", "b", "b"), sent)
-        assertEquals(listOf("first", "second"), again.stage(files) { error("replayed file") })
+        assertEquals(listOf("first", "second"), again.stage(files) { error("replayed file") }.map { it.value })
         val edited = first.forSubmission("edited", first.attachments)
-        assertEquals(listOf("a", "b"), edited.stage(files) { it.id })
+        assertEquals(listOf("a", "b"), edited.stage(files) { StagedPromptFile(it.id) }.map { it.value })
         assertTrue(runCatching { Attempt("", emptyList()).stage(files) { error("stale") } }
             .exceptionOrNull() is IllegalArgumentException)
     }

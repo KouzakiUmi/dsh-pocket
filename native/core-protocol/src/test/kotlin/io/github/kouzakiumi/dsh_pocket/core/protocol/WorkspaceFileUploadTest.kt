@@ -97,6 +97,19 @@ class WorkspaceFileUploadTest {
         assertEquals(listOf("open", "commit"), empty.methods)
     }
 
+    @Test fun retiringTheSessionStopsTheUploadEvenWhenTheTunnelStaysOpen(): Unit = runBlocking {
+        var active = true
+        val link = Link().apply {
+            expected = 3
+            after = { if (it == "chunk") active = false }
+        }
+        val upload = WorkspaceFileUpload.capture(Carrier(link), "chat") { active }!!
+        assertTrue(runCatching { upload.upload("doc.bin", 3, byteArrayOf(1, 2, 3).inputStream()) }
+            .exceptionOrNull() is DshClosedException)
+        assertFalse(upload.active)
+        assertEquals(listOf("open", "chunk", "abort"), link.methods)
+    }
+
     @Test fun abortsOnOriginalConnectionWithoutPublishingToReplacement(): Unit = runBlocking {
         val old = Link().apply { expected = 3L }
         val replacement = Link()
