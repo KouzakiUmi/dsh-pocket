@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +26,8 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -411,6 +414,26 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
         compose.onNodeWithTag(ChatComposerTags.Field).assertIsFocused().assertTextContains(strings.agentSuggestExplainPrompt)
         assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun agentWelcomeAppliesTheSuggestionsPreferenceWithoutRemovingItsTips() {
+        var showSuggestions by mutableStateOf(false)
+        val prompts = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(
+                    LocalChatPreferences provides ChatPreferences(suggestions = showSuggestions, animations = false),
+                ) {
+                    AgentWelcome(chat(), "Claude", strings, { prompts += it }, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("chat-suggest-0").assertDoesNotExist()
+        compose.onNodeWithTag("chat-tip").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { showSuggestions = true }
+        compose.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(strings.agentSuggestExplainPrompt), prompts) }
+        compose.onNodeWithTag("chat-tip").assertExists()
     }
 
     @Test fun openingSavedHistoryDoesNotOfferNewChatSuggestions() {

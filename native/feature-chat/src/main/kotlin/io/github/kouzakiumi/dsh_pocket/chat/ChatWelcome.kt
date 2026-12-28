@@ -1,5 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -25,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,7 +91,7 @@ fun ChatWelcome(
     } }
     val spec = DshThemeTokens.style.emptyState
     val tag = strings.locale.tag
-    ChatWelcomeContent(ready, onSuggestion, if (LocalChatPreferences.current.suggestions) suggestions else emptyList(),
+    ChatWelcomeContent(ready, onSuggestion, suggestions,
         tips, spec.greeting?.resolve(tag) ?: greetingAt(LocalTime.now().hour, strings),
         when {
             !ready -> strings.viewEmptyConnecting
@@ -144,6 +151,11 @@ fun ChatWelcomeContent(
     val compact = spec.layout == ThemeEmptyLayout.compact
     val editorial = spec.layout == ThemeEmptyLayout.editorial
     val collapsible = spec.suggestionsDisplay == ThemeSuggestionsDisplay.collapsible
+    val prefs = LocalChatPreferences.current
+    val animate = prefs.animations && systemMotionAllowed()
+    val fluid = prefs.motion.fluid
+    val firstAppearance = remember { SystemClock.uptimeMillis() }
+    val cards = if (prefs.suggestions) suggestions else emptyList()
     var expanded by remember(spec) { mutableStateOf(!collapsible) }
     BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = BiasAlignment(0f, -0.25f)) {
         val height = maxHeight
@@ -152,22 +164,36 @@ fun ChatWelcomeContent(
                 .padding(horizontal = DshSpace.floatInset, vertical = 12.dp),
             horizontalAlignment = if (editorial) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-            if (height >= 360.dp) hero()
+            var order = 0
+            if (height >= 360.dp) {
+                Column(
+                    Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    hero()
+                }
+            }
             val base = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall
             val heading = if (spec.useReadingFontForGreeting) style.readingTextStyle(base).copy(
                 fontSize = ((if (compact) 24 else 32) * style.typography.headingScale.toFloat()).sp) else base
             val align = if (editorial) TextAlign.Start else TextAlign.Center
-            Text(title, style = heading, textAlign = align)
+            Text(title, Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                style = heading, textAlign = align)
             if (subtitle.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodyLarge, textAlign = align,
+                Text(subtitle, Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                    style = MaterialTheme.typography.bodyLarge, textAlign = align,
                     color = DshThemeTokens.colors.textTertiary)
             }
             if (ready) {
                 Spacer(Modifier.height(8.dp))
-                options()
+                Column(
+                    Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                    horizontalAlignment = if (editorial) Alignment.Start else Alignment.CenterHorizontally,
+                    content = options,
+                )
             }
-            if (ready && collapsible && (tips.isNotEmpty() || suggestions.isNotEmpty())) {
+            if (ready && collapsible && (tips.isNotEmpty() || cards.isNotEmpty())) {
                 Spacer(Modifier.height(if (compact) 14.dp else 24.dp))
                 TextButton({ expanded = !expanded }, Modifier.testTag("chat-expand-suggestions")) {
                     ChatGlyph(0xe0b5, size = 17)
@@ -176,17 +202,55 @@ fun ChatWelcomeContent(
                     Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (expanded) -90f else 90f))
                 }
             }
-            if (ready && expanded && (tips.isNotEmpty() || suggestions.isNotEmpty())) {
+            if (ready && expanded && (tips.isNotEmpty() || cards.isNotEmpty())) {
                 Spacer(Modifier.height(when { collapsible -> 6.dp; compact || height < 440.dp -> 14.dp; else -> 28.dp }))
-                if (suggestions.isNotEmpty()) WelcomeSuggestions(suggestions, onSuggestion)
-                if (tips.isNotEmpty()) WelcomeTip(tips)
+                if (cards.isNotEmpty()) WelcomeSuggestions(cards, onSuggestion, order, firstAppearance, animate, fluid)
+                if (tips.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    WelcomeTip(tips, Modifier.welcomeEntrance(order + cards.size, firstAppearance, animate, fluid))
+                }
             }
         }
     }
 }
 
+/** Flutter's welcome entrance staggers the first eight sections by 30 ms. */
+internal fun welcomeEntranceDelay(index: Int, elapsedMillis: Long): Int? =
+    index.takeIf { it in 0..7 && elapsedMillis in 0L..400L }?.times(30)
+
+// Read animation values in the layer so the scrollable keeps its final measurements
+// throughout the entrance. Applying the transform never removes the child's semantics.
 @Composable
-private fun WelcomeSuggestions(suggestions: List<ChatSuggestion>, onSuggestion: (String) -> Unit) {
+private fun Modifier.welcomeEntrance(index: Int, firstAppearance: Long, animate: Boolean, fluid: Boolean): Modifier {
+    // Decide once per child. A later relayout or a return from reduced motion
+    // must not replay the entrance on content that was already visible.
+    val stagger = remember(firstAppearance) {
+        if (animate) welcomeEntranceDelay(index, SystemClock.uptimeMillis() - firstAppearance) else null
+    } ?: return this
+    val springRise = remember(firstAppearance) { fluid }
+    val opacity = remember(firstAppearance) { Animatable(0f) }
+    val rise = remember(firstAppearance) { Animatable(if (springRise) 0f else 1f) }
+    LaunchedEffect(stagger, animate, firstAppearance) {
+        if (!animate) {
+            opacity.snapTo(1f)
+            rise.snapTo(1f)
+        } else if (opacity.value < 1f) {
+            delay(stagger.toLong())
+            if (springRise) launch { rise.animateTo(1f, spring(dampingRatio = .82f, stiffness = 224f)) }
+            opacity.animateTo(1f, tween(240, easing = CubicBezierEasing(.05f, .7f, .1f, 1f)))
+        }
+    }
+    return if (!animate) this else graphicsLayer {
+        alpha = opacity.value
+        translationY = if (springRise) 20.dp.toPx() * (1f - rise.value) else 8.dp.toPx() * (1f - opacity.value)
+    }
+}
+
+@Composable
+private fun WelcomeSuggestions(
+    suggestions: List<ChatSuggestion>, onSuggestion: (String) -> Unit,
+    firstIndex: Int, firstAppearance: Long, animate: Boolean, fluid: Boolean,
+) {
     val fire = LocalHostUiAction.current
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
@@ -247,11 +311,14 @@ private fun WelcomeSuggestions(suggestions: List<ChatSuggestion>, onSuggestion: 
                         val badge = if (glass || variant == ThemeSuggestionCardStyle.minimal)
                             tint.copy(alpha = .14f) else Color.Transparent
                         val showDetail = lines > 0 && item.detail.isNotEmpty()
+                        val index = rowIndex * columns + columnIndex
                         Surface(
                             onClick = {
                                 if (item.action != null) fire?.invoke(item.action) else onSuggestion(item.prompt)
                             },
-                            modifier = Modifier.weight(1f).fillMaxHeight().testTag("chat-suggest-" + (rowIndex * columns + columnIndex)),
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                .welcomeEntrance(firstIndex + index, firstAppearance, animate, fluid)
+                                .testTag("chat-suggest-$index"),
                             shape = shape, color = fill, border = border,
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -280,11 +347,11 @@ private fun WelcomeSuggestions(suggestions: List<ChatSuggestion>, onSuggestion: 
 }
 
 @Composable
-private fun WelcomeTip(tips: List<String>) {
+private fun WelcomeTip(tips: List<String>, modifier: Modifier) {
     var tip by remember(tips) { mutableIntStateOf(kotlin.random.Random.nextInt(tips.size)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val many = tips.size > 1
-    val animate = LocalChatPreferences.current.animations && many
+    val animate = LocalChatPreferences.current.animations && systemMotionAllowed() && many
     if (animate) LaunchedEffect(lifecycle, tips, tip) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             delay(7_000)
@@ -293,7 +360,7 @@ private fun WelcomeTip(tips: List<String>) {
     }
     val textStyle = MaterialTheme.typography.bodySmall
     val muted = DshThemeTokens.colors.textTertiary
-    Row(Modifier.fillMaxWidth().testTag("chat-tip").clickable(enabled = many, role = Role.Button) {
+    Row(modifier.fillMaxWidth().testTag("chat-tip").clickable(enabled = many, role = Role.Button) {
         tip = (tip + 1) % tips.size
     }.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChatGlyph(0xe0b5, size = 16, color = DshThemeTokens.colors.warning)

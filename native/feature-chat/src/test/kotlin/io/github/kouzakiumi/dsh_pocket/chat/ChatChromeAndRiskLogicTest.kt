@@ -2,10 +2,18 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatChromeAndRiskLogicTest {
+    @Test fun welcomeEntranceStaggersOnlyFirstEightItemsWithinTheFirstAppearanceWindow() {
+        assertEquals((0..7).map { it * 30 }, (0..7).map { welcomeEntranceDelay(it, 0) })
+        assertEquals(210, welcomeEntranceDelay(7, 400))
+        assertNull(welcomeEntranceDelay(8, 0))
+        assertNull(welcomeEntranceDelay(0, 401))
+    }
+
     @Test fun easeInOutCubicIsBoundedMonotoneAndSymmetric() {
         assertEquals(0f, chatEaseInOutCubic(0f), 0.0001f)
         assertEquals(1f, chatEaseInOutCubic(1f), 0.0001f)
