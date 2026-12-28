@@ -9,7 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 internal const val SESSION_EVENTS = "session/events"
 internal const val LEGACY_SESSION_PAGE = "session/page"
 
-internal fun DshCarrier.missingRead(error: DshException, endpoint: String): Boolean = when (error) {
+/** A remote business error or a denial for a different endpoint never implies an absent export. */
+fun DshCarrier.optionalEndpointAbsent(endpoint: String, error: Throwable): Boolean = when (error) {
     is DshHttpException -> error.statusCode == 404
     is DshRemoteException -> error.details?.get("endpoint") == JsonPrimitive(endpoint) &&
         (error.code == "gateway/invocation-unavailable" ||
@@ -33,10 +34,10 @@ suspend fun DshCarrier.sessionEvents(
         val result = try {
             read(SESSION_EVENTS)
         } catch (error: DshException) {
-            if (!missingRead(error, SESSION_EVENTS) || !allowsEndpoint(LEGACY_SESSION_PAGE)) throw error
+            if (!optionalEndpointAbsent(SESSION_EVENTS, error) || !allowsEndpoint(LEGACY_SESSION_PAGE)) throw error
             return read(LEGACY_SESSION_PAGE)
         }
-        if (result !is DshRpcResult.Error || !missingRead(result.error, SESSION_EVENTS) ||
+        if (result !is DshRpcResult.Error || !optionalEndpointAbsent(SESSION_EVENTS, result.error) ||
             !allowsEndpoint(LEGACY_SESSION_PAGE)) return result
     }
     return read(LEGACY_SESSION_PAGE)
