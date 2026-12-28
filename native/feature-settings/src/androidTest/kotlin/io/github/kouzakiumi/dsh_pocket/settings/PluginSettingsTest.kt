@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +28,8 @@ import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogSeatGone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
@@ -108,6 +111,35 @@ class PluginSettingsTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+    }
+
+    @Test
+    fun waitingForPluginRegistrationDoesNotCreateAnExtraScrollablePage() {
+        val gate = CompletableDeferred<JsonArray>()
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = DshRpcResult.Ok(gate.await())
+        }
+        val page = PluginHostPage(PresetOwnerKey(carrier), "test", features = false, id = "config|tools|search")
+        var backs = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginHostPageContent(page, carrier, en, { true }, local = false, web = null,
+                    safeMode = false, preferenceHost = "test", onBack = { backs++ })
+            }
+        }
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).assertDoesNotExist()
+        val title = rule.onNodeWithText(en.catalogPlugins)
+        val before = title.getUnclippedBoundsInRoot()
+        rule.onNodeWithTag("plugin-island-viewport").performTouchInput { swipeUp() }
+        assertEquals(before, title.getUnclippedBoundsInRoot())
+        rule.onNodeWithContentDescription(en.commonBack).assertIsDisplayed()
+        rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertDoesNotExist()
+        rule.onNodeWithText(en.catalogSeatGone).assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
     }
 
     @Test

@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
@@ -230,6 +229,11 @@ fun PluginHostPageContent(
         val seam = row?.seam
         var browser by remember(seam) { mutableStateOf(false) }
         when {
+            // A full-height lazy item below a large title makes the loading page
+            // scrollable. Keep the spinner in the space below the fixed header.
+            catalog == null -> PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
+                CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
+            }
             row?.config != null -> PluginHostForm(host, row.config, strings, onBack)
             seam != null && web != null && views != null -> {
                 if (browser) AuthenticatedWeb(web, views, null, null, local, strings, host::live,
@@ -237,7 +241,7 @@ fun PluginHostPageContent(
                 else PluginSeamPage(seam, scope.preferenceHost, true, web, views, local, strings, host::live,
                     onBack = onBack, onWeb = { browser = true })
             }
-            row?.panel != null && web != null && catalog != null -> {
+            row?.panel != null && web != null -> {
                 val runtime = rememberPluginRuntime(host, scope, web, strings, catalog.plugins)
                 DshSettingsScaffold(row.title, onNavigateBack = onBack, backContentDescription = strings.commonBack,
                     contentPadding = PaddingValues(0.dp)) {
@@ -248,14 +252,9 @@ fun PluginHostPageContent(
             else -> DshSettingsScaffold(strings.catalogPlugins, onNavigateBack = onBack,
                 backContentDescription = strings.commonBack) {
                 item {
-                    when {
-                        catalog == null -> Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                        catalog.failed -> DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
-                            onClick = { if (host.live()) retry++ })
-                        else -> DshSettingsRow(strings.catalogSeatGone)
-                    }
+                    if (catalog.failed) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
+                        onClick = { if (host.live()) retry++ })
+                    else DshSettingsRow(strings.catalogSeatGone)
                 }
             }
         }
@@ -266,7 +265,7 @@ fun PluginHostPageContent(
 private fun PluginHostForm(host: PresetHost, form: PluginConfigEntrySummary, strings: L10n, onBack: () -> Unit) {
     val jobs = rememberCoroutineScope()
     val controller = remember(host, form.entryId) {
-        PluginSettingsController(CarrierPluginSettingsGateway(host.carrier, host::live), jobs)
+        PluginSettingsController(CarrierPluginSettingsGateway(host.carrier, host::live), jobs, initialConfig = form.entryId)
     }
     DisposableEffect(controller) {
         controller.openConfig(form.entryId)

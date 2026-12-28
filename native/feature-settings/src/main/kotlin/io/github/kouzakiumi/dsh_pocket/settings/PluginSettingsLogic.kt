@@ -681,8 +681,24 @@ data class PluginSettingsState(
 internal class PluginSettingsController(
     private val gateway: PluginSettingsGateway,
     private val scope: CoroutineScope,
+    initialBundle: String? = null,
+    initialConfig: String? = null,
 ) {
-    private val _state = MutableStateFlow(PluginSettingsState(capabilities = gateway.capabilities()))
+    // The first composition precedes the effect that starts the host reads. Do not
+    // advertise an empty inventory or briefly draw the list on a direct entry.
+    private val _state = MutableStateFlow(gateway.capabilities().let { caps ->
+        val page = when {
+            initialConfig != null && caps.canConfigure -> PluginScreenPage.Config(initialConfig)
+            initialBundle != null -> PluginScreenPage.Detail(initialBundle)
+            else -> PluginScreenPage.List
+        }
+        PluginSettingsState(
+            capabilities = caps,
+            page = page,
+            loading = caps.canManagePlugins && page !is PluginScreenPage.Config,
+            configLoading = page is PluginScreenPage.Config,
+        )
+    })
     val state: StateFlow<PluginSettingsState> = _state.asStateFlow()
 
     @Volatile

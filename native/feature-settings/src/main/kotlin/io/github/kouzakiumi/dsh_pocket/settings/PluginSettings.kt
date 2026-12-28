@@ -156,7 +156,7 @@ fun PluginSettings(
 ) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, initialBundle, initialConfig, localDirect) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
-    val controller = remember { PluginSettingsController(gateway, scope) }
+    val controller = remember { PluginSettingsController(gateway, scope, initialBundle, initialConfig) }
     val inventoryScroll = rememberLazyListState()
     var market by remember { mutableStateOf(false) }
     var change by remember { mutableStateOf<PluginChange?>(null) }
