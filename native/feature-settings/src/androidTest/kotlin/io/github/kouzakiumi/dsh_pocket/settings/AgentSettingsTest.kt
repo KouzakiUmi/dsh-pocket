@@ -106,6 +106,27 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun assignedChannelRetainsAccountManagementWithoutPromptingForSignIn() {
+        host.assigned = true
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, strings, onBack = {}, initialBackend = "claude", onChannels = {},
+                    authentication = { request ->
+                        DshSettingsRow("Account", Modifier.testTag("test-account"), onClick = request.back)
+                    })
+            }
+        }
+        awaitRow("agent-settings-account", strings.agentControlAccount)
+        rule.onNodeWithTag("agent-settings-sign-in").assertDoesNotExist()
+        rule.onNodeWithTag("agent-settings-account").performClick()
+        rule.waitUntil(5_000) { count("test-account") == 1 }
+        rule.onNodeWithTag("test-account").performClick()
+        awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
+        assertTrue(host.ops("auth").isEmpty())
+        assertTrue(host.ops("channel-use").isEmpty())
+    }
+
+    @Test
     fun returningFromChannelsRestoresOnlyTheLoginPageOnTheSameHost() {
         var manager by mutableStateOf(false)
         rule.setContent {

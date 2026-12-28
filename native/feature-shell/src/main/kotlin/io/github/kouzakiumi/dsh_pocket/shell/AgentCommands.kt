@@ -10,7 +10,6 @@ import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
 import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
 import io.github.kouzakiumi.dsh_pocket.agent.hasContextInfo
 import io.github.kouzakiumi.dsh_pocket.agent.hasUsageInfo
-import io.github.kouzakiumi.dsh_pocket.agent.offerSignIn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 

@@ -19,11 +19,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
 
-val AgentBackendInfo.offerSignIn: Boolean get() =
-    installed && apiKey == null && activeChannel == null && !localCliReady &&
-        (id != "acp:agy" || signInMissing) && oauth != "ok" && auth != "ok" &&
-        (id in setOf("claude", "codex", "acp:agy", "acp:pi") || loginCommand(id, false) != null)
-
 @Composable
 fun AgentSignInPage(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
@@ -291,7 +286,9 @@ private fun AgentSignInContent(
         }) { Text(s.agentSignInSwitchConfirm) } },
         dismissButton = { TextButton({ switch = false }) { Text(s.commonCancel) } },
     )
-    DshSettingsScaffold(s.agentLoginTitle(backend.label), Modifier.testTag("agent-login-page"),
+    val title = if (authenticated || !backend.offerSignIn) "${backend.label} · ${s.agentControlAccount}"
+        else s.agentLoginTitle(backend.label)
+    DshSettingsScaffold(title, Modifier.testTag("agent-login-page"),
         onNavigateBack = back, backContentDescription = s.commonBack,
         actions = {
             TextButton({
@@ -332,18 +329,19 @@ private fun AgentSignInContent(
                     accountAuth == "missing" -> s.agentSignInMissing
                     else -> s.agentSignInUnknown
                 }
-                DshSettingsRow(s.agentSignInAccount, Modifier.testTag("agent-login-account"), subtitle = hint,
+                DshSettingsRow(s.agentControlAccount, Modifier.testTag("agent-login-account"), subtitle = hint,
                     leading = { ChatGlyph(0xe0b9) }, enabled = available,
                     onClick = if (view?.canLogin == true && !terminalOnly && !authenticated) ({
                         start(view, force = false)
                     }) else null)
                 if (view?.canLogin == true && !terminalOnly && authenticated) {
-                    DshSettingsRow(s.agentSignInSwitchAccount, enabled = available, onClick = {
-                        if (available && client.active()) {
-                            choice = null
-                            switch = true
-                        }
-                    })
+                    DshSettingsRow(s.agentSignInSwitchAccount, Modifier.testTag("agent-login-switch"),
+                        enabled = available, onClick = {
+                            if (available && client.active()) {
+                                choice = null
+                                switch = true
+                            }
+                        })
                 }
                 if (view != null && backend.id in setOf("acp:kiro", "acp:perch") && view.canLogin) {
                     view.providers.filter { it.id == "portal" || it.id == "github" }.forEach { alternative ->

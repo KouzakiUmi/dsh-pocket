@@ -70,16 +70,25 @@ private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentC
     return value
 }
 
-/** The login and backend screens use the host's targets. Only an absent target offers legacy keys. */
+internal data class AgentChannelStatus(val label: String, val assigned: Boolean = false)
+
+/** The login and backend screens use the Host's targets. Only an absent target offers legacy keys. */
 @Composable
-fun rememberAgentChannelLabel(channel: AgentChannel, backend: String, s: L10n, detection: Int = 0): String? {
+fun rememberAgentChannelLabel(channel: AgentChannel, backend: String, s: L10n, detection: Int = 0): String? =
+    rememberAgentChannelStatus(channel, backend, s, detection)?.label
+
+@Composable
+internal fun rememberAgentChannelStatus(
+    channel: AgentChannel, backend: String, s: L10n, detection: Int,
+): AgentChannelStatus? {
     if (backend in setOf("dsh", "acp:dsh", "acp:gemini")) return null
     return when (val snapshot = rememberAgentChannels(channel, detection)) {
-        AgentChannels.Loading -> s.modelChannelsSubtitle
-        AgentChannels.Failed -> s.modelChannelsLoadFailed
+        AgentChannels.Loading -> AgentChannelStatus(s.modelChannelsSubtitle)
+        AgentChannels.Failed -> AgentChannelStatus(s.modelChannelsLoadFailed)
         AgentChannels.Unsupported -> null
         is AgentChannels.Ready -> if (backend in snapshot.data.targets) {
-            snapshot.data.agentRouteLabel(backend, s) ?: s.modelChannelsLoadFailed
+            AgentChannelStatus(snapshot.data.agentRouteLabel(backend, s) ?: s.modelChannelsLoadFailed,
+                assigned = snapshot.data.hasAgentRoute(backend))
         } else null
     }
 }

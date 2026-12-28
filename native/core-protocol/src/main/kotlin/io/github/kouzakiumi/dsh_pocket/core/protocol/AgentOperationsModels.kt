@@ -51,6 +51,15 @@ data class AgentBackendInfo(
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
+    /** The native account page supports known providers. In-session login is a separate capability. */
+    val supportsAccountManagement: Boolean
+        get() = installed && !unchecked && (id in OAUTH || id == "claude" || id == "codex")
+
+    /** Existing credentials still allow management but do not prompt the user to sign in again. */
+    val offerSignIn: Boolean
+        get() = supportsAccountManagement && apiKey == null && activeChannel == null && !localCliReady &&
+            if (id == "acp:agy") signInMissing else oauth != "ok" && auth != "ok"
+
     val signInMissing: Boolean
         get() {
             if (apiKey != null || activeChannel != null || localCliReady) return false

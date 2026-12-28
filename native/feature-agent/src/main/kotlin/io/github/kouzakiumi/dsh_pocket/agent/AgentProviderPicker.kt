@@ -32,7 +32,7 @@ internal fun AgentProviderPicker(
                 row.via == "api_key" -> "API Key"
                 else -> s.agentProvidersViaHost
             }
-            DshSettingsRow(row.name, subtitle = how, enabled = enabled,
+            DshSettingsRow(row.name, Modifier.testTag("agent-connected-${row.id}"), subtitle = how, enabled = enabled,
                 onClick = if (row.removable) ({ remove = row }) else null)
         }
     }

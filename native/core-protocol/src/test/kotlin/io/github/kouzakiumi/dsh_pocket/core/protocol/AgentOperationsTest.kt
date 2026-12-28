@@ -101,6 +101,26 @@ class AgentOperationsTest {
         assertThrows(DshProtocolException::class.java) { info("""{"label":"x"}""") }
     }
 
+    @Test fun managingAnExistingAccountDoesNotPromptForAnotherLogin() {
+        val missing = AgentBackendInfo("claude", "Claude", false, true, auth = "missing")
+        assertTrue(missing.offerSignIn)
+        for (configured in listOf(
+            missing.copy(auth = "ok"),
+            missing.copy(id = "acp:kiro", acp = true, oauth = "ok"),
+            missing.copy(apiKey = json("""{"id":"a"}""")),
+            missing.copy(activeChannel = json("""{"name":"Work"}""").jsonObject),
+            missing.copy(id = "acp:pi", acp = true, cliConfigured = true),
+        )) {
+            assertTrue(configured.supportsAccountManagement)
+            assertFalse(configured.offerSignIn)
+        }
+        val agy = missing.copy(id = "acp:agy", acp = true)
+        assertTrue(agy.copy(auth = "ok", oauth = "missing").offerSignIn)
+        assertFalse(agy.copy(auth = "unknown").offerSignIn)
+        assertFalse(missing.copy(id = "acp:custom-x", acp = true).supportsAccountManagement)
+        assertFalse(missing.copy(unchecked = true).offerSignIn)
+    }
+
     @Test fun submitSendsTextAndImagesAndKeepsUnknownUnknown(): Unit = runBlocking {
         reply = { """{"accepted":false,"reason":"busy","dropped":true}""" }
         val receipt = operations.submit(

@@ -139,9 +139,11 @@ internal fun AgentBackendSettings(
         }
         return
     }
-    val channelLabel = if (verified && onChannels != null) {
-        rememberAgentChannelLabel(controller.channel, id, s, state.detection)
+    val channel = if (verified && onChannels != null) {
+        rememberAgentChannelStatus(controller.channel, id, s, state.detection)
     } else null
+    val account = authentication != null && backend.supportsAccountManagement
+    val prompt = backend.offerSignIn && channel?.assigned != true
     var remove by remember(controller, id, state.detection) { mutableStateOf(false) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val command = manualAgentInstall(id)
@@ -235,16 +237,19 @@ internal fun AgentBackendSettings(
                 }
             }
         }
-        if (verified && (authentication != null || channelLabel != null)) item { DshSettingsSection(title = s.agentSettingsSignInGroup) {
-            if (authentication != null) DshSettingsRow(s.agentSettingsSignIn, Modifier.testTag("agent-settings-sign-in"),
-                subtitle = agentSignIn(s, backend) ?: s.agentSignInUnknown,
-                enabled = idle, onClick = { if (owns()) controller.authentication(AgentAuthPage.Login) })
-            if (onChannels != null && channelLabel != null) {
-                if (authentication != null) DshSettingsDivider()
+        if (verified && (account || channel != null)) item { DshSettingsSection(title = s.agentSettingsSignInGroup) {
+            if (account) DshSettingsRow(if (prompt) s.agentSettingsSignIn else s.agentControlAccount,
+                Modifier.testTag(if (prompt) "agent-settings-sign-in" else "agent-settings-account"),
+                subtitle = if (channel?.assigned == true) channel.label else agentSignIn(s, backend) ?: s.agentSignInUnknown,
+                enabled = idle, onClick = {
+                    if (owns() && controller.state.value.authentication == null) controller.authentication(AgentAuthPage.Login)
+                })
+            if (onChannels != null && channel != null) {
+                if (account) DshSettingsDivider()
                 DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
-                    subtitle = channelLabel,
+                    subtitle = channel.label,
                     enabled = idle, onClick = { if (owns() && controller.state.value.authentication == null) onChannels(id) })
-            } else if (authentication != null && id in updateableAgents) {
+            } else if (account && id in updateableAgents) {
                 DshSettingsDivider()
                 DshSettingsRow(if (id == "acp:pi") s.agentProvidersCustom else s.agentSettingsApi,
                     Modifier.testTag("agent-settings-keys"), enabled = idle, onClick = { if (owns()) controller.authentication(AgentAuthPage.Keys) })
