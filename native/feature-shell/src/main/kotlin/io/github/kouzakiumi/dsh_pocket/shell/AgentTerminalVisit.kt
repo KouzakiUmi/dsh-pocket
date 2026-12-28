@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.terminal.AgentTerminal
 import io.github.kouzakiumi.dsh_pocket.terminal.AgentTerminalRoute
 import io.github.kouzakiumi.dsh_pocket.terminal.agentTerminal
+import io.github.kouzakiumi.dsh_pocket.terminal.canRequestAgentTerminal
 import kotlinx.coroutines.*
 
 @Composable
@@ -31,6 +32,11 @@ internal class AgentTerminalVisit(
     private var denied by mutableStateOf<Boolean?>(null)
     private var request: Any? = null
     val showing get() = target != null
+
+    val loginAction: ((String, () -> Boolean) -> Unit)?
+        get() = if (!carrier.canRequestAgentTerminal()) null else ({ command, valid ->
+            if (carrier.canRequestAgentTerminal()) open("", valid, command)
+        })
 
     fun open(folder: String, valid: () -> Boolean, command: String? = null) {
         if (!current() || !valid() || opening || showing) return

@@ -235,7 +235,8 @@ class AgentScreenTest {
     }
 
     private fun showChoosingLogin(
-        pi: Boolean = false, pending: Boolean = false, configured: Boolean = false, current: () -> Boolean = { true },
+        pi: Boolean = false, pending: Boolean = false, configured: Boolean = false,
+        terminal: ((String, () -> Boolean) -> Unit)? = null, current: () -> Boolean = { true },
     ): List<String> {
         val calls = CopyOnWriteArrayList<String>()
         val id = if (pi) "acp:pi" else "claude"
@@ -261,6 +262,7 @@ class AgentScreenTest {
                     action == "status" && pi -> """{"backend":"acp:pi","login":true,"providers":[
                         {"id":"fixture","name":"Fixture","signIn":"browser"}]}"""
                     action == "status" && configured -> """{"backend":"claude","auth":"ok","login":true}"""
+                    action == "status" && terminal != null -> """{"backend":"claude","auth":"missing","login":false}"""
                     action == "status" -> """{"backend":"claude","auth":"missing","login":true}"""
                     else -> error("Unexpected operation: $action")
                 }
@@ -271,7 +273,7 @@ class AgentScreenTest {
             auth = if (configured) "ok" else "missing")
         compose.setContent {
             DshTheme(darkTheme = false) {
-                AgentSignInPage(carrier, backend, strings, local = false, current = current, onTerminal = null,
+                AgentSignInPage(carrier, backend, strings, local = false, current = current, onTerminal = terminal,
                     onChannels = null, back = {}, onChoose = if (configured) null else ({ events += id }))
             }
         }
@@ -309,6 +311,27 @@ class AgentScreenTest {
         compose.onNode(hasText(strings.agentLoginSignedIn("Claude")) and
             hasAnyAncestor(hasTestTag("agent-login-account")), useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("agent-login-account").assertHasNoClickAction()
+    }
+
+    @Test fun terminalLoginNeedsATapAndLosesAccessWithTheHost() {
+        var current = true
+        var owner: (() -> Boolean)? = null
+        val calls = showChoosingLogin(terminal = { command, valid ->
+            events += command
+            owner = valid
+        }) { current }
+        val row = loginRow("agent-login-terminal")
+        assertEquals(emptyList<String>(), recorded())
+        val old = checkNotNull(row.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        row.performClick()
+        compose.runOnIdle {
+            assertEquals(true, checkNotNull(owner).invoke())
+            current = false
+            assertEquals(false, checkNotNull(owner).invoke())
+            old()
+        }
+        assertEquals(listOf("claude login"), recorded())
+        assertEquals(listOf("status"), calls)
     }
 
     @Test fun signedInAccountStillRequiresConfirmationToSwitch() {

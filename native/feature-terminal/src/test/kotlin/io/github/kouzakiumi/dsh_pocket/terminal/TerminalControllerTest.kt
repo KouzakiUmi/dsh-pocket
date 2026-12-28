@@ -28,6 +28,8 @@ import org.junit.Test
 /** An in-memory Host. No process, shell or socket is touched. */
 private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarrier {
     override val kind = "fake"
+    var denied = emptySet<String>()
+    override fun allowsEndpoint(endpoint: String): Boolean = endpoint !in denied
     val calls = mutableListOf<Pair<String, JsonObject>>()
     var listed = """[{"id":"t1","title":"bash","cols":80,"rows":24}]"""
     var suspendWrite: CompletableDeferred<Unit>? = null
@@ -224,6 +226,21 @@ class TerminalControllerTest {
         controller = TerminalController(TerminalApi(carrier, origin.current), origin.owner, scope,
             Dispatchers.Unconfined, origin) { "new" }
         controller.load()
+    }
+
+    @Test fun agentLoginOnlyPrefillsThePermittedTerminalOnceWithoutSubmitting() = runBlocking {
+        carrier = FakeCarrier()
+        carrier.denied = setOf("hostTerminal/capabilities")
+        assertFalse(carrier.canRequestAgentTerminal())
+        carrier.denied = setOf("hostTerminal/write", "terminal/attach")
+        assertFalse(carrier.canRequestAgentTerminal())
+        carrier.denied = emptySet()
+        assertTrue(carrier.canRequestAgentTerminal())
+        assertTrue(carrier.calls.isEmpty())
+        val target = agentTerminal(carrier, "", "claude login", { true }) { error("unneeded") }
+        assertEquals("claude login", target.takeInput())
+        assertEquals(null, target.takeInput())
+        assertEquals(listOf("hostTerminal/capabilities"), carrier.calls.map { it.first })
     }
 
     @Test fun agentUsesAnExistingRunningHostTabInItsFolderOnly() = runBlocking {

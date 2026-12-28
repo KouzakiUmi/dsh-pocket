@@ -384,7 +384,10 @@ private fun AgentSignInContent(
                     if (client.active()) clipboard.setText(AnnotatedString(command))
                 })
                 if (onTerminal != null) DshSettingsRow(s.agentSignInTerminalRun,
-                    onClick = { onTerminal(command) { client.active() && job == null && !busy } })
+                    Modifier.testTag("agent-login-terminal"), onClick = {
+                        fun valid() = canLeaveForMethod() && status === view && (terminalOnly || view?.canLogin == false)
+                        if (valid()) onTerminal(command, ::valid)
+                    })
             }
         }
         if (onChoose != null && available) item {

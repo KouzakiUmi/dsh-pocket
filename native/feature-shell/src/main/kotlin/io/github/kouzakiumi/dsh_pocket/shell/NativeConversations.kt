@@ -769,7 +769,7 @@ private fun HostDestinations(
                     palette = palette, busySteer = busySteer,
                     current = ::current,
                     local = model.managedLocal,
-                    onLoginTerminal = { command, valid -> terminal.open("", valid, command) },
+                    onLoginTerminal = terminal.loginAction,
                     onChannels = { if (current()) nav.navigate(ChannelSettingsPage) },
                     channelEntry = { channel, open ->
                         io.github.kouzakiumi.dsh_pocket.settings.AgentChannelEntry(channel, strings, open)
@@ -1204,7 +1204,7 @@ private fun HostDestinations(
                         io.github.kouzakiumi.dsh_pocket.agent.AgentSignInPage(agentHost, request.backend, strings,
                             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                             local = model.managedLocal, current = request.current,
-                            onTerminal = { command, valid -> terminal.open("", valid, command) },
+                            onTerminal = terminal.loginAction,
                             onChannels = request.onChannels, onChoose = request.onChoose, back = request.back)
                     }
                 },
@@ -2505,6 +2505,11 @@ private fun EmbeddedAgentSurface(
         LinearProgressIndicator()
         return
     }
+    val terminal = rememberAgentTerminal(model, dshCarrier, current)
+    if (terminal.showing) {
+        terminal.Screen(strings)
+        return
+    }
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
@@ -2520,6 +2525,7 @@ private fun EmbeddedAgentSurface(
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,
+            onLoginTerminal = terminal.loginAction,
             onBackendChannels = { if (current()) openRoute(AgentChannelsPage(it)) },
             channelPicker = hostChannelPicker(agentHost, strings, current),
             onBackendSettings = { row -> if (current()) openRoute(SelectedBackend(row, details = true)) },
@@ -2527,6 +2533,7 @@ private fun EmbeddedAgentSurface(
             newChatCwd = extras.newChatCwd, workspacePicker = extras.workspacePicker,
             shareReply = extras.shareReply, replyReader = extras.replyReader,
         )
+        terminal.Notice(strings)
     }
 }
 
