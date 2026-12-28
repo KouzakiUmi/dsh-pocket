@@ -84,6 +84,19 @@ internal fun wallpaperVeilAlpha(dark: Boolean, tone: Float, guard: Boolean, live
     return floor + (1f - floor) * clamped
 }
 
+internal fun WallpaperMedia.motionEnabled(reducedMotion: Boolean, lightweight: Boolean): Boolean =
+    (video || animated) && play && !reducedMotion && !lightweight
+
+@Composable
+private fun wallpaperResumed(): Boolean {
+    var resumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
+    return resumed
+}
+
 @Composable
 internal fun WallpaperSurface(
     item: WallpaperMedia, reducedMotion: Boolean, lightweight: Boolean, muted: Boolean = false,
@@ -96,13 +109,9 @@ internal fun WallpaperSurface(
         "edge" -> item.edge?.let { Color(it) } ?: page
         else -> page
     }
-    var resumed by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
-        resumed = true
-        onPauseOrDispose { resumed = false }
-    }
-    val play = resumed && item.play && !reducedMotion && !lightweight
-    val livePlay = (item.video || item.animated) && play
+    // Static files also default to play=true. They have no playback lifecycle to observe.
+    val motion = item.motionEnabled(reducedMotion, lightweight)
+    val livePlay = motion && wallpaperResumed()
     val blur = if (item.launch || lightweight || item.blur <= 0f) Modifier else Modifier.blur((24 * item.blur).dp)
     Box(Modifier.fillMaxSize().clipToBounds().background(base)) {
         Box(Modifier.fillMaxSize().then(blur).graphicsLayer {
@@ -112,9 +121,11 @@ internal fun WallpaperSurface(
             translationX = frame.x
             translationY = frame.y
         }) {
-            key(item.file, play) {
-                WallpaperPicture(item, play, onReady, onEnd, onFailure)
-                if (item.video && play) {
+            // Keep the uncached still or video poster attached across a Home gesture.
+            // A switch to still-only mode after a player failure must still retry the poster.
+            key(item.file, item.poster, motion) {
+                WallpaperPicture(item, livePlay, onReady, onEnd, onFailure)
+                if (item.video && livePlay) {
                     val volume = when {
                         muted || !item.audio -> 0f
                         item.launch -> if (item.sound) 1f else 0f

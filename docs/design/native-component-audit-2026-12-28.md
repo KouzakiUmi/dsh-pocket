@@ -8,7 +8,14 @@ Flutter 取 `147aa2cb0:app/lib/ui/`。Android 取本地 `main` 的 `8a57cf511`�
 
 路径简写中，Flutter 从 `app/lib/ui/` 起算。Android 的 `SettingsHome.kt`、`NativeMainActivity.kt`、`NativeConversations.kt`、`ThemeStudio*.kt` 位于 `native/feature-shell`，`PluginHostTiles.kt` 与 `WallpaperSettings.kt` 位于 `native/feature-settings`。其余文件可用 `git ls-files 'native/*/src/*/文件名'` 定位。
 
-## 首批可直接补齐的差异
+## 交接更新（2026-12-28）
+
+- 设置改动 `f4f073b7d7` 已随 `30ab0605b4` 合入本地 `main`。`SettingsHome.kt` 的 `SettingsGroupRows` 在帮助首项显示 `settings-ask-ai`，仅在 `LocalAskGuide` 可用时出现，打开 `GuideTopic.Overview`。精简模式仍单独过滤社区。`ShellPluginEntries.kt` 与 `PluginHostTiles.kt` 将已有动态行放在能力组插件管理之后，保留空列表、失败重试、登录归属检查与原功能目录分组。
+- 摘要覆盖当前主机可确认的 Agent 名称、当前语音选择、SSH 书签数量、已读取的安装包数量和当前远程类型。插件数量使用既有列表结果，不额外探测主机。账户余额与警告、权限默认值、个性化、手机就绪状态、搜索配置仍缺少可直接复用的公开快照，继续按下表追踪。`AboutPageTest`、`NativeSettingsSearchIndexTest`、`PluginSettingsTest`、`VoiceSettingsTest` 新增断言待 CI 验证。
+- 背景改动 `dd18fecf8d` 提交在 workspace 分支，集成时核对本地 `main`。旧 `WallpaperBackdrop.kt` 将前后台播放状态放入图片标识，静态壁纸也默认为可播放，导致禁用缓存的图片在暂停和恢复时被移除重建。现在静态图不订阅播放生命周期，视频海报随文件和播放选项保留。`ThemeArtwork.kt` 和 `ThemePackBackdrop.kt` 按 WebP 的 VP8X 动画位区分静图，避免静态 WebP 在暂停与恢复时切换解码器。`WallpaperMediaTest`、`LocalThemeLibraryTest` 已增加回归，待 CI 验证。
+- 适用范围有别。`NativeConversations.kt:587–590` 在聊天挂载自定义壁纸，设置页只有主题提供背景时才由 `NativeMainActivity.kt:350–353` 叠加主题背景。`MainActivity.onPause` 通知手机控制更新可见状态，`onStop` 刷新后台保护。`ShellRefreshRate.kt` 在失焦时取消待执行请求，`PluginEntryHost` 复用 Activity 窗口。尚无真机帧记录证明这些路径导致 MIUI 上滑停顿，不能据静图改动宣称系统动画已恢复。后续请对比默认主题、静态 WebP、动态背景下的普通设置及插件设置，区分上滑取消和完整返回桌面。手机只做轻量检查，重型验证交给 CI。
+
+## 首次审计的差异（基于 `8a57cf511`，当前进度见上节）
 
 本表记录核对时的行为。设置项由 workspace 分支负责人跟进，集成负责人核对主线与验证结果。未接入的摘要须先确认真实数据归属，不应为了主页展示主动探测远端或从旧主机读取状态。
 

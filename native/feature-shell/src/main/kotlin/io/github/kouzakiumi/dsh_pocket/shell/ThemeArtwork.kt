@@ -6,7 +6,9 @@ import java.util.zip.CRC32
 
 /** Bounds the decoded canvas before passing an installed image to a platform decoder.
  * A GIF's screen can be smaller than its first frame, including the frame offset. */
-internal data class ThemeArtwork(val suffix: String, val width: Int, val height: Int) {
+internal data class ThemeArtwork(
+    val suffix: String, val width: Int, val height: Int, val animated: Boolean = suffix == ".gif",
+) {
     init {
         require(width in 1..4096 && height in 1..4096 && width * height <= 4 * 1024 * 1024)
     }
@@ -49,8 +51,10 @@ internal fun inspectThemeArtwork(input: InputStream, complete: Boolean = true): 
                 require(bytes.readInt() == 0x57454250)
                 when (bytes.readInt()) {
                     0x56503858 -> { // VP8X
-                        skip(8)
-                        ThemeArtwork(".webp", le24() + 1, le24() + 1)
+                        skip(4) // chunk length
+                        val animated = bytes.readUnsignedByte() and 2 != 0
+                        skip(3) // reserved
+                        ThemeArtwork(".webp", le24() + 1, le24() + 1, animated)
                     }
                     0x56503820 -> { // VP8
                         skip(10)

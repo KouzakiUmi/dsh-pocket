@@ -68,14 +68,13 @@ internal fun ThemePackBackdrop(
         if (folder != null && image != null && spec.backdropOpacity > 0 && isSafeThemeAssetName(image, THEME_IMAGE_EXTENSIONS)) {
             key(folder, image, pack.assetRevision) {
                 val file = remember { File(folder, image) }
-                var resumed by remember { mutableStateOf(false) }
-                LifecycleResumeEffect(file) {
-                    resumed = true
-                    onPauseOrDispose { resumed = false }
-                }
-                val play = resumed && !reducedMotion && !lightweight && spec.backdropAnimate &&
+                val motion = spec.backdropAnimate && !lightweight && !reducedMotion &&
                     !image.endsWith(".png", true) && ValueAnimator.areAnimatorsEnabled()
-                key(play, lightweight) { PackPicture(file, spec, play, lightweight) }
+                val animated = if (motion) backdropAnimation(file) else false
+                if (animated != null) {
+                    val play = animated && backdropResumed(file)
+                    key(play, lightweight) { PackPicture(file, spec, play, lightweight) }
+                }
             }
         }
         if (spec.pattern != ThemeBackdropPattern.none && spec.patternOpacity > 0) {
@@ -97,6 +96,35 @@ internal fun ThemePackBackdrop(
     }
 }
 
+private fun requireBackdropFile(file: File) {
+    require(file.canonicalFile == file && file.isFile && file.length() in 1..8L * 1024 * 1024)
+}
+
+/** A WebP can be a still. Don't swap its decoder or remove it from the window snapshot on pause. */
+@Composable
+private fun backdropAnimation(file: File): Boolean? {
+    if (!file.name.endsWith(".webp", true)) return file.name.endsWith(".gif", true)
+    val animated by produceState<Boolean?>(null, file) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                requireBackdropFile(file)
+                inspectThemeArtwork(file.inputStream(), complete = false).animated
+            }.getOrDefault(false)
+        }
+    }
+    return animated
+}
+
+@Composable
+private fun backdropResumed(file: File): Boolean {
+    var resumed by remember(file) { mutableStateOf(false) }
+    LifecycleResumeEffect(file) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
+    return resumed
+}
+
 @Composable
 private fun PackPicture(file: File, spec: ThemeSurfaceSpec, play: Boolean, lightweight: Boolean) {
     val context = LocalContext.current
@@ -104,7 +132,7 @@ private fun PackPicture(file: File, spec: ThemeSurfaceSpec, play: Boolean, light
     val input by produceState<Pair<File, Bitmap?>?>(null, file, play, maxSide) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                require(file.canonicalFile == file && file.isFile && file.length() in 1..8L * 1024 * 1024)
+                requireBackdropFile(file)
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, options)
                 require(options.outWidth in 1..4096 && options.outHeight in 1..4096 &&
