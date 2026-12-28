@@ -3,6 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
@@ -505,6 +509,54 @@ class ChatHomeShellTest {
         compose.runOnIdle { login.dismissOverlay(); mounted = true }
         tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         compose.runOnIdle { assertEquals(false, login.overlayVisible) }
+    }
+
+    @Test fun hiveMemberCannotConsumeTheRootDrawersReturnAfterBothChatPagesAreDisposed() {
+        val login = ChatHomeShellState()
+        val member = object : LifecycleOwner { override val lifecycle = LifecycleRegistry(this) }
+        var page by mutableIntStateOf(1)
+        var selected by mutableStateOf("a")
+        lateinit var origin: Lifecycle
+        compose.setContent {
+            when (page) {
+                1 -> {
+                    origin = LocalLifecycleOwner.current.lifecycle
+                    Shell(host = true, current = selected, retained = login)
+                }
+                2 -> CompositionLocalProvider(LocalLifecycleOwner provides member) {
+                    Shell(host = true, current = selected, retained = login)
+                }
+                else -> Unit
+            }
+        }
+        openDrawer()
+        tag(ChatHomeTags.Host).performClick()
+        compose.runOnIdle {
+            login.rememberDrawerReturn(origin)
+            page = 0
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            member.lifecycle.currentState = Lifecycle.State.RESUMED
+            selected = "b"
+            page = 2
+        }
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        openDrawer()
+        tag(ChatHomeTags.Library).performClick()
+        compose.runOnIdle { login.dismissOverlay(); page = 0 }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            member.lifecycle.currentState = Lifecycle.State.DESTROYED
+            page = 1
+        }
+        row("b").assertIsDisplayed().assertIsSelected()
+        back()
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        compose.runOnIdle { page = 0 }
+        compose.waitForIdle()
+        compose.runOnIdle { page = 1 }
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
     }
 
     @Test fun compactOpensASessionAndClosesTheDrawer() {

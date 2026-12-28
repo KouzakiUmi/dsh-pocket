@@ -2151,10 +2151,12 @@ private fun ChatListContent(
         }
         if (switchingHost) {
             val source = model.carrier ?: return@Surface
+            val visit = LocalLifecycleOwner.current.lifecycle
             fun go(route: Any) {
                 if (switchingHost && model.owns(source)) {
                     switchingHost = false
                     if (route is SelectedBackend && !route.details) shell.dismissOverlay()
+                    else shell.rememberDrawerReturn(visit)
                     navigate(route)
                 }
             }
