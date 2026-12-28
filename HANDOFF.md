@@ -1,8 +1,8 @@
 # 2.3.29 · Android 原生版本
 
-以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。本轮聊天、设置、Agent/蜂巢、文件/终端、插件和壳层对照修复已合入本地 `main`，代码合并点为 `18be4ddd5`；版本与发布说明已更新为 2.3.29。完整的差异矩阵、提交对应和剩余问题见[原生对照记录](docs/design/native-flutter-logic-parity-2026-12-28.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留旧版本交接。请以[正式渠道](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)核对实际发布的版本和构建号。
+以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。此前正式渠道已发布 [2.3.28+12280436](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.28%2B12280436)（CI 运行 `52167612471` 全部通过）。当前 `origin/main` 位于 `a43b5b20f`（CI 运行 `52207389512` 因编译与测试问题失败）；本地 `main` 在此基础上修复了全部 `2.3.29` 原生编译/单测/模拟器 UI 问题（`f39349d47`），并移植了上游 `#4556`（`8d197d8a9`）Android 本机引擎运行时稳定性修复（`2c7e7e3ad`）。完整的差异矩阵与剩余问题见[原生对照记录](docs/design/native-flutter-logic-parity-2026-12-28.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留旧版本交接。
 
-用户已授权推送 `main` 触发正式发布，未授权安装 APK。推送后须核对 CI、签名、Release 资产和更新元数据；未核对前不得宣称发布成功。手机只做轻量检查，JVM/Compose/smoke/构建全部待 CI，正式签名覆盖安装、个人运行环境、外部账号、麦克风和锁屏后台行为仍需真机核验。
+本轮**尚未推送 `origin/main`、未触发 `2.3.29` 发布、未安装 APK 到真机**。Windows 本机已通过 15 个原生 core/feature 模块 JVM 单测（1,929 项，2 项 Windows 符号链接跳过）、`:smoke:testDebugUnitTest`、`python tooling/check_native_results.py unit`（根模块另有 1 项既有 Windows 符号链接失败）、Android 11 模拟器 UI 测试（`DshThemeAndComponentsTest` 12/12、`AgentActivityScreenTest`+`AgentScreenTest` 41/41、`ChatScreenTest`+`ChatRequestCardTest`+`ReasoningTranslationUiTest`+`ChatMarkdownTest`+`ChatComposerTest`+`ChatHomeShellTest` 119/119、`WallpaperSettingsTest`+`ProviderSettingsTest`+`VoiceSpeechEditorTest`+`EngineSettingsTest`+`ChannelSettingsTest`+`McpSettingsTest` 49/49、`SetupPagesTest`+`AboutPageTest`+`RemoteHostsTest`+`AppearanceSettingsTest` 32/32、手机宽度 `NativeChatDeviceTest` 43/43），以及 `app/android` 运行时单测 `InstallAlertTest`（4/4）、`Issue75HeapOomTest`（7/7）、`LaunchStartTest`（4/4）、`RuntimeServiceRecoveryTest`（16/16），`SafePolicyTest` 7/9（2 项 Windows 符号链接/文件替换限制）。手机宿主禁跑重型验证。完整 Linux CI、签名、Release 资产、更新元数据及真机核验（含小米 15 高刷上滑手势）均待推送后 CI 与真机完成。
 
 # 2026-12-27 · 稳定版恢复，原生移植在本地继续
 

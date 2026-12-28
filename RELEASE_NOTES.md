@@ -22,6 +22,8 @@
 - 修复设置开关异步写盘期间点击被吞、快速连续点击丢失，以及首写失败后同目标点击不重试的状态机边界。
 - 修复模型渠道、MCP、Provider 和朗读表单缺少共享分组组件导致的编译阻断。
 - 修复文件目录不自动刷新、文件无法直接交给其他 App、终端登录链接需手动复制等入口缺失。
+- 修复 `2.3.29` 原生模块在 CI 暴露的编译与测试问题：补齐 `WallpaperBackdrop`、`WebHome`、`AppearanceChoices`、`EngineStatus`、`OnboardingPages`、`SettingsSearch`、`SessionHeaderActions` 和 `NativeConversations` 缺失导入/作用域与参数传递；补齐 TypeScript `interface` 语法高亮关键字；为子代理行增加 `key` 与销毁保护，避免切换模式后过期点击触发新节点；修复 `ChatHomeShell` 测试中筛选态未直接更新 `home.filter` 等回归用例，并在 `tooling/check_native_results.py` 注册本版新增的 6 个测试类。
+- 移植上游 `#4556`（`8d197d8a9`）Android 本机引擎运行时稳定性修复：服务重建时若引擎仍在运行则保留后台回合保护状态；非零退出的晚发 V8 堆内存不足（OOM）保留错误摘要；仅真实解包安装才会接管引擎前台服务并清除恢复状态，避免重复/受阻安装打断运行中引擎；重启退避期间若前台服务已消失，自动改走 `START` 重新拉起（保留 Pocket 的 `prepareServiceStart`、`startRequestedProcess`、`awaitingServiceStart`、`pendingPersonalRoot` 与 `RuntimeNetwork` 约束）。
 
 ## 破坏性变化与已知限制
 
@@ -30,7 +32,7 @@
 - 工作区管理仍使用底部面板，尚未改为 Flutter 的全页路由；窄屏内嵌 Agent 聊天仍靠左缘手势打开抽屉。
 - 自定义 `ui.json` 顶栏操作非空时，SafeMode/RootMaintenance 横幅沿用原顶栏边界不注入；安全模式「帮我修复」草稿入口未扩展。
 - `UnknownResults` 因当前原生协议没有对应模型而跳过；子代理顶栏模型胶囊已核实窄屏与 Flutter 一致，未重复添加。
-- 本机仅完成静态接线、清单和 `git diff --check` 检查；JVM、Compose、smoke、签名与 APK 构建均由 CI 验证，真机行为仍需实测。
+- 本机（Windows PC）已完成离线验证：15 个原生 core/feature 模块 JVM 单测 1,929 项通过（2 项既有 Windows 符号链接跳过），`:smoke:testDebugUnitTest` 通过，`python tooling/check_native_results.py unit` 通过（根模块另有 1 项既有 Windows 符号链接失败）；Android 11 模拟器（`DshParity26`）通过 `DshThemeAndComponentsTest`（12/12）、`AgentActivityScreenTest`+`AgentScreenTest`（41/41）、`feature-chat`（119/119）、`feature-settings`（49/49）、`feature-shell`（32/32）与手机宽度 `NativeChatDeviceTest`（43/43）；`app/android` 运行时单测中 `InstallAlertTest`（4/4）、`Issue75HeapOomTest`（7/7）、`LaunchStartTest`（4/4）、`RuntimeServiceRecoveryTest`（16/16）通过，`SafePolicyTest` 7/9（2 项 Windows 符号链接/文件替换限制）。**完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
 
 ## 升级注意
 
