@@ -583,7 +583,7 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) { gone("home-sidebar") }
         openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
-        enabledNode("workspace-browse").performClick()
+        browseWorkspaceFolders()
         node("folder-recent-0").assert(hasText("/recent/project"))
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.waitUntil(10_000) { gone("folder-locations") }
@@ -819,13 +819,22 @@ class NativeChatDeviceTest {
         node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
         val archive = checkNotNull(enabledNode("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", false)))
-        compose.waitUntil(10_000) { gone("session-cancel") && gone("home-workspace") }
+        // The management entry remains available for retry. The old rows and editor must retire.
+        compose.waitUntil(10_000) { gone("session-cancel") && gone("home-session-main") }
+        node("home-workspace").assertIsDisplayed().performClick()
+        node("home-workspace-options").performScrollToNode(hasTestTag("home-manage-workspaces"))
+        val manage = node("home-manage-workspaces").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("home-add-workspace").assertDoesNotExist()
+        manage.performClick()
+        node("workspaces-failed").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-manager").assertDoesNotExist()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { gone("home-sidebar") }
+        compose.waitUntil(10_000) { gone("workspaces-failed") && gone("home-sidebar") }
+        assertTrue(workspaceStreams.isEmpty())
         node("workspace-retry").performClick()
         take(workspaceStreams)
         node("chat-nav-drawer").performClick()
-        node("home-workspace").assertExists()
+        node("home-session-main").assertIsSelected()
         compose.runOnIdle { archive() }
         node("home-session-main").assertIsSelected().performClick()
         compose.waitUntil(10_000) { gone("home-sidebar") }
@@ -836,7 +845,6 @@ class NativeChatDeviceTest {
     @Test fun pinAndUnpinFollowTheHostWithoutReopeningTheSelectedChat() = withMainChat(1) {
         val publish = workspacePublisher()
         node("chat-nav-drawer").performClick()
-        // An empty registry exposes this selector only once the first baseline owns the actions.
         node("home-workspace").assertExists()
         fun editMain() {
             node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
@@ -865,23 +873,108 @@ class NativeChatDeviceTest {
         assertWorkspaceChatUnchanged()
     }
 
+    private fun workspaceListItem(tag: String): SemanticsNodeInteraction {
+        node("workspace-list").performScrollToNode(hasTestTag(tag))
+        return node(tag).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun browseWorkspaceFolders() {
+        // The row also contains an independent manual-path button, which can overlap its center.
+        workspaceListItem("workspace-browse").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun openWorkspaceActions(id: String) {
-        node("workspace-list").performScrollToNode(hasTestTag("workspace-row-$id"))
-        enabledNode("workspace-row-$id").assertIsDisplayed().performClick()
+        workspaceListItem("workspace-row-$id").assertIsEnabled().performClick()
         node("workspace-actions").assertIsDisplayed()
     }
 
     @Test fun workspacePageBackRestoresTheOpenChatAndItsUnsentDraftWithoutReplacingTheFeed() = withMainChat(1) {
         workspacePublisher()
-        node("composer-field").performTextInput("stay in this chat")
+        val lists = listRequests.get()
+        node("composer-field").performTextReplacement("stay in this chat")
         openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
         node("workspace-manager").assertIsDisplayed()
-        node("workspace-browse").assertIsDisplayed()
+        workspaceListItem("workspace-browse").assertIsEnabled()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(10_000) { gone("workspace-manager") }
-        node("composer-field").assert(hasText("stay in this chat"))
+        node("composer-field").assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.EditableText, AnnotatedString("stay in this chat")))
+        assertTrue(prompts.isEmpty() && draftCreates.isEmpty())
+        assertEquals(lists, listRequests.get())
         assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun workspacePageRetriesOnlyTheFailedFeedAndResumesAfterActivityStop() = withMainChat(1) {
+        val publish = workspacePublisher()
+        val lists = listRequests.get()
+        openChatActions()
+        enabledNode("open-workspaces").performScrollTo().performClick()
+        node("workspace-manager").assertIsDisplayed()
+        publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", false)))
+        node("workspaces-failed").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-manager").assertDoesNotExist()
+        assertTrue(workspaceStreams.isEmpty())
+        enabledNode("workspaces-retry").performScrollTo().assertIsDisplayed().performClick()
+        val retry = workspacePublisher()
+        val row = JSONObject().put("workspaceId", "again").put("title", "Retry folder")
+            .put("path", "/project").put("sessionIds", JSONArray())
+        retry(JSONObject().put("type", "upsert").put("workspace", row))
+        node("workspace-count").assertIsDisplayed()
+        openWorkspaceActions("again")
+        enabledNode("workspace-remove-again").performScrollTo().performClick()
+        val confirm = enabledNode("workspace-confirm-remove").fetchSemanticsNode()
+        val oldClick = checkNotNull(confirm.config[SemanticsActions.OnClick].action)
+        assertEquals(lists, listRequests.get())
+        assertTrue(workspaceStreams.isEmpty() && workspaceCalls.isEmpty())
+
+        // Only an Activity stop should replace the healthy directory, never the selected session.
+        moveToBackground()
+        returnToForeground()
+        val resume = workspacePublisher()
+        resume(JSONObject().put("type", "upsert").put("workspace", row))
+        node("workspace-count").assertIsDisplayed()
+        workspaceListItem("workspace-row-again").assert(hasText("Retry folder"))
+        compose.onNodeWithTag("workspace-confirm-remove").assertDoesNotExist()
+        compose.runOnIdle { oldClick() }
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") }
+        assertEquals(lists + 1, listRequests.get())
+        assertTrue(workspaceCalls.isEmpty())
+        assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun workspaceNewChatWaitsForFirstSendAndUsesTheChosenFolder() = withMainChat(2) {
+        val publish = workspacePublisher()
+        node("composer-field").performTextReplacement("leave this in main")
+        val items = JSONArray()
+        repeat(22) { index ->
+            items.put(JSONObject().put("workspaceId", "project-$index").put("title", "Project $index")
+                .put("path", "/projects/$index").put("sessionIds", JSONArray()))
+        }
+        publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", items)))
+        openChatActions()
+        enabledNode("open-workspaces").performScrollTo().performClick()
+        node("workspace-count").assertIsDisplayed()
+        openWorkspaceActions("project-21")
+        enabledNode("workspace-new-project-21").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") && gone("workspace-actions") }
+        node("new-chat-workspace").performScrollTo().assertIsDisplayed().assert(hasText("Project 21", substring = true))
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+            .performTextReplacement("start in project 21")
+        assertEquals(1, follows.get())
+        assertEquals(1, events.get())
+        assertTrue(workspaceStreams.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
+        enabledNode("composer-primary").performClick()
+        val create = take(draftCreates)
+        assertEquals("project-21", create.getString("workspaceId"))
+        assertFalse(create.has("cwd"))
+        assertFalse(create.has("sessionId"))
+        val sent = take(prompts)
+        assertEquals("shared", sent.getString("sessionId"))
+        assertEquals("start in project 21", sent.getJSONArray("content").getJSONObject(0).getString("text"))
+        assertApprovalOff()
+        assertTrue(workspaceStreams.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
     }
 
     @Test fun manageWorkspacesUsesLiveRowsAndConfirmsRemovalWithoutEndingTheChat() = withMainChat(1) {
@@ -903,9 +996,8 @@ class NativeChatDeviceTest {
             "workspaceId" to "alpha", "title" to "Renamed")
         publish(JSONObject().put("type", "upsert").put("workspace", renamed))
         compose.waitUntil(10_000) { gone("workspace-confirm-rename") }
-        compose.onNodeWithText("Renamed", substring = true).assertExists()
-
-        node("workspace-up-alpha").assertIsNotEnabled()
+        workspaceListItem("workspace-row-alpha").assert(hasText("Renamed"))
+        workspaceListItem("workspace-up-alpha").assertIsNotEnabled()
         val order = JSONArray().put("beta").put("alpha")
         // Moving the first of two rows to the end omits the beforeWorkspaceId field.
         writeWorkspace("workspace-down-alpha", "insertBefore", JSONObject().put("workspaceIds", order),
@@ -917,7 +1009,7 @@ class NativeChatDeviceTest {
                     .performScrollToNode(hasTestTag("workspace-up-alpha") and isEnabled())
             }.isSuccess
         }
-        node("workspace-down-alpha").assertIsNotEnabled()
+        workspaceListItem("workspace-down-alpha").assertIsNotEnabled()
 
         openWorkspaceActions("alpha")
         enabledNode("workspace-remove-alpha").performScrollTo().performClick()
@@ -930,7 +1022,9 @@ class NativeChatDeviceTest {
         writeWorkspace("workspace-confirm-remove", "delete", JSONObject().put("deleted", true),
             "workspaceId" to "alpha")
         publish(JSONObject().put("type", "remove").put("workspaceId", "alpha"))
-        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-remove-alpha") }
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-row-alpha") }
+        workspaceListItem("workspace-down-beta").assertIsNotEnabled()
+        workspaceListItem("workspace-up-beta").assertIsNotEnabled()
         // A new access baseline must retire even a confirmation for an identical workspace.
         openWorkspaceActions("beta")
         enabledNode("workspace-remove-beta").performScrollTo().performClick()
@@ -940,9 +1034,16 @@ class NativeChatDeviceTest {
         publish(JSONObject().put("type", "replace").put("value", replacement))
         compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-actions") }
         // The page stays on the new baseline. The previous confirmation cannot affect it.
-        node("workspace-row-beta").assertIsDisplayed()
+        workspaceListItem("workspace-row-beta").assert(hasText("Second"))
+        openWorkspaceActions("beta")
+        enabledNode("workspace-remove-beta").performScrollTo().performClick()
+        enabledNode("workspace-confirm-remove").assertIsDisplayed()
         compose.runOnIdle { staleClick() }
+        compose.waitForIdle()
+        node("workspace-confirm-remove").assertIsEnabled()
         assertTrue(workspaceCalls.isEmpty())
+        node("workspace-cancel").performClick()
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") }
         node("workspace-close").performClick()
         compose.waitUntil(10_000) { gone("workspace-manager") }
         assertWorkspaceChatUnchanged()
@@ -957,7 +1058,7 @@ class NativeChatDeviceTest {
             .put(JSONObject().put("name", "Host Home").put("path", home))
         val listing = JSONObject().put("path", home).put("home", home).put("crumbs", crumbs)
             .put("entries", JSONArray())
-        enabledNode("workspace-browse").performClick()
+        browseWorkspaceFolders()
         val args = workspaceRpc("folder-location-home", "directoryPicker/list", listing)
         assertEquals("The first listing must omit the path", 0, args.length())
         node("folder-path").assertTextEquals(home)
