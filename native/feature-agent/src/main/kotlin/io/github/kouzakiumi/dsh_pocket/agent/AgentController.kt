@@ -17,6 +17,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTurnTarget
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentWatchException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,7 @@ sealed interface AgentNotice {
     data object ModelRefused : AgentNotice
 
     /** A switch may or may not have taken; the shown value needs a refresh before trusting it. */
+    data object ConfigReadFailed : AgentNotice
     data class ConfigUnconfirmed(val backendId: String, val setting: AgentSetting) : AgentNotice
 }
 
@@ -315,7 +317,12 @@ class AgentController(
         mutable.update { it.copy(loading = true, listFailed = false) }
         scope.launch {
             try {
-                val snapshot = operations.list(lang, refresh = refresh)
+                // A one-shot transfer consumes its original lookup, including a failure.
+                val snapshot = if (initialSessionKey != null || target?.room != null) {
+                    operations.list(lang, refresh = refresh)
+                } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
+                    operations.list(lang, refresh = refresh)
+                }
                 if (!isActive || read != listRead) return@launch
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
@@ -839,14 +846,19 @@ class AgentController(
         val defaults = modeDefaults?.takeIf { shown != null && it.supports(shown.backendId) }
         fun owns() = shown != null && current() && activity.ownsComposer(shown) && activity.canRunCommand(shown)
         return AgentControlActions(
+            onOpen = {
+                // Open/attach already supplied the live options. Only the local preference is lazy.
+                if (shown != null && owns() && defaults != null && defaults === modeDefaults &&
+                    shown.modeDefault == null) refreshModeDefault(shown, defaults, current)
+            },
             onRefresh = {
                 if (shown != null && owns() && shown.modeDefault?.saving != true) {
                     if (defaults != null && defaults === modeDefaults) refreshModeDefault(shown, defaults, current)
                     refreshCapabilities()
                 }
             },
-            onModel = ::setModel,
-            onEffort = ::setEffort,
+            onModel = { if (owns()) setModel(it) },
+            onEffort = { if (owns()) setEffort(it) },
             onMode = { mode, accepted -> if (owns()) setMode(mode, accepted) },
             onDefaultMode = { mode, accepted ->
                 if (shown != null && defaults != null && defaults === modeDefaults && owns()) {
@@ -889,19 +901,26 @@ class AgentController(
     }
 
     /** Reads what the session is set to now. */
-    fun refreshCapabilities() = configure(AgentSetting.MODEL) { key, _ ->
-        val read = operations.capabilities(key)
+    fun refreshCapabilities() = configure(null, reading = true) { key, chat ->
+        val read = readCapabilities(key, chat)
         ({ _: AgentSessionCapabilities -> read }) to null
+    }
+
+    private suspend fun readCapabilities(key: String, chat: AgentChat): AgentSessionCapabilities {
+        val request = configRequest
+        return readWhenReady({
+            request != null && request === configRequest && chat.activity.attachment === mutable.value.chat?.activity?.attachment
+        }) { operations.capabilities(key) }
     }
 
     fun setModel(model: String) {
         val chat = mutable.value.chat ?: return
         if (model == chat.capabilities.model || chat.capabilities.models.none { it.id == model }) return
-        configure(AgentSetting.MODEL) { key, current ->
+        configure(AgentSetting.MODEL, confirmed = { it.model == model }) { key, current ->
             if (!operations.setModel(key, model)) return@configure unchanged to AgentNotice.ModelRefused
             // As Dart does: these backends accept a switch before it is certain to hold.
             if (current.backendId == "codex" || current.backendId.startsWith("acp:")) {
-                val read = operations.capabilities(key)
+                val read = readCapabilities(key, current)
                 val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
                 ({ _: AgentSessionCapabilities -> read }) to notice.takeIf { read.model != model }
             } else {
@@ -915,11 +934,13 @@ class AgentController(
         val chat = mutable.value.chat ?: return
         if (effort == chat.capabilities.effort) return
         if (effort != null && chat.capabilities.efforts.none { it.id == effort }) return
-        configure(AgentSetting.EFFORT) { key, current ->
+        configure(AgentSetting.EFFORT, confirmed = {
+            it.effort == effort && (chat.capabilities.model == null || chat.capabilities.model == it.model)
+        }) { key, current ->
             operations.setEffort(key, effort)
             if (current.backendId.startsWith("acp:")) {
                 val model = current.capabilities.model
-                val read = operations.capabilities(key)
+                val read = readCapabilities(key, current)
                 val confirmed = read.effort == effort && (model == null || read.model == model)
                 val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.EFFORT)
                 ({ _: AgentSessionCapabilities -> read }) to notice.takeUnless { confirmed }
@@ -935,7 +956,7 @@ class AgentController(
         val reset = isBypassMode(chat.capabilities.mode) && mode == chat.safeDefaultMode
         if (mode == chat.capabilities.mode || (!reset && chat.capabilities.modes.none { it.id == mode })) return
         if (isBypassMode(mode) && !riskAccepted) return
-        configure(AgentSetting.MODE) { key, target -> changeMode(key, target.backendId, mode) }
+        configure(AgentSetting.MODE, confirmed = { it.mode == mode }) { key, target -> changeMode(key, target.backendId, mode) }
     }
 
     private suspend fun changeMode(key: String, backendId: String, mode: String): ConfigReply {
@@ -951,6 +972,8 @@ class AgentController(
      */
     private fun configure(
         setting: AgentSetting?,
+        reading: Boolean = false,
+        confirmed: ((AgentSessionCapabilities) -> Boolean)? = null,
         beforeRequest: (AgentChat) -> Boolean = { true },
         onApplied: ((AgentChat) -> Unit)? = null,
         request: suspend (key: String, chat: AgentChat) -> ConfigReply,
@@ -973,15 +996,30 @@ class AgentController(
                 if (token !== configRequest || owner != generation ||
                     mutable.value.chat?.activity?.attachment !== chat.activity.attachment) return@launch
                 updateChat(owner) { it.copy(capabilities = pushedConfig(change(it.capabilities))) }
-                if (problem != null) notice(problem)
-                else if (onApplied != null) mutable.value.chat?.let(onApplied)
+                // A concurrent watch event supersedes the immediate readback in both the
+                // displayed value and the verdict. A refusal still belongs to this action.
+                val final = mutable.value.chat ?: return@launch
+                when {
+                    problem != null && problem !is AgentNotice.ConfigUnconfirmed -> notice(problem)
+                    confirmed != null && setting != null && !confirmed(final.capabilities) ->
+                        notice(AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
+                    confirmed == null && problem != null -> notice(problem)
+                    else -> onApplied?.invoke(final)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DshRemoteException) {
-                if (token === configRequest && owner == generation) notice(AgentNotice.Failed(error.message))
+                if (token === configRequest && owner == generation) {
+                    notice(if (reading) AgentNotice.ConfigReadFailed else AgentNotice.Failed(error.message))
+                }
             } catch (_: Exception) {
                 if (token === configRequest && owner == generation) {
-                    notice(if (setting == null) AgentNotice.SubmitUnsure else AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
+                    when {
+                        reading -> notice(AgentNotice.ConfigReadFailed)
+                        setting == null -> notice(AgentNotice.SubmitUnsure)
+                        confirmed?.invoke(mutable.value.chat?.capabilities ?: chat.capabilities) != true ->
+                            notice(AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
+                    }
                 }
             } finally {
                 if (token === configRequest) {
