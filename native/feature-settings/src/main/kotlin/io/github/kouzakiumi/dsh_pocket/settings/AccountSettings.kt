@@ -36,7 +36,14 @@ fun rememberSettingsAccount(
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    if (!resumed || !valid()) return@key null
+    if (!resumed || !valid()) null else LiveAccountOverview(carrier, localOrigin, version, locale, valid)
+}
+
+@Composable
+private fun LiveAccountOverview(
+    carrier: DshCarrier, localOrigin: String, version: String, locale: String, current: () -> Boolean,
+): SettingsAccountOverview? {
+    val valid by rememberUpdatedState(current)
     val host = remember { PresetHost(carrier) { valid() } }
     val api = remember { AccountService(host, localOrigin, version.substringBefore('+'), locale) }
     DisposableEffect(host) { onDispose { host.retire() } }
@@ -67,7 +74,7 @@ fun rememberSettingsAccount(
             }
         }
     }
-    overview
+    return overview
 }
 
 private fun AccountView.failure(s: L10n): String? = when {

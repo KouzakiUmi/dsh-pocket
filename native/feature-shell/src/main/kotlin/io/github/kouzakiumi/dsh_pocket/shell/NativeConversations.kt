@@ -1984,6 +1984,11 @@ private fun ChatListContent(
                                             }
                                         },
                                         onPickEngine = { if (ownsAgent()) pickingEngine = true },
+                                        onLeaveAgents = {
+                                            if (ownsAgent()) {
+                                                if (model.agentOnly) pickingEngine = true else selectEngine(null)
+                                            }
+                                        },
                                         current = ::ownsAgent,
                                         onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
                                         openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
@@ -2428,7 +2433,7 @@ private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strin
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
-    takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit,
+    takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
     agentDrawer: AgentDrawerBinding?, quickPanelEnabled: Boolean, quickLinks: List<AgentQuickLink>, hostLabel: String,
 ) {
     val context = LocalContext.current
@@ -2456,7 +2461,7 @@ private fun EmbeddedAgentSurface(
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
-            onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
+            onBack = onLeaveAgents,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
             modeDefaults = remember(agentHost, model.chatView?.hostId) {
