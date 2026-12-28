@@ -3,13 +3,102 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlin.time.Duration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class PluginInventoryTest {
     private val s = L10n.of(L10nLocale.En)
+
+    private class Reader(val respond: suspend (String) -> DshRpcResult) : DshCarrier {
+        override val kind = "test"
+        val calls = mutableListOf<String>()
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            calls += endpoint
+            return respond(endpoint)
+        }
+    }
+
+    @Test fun transientRosterFailuresAreRetriedBeforeLoadingSupplementsAndAreNeverWrites() = runBlocking {
+        var tries = 0
+        val host = Reader {
+            when (it) {
+                "pluginInventory/list" -> when (++tries) {
+                    1 -> DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold"))
+                    2 -> throw DshHttpException(503, "busy")
+                    else -> DshRpcResult.Ok(Json.parseToJsonElement("""{"entries":[],"agentPresets":[{"id":"p"}]}"""))
+                }
+                "pluginManager/listBundles" -> DshRpcResult.Ok(JsonArray(emptyList()))
+                else -> error("unexpected call")
+            }
+        }
+        assertEquals("p", readInventory(host, s) { true }.presets.single().id)
+        assertEquals(List(3) { "pluginInventory/list" } + "pluginManager/listBundles", host.calls)
+    }
+
+    @Test fun credentialsCancellationAndObsoleteOwnersCannotFallBackOrReadSupplementaryData() = runBlocking {
+        for (failure in listOf(DshRemoteException("forbidden", "access denied"), DshHttpException(401, "login"),
+            CancellationException(), DshProtocolException("malformed"))) {
+            val host = Reader { throw failure }
+            val error = runCatching { readInventory(host, s) { true } }.exceptionOrNull()
+            assertEquals(failure::class, error!!::class)
+            assertEquals(listOf("pluginInventory/list"), host.calls)
+        }
+        var current = true
+        val retired = Reader {
+            current = false
+            DshRpcResult.Ok(Json.parseToJsonElement("""{"entries":[]}"""))
+        }
+        assertTrue(runCatching { readInventory(retired, s) { current } }.isFailure)
+        assertEquals(listOf("pluginInventory/list"), retired.calls)
+    }
+
+    @Test fun missingApiCanUseListAndFailedSourcesDoNotBlockTheRoster() = runBlocking {
+        val published = CompletableDeferred<Unit>()
+        val host = Reader {
+            when (it) {
+                "pluginInventory/list" -> DshRpcResult.Error(DshRemoteException("gateway/method-not-found", "old"))
+                "pluginManager/listPlugins" -> DshRpcResult.Ok(Json.parseToJsonElement("""[{"entryId":"a","moduleName":"x"}]"""))
+                "pluginManager/listBundles" -> {
+                    published.await()
+                    throw DshProtocolException("invalid sources")
+                }
+                else -> error("unexpected")
+            }
+        }
+        val result = withTimeout(5_000L) {
+            readInventory(host, s, onRoster = {
+                assertEquals("a", it.global.single().entryId)
+                published.complete(Unit)
+            }) { true }
+        }
+        assertEquals("a", result.global.single().entryId)
+        assertTrue(result.sourcesFailed)
+        assertFalse(result.configurationFailed)
+        assertEquals(listOf("pluginInventory/list", "pluginManager/listPlugins", "pluginManager/listBundles"), host.calls)
+    }
+
+    @Test fun exactOwnerAndEntryIconsWinAndOnlyMatchingConfigurationIsAvailable() {
+        val raw = Json.parseToJsonElement("""{"entries":[
+            {"entryId":"include:x","moduleName":"shared","meta":{"title":"语音"}},
+            {"entryId":"include:y","moduleName":"shared","meta":{"icon":"own"}},
+            {"entryId":"include:agent-loop","moduleName":"loop"}
+        ]}""").jsonObject
+        val bundles = listOf("y", "x").map { id ->
+            PluginBundle(id, meta = PluginDisplayMeta(icon = "bundle-" + id),
+                rows = listOf(PluginBundleRow(id, "shared", entryId = "include:" + id)))
+        }
+        val data = inventoryOf(raw, bundles, listOf(PluginConfigEntrySummary("x", configurable = true),
+            PluginConfigEntrySummary("agent-loop")), s)
+        assertEquals(listOf("bundle-x", "own", null), data.global.map { it.icon })
+        assertEquals(listOf(true, false, true), data.global.map(data::hasSettings))
+        assertFalse(data.copy(configurationFailed = true).hasSettings(data.global.first()))
+    }
 
     @Test fun groupsBrokenBeforeNamedEntriesAndKeepsConditionalPresetsSeparate() {
         val snapshot = Json.parseToJsonElement("""{
