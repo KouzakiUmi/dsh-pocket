@@ -369,6 +369,38 @@ if (target === 'plugin-detail') {
   model.shown = () => main.querySelector('[data-plugin-detail]') ? s.package : null;
 }
 
+// 0.4 ModelSelect portals the menu outside conversation.session. Its
+// root option and its keyed subpage never coexist in the DOM.
+let notifyMenu;
+if (target === 'model') {
+  const conversation = outlet('conversation.session');
+  const owner = outlet('conversation.input.model');
+  owner.setAttribute('data-plugin', s.modelOwner || '@deepseek-ai/dsh-client-ui-model-selection');
+  const menu = new El('div', { id: 'm-menu', 'data-model-menu': '' });
+  const trigger = button({ 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Model', 'model', () => {
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-controls', 'm-menu');
+    body.append(menu);
+    show(false);
+  });
+  trigger.disabled = !!s.locked;
+  owner.append(trigger);
+  body.append(conversation.append(owner));
+  const show = (detail) => {
+    menu.clear();
+    const slot = outlet('conversation.input.model.' + (detail ? 'pane' : 'options'));
+    if (detail) {
+      slot.setAttribute('data-plugin', s.paneOwner || s.package);
+      menu.append(new El('div').append(slot));
+    } else {
+      menu.append(button({ role: 'menuitem' }, 'Model', 'built-in'), slot);
+    }
+    draw(slot, detail ? 'service-levels' : 'groups');
+    if (notifyMenu) notifyMenu([{ type: 'childList', target: menu }]);
+  };
+  model.drill = show;
+}
+
 if (target === 'cordis') {
   const conversation = outlet('conversation.session');
   const keys = [];
@@ -761,7 +793,11 @@ const context = vm.createContext({
   clearTimeout: clearTimer,
   setInterval: setIntervalV,
   clearInterval: clearTimer,
-  MutationObserver: class { observe() {} disconnect() {} },
+  MutationObserver: class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (target === 'model' && el === body) notifyMenu = this.callback; }
+    disconnect() {}
+  },
   Date: { now: () => now },
   URL,
 });
@@ -778,6 +814,7 @@ const configs = {
   'bundle-config': { slot: 'plugins.bundle.config', stretch: 'scroller', target: { web: { panel: 'plugins' }, then: { plugin: s.package } } },
   'row-config': { slot: 'plugins.row.config', stretch: 'scroller', target: { web: { panel: 'plugins' }, then: { plugin: s.package, row: s.cell.split('#')[1] } } },
   'plugin-detail': { slot: 'plugins.detail.section', stretch: 'scroller', target: { web: { panel: 'plugins' }, then: { plugin: s.package } } },
+  model: { slot: 'conversation.input.model.options', stretch: 'parent', target: { session, then: { modelMenu: true } } },
   cordis: { slot: 'tool.view.cordis', stretch: 'child', target: { session } },
 };
 window.__dshGoIsland.init({
@@ -798,6 +835,15 @@ window.__dshGoIsland.init({
   slotMs: 4000,
 });
 await runUntil(now + (s.run || 60000));
+if (model.drill && s.drill) {
+  model.drill(true);
+  await runUntil(now + 200);
+  out.detail = html.descendants().find((e) => e.getAttribute('data-dsh-go-island')?.includes('shown'))?.firstElementChild?.model;
+  if (s.back) {
+    model.drill(false);
+    await runUntil(now + 200);
+  }
+}
 if (s.pagehide) for (const fn of windowHandlers.pagehide || []) fn();
 
 out.shown = model.shown();

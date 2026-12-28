@@ -59,6 +59,61 @@ void main() {
     expect(said.single['detail'], 'navigation');
   }
 
+  group('0.4 session model menu', () {
+    const options = 'conversation.input.model.options';
+    const pane = 'conversation.input.model.pane';
+    const scenario = {
+      'target': 'model',
+      'package': 'groups',
+      'cell': 'open-groups',
+      'filter': 'ok',
+      'occupants': {
+        options: [
+          {'package': 'groups', 'cell': 'open-groups', 'active': true},
+          {'package': 'other', 'cell': 'unrelated', 'active': true},
+        ],
+        pane: [
+          {'package': 'groups', 'cell': 'service', 'active': true},
+          {'package': 'groups', 'cell': 'level', 'active': true},
+          {'package': 'groups', 'cell': 'shadowed', 'active': false},
+          {'package': 'other', 'cell': 'elsewhere', 'active': true},
+        ],
+      },
+    };
+    test('limits both slots to the owner, follows openPane and returns to options', () async {
+      final out = await open({...scenario, 'drill': true, 'back': true});
+      opened(out, cell: 'open-groups', content: 'groups');
+      expect(out['detail'], 'service-levels');
+      expect(out['clicks'], ['model']);
+      expect((out['filters'] as List).map((f) => [(f as Map)['slot'], (f['allow'] as List).map((a) => a['cell'])]), [
+        [
+          options,
+          ['open-groups'],
+        ],
+        [
+          pane,
+          ['service', 'level'],
+        ],
+      ]);
+    }, skip: skip);
+    test('a disabled selector or missing package isolation cannot open a menu', () async {
+      for (final extra in [
+        {'locked': true},
+        {'modelOwner': 'replaced-selector'},
+        {'filter': 'missing'},
+      ]) {
+        final out = await open({...scenario, ...extra});
+        expect(out['clicks'], isEmpty);
+        expect(messages(out).single['t'], isNot('ready'));
+      }
+    }, skip: skip);
+    test('a foreign pane is never shown', () async {
+      final out = await open({...scenario, 'drill': true, 'paneOwner': 'other'});
+      expect(out['detail'], isNull);
+      expect(messages(out).last['t'], 'empty');
+    }, skip: skip);
+  });
+
   group('alpha4 plugin configuration pages', () {
     for (final target in ['bundle-config', 'row-config']) {
       final cell = target == 'row-config' ? 'dsh-context#server' : 'dsh-context';

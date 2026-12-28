@@ -11,6 +11,7 @@ import '../../state/connection_state.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/plugins_state.dart';
+import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../ui/plugins/islands/island_host.dart' show liveIslandBudgetProvider;
 import '../../ui/plugins/seats/seat_island.dart';
 import '../../ui/plugins/seats/seat_links.dart';
@@ -192,7 +193,12 @@ final seatPlanProvider = Provider.autoDispose.family<SeatPlan, SeatRequest>((ref
     webAvailable: inventory?.webReachable ?? false,
   );
   if (inventory == null) return SeatPlan(seat, const []);
+  if (request.slot == Slots.modelOptions &&
+      (request.sessionId == null || request.sessionId != ref.watch(currentSessionProvider))) {
+    return SeatPlan(seat, const []);
+  }
   final isolatedPage = const {
+    Slots.modelOptions,
     Slots.sidebarFooter,
     Slots.settingsPluginsTab,
     Slots.pluginDetailSection,

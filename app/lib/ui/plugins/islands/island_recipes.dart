@@ -55,7 +55,7 @@ class IslandRecipe {
 
   /// `settings`, `settings-general`, `settings-plugins`, `sidebar`,
   /// `plugin`, `plugin-row`, `plugin-detail`, `panel`, `rightbar`,
-  /// `session-view`, `session` or `none`.
+  /// `session-view`, `model-menu`, `session` or `none`.
   final String open;
   final IslandStretch stretch;
   final double padX;
@@ -247,6 +247,9 @@ class IslandRecipeBook {
             'view': {'id': cell, 'names': names},
           },
         );
+      case 'model-menu':
+        if (spec.package == null || spec.package!.isEmpty || cell.isEmpty) return null;
+        return at(then: {'modelMenu': true});
       case 'session':
         return at();
       case 'none':

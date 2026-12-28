@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "0.2.2-rc.1",
+  "release": "0.4.0-rc.1",
   "labels": {
     "pluginsBack": ["返回插件", "Back to plugins"],
     "more": ["更多", "More"],
@@ -26,6 +26,7 @@
     "sidebar.right.pane.tab": { "forms": ["page"], "open": "rightbar", "stretch": "child", "pad": [16, 12], "session": true },
     "tool.view.cordis": { "forms": ["page"], "open": "session", "stretch": "child", "pad": [16, 12], "session": true },
     "conversation.view": { "forms": ["page"], "open": "session-view", "stretch": "child", "pad": [16, 12], "session": true, "ready": "view" },
+    "conversation.input.model.options": { "forms": ["page"], "open": "model-menu", "stretch": "parent", "pad": [16, 12], "session": true },
     "conversation.input.dock": { "forms": ["panel"], "open": "session", "stretch": "parent", "pad": [12, 8], "session": true },
     "conversation.input.left": { "forms": ["panel"], "open": "session", "stretch": "parent", "pad": [12, 8], "session": true },
     "conversation.input.right": { "forms": ["panel"], "open": "session", "stretch": "parent", "pad": [12, 8], "session": true },
