@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.view.KeyEvent as AndroidKey
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -197,7 +196,7 @@ class ChatComposerTest {
     private fun plus() = compose.onNodeWithTag(ChatComposerTags.Plus)
     private fun fullscreen() = compose.onNodeWithTag(ChatComposerTags.Fullscreen)
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun press(code: Int, meta: Int = 0) {
+    private fun focusedEditor(): View {
         // A focus event in the original window can precede the new dialog's IME
         // connection. Wait for the actual editor to own both, including on slow emulators.
         val editor = (field().fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
@@ -205,9 +204,23 @@ class ChatComposerTest {
         compose.waitUntil(10_000) {
             compose.runOnUiThread { editor.isAttachedToWindow && editor.hasWindowFocus() && ime.isActive(editor) }
         }
+        return editor
+    }
+
+    private fun dispatchKey(editor: View, code: Int, meta: Int = 0) {
         // Deliver to this window's actual AndroidComposeView. System-wide injection via
         // sendKeySync can be consumed by the emulator's soft keyboard before it reaches
         // either Compose route. Exercise both the pre-IME and forwarded key paths.
+        val now = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
+            val key = AndroidKey(now, now, action, code, 0, meta)
+            val consumed = editor.dispatchKeyEventPreIme(key) || editor.dispatchKeyEvent(key)
+            if (action == AndroidKey.ACTION_DOWN) assertTrue("Editor did not handle key $code", consumed)
+        }
+    }
+
+    private fun press(code: Int, meta: Int = 0) {
+        val editor = focusedEditor()
         compose.runOnUiThread {
             // Tapping a word lets some keyboards reopen its composing region for
             // suggestions. These are shortcuts on committed text. A separate test
@@ -216,12 +229,7 @@ class ChatComposerTest {
                 checkNotNull(editor.onCreateInputConnection(EditorInfo())).finishComposingText()
             }
             assertNull(draft.composition)
-            val now = android.os.SystemClock.uptimeMillis()
-            for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
-                val key = AndroidKey(now, now, action, code, 0, meta)
-                val consumed = editor.dispatchKeyEventPreIme(key) || editor.dispatchKeyEvent(key)
-                if (action == AndroidKey.ACTION_DOWN) assertTrue("Editor did not handle key $code", consumed)
-            }
+            dispatchKey(editor, code, meta)
         }
         compose.waitForIdle()
     }
@@ -295,24 +303,27 @@ class ChatComposerTest {
         compose.setContent { Composer(status = ChatComposerStatus(hardwareEnterSends = true)) }
         focus()
         compose.waitForIdle()
-        lateinit var input: InputConnection
+        val editor = focusedEditor()
         compose.runOnUiThread {
-            val connection = view.onCreateInputConnection(EditorInfo())
+            val connection = editor.onCreateInputConnection(EditorInfo())
             assertNotNull(connection)
-            input = connection!!
-            input.setComposingText("nihao", 1)
-        }
-        compose.runOnIdle { assertNotNull(draft.composition) }
-        field().performKeyInput { pressKey(Key.Enter) }
-        assertTrue("send" !in userEvents())
-        compose.runOnUiThread {
-            input.setComposingText("nihao", 1)
-            input.commitText("你好", 1)
+            val input = connection!!
+            // Keep the simulated IME sequence in one main-thread turn. The system IME can
+            // otherwise finish composing over Binder while a test waits for idleness.
+            assertTrue(input.setComposingText("nihao", 1))
+            assertNotNull(draft.composition)
+            assertEquals(TextRange(0, 5), draft.composition)
+            dispatchKey(editor, AndroidKey.KEYCODE_ENTER)
+            assertEquals(TextRange(0, 5), draft.composition)
+            assertEquals("nihao", draft.text.toString())
+            assertTrue("send" !in events)
+            assertTrue(input.commitText("你好", 1))
             // Assert synchronously before AOSP LatinIME asynchronously re-marks the committed word over Binder.
             assertNull(draft.composition)
             assertTrue(draft.text.toString().startsWith("你好"))
         }
         compose.waitForIdle()
+        assertTrue("send" !in userEvents())
         assertTrue(text().startsWith("你好"))
     }
 
