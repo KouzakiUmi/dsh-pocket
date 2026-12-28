@@ -193,4 +193,36 @@ class SessionDetailTest {
         assertEquals(3, byPath.getValue("repeat.kt").lastTurn)
         assertEquals(3, byPath.getValue("running.kt").lastTurn)
     }
+
+    @Test fun acpStructuredDiffsOnCustomToolNamesAndClaudeReadLinesLocateEdits() {
+        val turns = listOf(
+            AgentTurnBoundary(turn = 1, startSeq = 1, start = 10L, endSeq = 10, end = 20L, reason = "completed"),
+            AgentTurnBoundary(turn = 2, startSeq = 11, start = 30L, endSeq = null, end = null),
+        )
+        val read = ToolChatItem(
+            "r1", "read", """{"file_path":"a.txt"}""", ToolStatus.SUCCEEDED, seq = 2,
+            meta = mapOf("lines" to listOf(mapOf("number" to 5, "text" to "old"))),
+        )
+        val edit = ToolChatItem(
+            "e1", "edit", """{"file_path":"a.txt","old_string":"old","new_string":"new"}""",
+            ToolStatus.SUCCEEDED, seq = 4,
+        )
+        val acpWrite = ToolChatItem(
+            "w1", "Write file", "{}", ToolStatus.SUCCEEDED, seq = 12,
+            meta = mapOf("diffs" to listOf(mapOf("path" to "n.txt", "oldText" to null, "newText" to "hello"))),
+        )
+        val after = ToolChatItem(
+            "e2", "edit", """{"file_path":"a.txt","old_string":"new","new_string":"final"}""",
+            ToolStatus.SUCCEEDED, seq = 14,
+        )
+        val byPath = agentSessionChanges(listOf(read, edit, acpWrite, after), turns).associateBy { it.change.path }
+        val edited = byPath.getValue("a.txt")
+        assertEquals(2, edited.edits)
+        assertEquals(2, edited.lastTurn)
+        assertEquals(listOf(5, null), edited.change.hunks.map { it.newStart })
+        val created = byPath.getValue("n.txt")
+        assertEquals(2, created.lastTurn)
+        assertEquals(1, created.change.added)
+        assertEquals(0, created.change.removed)
+    }
 }

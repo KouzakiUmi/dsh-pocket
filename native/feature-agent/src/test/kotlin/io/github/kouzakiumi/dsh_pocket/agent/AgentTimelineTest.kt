@@ -613,4 +613,59 @@ class AgentTimelineTest {
             permissionChoices(request("allow-always", "allow-everything")).map { it.first.wire to it.second },
         )
     }
+
+    @Test fun claudeCodexAndAcpEventsHideDockToolsPreserveReadLinesDiffsRelaysAndUserStops() {
+        apply(
+            """{"type":"turn.start","turn":1}""",
+            """{"type":"tool.call","callId":"tc","name":"TaskCreate","argsJson":"{\"subject\":\"x\"}"}""",
+            """{"type":"tool.call","callId":"us","name":"update_steps","argsJson":"{\"steps\":[]}"}""",
+            """{"type":"tool.call","callId":"r1","name":"Read","argsJson":"{\"file_path\":\"/w/a.txt\"}"}""",
+            """{"type":"tool.result","callId":"r1","presentation":{"card":"read","path":"/w/a.txt",
+                "content":[{"type":"text","text":"     1→first\n     2→second\n"}]}}""",
+            """{"type":"tool.call","callId":"r2","name":"Read","argsJson":"{\"file_path\":\"/w/b.txt\"}"}""",
+            """{"type":"tool.result","callId":"r2","text":"plain text"}""",
+            """{"type":"tool.call","callId":"w1","name":"Write file","argsJson":"{}"}""",
+            """{"type":"tool.result","callId":"w1","structured":{"diffs":[{"path":"n.txt","oldText":null,"newText":"hello"}]}}""",
+            """{"type":"permission.request","request":{"requestId":"p1","toolName":"Bash","callId":"r1",
+                "options":[{"id":"once","kind":"allow-once","label":"Allow once"},
+                           {"id":"blank","kind":"allow-always","label":"   "},
+                           {"id":"legacy","kind":"reject","name":"Deny legacy"}]}}""",
+            """{"type":"agent.message","message":{"messageId":"m1","from":"scout","to":"tester",
+                "text":"look in auth/","state":"issued","observedAt":5}}""",
+            """{"type":"agent.message","message":{"messageId":"m1","text":"","state":"delivered","observedAt":9}}""",
+            """{"type":"turn.cancel.request","turn":1,"cause":"user"}""",
+            """{"type":"turn.end","turn":1,"reason":{"kind":"interrupted"}}""",
+            """{"type":"turn.start","turn":2}""",
+            """{"type":"turn.end","turn":2,"reason":{"kind":"interrupted"}}""",
+            """{"type":"turn.start","turn":3}""",
+            """{"type":"turn.end","turn":3,"reason":{"kind":"other","label":"max_output_tokens"}}""",
+        )
+        val view = timeline.snapshot()
+        val tools = view.items.filterIsInstance<ToolChatItem>().associateBy { it.callId }
+        assertFalse("tc" in tools)
+        assertFalse("us" in tools)
+        @Suppress("UNCHECKED_CAST")
+        val readMeta = tools.getValue("r1").meta as Map<String, Any>
+        assertEquals(
+            listOf(mapOf("number" to 1, "text" to "first"), mapOf("number" to 2, "text" to "second")),
+            readMeta["lines"],
+        )
+        assertFalse((tools.getValue("r2").meta as? Map<*, *>)?.containsKey("lines") == true)
+        @Suppress("UNCHECKED_CAST")
+        val acpDiffs = (tools.getValue("w1").meta as Map<String, Any>)["diffs"]
+        assertEquals(listOf(mapOf("path" to "n.txt", "oldText" to null, "newText" to "hello")), acpDiffs)
+
+        val choices = view.permissions.single().choices
+        assertEquals(listOf("Allow once", null, "Deny legacy"), choices.map { it.label })
+
+        val relay = view.relays.single()
+        assertEquals(AgentRelay("m1", "scout", "tester", "look in auth/", "delivered", 5L), relay)
+
+        assertEquals(listOf("aborted", "interrupted", "max-tokens"), view.turns.map { it.reason })
+        val notices = view.items.filterIsInstance<NoticeChatItem>().map { it.kind }
+        assertEquals(listOf("aborted", "interrupted", "max-tokens"), notices)
+
+        apply("""{"type":"session.reset"}""")
+        assertTrue(timeline.snapshot().relays.isEmpty())
+    }
 }

@@ -203,7 +203,7 @@ private fun AgentPanelContent(
     val panes = buildList {
         add(AgentPane.Info to strings.shellPanelOverview)
         if (log.goal != null || log.todos.isNotEmpty() || log.plans.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
-        if (log.lanes.isNotEmpty()) add(AgentPane.Lanes to strings.hubTabSubagents)
+        if (log.lanes.isNotEmpty() || log.relays.isNotEmpty()) add(AgentPane.Lanes to strings.hubTabSubagents)
         if (changed) add(AgentPane.Changes to strings.hubTabChanges)
         if (usage.max != null || usage.used != null || usage.last != null || usage.cost != null ||
             usage.limits.isNotEmpty() || (started && (chat.capabilities.context || chat.capabilities.compact))) {

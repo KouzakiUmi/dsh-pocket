@@ -87,7 +87,11 @@ internal class SessionFilePositions {
                 return chatFileChanges(tool)
             }
             "read", "edit", "write", "str_replace_editor" -> Unit
-            else -> return emptyList()
+            else -> {
+                val changes = chatFileChanges(tool)
+                if (changes.isNotEmpty()) known.clear()
+                return changes
+            }
         }
         val args = if (tool.arguments.length <= 1_048_576) runCatching { JSONObject(tool.arguments) }.getOrNull() else null
         val path = ((tool.meta.property("path") ?: args?.opt("file_path") ?: args?.opt("path")) as? String)?.sessionPath()

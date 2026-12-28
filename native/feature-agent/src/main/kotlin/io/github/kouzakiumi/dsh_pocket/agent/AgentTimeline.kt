@@ -146,6 +146,7 @@ data class AgentTimelineSnapshot(
     val todos: List<NativeProgressTodo> = emptyList(),
     val turns: List<AgentTurnBoundary> = emptyList(),
     val plans: List<AgentPlan> = emptyList(),
+    val relays: List<AgentRelay> = emptyList(),
     /** The exact warning still owned by this transcript, never just its reusable row id. */
     internal val stall: NoticeChatItem? = null,
 ) {
@@ -181,6 +182,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private val toolInputs = HashMap<String, ToolChatItem>()
     private val questions = LinkedHashMap<String, AgentQuestionRequest>()
     private val plans = LinkedHashMap<String, AgentPlan>()
+    private val stoppedTurns = mutableSetOf<Int>()
     private var title: String? = null
     private var status = "idle"
     private var cursor = 0
@@ -199,6 +201,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         toolInputs.clear()
         questions.clear()
         plans.clear()
+        stoppedTurns.clear()
         title = null
         status = "idle"
         cursor = 0
@@ -243,6 +246,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         goal = activity?.goal,
         todos = activity?.todos.orEmpty(),
         plans = plans.values.toList(),
+        relays = activity?.relays.orEmpty(),
     )
 
     internal fun applyOne(event: JsonObject) {
@@ -283,19 +287,31 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 turnView = null
                 markRunning()
             }
+            "turn.cancel.request" -> event.turnNumber()?.let(stoppedTurns::add)
             "turn.end" -> {
                 val turn = openTurn
-                turnEnd(event)
+                val endingTurn = event.turnNumber() ?: turn?.turn
+                val requested = endingTurn != null && stoppedTurns.remove(endingTurn)
+                val reason = event["reason"]
+                val reasonObj = reason as? JsonObject
+                // The Agent protocol defaults a bare turn.end to completed. An idle
+                // status or a page beginning halfway through a turn is insufficient.
+                val rawKind = when {
+                    reason == null || (reasonObj != null && "kind" !in reasonObj) -> "completed"
+                    else -> reasonObj?.text("kind")
+                }
+                val stopped = rawKind == "aborted" || (rawKind == "interrupted" && requested)
+                val otherLabel = if (rawKind == "other") agentHostPrompt(reasonObj?.text("label").orEmpty(), strings) else ""
+                val finalKind = when {
+                    stopped -> "aborted"
+                    rawKind == "other" && "max" in otherLabel.lowercase() -> "max-tokens"
+                    else -> rawKind
+                }
+                turnEnd(reasonObj, rawKind, stopped, otherLabel, finalKind)
                 if (turn != null) {
-                    // The Agent protocol defaults a bare turn.end to completed. An idle
-                    // status or a page beginning halfway through a turn is insufficient.
-                    val reason = event["reason"]
                     turns[turns.lastIndex] = turn.copy(
                         endSeq = ++cursor, end = event.long("time") ?: System.currentTimeMillis(),
-                        reason = when {
-                            reason == null || (reason is JsonObject && "kind" !in reason) -> "completed"
-                            else -> (reason as? JsonObject)?.text("kind")
-                        },
+                        reason = finalKind,
                     )
                     turnView = null
                 }
@@ -370,20 +386,18 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         rows[key ?: "n:$seq"] = NoticeChatItem(seq, kind, text)
     }
 
-    private fun turnEnd(event: JsonObject) {
+    private fun turnEnd(reason: JsonObject?, rawKind: String?, stopped: Boolean, otherLabel: String, finalKind: String?) {
         if (status == "running" || status == "requires-action") status = "idle"
         for ((key, row) in rows.entries.toList()) {
             if (row is AssistantChatItem && row.streaming) {
                 rows[key] = row.with(streaming = false, interrupted = true)
             }
         }
-        val reason = event["reason"] as? JsonObject
-        when (reason?.text("kind")) {
-            "error" -> notice("error", agentHostPrompt(reason.text("message").orEmpty(), strings))
-            "interrupted" -> notice("interrupted", "")
-            "aborted" -> notice("aborted", "")
-            "blocked" -> notice("blocked", agentHostPrompt(reason.text("detail").orEmpty(), strings))
-            "other" -> notice("error", agentHostPrompt(reason.text("label").orEmpty(), strings))
+        when (rawKind) {
+            "error" -> notice("error", agentHostPrompt(reason?.text("message").orEmpty(), strings))
+            "interrupted", "aborted" -> notice(if (stopped) "aborted" else "interrupted", "")
+            "blocked" -> notice("blocked", agentHostPrompt(reason?.text("detail").orEmpty(), strings))
+            "other" -> notice(if (finalKind == "max-tokens") "max-tokens" else "error", otherLabel)
         }
     }
 
@@ -469,6 +483,11 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         val awaiting = permissionCalls.values.any { it.id == callId }
         // ACP can expose the host's MCP tool only as a presentation title.
         val name = event.text("name").orEmpty()
+        if (name in hiddenTools) {
+            rows.remove("tool:$callId")
+            toolInputs.remove(callId)
+            return
+        }
         val presentation = event["presentation"] as? JsonObject
         val title = presentation?.text("title")
         val peer = listOfNotNull(name, title).firstOrNull { it.startsWith("mcp__peers__") }
@@ -502,7 +521,15 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             val images = event.images().ifEmpty { tool.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
             val text = if (failed) raw else view?.resultText(raw) ?: raw
             val source = if (view?.text("card") == "diff") view else event["structured"] as? JsonObject
-            tool.with(status = status, text = text, images = images, meta = tool.diffMeta(source))
+            val additions = buildMap<String, Any> {
+                if (source != null && "diffs" in source) {
+                    putAll(tool.diffEntriesMeta(source.toolDiffs(), tool.name, tool.arguments.toolArguments()))
+                }
+                if (!failed && (view?.text("card") == "read" || tool.name == "read")) {
+                    numberedReadLines(text)?.let { put("lines", it) }
+                }
+            }
+            tool.with(status = status, text = text, images = images, meta = tool.mergeMeta(additions))
         }
     }
 
@@ -530,7 +557,9 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             choices = (request["options"] as? JsonArray).orEmpty().mapNotNull { element ->
                 val option = element as? JsonObject ?: return@mapNotNull null
                 val optionId = option.text("id") ?: return@mapNotNull null
-                AgentPermissionChoice(optionId, option.text("kind").orEmpty(), option.text("label"))
+                val optionLabel = option.text("label")?.trim()?.takeIf(String::isNotEmpty)
+                    ?: option.text("name")?.trim()?.takeIf(String::isNotEmpty)
+                AgentPermissionChoice(optionId, option.text("kind").orEmpty(), optionLabel)
             },
             defaultChoices = "options" !in request || (request["options"] as? JsonArray)?.isEmpty() == true,
         )
@@ -659,7 +688,7 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
             val action = first("tool")?.takeIf { name == "collab_agent" && it != "spawnAgent" }
             if (action != null) mapOf("collab" to action) else mapOf("subagentId" to callId)
         }
-        else -> diffMeta(diffs, canonical, args)
+        else -> diffEntriesMeta(diffs, canonical, args).ifEmpty { null } ?: meta
     }
     return with(name = canonical, arguments = if (fields == args) arguments else JsonObject(fields).toString(), meta = meta)
 }
@@ -747,16 +776,39 @@ private fun JsonObject.toolDiffs(): List<AgentDiff> = buildList {
     }
 }
 
-private fun ToolChatItem.diffMeta(source: JsonObject?): Any? {
-    if (name !in setOf("edit", "write", "apply_patch") || source == null || "diffs" !in source) return meta
-    return diffMeta(source.toolDiffs(), name, arguments.toolArguments())
+private val hiddenTools = setOf("TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "update_steps")
+private val readLinePattern = Regex("""^\s*(\d+)(?:→|\t)(.*)$""")
+
+private fun numberedReadLines(text: String): List<Map<String, Any>>? {
+    val body = when {
+        text.endsWith("\r\n") -> text.dropLast(2)
+        text.endsWith('\n') || text.endsWith('\r') -> text.dropLast(1)
+        else -> text
+    }
+    if (body.isEmpty()) return null
+    val lines = body.split("\r\n", "\n", "\r")
+    val out = ArrayList<Map<String, Any>>(lines.size)
+    for (line in lines) {
+        val match = readLinePattern.matchEntire(line) ?: return null
+        val number = match.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+        out.add(mapOf("number" to number, "text" to match.groupValues[2]))
+    }
+    return out.takeIf { it.isNotEmpty() }
 }
 
-private fun ToolChatItem.diffMeta(diffs: List<AgentDiff>, tool: String, args: JsonObject?): Any? {
-    if (diffs.isEmpty() || tool !in setOf("edit", "write", "apply_patch")) return meta
+private fun ToolChatItem.mergeMeta(additions: Map<String, Any>): Any? {
+    if (additions.isEmpty()) return meta
+    val existing = (meta as? Map<*, *>)?.entries
+        ?.mapNotNull { (k, v) -> if (k is String && v != null) k to v else null }
+        ?.toMap().orEmpty()
+    return existing + additions
+}
+
+private fun ToolChatItem.diffEntriesMeta(diffs: List<AgentDiff>, tool: String, args: JsonObject?): Map<String, Any> {
+    if (diffs.isEmpty()) return emptyMap()
     // For a targeted edit the original snippet is more useful than the Host's whole-file diff.
-    if (tool == "edit" && args?.text("old_string") != null && args.text("new_string") != null) return meta
-    return buildMap<String, Any> {
+    if (tool == "edit" && args?.text("old_string") != null && args.text("new_string") != null) return emptyMap()
+    return buildMap {
         put("diffs", diffs)
         if (tool == "write" && diffs.all { "oldText" in it && it["oldText"] == null }) put("operation", "create")
     }

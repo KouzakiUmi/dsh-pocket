@@ -774,7 +774,7 @@ private fun HostDestinations(
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },
                     quickPanelEnabled = quick.canOpen(true),
-                    quickLinks = quick.items.map { item ->
+                    quickLinks = if (overHive) emptyList() else quick.items.map { item ->
                         AgentQuickLink(item.id, item.label(strings), item.icon) {
                             if (current()) when (item) {
                                 QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)

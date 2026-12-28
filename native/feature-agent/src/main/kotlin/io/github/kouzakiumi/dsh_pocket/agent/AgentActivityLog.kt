@@ -89,6 +89,16 @@ data class AgentQueued(
 
 data class AgentRateWindow(val name: String, val utilization: Double, val resetsAt: Long?)
 
+/** A message relayed between subagents; updated in place as delivery settles. */
+data class AgentRelay(
+    val id: String,
+    val from: String? = null,
+    val to: String? = null,
+    val text: String = "",
+    val state: String = "unknown",
+    val time: Long? = null,
+)
+
 data class AgentUsage(
     val used: Long? = null,
     val max: Long? = null,
@@ -128,8 +138,10 @@ internal class AgentActivityLog {
     private val jobs = linkedMapOf<String, AgentTask>()
     private val children = linkedMapOf<String, Child>()
     private val calls = mutableMapOf<String, String>()
+    private val messageRelays = linkedMapOf<String, AgentRelay>()
     private var taskView: List<AgentTask>? = null
     private var laneView: List<AgentLane>? = null
+    private var relayView: List<AgentRelay>? = null
     private var reportedUsage = false
 
     var usage = AgentUsage()
@@ -143,6 +155,7 @@ internal class AgentActivityLog {
 
     val tasks: List<AgentTask> get() = taskView ?: jobs.values.filter { it.background }.also { taskView = it }
     val lanes: List<AgentLane> get() = laneView ?: children.values.map { it.snapshot() }.also { laneView = it }
+    val relays: List<AgentRelay> get() = relayView ?: messageRelays.values.toList().also { relayView = it }
 
     private class Child(callId: String) {
         val timeline = AgentTimeline(lane = true)
@@ -177,6 +190,7 @@ internal class AgentActivityLog {
         when (type) {
             "task.start", "task.update", "task.end", "tasks.snapshot" -> task(type, event)
             "subagent.start", "subagent.progress", "subagent.end" -> lane(type, event)
+            "agent.message" -> relay(event["message"] as? JsonObject ?: return)
             "tool.result" -> finishCall(event)
             "pending.changed" -> pending(event)
             "todo.write" -> todos = (event["items"] as? JsonArray).orEmpty().mapNotNull {
@@ -367,6 +381,21 @@ internal class AgentActivityLog {
             toolUses = counts?.count("toolUses") ?: lane.toolUses,
             durationMs = counts?.count("durationMs") ?: lane.durationMs,
         )
+    }
+
+    private fun relay(message: JsonObject) {
+        val id = message.id("messageId") ?: return
+        val previous = messageRelays[id]
+        val text = message.text("text").orEmpty()
+        messageRelays[id] = AgentRelay(
+            id = id,
+            from = message.id("from") ?: previous?.from,
+            to = message.id("to") ?: previous?.to,
+            text = if (text.isNotEmpty()) text else previous?.text.orEmpty(),
+            state = message.id("state") ?: previous?.state ?: "unknown",
+            time = previous?.time ?: message.count("observedAt"),
+        )
+        relayView = null
     }
 
     private fun finishCall(event: JsonObject) {

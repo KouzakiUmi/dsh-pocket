@@ -27,15 +27,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.chat.AgentTurnBoundary
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatTurnLayout
 import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
 import io.github.kouzakiumi.dsh_pocket.chat.rememberAgentTurnLayout
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -50,11 +53,26 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
+private fun relayStateLabel(strings: L10n, state: String): String? = when (state) {
+    "sending" -> strings.chatSending
+    "failed" -> strings.commonFailed
+    "issued", "queued" -> strings.agentRelaySent
+    "delivered" -> strings.agentRelayDelivered
+    "held" -> strings.agentRelayHeld
+    "refused" -> strings.agentRelayRefused
+    "expired" -> strings.agentRelayExpired
+    else -> null
+}
+
 @Composable
 internal fun AgentLanes(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
     val tree = remember(chat.timeline.lanes) { agentLaneTree(chat.timeline.lanes) }
+    val relays = remember(chat.timeline.relays) { chat.timeline.relays.asReversed() }
+    val laneNames = remember(chat.timeline.lanes) {
+        chat.timeline.lanes.mapNotNull { lane -> lane.agentId?.let { it to (lane.kind ?: lane.name) } }.toMap()
+    }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (tree.isEmpty()) item { FeatureEmptyView(FeatureKind.subagents, strings.botsNoSubagents, compact = true) }
+        if (tree.isEmpty() && relays.isEmpty()) item { FeatureEmptyView(FeatureKind.subagents, strings.botsNoSubagents, compact = true) }
         items(tree, key = { it.first.callId }) { (lane, indent) ->
             DshSheetGroup(Modifier.padding(start = (indent * 10).dp)) {
                 Column(
@@ -65,6 +83,27 @@ internal fun AgentLanes(chat: AgentChat, strings: L10n, actions: AgentActivityCo
                 ) {
                     Text(lane.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     LaneDetails(lane, strings, preview = true)
+                }
+            }
+        }
+        if (relays.isNotEmpty()) item(key = "agent-relays") {
+            DshSheetGroup(title = strings.agentRelaysTitle) {
+                fun who(id: String?) = if (id == null) strings.agentRelayMain
+                    else laneNames[id]?.trim()?.ifEmpty { null } ?: strings.agentLaneTitle
+                relays.forEach { relay ->
+                    val direction = "${who(relay.from)} → ${who(relay.to)}"
+                    val body = relay.text.trim()
+                    val subtitle = listOfNotNull(
+                        if (body.isNotEmpty()) direction else null,
+                        relayStateLabel(strings, relay.state),
+                    ).joinToString(" · ").ifBlank { null }
+                    DshSettingsRow(
+                        title = body.ifEmpty { direction },
+                        modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("agent-relay-" + relay.id),
+                        subtitle = subtitle,
+                        leading = { ChatGlyph(0xe017) },
+                        showChevron = false,
+                    )
                 }
             }
         }

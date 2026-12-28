@@ -322,7 +322,9 @@ internal fun chatWorkspaceFiles(items: List<ChatItem>, cwd: String?, presented: 
 fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> = chatFileChanges(tool, includeDiff = true)
 
 internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<ChatFileChange> {
-    if (tool.status != ToolStatus.SUCCEEDED || tool.name !in FILE_TOOLS) return emptyList()
+    if (tool.status != ToolStatus.SUCCEEDED) return emptyList()
+    val diffs = tool.meta.diffEntries()
+    if (tool.name !in FILE_TOOLS && diffs.isEmpty()) return emptyList()
     val args = tool.arguments.toJsonObjectOrNull()
     val recorded = if (includeDiff) null else when (val meta = tool.meta) {
         is JSONObject -> meta.nonBlankString("path")
@@ -336,7 +338,6 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
     val patchOperations = patchFiles.associateBy { it.path.patchName() }
     val command = args?.nonBlankString("command")
     val operation = tool.meta.operation() ?: command
-    val diffs = tool.meta.diffEntries()
     val grouped = linkedMapOf<String, ChatFileChange>()
     var remainingText = MAX_DIFF_CHARS
     var remainingLines = MAX_DIFF_LINES * 2

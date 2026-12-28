@@ -112,4 +112,4 @@ internal fun sessionChanges(
 }
 
 internal fun agentSessionChanges(tools: List<ToolChatItem>, turns: List<AgentTurnBoundary>): List<SessionChange> =
-    sessionChanges(tools, emptyList()) { agentTurnForSeq(it.seq, turns) }
+    sessionChanges(tools, emptyList()) { tool -> tool.seq?.let { agentTurnForSeq(it, turns) } }

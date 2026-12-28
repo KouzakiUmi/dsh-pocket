@@ -679,6 +679,36 @@ class AgentActivityScreenTest {
         node(AgentActivityTags.Panel).assertIsDisplayed()
         node(AgentActivityTags.Compact).assertExists()
     }
+
+    @Test fun quickPanelShowsSubagentRelaysUnderLanesTab() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                    val controller = host.controller
+                    val state by controller.state.collectAsState()
+                    AgentScreen(state, strings, controller.actions {})
+                }
+            }
+        }
+        compose.runOnIdle {
+            host.open("", "")
+            host.emit("""{"type":"user.message","id":"u1","text":"delegate"}""")
+            host.emit("""{"type":"subagent.start","agentId":"scout","parentCallId":"c1","kind":"explorer","description":"Scout"}""")
+            host.emit(
+                """{"type":"agent.message","message":{"messageId":"m1","from":"scout","to":null,
+                    "text":"found bug","state":"delivered","observedAt":5}}""",
+            )
+        }
+        node("chat_timeline").assertIsDisplayed().performTouchInput {
+            swipe(Offset(width * .86f, height * .25f), Offset(width * .14f, height * .25f), durationMillis = 300L)
+        }
+        node("agent-quick-panel").assertIsDisplayed()
+        node("agent-pane-lanes").performScrollTo().performClick()
+        node("agent-relay-m1").performScrollTo().assertIsDisplayed()
+            .assertTextContains("found bug", substring = true)
+            .assertTextContains(strings.agentRelayDelivered, substring = true)
+            .assertTextContains(strings.agentRelayMain, substring = true)
+    }
 }
 
 private class TestTeamCarrier(private val control: Boolean = false) : DshCarrier {
