@@ -1,0 +1,376 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatStatusDot
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import kotlinx.coroutines.isActive
+
+private const val SESSION_PREVIEW = 3
+private const val BACKEND_PREVIEW = 5
+private const val HISTORY_SEARCH = 10
+
+// Same host signal as feature-settings' detectionTimedOut. An expired probe cannot confirm absence.
+private val AgentBackendInfo.probeTimedOut: Boolean
+    get() = !installed && hint?.trim() == "detection timed out"
+
+/** Keep the short discriminator at the start, where even a very long duplicate title cannot hide it. */
+private fun sessionTitles(names: List<String?>, untitled: String): List<String> {
+    val titles = names.map { it?.trim().orEmpty().ifEmpty { untitled } }
+    val counts = titles.groupingBy { it }.eachCount()
+    val seen = mutableMapOf<String, Int>()
+    return titles.map { title ->
+        if (counts[title] == 1) title else {
+            val number = (seen[title] ?: 0) + 1
+            seen[title] = number
+            "#$number  $title"
+        }
+    }
+}
+
+private fun folder(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+    .ifBlank { path }
+
+@Composable
+private fun sessionClock(strings: L10n) = remember(strings) {
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+        .withLocale(Locale.forLanguageTag(strings.locale.tag))
+        .withZone(ZoneId.systemDefault())
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
+    val list = rememberLazyListState()
+    val clock = sessionClock(strings)
+    val fresh = !state.loading && !state.listFailed
+    val showProviders = actions.onProviders != null
+    val backends = remember(state.detection, state.backends, showProviders) {
+        val counts = state.backends.groupingBy { it.id }.eachCount()
+        state.backends.filter { it.id.isNotBlank() && counts[it.id] == 1 && (!showProviders || it.id != "acp:dsh") }
+    }
+    val live = remember(state.detection, state.live) {
+        state.live.sortedWith(compareBy<AgentLiveSession> {
+            when (it.status) { "requires-action" -> 0; "running" -> 1; else -> 2 }
+        }.thenByDescending { it.lastActive ?: it.startedAt })
+    }
+    val titles = remember(live, strings) { sessionTitles(live.map { it.title }, strings.commonUntitledChat) }
+    var allLive by remember { mutableStateOf(false) }
+    var allReady by remember { mutableStateOf(false) }
+    var showMissing by remember { mutableStateOf(false) }
+
+    LazyColumn(Modifier.fillMaxSize().testTag("agent-list"), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+        if (state.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (state.listFailed) item("error") { AgentReadError(strings.featuresLoadFailed, strings, actions.onRefresh) }
+        if (live.isNotEmpty()) {
+            val limit = maxOf(SESSION_PREVIEW, live.count { it.status == "requires-action" })
+            stickyHeader("sessions") { index ->
+                GroupHeading(strings.chatChats, live.size.toString(), "agent-list-sessions",
+                    foldLabel(strings, live.size - limit, allLive), allLive) {
+                    if (allLive && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
+                    allLive = !allLive
+                }
+            }
+            itemsIndexed(if (allLive) live else live.take(limit), key = { _, row -> "live:${row.key}" }) { i, row ->
+                val backend = state.backends.firstOrNull { it.id == row.backendId }?.label ?: row.backendId
+                val moment = (row.lastActive ?: row.startedAt)?.let(clock::format)
+                val detail = listOfNotNull(backend, folder(row.cwd), moment).filter(String::isNotBlank).joinToString(" · ")
+                val colors = DshThemeTokens.colors
+                val (status, tint) = when (row.status) {
+                    "running" -> strings.commonRunning to colors.success
+                    "requires-action" -> strings.activityWaitingApproval to colors.warning
+                    else -> strings.agentLiveIdle to colors.textTertiary
+                }
+                val visit = key(state.detection) { rememberCoroutineScope() }
+                SessionLine(titles[i], detail, AgentTags.live(row.key),
+                    onClick = { if (visit.isActive) actions.onAttach(row) },
+                    icon = { AgentMark(row.backendId, backend, 26) },
+                    trailing = {
+                        ChatStatusDot(row.status == "running", tint, Modifier.size(6.dp))
+                        Text(status, Modifier.widthIn(max = 96.dp), style = MaterialTheme.typography.labelMedium,
+                            color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    })
+            }
+        }
+        actions.hiveEntry?.let { entry -> item("hive-entry") { entry() } }
+
+        // Undetected backends can still start a session. Only a confirmed absence belongs in the folded group.
+        val (available, missing) = backends.partition { it.installed || it.unchecked || it.probeTimedOut }
+        val (attention, ready) = available.partition { it.signInMissing || it.unchecked || it.stale || it.probeTimedOut }
+        if (available.isNotEmpty()) {
+            val limit = (BACKEND_PREVIEW - attention.size).coerceAtLeast(1)
+            stickyHeader("engines") { index ->
+                GroupHeading(strings.agentBackendGroup, strings.agentsReady(ready.size.toLong()),
+                    "agent-list-available", foldLabel(strings, ready.size - limit, allReady), allReady) {
+                    if (allReady && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
+                    allReady = !allReady
+                }
+            }
+            val rows = (if (allReady) ready else ready.take(limit)) + attention
+            items(rows, key = { "backend:${it.id}" }) { backend ->
+                key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+            }
+        } else if (fresh && missing.isEmpty() && !showProviders) {
+            item("empty") { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
+        }
+        if (actions.onChannels != null || showProviders || (fresh && actions.onCustom != null)) {
+            stickyHeader("manage") { GroupHeading(strings.agentsManage, null, "agent-list-manage") }
+            actions.onProviders?.let { open ->
+                item("dsh") {
+                    DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
+                        subtitle = strings.agentBackendDshSubtitle, leading = { AgentMark("dsh", strings.agentBackendDsh, 26) },
+                        onClick = open)
+                }
+            }
+            actions.onChannels?.let { open ->
+                item("channels") {
+                    val entry = actions.channelEntry
+                    if (entry != null) entry(open)
+                    else DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
+                        leading = { ChatGlyph(0xe0a4) }, onClick = open)
+                }
+            }
+            if (fresh && actions.onCustom != null) item("custom") {
+                DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
+                    leading = { ChatGlyph(0xe0c4) }, onClick = actions.onCustom)
+            }
+        }
+        if (missing.isNotEmpty()) {
+            stickyHeader("absent") { index ->
+                GroupHeading(strings.agentBackendNotInstalled, missing.size.toString(), "agent-list-missing",
+                    if (showMissing) strings.commonCollapse else strings.commonDetails, showMissing) {
+                    if (showMissing && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
+                    showMissing = !showMissing
+                }
+            }
+            if (showMissing) items(missing, key = { "backend:${it.id}" }) { backend ->
+                key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+            }
+        }
+    }
+}
+
+private fun foldLabel(strings: L10n, hidden: Int, expanded: Boolean): String? = when {
+    hidden <= 0 -> null
+    expanded -> strings.commonCollapse
+    else -> strings.chatTimelineShowMore(hidden.toLong())
+}
+
+@Composable
+private fun GroupHeading(
+    title: String, count: String?, tag: String, action: String? = null, expanded: Boolean = false,
+    toggle: () -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().background(scheme.surface).testTag(tag).semantics { heading() }
+        .then(if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClick = toggle))
+        .heightIn(min = if (action == null) 36.dp else 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.weight(3f, fill = false), style = MaterialTheme.typography.labelLarge,
+            color = scheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (count != null) Text(count, Modifier.widthIn(max = 88.dp), style = MaterialTheme.typography.labelMedium,
+            color = DshThemeTokens.colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        HorizontalDivider(Modifier.weight(1f), thickness = DshThemeTokens.style.borderWidth)
+        if (action != null) {
+            Text(action, Modifier.widthIn(max = 130.dp), style = MaterialTheme.typography.labelMedium,
+                color = scheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            ChatGlyph(if (expanded) 0xe008 else 0xe007, size = 16, color = scheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun BackendLine(backend: AgentBackendInfo, strings: L10n, actions: AgentScreenActions, fresh: Boolean) {
+    val visit = rememberCoroutineScope()
+    val usable = backend.installed || backend.unchecked
+    val login = actions.onSignIn?.takeIf { usable && backend.offerSignIn }
+    val settings = actions.onBackendSettings
+    val color = DshThemeTokens.colors
+    val note = when {
+        backend.unchecked -> strings.agentNotChecked
+        backend.probeTimedOut -> strings.agentDetectionTimeout
+        !backend.installed -> null
+        backend.signInMissing -> strings.agentBackendNeedsLogin
+        backend.stale -> strings.agentBackendStale
+        else -> null
+    }
+    val id = backend.id
+    val label = backend.label.ifBlank { id }
+    val buttons = listOf(login != null, settings != null, usable && backend.resumable, usable).count { it }
+    val identity: @Composable RowScope.() -> Unit = {
+        AgentMark(id, label, 26)
+        Column(Modifier.weight(1f).padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, style = MaterialTheme.typography.labelMedium, color = color.warning)
+        }
+    }
+    val controls: @Composable RowScope.() -> Unit = {
+        if (settings != null) IconButton({ if (visit.isActive) settings(backend) },
+            Modifier.testTag("agent-settings-$id"), enabled = fresh) {
+            ChatGlyph(0xe03c, "$label · ${strings.agentSettingsTitle}", 20, LocalContentColor.current)
+        }
+        if (login != null) IconButton({ if (visit.isActive) login(backend) },
+            Modifier.testTag("agent-sign-in-$id"), enabled = fresh) {
+            ChatGlyph(0xe087, "$label · ${strings.commonSignIn}", 20, LocalContentColor.current)
+        }
+        if (usable && backend.resumable) IconButton({ if (visit.isActive) actions.onHistory(id) },
+            Modifier.testTag(AgentTags.history(id)), enabled = fresh) {
+            ChatGlyph(0xe0ae, "$label · ${strings.agentBackendHistory}", 21, LocalContentColor.current)
+        }
+        if (usable) {
+            val canCreate = fresh && (!backend.signInMissing || backend.loginInSession)
+            IconButton({ if (visit.isActive && canCreate) actions.onNew(id) },
+                Modifier.testTag(AgentTags.newChat(id)), enabled = canCreate) {
+                val style = DshThemeTokens.style
+                val shape = DshShapeTokens.cornerShape(style.scaleRadius(8f), style = style.shapes.cornerStyle)
+                val scheme = MaterialTheme.colorScheme
+                Box(Modifier.size(32.dp).background(if (canCreate) scheme.primaryContainer else Color.Transparent, shape),
+                    contentAlignment = Alignment.Center) {
+                    ChatGlyph(0xe030, "$label · ${strings.commonNewChat}", 21,
+                        if (canCreate) scheme.onPrimaryContainer else LocalContentColor.current)
+                }
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag(AgentTags.backend(id)).padding(start = 16.dp, end = 8.dp)) {
+        val room = maxWidth - 38.dp - 48.dp * buttons
+        if (buttons != 0 && room < 88.dp * LocalDensity.current.fontScale) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = identity)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, content = controls)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                identity()
+                controls()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionLine(
+    title: String, detail: String, tag: String, onClick: () -> Unit,
+    icon: @Composable () -> Unit, trailing: @Composable RowScope.() -> Unit = {},
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
+        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        icon()
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            content = trailing)
+    }
+}
+
+@Composable
+internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
+    val filter = actions.onFilterHistory?.takeIf { history.workspace != null }
+    val visit = key(history) { rememberCoroutineScope() }
+    // A saved row needs a unique ID both for its lazy key and for Host resume.
+    val ambiguous = remember(history.sessions) {
+        val ids = mutableSetOf<String>()
+        history.sessions.any { it.id.isBlank() || !ids.add(it.id) }
+    }
+    if (filter != null) {
+        val style = DshThemeTokens.style
+        val scheme = MaterialTheme.colorScheme
+        val shape = DshShapeTokens.cornerShape(style.scaleRadius(8f), style = style.shapes.cornerStyle)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(scheme.surfaceContainer, shape).selectableGroup()) {
+            for (all in listOf(true, false)) {
+                val selected = all == history.allFolders
+                val tag = if (all) AgentTags.HistoryAll else AgentTags.HistoryWorkspace
+                Row(Modifier.weight(1f).clip(shape).testTag(tag)
+                    .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                    .selectable(selected, role = Role.Tab) { if (visit.isActive && !selected) filter(history, all) }
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    val tint = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                    ChatGlyph(if (all) 0xe08b else 0xe089, size = 18, color = tint)
+                    Text(if (all) strings.remoteWorkspaceAllChats else folder(history.workspace.orEmpty()),
+                        Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge,
+                        color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+    when {
+        history.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        history.failed || ambiguous -> AgentReadError(strings.agentBackendHistoryFailed, strings) {
+            if (visit.isActive) {
+                if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
+            }
+        }
+        history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
+        else -> key(history.backendId, history.workspace, history.allFolders) {
+            val clock = sessionClock(strings)
+            var query by remember { mutableStateOf("") }
+            val list = rememberLazyListState()
+            val titles = remember(history.sessions, strings) {
+                sessionTitles(history.sessions.map { it.title }, strings.commonUntitledChat)
+            }
+            val matches = remember(history.sessions, query, titles) {
+                val term = query.trim()
+                history.sessions.indices.filter { i ->
+                    val row = history.sessions[i]
+                    term.isEmpty() || titles[i].contains(term, true) || row.cwd.contains(term, true) ||
+                        row.model?.contains(term, true) == true
+                }
+            }
+            if (history.sessions.size > HISTORY_SEARCH) {
+                OutlinedTextField(query, { query = it; list.requestScrollToItem(0) },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("agent-history-search"),
+                    singleLine = true, shape = DshThemeTokens.style.cardShape(),
+                    leadingIcon = { ChatGlyph(0xe03a, size = 20) }, placeholder = { Text(strings.catalogSearch) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton({ query = ""; list.requestScrollToItem(0) }) {
+                            ChatGlyph(0xe002, strings.commonClear, 18)
+                        }
+                    })
+            }
+            LazyColumn(Modifier.fillMaxSize().testTag("agent-history-sessions"), state = list) {
+                if (matches.isEmpty()) item { Text(strings.commonNoResults, Modifier.padding(16.dp)) }
+                items(matches, key = { history.sessions[it].id }) { i ->
+                    val session = history.sessions[i]
+                    val detail = listOfNotNull(folder(session.cwd), session.updatedAt?.let(clock::format), session.model)
+                        .filter(String::isNotBlank).joinToString(" · ")
+                    SessionLine(titles[i], detail, AgentTags.saved(session.id),
+                        onClick = { if (visit.isActive) actions.onResume(session, history.backendId) },
+                        icon = { ChatGlyph(0xe0b3, size = 24, color = MaterialTheme.colorScheme.primary) },
+                        trailing = { ChatGlyph(0xe006, size = 16, color = DshThemeTokens.colors.textTertiary) })
+                }
+            }
+        }
+    }
+}
