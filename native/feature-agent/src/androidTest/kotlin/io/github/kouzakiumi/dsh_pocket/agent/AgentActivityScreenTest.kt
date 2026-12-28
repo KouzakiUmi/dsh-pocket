@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -613,11 +615,20 @@ class AgentActivityScreenTest {
         )
         node(ChatComposerTags.Field).performTextInput("unrelated draft")
         click(AgentActivityTags.Queue)
-        click(AgentActivityTags.resend("x"))
+        // The IME can still be moving the sheet. Invoke the visible button's action
+        // once and await its receipt instead of tapping a stale screen coordinate.
+        val resend = node(AgentActivityTags.resend("x")).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        val stale = checkNotNull(resend.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        resend.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) { host.controller.state.value.chat?.activity?.resent?.isNotEmpty() == true }
         compose.onNodeWithText("unrelated draft").assertExists()
-        assertEquals("missing", (calls("submit").single()["input"] as JsonObject).text("text"))
         click(AgentActivityTags.Queue)
         node(AgentActivityTags.resend("x")).assertDoesNotExist()
+        compose.runOnIdle { stale() }
+        val submitted = calls("submit")
+        assertEquals(1, submitted.size)
+        assertEquals("missing", (submitted.single()["input"] as JsonObject).text("text"))
+        compose.onNodeWithText("unrelated draft").assertExists()
     }
 
     @Test fun quickPanelShowsPlansChangeTurnsAndOpensFullUsageSheet() {
