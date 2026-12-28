@@ -1,4 +1,11 @@
-# 2.3.29 · Android 原生版本
+# 2.3.30 · Android 原生版本
+
+## 2026-12-28 20:51（UTC+8）发布 2.3.30
+
+- 已整合 `ci/pocket-2329-parity` 至本地 `main` 并清理该已完成本地分支，版本升至 `2.3.30+1`，更新 `RELEASE_NOTES.md`。
+- 修复 CI `52288563043`（`89f793e77`）中唯一失败的 `AgentTimelineTest.planReviewStaysOnRecordAfterSettlementAndResetsWithSession`（先断言未结项 `p-blank` 仍在 `questions`，再结算 `p-blank` 后断言清空）。`89f793e77` 其余作业（`android-tests`、`settings-ui` 的 `settings` / `platform` / `chat` / `smoke`）均已通过，`c79f3c858`（`52283116967`）此前已全绿通过。
+- 推送 `origin/main` 触发正式签名与 GitHub Release（包括 `metadata` 与 `delta` 侧件），待 CI 完成后核对标签、摘要、发布正文与更新清单。未安装或改动手机数据。
+- **待真机继续核验**：Android 12+ 实时模糊观感、小米设备默认主题与静/动态背景下的上滑回桌面动画及帧率、宽屏并排细节面板。手机只做轻量检查，重型验证交给 CI。
 
 ## 2026-12-28 17:17（UTC+8）收工交接 · 原生迁移整合与推送
 
