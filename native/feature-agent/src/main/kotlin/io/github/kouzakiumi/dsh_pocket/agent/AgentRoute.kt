@@ -201,6 +201,9 @@ fun AgentRoute(
     shareReply: AgentShareReply? = null,
     replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
     onOpenDrawer: (() -> Unit)? = null,
+    quickPanelEnabled: Boolean = true,
+    quickLinks: List<AgentQuickLink> = emptyList(),
+    hostLabel: String? = null,
     onPickEngine: (() -> Unit)? = null,
     takeLoginChoice: (String) -> Boolean = { false },
     agentDrawer: AgentDrawerBinding? = null,
@@ -349,6 +352,7 @@ fun AgentRoute(
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
+                    quickPanelEnabled = quickPanelEnabled && !overHive, quickLinks = quickLinks, hostLabel = hostLabel,
                     onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick() } },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,

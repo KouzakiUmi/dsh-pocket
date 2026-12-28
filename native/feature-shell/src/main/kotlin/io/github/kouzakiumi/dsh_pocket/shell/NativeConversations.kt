@@ -85,6 +85,8 @@ import io.github.kouzakiumi.dsh_pocket.settings.WithGeneratedMedia
 import io.github.kouzakiumi.dsh_pocket.settings.rememberWorkspaceReplyImages
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
+import io.github.kouzakiumi.dsh_pocket.agent.AgentDrawerBinding
+import io.github.kouzakiumi.dsh_pocket.agent.AgentQuickLink
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
 import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveWorkspacePicker
@@ -392,6 +394,7 @@ internal fun NativeConversations(
         CompositionLocalProvider(
             LocalRelayWeb provides relay, LocalVoiceModel provides voiceModel,
             LocalWebPhoneLayout provides options.webPhoneLayout,
+            LocalChatPreferences provides options.chat.copy(visualReplies = options.visualReplies, animations = options.animations),
         ) {
             val origin = model.localOrigin.takeIf { model.managedLocal && !model.safeMode && !model.agentOnly }
             WithHostBalance(carrier, origin, model.modelRevision, strings, current = {
@@ -765,6 +768,23 @@ private fun HostDestinations(
                     },
                     checklist = { rows, running ->
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
+                    },
+                    quickPanelEnabled = quick.canOpen(true),
+                    quickLinks = quick.items.map { item ->
+                        AgentQuickLink(item.id, item.label(strings), item.icon) {
+                            if (current()) when (item) {
+                                QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)
+                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage)
+                                QuickPanelDestination.Plugins -> nav.navigate(PluginSettingsPage())
+                                QuickPanelDestination.Engine -> if (model.managedLocal) onEngine() else nav.navigate(EngineSettingsPage())
+                                QuickPanelDestination.Settings -> onSettings()
+                                QuickPanelDestination.SettingsSearch -> onSettingsSearch()
+                                QuickPanelDestination.Features -> {
+                                    model.chatView?.featuresFor(model.selection?.id)?.show()
+                                    returnToChat()
+                                }
+                            }
+                        }
                     },
                     initialBackend = visit?.backend, initialLive = visit?.live,
                     takeLoginChoice = { id -> visit?.takeLoginChoice(agentHost, id) == true },
@@ -1649,6 +1669,14 @@ private fun ChatListContent(
         val carrier = model.carrier
         val agentSocket = model.agentCarrier
         val engineChoice = view.engine.selected.takeIf { agentSocket != null }
+        val agentVisit = view.engine.visit
+        val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
+        val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
+            remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd) {
+                AgentDrawerBinding(id, selectedCwd)
+            }
+        }
+        LaunchedEffect(engineChoice, agentVisit) { shortcuts = false }
         fun selectEngine(id: String?) {
             if (carrier == null || (id != null && agentSocket == null)) return
             if (view.engine.select(id) {
@@ -1689,6 +1717,7 @@ private fun ChatListContent(
         }
         val engineTones = remember(liveAgentSessions) { chatEngineTones(liveAgentSessions) }
         ChatHomeShell(
+            agentSessions = agentDrawer?.source(liveAgentSessions),
             unreadIds = unread,
             drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
                 onArchived = { navigate(LibraryRoute(archivedOnly = true)) }),
@@ -1882,7 +1911,7 @@ private fun ChatListContent(
                 if (active()) { closePanels(); navigate(page) }
             }
             WithChatExtensions(model, chat, strings, ::openFeature, ::closePanels) { extensionEditor ->
-                if (shortcuts && quick.canOpen(chat != null)) {
+                if (engineChoice == null && shortcuts && quick.canOpen(chat != null)) {
                     ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
                         current = { active() && shortcuts }, close = ::closePanels, sharedJobs = jobs,
                         manageSchedule = { visit(ScheduleSettingsPage(it)) },
@@ -1893,7 +1922,7 @@ private fun ChatListContent(
                             { closePanels(); editing = row }
                         })
                 }
-                val swipe = if (quick.canOpen(chat != null) && details == null) Modifier.openChatPanel {
+                val swipe = if (engineChoice == null && quick.canOpen(chat != null) && details == null) Modifier.openChatPanel {
                     if (active()) { closePanels(); shortcuts = true }
                 } else Modifier
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1927,17 +1956,23 @@ private fun ChatListContent(
                             val chosenEngine = engineChoice
                             val agentHostNow = model.agentCarrier
                             if (chosenEngine != null && agentHostNow != null) {
-                                key(chosenEngine, agentHostNow, view.engine.visit) {
+                                key(chosenEngine, agentHostNow, agentVisit) {
+                                    fun ownsAgent() = model.owns(selectedHost) && model.chatView === view &&
+                                        model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine &&
+                                        view.engine.visit == agentVisit
                                     EmbeddedAgentSurface(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
                                         backendId = chosenEngine, strings = strings,
-                                        takeLoginChoice = { view.engine.takeLoginChoice(it, agentHostNow) },
-                                        onPickEngine = {
-                                            if (model.chatView === view && view.engine.selected == chosenEngine &&
-                                                model.agentCarrier === agentHostNow) pickingEngine = true
+                                        takeLoginChoice = { ownsAgent() && view.engine.takeLoginChoice(it, agentHostNow) },
+                                        agentDrawer = agentDrawer, hostLabel = hostLabel,
+                                        quickPanelEnabled = quick.canOpen(true) && !shell.sidebarPersistent && !shell.overlayVisible,
+                                        quickLinks = quick.items.map { item ->
+                                            AgentQuickLink(item.id, item.label(strings), item.icon) {
+                                                if (ownsAgent()) quickAction(item)
+                                            }
                                         },
-                                        current = { model.owns(selectedHost) && model.chatView === view &&
-                                            model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine },
+                                        onPickEngine = { if (ownsAgent()) pickingEngine = true },
+                                        current = ::ownsAgent,
                                         onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
                                         openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
                                     )
@@ -2366,6 +2401,7 @@ private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
     takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit,
+    agentDrawer: AgentDrawerBinding?, quickPanelEnabled: Boolean, quickLinks: List<AgentQuickLink>, hostLabel: String,
 ) {
     val context = LocalContext.current
     val storeOwner: androidx.lifecycle.ViewModelStoreOwner = remember(backendId) {
@@ -2396,6 +2432,8 @@ private fun EmbeddedAgentSurface(
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
+            agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
+            checklist = { rows, running -> io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running) },
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,
