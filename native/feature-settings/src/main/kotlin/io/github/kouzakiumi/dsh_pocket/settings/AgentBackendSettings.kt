@@ -46,6 +46,7 @@ internal fun AgentBackendSettings(
     state: AgentSettingsState,
     s: L10n,
     current: () -> Boolean,
+    canChoose: () -> Boolean,
     authentication: (@Composable (AgentAuthentication) -> Unit)?,
     onChannels: ((String) -> Unit)?,
     onUse: ((String) -> Unit)?,
@@ -88,8 +89,9 @@ internal fun AgentBackendSettings(
         key(visit) {
             val scope = rememberCoroutineScope()
             val use by rememberUpdatedState(onUse)
+            val allowed by rememberUpdatedState(canChoose)
             fun visible() = scope.isActive && controller.state.value.authentication === visit && active()
-            fun currentVisit() = visible() && owns()
+            fun currentVisit() = visible() && owns() && (visit.page != AgentAuthPage.Choose || allowed())
             fun choose() {
                 val select = use ?: return
                 if (visit.page != AgentAuthPage.Choose || disabled || !currentVisit()) return
@@ -101,7 +103,7 @@ internal fun AgentBackendSettings(
             fun leave() {
                 if (!visible()) return
                 controller.authentication(null)
-                refresh()
+                if (visit.direct) back() else refresh()
             }
             if (choosing && visit.awaitingChannel) {
                 // A second login must not start while a returning channel assignment is still being read.
@@ -191,7 +193,7 @@ internal fun AgentBackendSettings(
                 DshSettingsRow(s.agentsUse, Modifier.testTag("agent-settings-use"),
                     enabled = idle && !disabled && (!backend.signInMissing || authentication != null),
                     onClick = {
-                        if (owns() && !disabled && controller.state.value.authentication == null) {
+                        if (owns() && canChoose() && !disabled && controller.state.value.authentication == null) {
                             if (backend.signInMissing) controller.authentication(AgentAuthPage.Choose) else onUse(id)
                         }
                     })

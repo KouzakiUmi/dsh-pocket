@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,7 +58,7 @@ internal enum class AgentSettingsPhase { Loading, Ready, Unsupported, Failed }
 internal enum class AgentAuthPage { Login, Keys, Choose }
 
 /** Owned by one settings binding, even while the channel manager replaces the composition. */
-internal class AgentAuthVisit(val page: AgentAuthPage, val awaitingChannel: Boolean = false)
+internal class AgentAuthVisit(val page: AgentAuthPage, val direct: Boolean = false, val awaitingChannel: Boolean = false)
 
 internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext }
 
@@ -113,7 +114,7 @@ internal fun AgentSettingsState.owns(item: AgentBackendInfo, revision: Int): Boo
     phase == AgentSettingsPhase.Ready && !refreshing && loadError == null && revision == detection &&
         backends.singleOrNull { it.id == item.id } === item
 
-internal val AgentBackendInfo.detectionTimedOut: Boolean
+val AgentBackendInfo.detectionTimedOut: Boolean
     get() = !installed && hint?.trim() == "detection timed out"
 
 /** Still in a turn: working, or waiting for an answer before it can finish. */
@@ -152,22 +153,36 @@ internal class AgentSettingsController(
         loadDisabled()
     }
 
+    /** The host picker requests one live detection. Never choose from a cache, retry or later visit. */
+    suspend fun detectInitialChoice(id: String): AgentBackendInfo? {
+        if (listGeneration != 0 || state.value.detail != id) return null
+        loadBackends(refresh = true, checkAvailability = true)
+        loadLimits()
+        val detected = state.first { !it.refreshing }
+        val item = detected.backends.singleOrNull { it.id == id } ?: return null
+        if (!scope.isActive || listGeneration != 1 || !detected.owns(item, 1) || detected.detail != id ||
+            detected.authentication != null || detected.maintenance != null || detected.toggling != null ||
+            detected.saving != null || !item.installed || item.unchecked || item.detectionTimedOut ||
+            availability != null && detected.disabled == null || detected.disabled?.contains(id) == true) return null
+        return item
+    }
+
     fun select(id: String?) {
         mutableState.update { it.copy(detail = id, authentication = null, outcome = null, notice = null) }
     }
 
     /** Preserve only the visible subpage while channel management covers this host's settings. */
-    fun authentication(page: AgentAuthPage?) {
+    fun authentication(page: AgentAuthPage?, direct: Boolean = false) {
         mutableState.update {
             if (page != null && it.authentication != null) it
-            else it.copy(authentication = page?.let { mode -> AgentAuthVisit(mode) })
+            else it.copy(authentication = page?.let { mode -> AgentAuthVisit(mode, direct) })
         }
     }
 
     fun checkingChannel(visit: AgentAuthVisit, pending: Boolean) {
         mutableState.update {
             if (it.authentication !== visit || visit.page != AgentAuthPage.Choose || visit.awaitingChannel == pending) it
-            else it.copy(authentication = AgentAuthVisit(visit.page, awaitingChannel = pending))
+            else it.copy(authentication = AgentAuthVisit(visit.page, visit.direct, awaitingChannel = pending))
         }
     }
 
@@ -218,7 +233,7 @@ internal class AgentSettingsController(
         }
     }
 
-    private fun loadBackends(refresh: Boolean) {
+    private fun loadBackends(refresh: Boolean, checkAvailability: Boolean = false) {
         val generation = ++listGeneration
         val liveAt = liveVersion
         mutableState.update {
@@ -230,6 +245,7 @@ internal class AgentSettingsController(
         scope.launch {
             try {
                 val snapshot = operations.list(lang, refresh)
+                val disabled = if (checkAvailability && availability != null) withContext(io) { availability.read() } else null
                 if (generation != listGeneration) return@launch
                 mutableState.update {
                     it.copy(
@@ -237,6 +253,7 @@ internal class AgentSettingsController(
                         refreshing = false,
                         backends = snapshot.backends,
                         detection = generation,
+                        disabled = if (checkAvailability) disabled else it.disabled,
                         authentication = null,
                         // A read-back made while this list was in flight is newer.
                         live = if (liveAt == liveVersion) snapshot.live.alive() else it.live,
