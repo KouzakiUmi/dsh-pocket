@@ -142,6 +142,8 @@ data class AgentControlActions(
     val onMode: (String, Boolean) -> Unit = { _, _ -> },
     /** Saves the current permission choice for future conversations only. */
     val onDefaultMode: (String, Boolean) -> Unit = { _, _ -> },
+    /** Open using the current snapshot. Explicit refresh is a separate action. */
+    val onOpen: () -> Unit = {},
 )
 
 class AgentChannelActions(
@@ -348,7 +350,9 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         is AgentNotice.ChannelRestarted -> strings.channelRestarted(notice.name)
         AgentNotice.ChannelRestartFailed -> strings.agentLiveEndFailed(strings.chatCommandHistoryChanged)
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
+        AgentNotice.ConfigReadFailed -> strings.featuresLoadFailed
         is AgentNotice.ConfigUnconfirmed -> when {
+            notice.setting == AgentSetting.MODE -> strings.agentControlMode + " · " + strings.hostCardUnconfirmed
             notice.backendId == "acp:pi" -> strings.piConfigUnconfirmed
             notice.setting == AgentSetting.EFFORT -> strings.agentEffortUnconfirmed
             else -> strings.sessionModelMismatch
@@ -718,15 +722,17 @@ private fun BoxWithConstraintsScope.ChatPage(
     }
     // The composer footer may fold away as the sheet takes focus. The dialog belongs to the visit.
     var controls by remember(chat.connection, chat.activity.attachment) { mutableStateOf(false) }
+    var permissionsFirst by remember(chat.activity.attachment) { mutableStateOf(false) }
     fun resetMode() {
         if (actions.ownsComposer(chat) && isBypassMode(chat.capabilities.mode)) {
             actions.controls.onMode(chat.safeDefaultMode, false)
         }
     }
-    fun openControls() {
+    fun openControls(permissions: Boolean = false) {
         details = false
+        permissionsFirst = permissions
         controls = true
-        actions.controls.onRefresh()
+        actions.controls.onOpen()
     }
     val info = page.backends.singleOrNull { it.id == chat.backendId }
     val routes = info?.hasSharedChannels == true && actions.channelPicker != null
@@ -763,6 +769,11 @@ private fun BoxWithConstraintsScope.ChatPage(
         val name = if (live != null) live.activeChannel?.text("name")
             else chat.channelName ?: info?.activeChannel?.text("name")
         ControlsDialog(chat, strings, actions.controls, channel = name, backend = backend,
+            permissionsFirst = permissionsFirst,
+            feedback = {
+                NoticeBar(notice, strings, actions.onDismissNotice,
+                    onRetry = actions.controls.onRefresh.takeIf { notice == AgentNotice.ConfigReadFailed && !chat.configuring })
+            },
             onChannel = if (routes) ::chooseChannel else null,
             onSettings = if (info == null) null else ({
                 if (controls && current()) {
@@ -772,7 +783,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             })) { controls = false }
     }
     val modelPicker: (@Composable () -> Unit)? = if (chat.hasModelPicker || routes) ({
-        AgentControlChip(chat, strings, mode = false, channelAvailable = routes, onOpen = ::openControls)
+        AgentControlChip(chat, strings, mode = false, channelAvailable = routes, onOpen = { openControls() })
     }) else null
 
     val available = (config.screenHeightDp.dp - keyboard).coerceAtLeast(0.dp)
@@ -839,7 +850,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                                 draft.setTextAndPlaceCursorAtEnd(it)
                                 focus.requestFocus()
                             }
-                        }, onControls = ::openControls, onResetMode = ::resetMode,
+                        }, onControls = { openControls(permissions = true) }, onResetMode = ::resetMode,
                             onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }),
                             onPickEngine = if (!fresh || pick == null) null else ({ if (canOpen()) pick?.invoke() }),
                             onSignIn = if (!fresh || login == null || signIn == null) null else ({
@@ -902,8 +913,12 @@ private fun BoxWithConstraintsScope.ChatPage(
         bottom = {
             Column(Modifier.fillMaxWidth()) {
                 val disconnected = chat.connection == AgentConnection.Disconnected
-                NoticeBar(notice, strings, actions.onDismissNotice,
-                    onRetry = actions.onReconnect.takeIf { disconnected && notice is AgentNotice.Failed })
+                if (!controls) NoticeBar(notice, strings, actions.onDismissNotice,
+                    onRetry = when {
+                        disconnected && notice is AgentNotice.Failed -> actions.onReconnect
+                        notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
+                        else -> null
+                    })
                 if (disconnected && notice !is AgentNotice.Failed) {
                     AgentReadError(strings.agentBackendOffline, strings, actions.onReconnect)
                 }
@@ -920,7 +935,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                     if (!typingLandscape && !welcome && chat.showsMode) {
                         Box(Modifier.widthIn(max = 160.dp)) {
                             AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
-                                onReset = ::resetMode, onOpen = ::openControls)
+                                onReset = ::resetMode, onOpen = { openControls(permissions = true) })
                         }
                     }
                     if (!details && (!typingLandscape || chat.activity.panel != null)) {
@@ -942,7 +957,8 @@ private fun BoxWithConstraintsScope.ChatPage(
                                 "new" -> actions.onNew(chat.backendId)
                                 "channel" -> chooseChannel()
                                 "login" -> if (info != null) actions.onSignIn?.invoke(info)
-                                "model", "mode", "permissions", "approvals" -> openControls()
+                                "model" -> openControls()
+                                "mode", "permissions", "approvals" -> openControls(permissions = true)
                                 "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
                                 "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
                                 "mcp" -> inventory = InventoryPart.Mcp
