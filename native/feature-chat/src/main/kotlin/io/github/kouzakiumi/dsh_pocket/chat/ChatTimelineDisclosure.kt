@@ -298,7 +298,11 @@ internal fun TimelinePinnedBlock(
         CompositionLocalProvider(LocalTimelineHeader provides placement) { Box { header() } }
         CompositionLocalProvider(LocalAncestorHeight provides nestedHeight) {
             Column(Modifier.drawWithContent {
-                val covered = placement.shift - spacing.roundToPx()
+                // Keep one physical pixel of an existing gap when the body slides underneath.
+                // At a shared edge Android can blend the first row of the card into the last
+                // row of the transparent header. Leave layout, hit targets and gapless blocks alone.
+                val collapsibleGap = (spacing.roundToPx() - 1).coerceAtLeast(0)
+                val covered = placement.shift - collapsibleGap
                 if (covered <= 0) drawContent() else if (covered < size.height) {
                     clipRect(top = covered.toFloat()) { this@drawWithContent.drawContent() }
                 }

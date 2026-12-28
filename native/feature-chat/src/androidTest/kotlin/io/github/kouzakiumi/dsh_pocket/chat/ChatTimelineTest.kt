@@ -623,6 +623,15 @@ class ChatTimelineTest {
         assertEquals(Color.Magenta.toArgb(), pixels[x, (title.center.y - top).toInt()].toArgb())
         assertEquals(Color.Magenta.toArgb(), pixels[x, bottom - 1].toArgb())
         assertEquals(Color.Cyan.toArgb(), pixels[x, bottom + 4].toArgb())
+        // Advance by one physical pixel. The real hit target stays pinned and its entire
+        // lower edge still shows the backdrop while the result card moves underneath.
+        rule.runOnIdle { timeline.listState.requestScrollToItem(0, with(density) { 128.dp.roundToPx() } + 1) }
+        assertEquals(title, header.fetchSemanticsNode().boundsInRoot)
+        val shifted = list.captureToImage().toPixelMap()
+        for (column in x - 1..x + 1) {
+            assertEquals(Color.Magenta.toArgb(), shifted[column, bottom - 1].toArgb())
+            assertEquals(Color.Cyan.toArgb(), shifted[column, bottom + 4].toArgb())
+        }
         header.performTouchInput { click(center) }
         header.assertIsDisplayed()
         rule.onNodeWithTag("chat_item-tcmd-tool-details").assertDoesNotExist()
