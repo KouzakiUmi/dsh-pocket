@@ -74,6 +74,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresWeekdayWed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresZoneUnavailable
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateScheduleCreatePrompt
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.optionalEndpointAbsent
+import io.github.kouzakiumi.dsh_pocket.core.protocol.sessionReleaseAtLeast
+import java.time.Instant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
@@ -137,7 +141,11 @@ data class ScheduleTask(
     val involvedSessionIds: List<String> = emptyList(),
     val status: String? = null,
     val updatedAt: String? = null,
+    val executionActive: Boolean = false,
+    val deliveryFloorEndsAt: Instant? = null,
 ) {
+    fun canRunNow(now: Instant = Instant.now()) = !executionActive && deliveryFloorEndsAt?.isAfter(now) != true
+
     /** Wire evidence from the Host's catalog, independent of version strings. */
     val usesTargetProtocol: Boolean get() = target != null
 
@@ -198,6 +206,10 @@ data class ScheduleTask(
                     ?: emptyList(),
                 status = status,
                 updatedAt = map.scheduleStr("updatedAt"),
+                executionActive = map.scheduleBool("executionActive") == true,
+                deliveryFloorEndsAt = map.scheduleStr("deliveryFloorEndsAt")?.let {
+                    runCatching { Instant.parse(it) }.getOrNull()
+                },
             )
         }
     }
@@ -965,6 +977,9 @@ internal interface ScheduleSettingsGateway {
     suspend fun setTaskEnabled(task: ScheduleTask, enabled: Boolean): ScheduleUpdate
     suspend fun deleteTask(task: ScheduleTask): Boolean
     suspend fun runTaskNow(task: ScheduleTask, timeZone: String? = null): ScheduleTask?
+    val supportsNewChats: Boolean get() = false
+    /** Null only when the Host explicitly lacks direct creation. Never replay an uncertain write. */
+    suspend fun createTask(action: ScheduleConfirmAction.Create): ScheduleTask? = null
     suspend fun sendCreateRequest(sessionId: String, requestText: String, timeZone: String? = null)
     fun canToggle(task: ScheduleTask): Boolean
 }
@@ -1141,6 +1156,35 @@ internal class CarrierScheduleSettingsGateway(
         return ScheduleTask.fromJson(value)
     }
 
+    override val supportsNewChats: Boolean get() = carrier.allowsEndpoint("schedule/create") &&
+        (carrier.hostVersion == null || sessionReleaseAtLeast(carrier.hostVersion))
+
+    override suspend fun createTask(action: ScheduleConfirmAction.Create): ScheduleTask? {
+        val endpoint = "schedule/create"
+        if (!carrier.allowsEndpoint(endpoint)) return null
+        val args = buildJsonObject {
+            putJsonObject("request") {
+                put("title", action.title)
+                put("prompt", action.prompt)
+                put("timing", action.timing.toChange())
+                putJsonObject("target") {
+                    put("kind", action.target.wire)
+                    if (action.target == ScheduleTarget.Session) put("sessionId", action.sessionId)
+                }
+            }
+        }
+        val result = try {
+            unwrapResult(carrier.call(endpoint, args))
+        } catch (error: DshException) {
+            if (action.target == ScheduleTarget.Session && carrier.optionalEndpointAbsent(endpoint, error)) return null
+            throw error
+        }
+        return ScheduleTask.fromJson(result)?.takeIf {
+            it.target?.scheduleStr("kind") == action.target.wire &&
+                (action.target != ScheduleTarget.Session || it.sessionId == action.sessionId)
+        } ?: throw DshProtocolException("schedule/create: invalid task")
+    }
+
     override suspend fun sendCreateRequest(sessionId: String, requestText: String, timeZone: String?) {
         sendQueuedPrompt(sessionId, requestText, timeZone)
     }
@@ -1160,9 +1204,14 @@ internal class CarrierScheduleSettingsGateway(
 // Controller & immutable UI state
 // -----------------------------------------------------------------------------
 
+enum class ScheduleTarget(val wire: String) {
+    Session("session"), NewOnce("new_once"), NewEachRun("new"),
+}
+
 enum class ScheduleFilter {
     All,
     Active,
+    Paused,
     Ended,
 }
 
@@ -1183,6 +1232,8 @@ sealed class ScheduleConfirmAction {
         val prompt: String,
         val timing: ScheduleTiming,
         val requestText: String,
+        val target: ScheduleTarget = ScheduleTarget.Session,
+        val rule: String = "",
     ) : ScheduleConfirmAction()
 }
 
@@ -1201,6 +1252,8 @@ data class ScheduleEditorState(
     val sessionError: String? = null,
     val timingError: String? = null,
     val saveError: String? = null,
+    val supportsNewChats: Boolean = false,
+    val target: ScheduleTarget = ScheduleTarget.Session,
 )
 
 data class ScheduleSettingsState(
@@ -1222,13 +1275,14 @@ data class ScheduleSettingsState(
     val pendingConfirm: ScheduleConfirmAction? = null,
 ) {
     val activeCount: Int get() = tasks.count { it.active }
-    val endedCount: Int get() = tasks.count { !it.active }
+    val endedCount: Int get() = tasks.count { it.isEnded }
 
     fun filteredTasks(strings: L10n? = null): List<ScheduleTask> = tasks.filter { task ->
         val matchesFilter = when (filter) {
             ScheduleFilter.All -> true
             ScheduleFilter.Active -> task.active
-            ScheduleFilter.Ended -> !task.active
+            ScheduleFilter.Paused -> task.isPaused
+            ScheduleFilter.Ended -> task.isEnded
         }
         matchesFilter && scheduleMatchesQuery(task, query, strings)
     }
@@ -1392,6 +1446,10 @@ internal class ScheduleSettingsController(
                 editor = ScheduleEditorState(
                     isEdit = false,
                     sessionId = initialSession.orEmpty(),
+                    supportsNewChats = gateway.supportsNewChats,
+                    target = if (initialSession.isNullOrBlank() && gateway.supportsNewChats) {
+                        ScheduleTarget.NewOnce
+                    } else ScheduleTarget.Session,
                     draft = ScheduleDraft(timeZone = defaultTimeZone),
                 ),
             )
@@ -1479,7 +1537,7 @@ internal class ScheduleSettingsController(
         } else {
             null
         }
-        val sessionErr = if (!editor.isEdit && editor.sessionId.trim().isEmpty()) {
+        val sessionErr = if (!editor.isEdit && editor.target == ScheduleTarget.Session && editor.sessionId.trim().isEmpty()) {
             "session_required"
         } else {
             null
@@ -1542,6 +1600,8 @@ internal class ScheduleSettingsController(
                         prompt = prompt,
                         timing = timing,
                         requestText = reqText,
+                        target = editor.target,
+                        rule = ruleText,
                     ),
                 )
             }
@@ -1608,17 +1668,17 @@ internal class ScheduleSettingsController(
     // ── Dangerous / side-effecting actions (explicit confirmation required) ─
 
     fun requestDelete(task: ScheduleTask) {
-        if (!active || _state.value.busy) return
+        if (!active || _state.value.busy || task.executionActive) return
         _state.update { it.copy(pendingConfirm = ScheduleConfirmAction.Delete(task)) }
     }
 
     fun requestRunNow(task: ScheduleTask) {
-        if (!active || _state.value.busy) return
+        if (!active || _state.value.busy || !task.canRunNow()) return
         _state.update { it.copy(pendingConfirm = ScheduleConfirmAction.RunNow(task)) }
     }
 
     fun requestToggle(task: ScheduleTask, enable: Boolean) {
-        if (!active || _state.value.busy || !gateway.canToggle(task)) return
+        if (!active || _state.value.busy || task.executionActive || !gateway.canToggle(task)) return
         _state.update { it.copy(pendingConfirm = ScheduleConfirmAction.Toggle(task, enable)) }
     }
 
@@ -1714,14 +1774,24 @@ internal class ScheduleSettingsController(
     }
 
     private suspend fun executeCreate(action: ScheduleConfirmAction.Create) {
-        gateway.sendCreateRequest(action.sessionId, action.requestText, timeZone = defaultTimeZone)
+        val created = gateway.createTask(action)
         if (!active) return
+        if (created == null) {
+            if (action.target != ScheduleTarget.Session) throw DshProtocolException("schedule/create unavailable")
+            gateway.sendCreateRequest(action.sessionId, action.requestText, timeZone = defaultTimeZone)
+            if (!active) return
+        } else {
+            generation++
+            catalogJob?.cancel()
+        }
         _state.update {
             it.copy(
                 busy = false,
                 editor = null,
                 mode = SchedulePageMode.List,
-                notice = "created",
+                loading = created == null && it.loading,
+                tasks = if (created == null) it.tasks else listOf(created) + it.tasks.filterNot { old -> old.id == created.id },
+                notice = if (created == null) "sent" else "created",
             )
         }
     }

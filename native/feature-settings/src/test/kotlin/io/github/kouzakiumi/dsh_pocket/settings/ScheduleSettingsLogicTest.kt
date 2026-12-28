@@ -124,6 +124,10 @@ class ScheduleSettingsLogicTest {
         assertTrue(fourth.isCustomRule)
         assertTrue(fourth.recurring)
         assertNull(fourth.sessionId)
+        val paused = ScheduleSettingsState(tasks = parsed, filter = ScheduleFilter.Paused)
+        assertEquals(listOf(fourth), paused.filteredTasks())
+        assertEquals(1, paused.endedCount)
+        assertEquals(listOf(second), paused.copy(filter = ScheduleFilter.Ended).filteredTasks())
 
         assertEquals(listOf("old-1", "tgt-new"), filterSessionSchedules(parsed, "s1").map { it.id })
     }
@@ -244,6 +248,69 @@ class ScheduleSettingsLogicTest {
         assertEquals(0, calls.count { it.first == "session/prompt" })
 
         assertTrue(gw.deleteTask(task))
+    }
+
+    @Test
+    fun directCreationHonorsTargetsAndOnlyAnExplicitlyMissingSessionEndpointCanUseTheQueue() {
+        val queued = mutableListOf<String>()
+        val requests = mutableListOf<JsonObject>()
+        var failure: DshRemoteException? = null
+        var malformed = false
+        val carrier = FakeScheduleCarrier { endpoint, args ->
+            assertEquals("schedule/create", endpoint)
+            val request = args.getValue("request").jsonObject
+            requests.add(request)
+            failure?.let { return@FakeScheduleCarrier DshRpcResult.Error(it) }
+            DshRpcResult.Ok(buildJsonObject {
+                put("id", "new-id")
+                put("status", "active")
+                put("executionActive", true)
+                put("deliveryFloorEndsAt", "2030-01-01T00:00:00Z")
+                if (!malformed) put("target", request.getValue("target"))
+            })
+        }
+        val gateway = CarrierScheduleSettingsGateway(carrier) { id, _, _ -> queued.add(id) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = ScheduleSettingsController(gateway, scope, en, initialSession = "s", defaultTimeZone = "UTC")
+            fun submit(target: ScheduleTarget): ScheduleSettingsState {
+                controller.openCreate()
+                controller.updateEditor { it.copy(title = "Digest", prompt = "Check", timeText = "09:30", target = target) }
+                val count = requests.size
+                controller.submitEditor()
+                assertEquals(count, requests.size)
+                controller.confirmPending()
+                assertEquals(count + 1, requests.size)
+                return controller.state.value
+            }
+            for (target in ScheduleTarget.entries) {
+                val result = submit(target)
+                assertEquals("created", result.notice)
+                val request = requests.last()
+                val destination = request.getValue("target").jsonObject
+                assertEquals(target.wire, destination.getValue("kind").jsonPrimitive.content)
+                assertEquals(if (target == ScheduleTarget.Session) "s" else null, destination["sessionId"]?.jsonPrimitive?.content)
+                assertTrue(request.getValue("timing").jsonObject.containsKey("kind"))
+                val task = result.tasks.single()
+                assertTrue(task.executionActive)
+                val deadline = java.time.Instant.parse("2030-01-01T00:00:00Z")
+                assertFalse(task.canRunNow(deadline))
+                assertFalse(task.copy(executionActive = false).canRunNow(deadline.minusMillis(1)))
+                assertTrue(task.copy(executionActive = false).canRunNow(deadline))
+            }
+            malformed = true
+            assertNotNull(submit(ScheduleTarget.Session).actionError)
+            failure = DshRemoteException("permission-denied", "denied")
+            assertNotNull(submit(ScheduleTarget.Session).actionError)
+            failure = DshRemoteException("gateway/invocation-unavailable", "missing",
+                buildJsonObject { put("endpoint", "schedule/create") })
+            assertNotNull(submit(ScheduleTarget.NewEachRun).actionError)
+            assertTrue(queued.isEmpty())
+            assertEquals("sent", submit(ScheduleTarget.Session).notice)
+            assertEquals(listOf("s"), queued)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test(timeout = 30_000)
@@ -368,6 +435,7 @@ class ScheduleSettingsLogicTest {
             assertTrue(controller.state.value.pendingConfirm is ScheduleConfirmAction.Create)
             controller.confirmPending()
             assertEquals(listOf("s1"), created)
+            assertEquals("sent", controller.state.value.notice)
 
             // Cancel drops stale refresh responses.
             useDeferred = true
