@@ -151,8 +151,10 @@ internal fun AgentInventoryPage(
     val route = if (part == InventoryPart.Settings) routes?.channelLabel?.invoke() else null
     val currentBackend by rememberUpdatedState(backend)
     val currentRoute by rememberUpdatedState(route)
+    // A refresh may return an equal row. The action set still belongs to one detection only.
+    val currentActions by rememberUpdatedState(routes)
     fun settingsActive() = active() && part == InventoryPart.Settings && !keys && actions.ownsComposer(chat) &&
-        backend === currentBackend && route == currentRoute
+        backend == currentBackend && route == currentRoute && routes === currentActions
     val query = search.trim()
     val skills = remember(inventory, query) { inventory?.skills.orEmpty().matching(query) }
     val agents = remember(inventory, query) { inventory?.subagents.orEmpty().matching(query) }

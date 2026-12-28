@@ -111,7 +111,10 @@ private fun AgentKeyList(
                         remove = row
                     }
                 })
-                if (row.model.isNotBlank()) Text(row.model, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+                val protocol = if (endpoint) row.api?.let { endpointProtocols[it] } else null
+                val details = listOfNotNull(protocol, row.endpointHost, row.model.takeIf { it.isNotBlank() })
+                if (details.isNotEmpty()) Text(details.joinToString("\n"),
+                    Modifier.padding(16.dp).testTag("agent-key-details"), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
