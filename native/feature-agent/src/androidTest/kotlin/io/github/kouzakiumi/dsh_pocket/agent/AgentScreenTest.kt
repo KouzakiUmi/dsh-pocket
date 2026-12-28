@@ -59,6 +59,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlAccount
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInSwitchTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModeBypass
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelOfficial
@@ -231,7 +234,9 @@ class AgentScreenTest {
         assertEquals(listOf("goal:Resume:null"), recorded())
     }
 
-    private fun showChoosingLogin(pi: Boolean = false, pending: Boolean = false, current: () -> Boolean = { true }): List<String> {
+    private fun showChoosingLogin(
+        pi: Boolean = false, pending: Boolean = false, configured: Boolean = false, current: () -> Boolean = { true },
+    ): List<String> {
         val calls = CopyOnWriteArrayList<String>()
         val id = if (pi) "acp:pi" else "claude"
         val carrier = object : DshCarrier {
@@ -249,19 +254,25 @@ class AgentScreenTest {
                     pending && (action == "login" || "loginId" in request) ->
                         """{"backend":"claude","loginId":"attempt","state":"starting"}"""
                     action == "login" -> """{"backend":"claude","state":"completed"}"""
+                    action == "status" && pi && configured -> """{"backend":"acp:pi","login":true,"providers":[
+                        {"id":"saved","name":"Saved","state":"ready","source":"stored"},
+                        {"id":"host","name":"Host","state":"ready","source":"env"}]}"""
+                    action == "logout" && pi -> """{"backend":"acp:pi","providers":[]}"""
                     action == "status" && pi -> """{"backend":"acp:pi","login":true,"providers":[
                         {"id":"fixture","name":"Fixture","signIn":"browser"}]}"""
+                    action == "status" && configured -> """{"backend":"claude","auth":"ok","login":true}"""
                     action == "status" -> """{"backend":"claude","auth":"missing","login":true}"""
                     else -> error("Unexpected operation: $action")
                 }
                 return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
             }
         }
-        val backend = AgentBackendInfo(id, if (pi) "Pi" else "Claude", acp = pi, installed = true, auth = "missing")
+        val backend = AgentBackendInfo(id, if (pi) "Pi" else "Claude", acp = pi, installed = true,
+            auth = if (configured) "ok" else "missing")
         compose.setContent {
             DshTheme(darkTheme = false) {
                 AgentSignInPage(carrier, backend, strings, local = false, current = current, onTerminal = null,
-                    onChannels = null, back = {}, onChoose = { events += id })
+                    onChannels = null, back = {}, onChoose = if (configured) null else ({ events += id }))
             }
         }
         return calls
@@ -300,9 +311,31 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-login-account").assertHasNoClickAction()
     }
 
+    @Test fun signedInAccountStillRequiresConfirmationToSwitch() {
+        val calls = showChoosingLogin(configured = true)
+        loginRow("agent-login-switch").performClick()
+        compose.onNodeWithText(strings.agentSignInSwitchTitle).assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertSignedInAccount()
+        assertEquals(listOf("status"), calls)
+    }
+
+    @Test fun piOnlyDisconnectsAStoredProviderAfterExplicitConfirmation() {
+        val calls = showChoosingLogin(pi = true, configured = true)
+        loginRow("agent-connected-host").assertHasNoClickAction()
+        loginRow("agent-connected-saved").performClick()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertEquals(listOf("status"), calls)
+        loginRow("agent-connected-saved").performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+        compose.waitUntil(5_000) { "logout" in calls }
+        assertEquals(listOf("status", "logout"), calls)
+        assertEquals(emptyList<String>(), recorded())
+    }
+
     @Test fun completedLoginSelectsOnceAfterShowingSuccessDespiteStaleAccountRecheck() {
         val calls = showChoosingLogin()
-        loginRow("agent-login-account").performClick()
+        loginRow("agent-login-account").assertTextContains(strings.agentControlAccount).performClick()
         compose.waitUntil(5_000) { calls.count { it == "status" } == 2 }
         assertSignedInAccount()
         compose.mainClock.advanceTimeBy(1_200)
