@@ -1123,9 +1123,13 @@ class NativeChatDeviceTest {
         compose.onNodeWithTag("folder-picker").assertDoesNotExist()
         openWorkspaceActions("picked")
         enabledNode("workspace-rename-picked").assertExists()
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        // The actions sheet owns a separate window. Dispatch to that window first,
+        // without sending Back directly to the activity hosting the workspace page.
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.waitUntil(10_000) { gone("workspace-actions") }
-        node("workspace-close").performClick()
+        node("workspace-manager").assertIsDisplayed()
+        workspaceListItem("workspace-row-picked").assert(hasText("Picked folder"))
+        node("workspace-close").assertIsDisplayed().performClick()
         compose.waitUntil(10_000) { gone("workspace-manager") }
 
         // An existing chat is not moved into a newly registered folder.
