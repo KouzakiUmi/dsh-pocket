@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -35,6 +36,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
@@ -907,5 +910,101 @@ class AgentScreenTest {
             "agent timeline bottom ${timelineBox.bottom} should reach below composer top ${composerBox.top}",
             timelineBox.bottom > composerBox.top,
         )
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun agentQuickPanelSurvivesClosingOvershootAndReversalWithoutOpeningDrawer() {
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                        ChatHomeShell(
+                            emptyList(),
+                            ChatHomeLabels.from(strings),
+                            onOpenSession = {},
+                            onNewSession = {},
+                            onOpenSettings = {},
+                            engineChosenId = "claude",
+                        ) { openDrawer ->
+                            AgentScreen(
+                                AgentUiState(chat = chat()),
+                                strings,
+                                AgentScreenActions(
+                                    AgentControlActions(),
+                                    host.controller.activity,
+                                    onOpenDrawer = openDrawer,
+                                    quickPanelEnabled = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // Short slow left drag (< 50%, low velocity) snaps back closed.
+        compose.onNodeWithTag("chat-welcome").performTouchInput {
+            val y = height * .25f
+            down(Offset(width * .80f, y))
+            advanceEventTime(200)
+            moveTo(Offset(width * .68f, y))
+            advanceEventTime(200)
+            up()
+        }
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+
+        // Full left swipe opens the Agent right panel without opening the left drawer.
+        compose.onNodeWithTag("chat-welcome").performTouchInput {
+            swipe(Offset(width * .86f, height * .25f), Offset(width * .14f, height * .25f), durationMillis = 300L)
+        }
+        compose.onNodeWithTag("agent-quick-panel").assertIsDisplayed()
+        compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+
+        // Long continuous right drag past fraction == 0f must stay consumed until pointer up
+        // so the tail of the gesture cannot leak to ModalNavigationDrawer.
+        compose.onNodeWithTag("agent-panel-layer").performTouchInput {
+            val y = height * .30f
+            down(Offset(width * .02f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .45f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .90f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .98f, y))
+            advanceEventTime(40)
+            up()
+        }
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        compose.onNodeWithTag("agent-panel-layer").assertDoesNotExist()
+        compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+
+        // Reversing back left after dragging past fraction == 0f brings the panel back cleanly.
+        compose.onNodeWithTag("chat-welcome").performTouchInput {
+            swipe(Offset(width * .86f, height * .25f), Offset(width * .14f, height * .25f), durationMillis = 300L)
+        }
+        compose.onNodeWithTag("agent-quick-panel").assertIsDisplayed()
+        compose.onNodeWithTag("agent-panel-layer").performTouchInput {
+            val y = height * .30f
+            down(Offset(width * .02f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .50f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .92f, y))
+            advanceEventTime(40)
+            moveTo(Offset(width * .18f, y))
+            advanceEventTime(200)
+            up()
+        }
+        compose.onNodeWithTag("agent-quick-panel").assertIsDisplayed()
+        compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+
+        // Once closed, swiping right opens the left drawer normally.
+        compose.onNodeWithTag("agent-pane-close").performClick()
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        compose.onNodeWithTag("chat-welcome").performTouchInput {
+            swipe(Offset(width * .12f, height * .25f), Offset(width * .88f, height * .25f), durationMillis = 300L)
+        }
+        compose.onNodeWithTag("home-sidebar").assertIsDisplayed()
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
     }
 }

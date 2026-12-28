@@ -38,13 +38,13 @@ class RemoteHostsTest {
                 var open by remember { mutableStateOf(false) }
                 scroll = rememberLazyListState()
                 back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-                val page: (@Composable () -> Unit)? = if (!open) null else @Composable {
+                val page: (@Composable () -> Unit)? = if (!open) null else ({
                     plugin = LocalView.current.rootView
                     BackHandler { open = false }
                     DshSettingsScaffold("Plugin", onNavigateBack = { open = false }, backContentDescription = s.commonBack) {
                         item { DshSettingsRow("Plugin settings", Modifier.testTag("fixture-form")) }
                     }
-                }
+                })
                 PluginEntryHost(page) {
                     catalogue = LocalView.current.rootView
                     DshSettingsScaffold("Catalogue", listState = scroll, listModifier = Modifier.testTag("fixture-list")) {

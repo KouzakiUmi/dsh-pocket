@@ -52,6 +52,8 @@ internal class AgentPanelSlide(private val scope: CoroutineScope, private val an
     var fraction by mutableFloatStateOf(0f)
         private set
     val visible by derivedStateOf { fraction > 0f }
+    var overlayDragging by mutableStateOf(false)
+        private set
 
     private fun settle(open: Boolean, velocity: Float = 0f) {
         motion?.cancel()
@@ -71,9 +73,9 @@ internal class AgentPanelSlide(private val scope: CoroutineScope, private val an
 
     fun close() = settle(false)
 
-    fun gesture(enabled: Boolean, clearFocus: () -> Unit): Modifier {
+    fun gesture(enabled: Boolean, overlay: Boolean = false, clearFocus: () -> Unit): Modifier {
         if (!enabled) return Modifier
-        return Modifier.pointerInput(this, enabled) {
+        return Modifier.pointerInput(this, enabled, overlay) {
             val maxWidth = 360.dp.toPx()
             val gutter = 56.dp.toPx()
             awaitEachGesture {
@@ -85,37 +87,42 @@ internal class AgentPanelSlide(private val scope: CoroutineScope, private val an
                 tracker.addPosition(first.uptimeMillis, first.position)
                 var dragging = false
                 var previous = first.position.x
-                while (true) {
-                    // Children (code panes, selections, lists and chips) have first refusal.
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.singleOrNull()
-                    if (change == null || change.id != first.id || change.isConsumed) {
-                        if (dragging) settle(opened)
-                        break
-                    }
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    if (!change.pressed) {
-                        if (dragging) {
-                            val speed = -tracker.calculateVelocity().x
-                            val dp = speed / density
-                            settle(agentPanelTarget(fraction, dp), if (abs(dp) >= 50f) speed / extent else 0f)
-                            change.consume()
+                try {
+                    while (true) {
+                        // Children (code panes, selections, lists and chips) have first refusal.
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.singleOrNull()
+                        if (change == null || change.id != first.id || change.isConsumed) {
+                            if (dragging) settle(opened)
+                            break
                         }
-                        break
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        if (!change.pressed) {
+                            if (dragging) {
+                                val speed = -tracker.calculateVelocity().x
+                                val dp = speed / density
+                                settle(agentPanelTarget(fraction, dp), if (abs(dp) >= 50f) speed / extent else 0f)
+                                change.consume()
+                            }
+                            break
+                        }
+                        if (!dragging) {
+                            val delta = change.position - first.position
+                            val slop = viewConfiguration.touchSlop
+                            if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x) * .6f) break
+                            if (abs(delta.x) <= slop) continue
+                            if (abs(delta.y) > abs(delta.x) * .6f || (delta.x > 0 && !visible)) break
+                            dragging = true
+                            if (overlay) overlayDragging = true
+                            motion?.cancel()
+                            clearFocus()
+                        }
+                        fraction = (fraction + (previous - change.position.x) / extent).coerceIn(0f, 1f)
+                        previous = change.position.x
+                        change.consume()
                     }
-                    if (!dragging) {
-                        val delta = change.position - first.position
-                        val slop = viewConfiguration.touchSlop
-                        if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x) * .6f) break
-                        if (abs(delta.x) <= slop) continue
-                        if (abs(delta.y) > abs(delta.x) * .6f || (delta.x > 0 && !visible)) break
-                        dragging = true
-                        motion?.cancel()
-                        clearFocus()
-                    }
-                    fraction = (fraction + (previous - change.position.x) / extent).coerceIn(0f, 1f)
-                    previous = change.position.x
-                    change.consume()
+                } finally {
+                    if (overlay && dragging) overlayDragging = false
                 }
             }
         }
@@ -143,8 +150,8 @@ internal fun AgentConversationPanel(
     slide: AgentPanelSlide, chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
     onControls: () -> Unit, onHandoff: (() -> Unit)?,
 ) {
-    if (!slide.visible) return
-    BackHandler { slide.close() }
+    if (!slide.visible && !slide.overlayDragging) return
+    if (slide.visible) BackHandler { slide.close() }
     val focus = LocalFocusManager.current
     val surfaces = DshThemeTokens.surfaces
     val style = DshThemeTokens.style
@@ -152,16 +159,18 @@ internal fun AgentConversationPanel(
     val scrim = surfaces.scrim
     // A separate host window would lose the opening drag and the system home transition.
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("agent-panel-layer")
-        .then(slide.gesture(true) { focus.clearFocus() })) {
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(scrim.copy(alpha = scrim.alpha * slide.fraction)) }
-            .clickable(interactionSource = null, indication = null, onClickLabel = strings.commonClose) { slide.close() })
-        val width = minOf(360.dp, (maxWidth - 56.dp).coerceAtLeast(0.dp))
-        Surface(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
-            .graphicsLayer { translationX = size.width * (1f - slide.fraction) }.testTag("agent-quick-panel"),
-            shape = DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
-            color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
-        ) {
-            AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, slide::close)
+        .then(slide.gesture(true, overlay = true) { focus.clearFocus() })) {
+        if (slide.visible) {
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(scrim.copy(alpha = scrim.alpha * slide.fraction)) }
+                .clickable(interactionSource = null, indication = null, onClickLabel = strings.commonClose) { slide.close() })
+            val width = minOf(360.dp, (maxWidth - 56.dp).coerceAtLeast(0.dp))
+            Surface(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
+                .graphicsLayer { translationX = size.width * (1f - slide.fraction) }.testTag("agent-quick-panel"),
+                shape = DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
+                color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+            ) {
+                AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, slide::close)
+            }
         }
     }
 }

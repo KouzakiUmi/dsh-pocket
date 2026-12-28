@@ -84,13 +84,13 @@ internal fun rememberPluginEntries(
     val activeWeb = rememberStablePluginWeb(model, carrier)
     var page by remember(login, carrier, owner) { mutableStateOf<PluginHostPage?>(null) }
     val selected = page
-    val destination: (@Composable () -> Unit)? = if (selected == null) null else @Composable {
+    val destination: (@Composable () -> Unit)? = if (selected == null) null else ({
         key(login, carrier, owner, selected) {
             PluginHostPageContent(selected, carrier, strings, { current() && selected === page },
                 model.managedLocal, activeWeb, model.safeMode, owner,
                 onBack = { if (selected === page) page = null })
         }
-    }
+    })
     return PluginEntries(destination) { management ->
         PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features, management) {
             if (current() && page == null) page = it
