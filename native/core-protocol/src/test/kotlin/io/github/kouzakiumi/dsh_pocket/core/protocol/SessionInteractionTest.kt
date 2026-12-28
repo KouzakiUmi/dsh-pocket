@@ -645,6 +645,38 @@ class SessionInteractionTest {
         }
     }
 
+    @Test(timeout = 15_000) fun aSessionPresetRequiresANonBlankControlGrantAndIsNotOptimisticallySelected(): Unit = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val stream = host.nextWs().getString("streamId")
+            val values = JSONObject().put("agentPreset", "standard").put("agentPresetSelectable", true)
+                .put("sessionListMetadata", JSONObject().put("blank", true))
+            host.sendWs(stream, JSONObject().put("type", "baseline").put("value", JSONObject().put("projections",
+                JSONObject().put("s", JSONObject().put("asOfSeq", 5).put("values", values)))))
+            val blank = checkNotNull(actions.preset.first { it != null })
+            assertFalse(blank.selectable)
+            assertTrue(runCatching { actions.selectPreset(blank, "chat") }.isFailure)
+            fun delta(seq: Int, key: String, value: Any) = host.sendWs(stream, JSONObject().put("type", "projection")
+                .put("sessionId", "s").put("seq", seq).put("key", key).put("value", value))
+            delta(6, "sessionListMetadata", JSONObject().put("blank", false))
+            val allowed = checkNotNull(actions.preset.first { it?.selectable == true })
+            val job = async(start = CoroutineStart.UNDISPATCHED) { actions.selectPreset(allowed, "chat") }
+            val args = host.reply(host.take("agentPresets/select"), "chat")
+            job.await()
+            assertEquals("s", args.getString("agentId"))
+            assertEquals("chat", args.getString("agentPreset"))
+            assertEquals("standard", actions.preset.value?.id)
+            delta(7, "agentPreset", "chat")
+            val changed = checkNotNull(actions.preset.first { it?.id == "chat" })
+            assertTrue(runCatching { actions.selectPreset(allowed, "minimal") }.isFailure)
+            host.errorWs(stream)
+            actions.preset.first { it == null }
+            assertTrue(runCatching { actions.selectPreset(changed, "minimal") }.isFailure)
+        }
+    }
+
     @Test(timeout = 30_000) fun sessionControlErrorAndEndClearCutAndReopenWithBackoffOnSameSocket() = runBlocking {
         Host(controlRetryBaseMs = 600L).use { host ->
             host.connect("client")

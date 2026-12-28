@@ -48,6 +48,9 @@ class PendingHostRequest internal constructor(
     val event: HostEvent,
 )
 
+/** Identity belongs to one session/control cut, even if a replacement has the same preset ID. */
+class SessionPreset internal constructor(val id: String?, val selectable: Boolean)
+
 /** One live registration. A replaced holder cannot use its old commands or answer a new request. */
 class SessionActions internal constructor(
     val sessionId: String,
@@ -62,6 +65,25 @@ class SessionActions internal constructor(
     }
     val commands = SessionCommands(sessionId, rpc)
     val directory = SessionDirectory(rpc)
+    private val presetState = MutableStateFlow<SessionPreset?>(null)
+    val preset = presetState.asStateFlow()
+    internal fun publishPreset(block: WireProjections?) {
+        presetState.value = block?.let {
+            SessionPreset(it.agentPreset?.takeIf(String::isNotBlank),
+                it.values.opt("agentPresetSelectable") == true &&
+                    it.values.optJSONObject("sessionListMetadata")?.opt("blank") == false)
+        }
+    }
+
+    /** Only session/control confirms the current value. Never replay an ambiguous receipt. */
+    suspend fun selectPreset(shown: SessionPreset, id: String) {
+        require(id.isNotBlank() && id != shown.id)
+        if (!shown.selectable || preset.value !== shown) throw RetiredSessionOperation()
+        owner.execute(this, "agentPresets/select", buildJsonObject {
+            put("agentId", sessionId)
+            put("agentPreset", id)
+        }, shownPreset = shown)
+    }
     internal val usageTracker = UsageTracker()
     val usage = usageTracker.state
     fun retryUsage() = usageTracker.retry()
@@ -205,6 +227,7 @@ internal class SessionControls(
             active[session] = it
             followProjections[session]?.let(it.usageTracker::follow)
             if (controlHasBaseline) it.usageTracker.baseline(controlCut[session])
+            if (controlHasBaseline) it.publishPreset(controlCut[session])
             publishTimelineFor(session)
             refresh(session)
             publishContinuedFor(session)
@@ -233,6 +256,7 @@ internal class SessionControls(
             previous.publish(emptyList())
             previous.publishContinued(emptyList())
             previous.publishTimeline(null)
+            previous.publishPreset(null)
             previous.usageTracker.retire()
         }
     }
@@ -363,6 +387,7 @@ internal class SessionControls(
                                 controlHasBaseline = true
                                 active.keys.toList().forEach {
                                     active[it]?.usageTracker?.baseline(next[it])
+                                    active[it]?.publishPreset(next[it])
                                     publishTimelineFor(it)
                                     publishContinuedFor(it)
                                 }
@@ -391,8 +416,12 @@ internal class SessionControls(
                                     publishTimelineFor(sessionId)
                                 }
                                 var next = controlCut[sessionId] ?: WireProjections(-1, JSONObject(), null)
+                                val presetChanged = seq >= next.asOfSeq && entries.any { (name, _) ->
+                                    name == "agentPreset" || name == "agentPresetSelectable" || name == "sessionListMetadata"
+                                }
                                 for ((name, value) in entries) next = next.withValue(name, value, seq)
                                 controlCut[sessionId] = next
+                                if (presetChanged) active[sessionId]?.publishPreset(next)
                                 publishContinuedFor(sessionId)
                             }
                         }
@@ -422,7 +451,10 @@ internal class SessionControls(
             controlCut.clear()
             timelines.clear()
             controlHasBaseline = false
-            active.keys.toList().forEach { publishContinuedFor(it) }
+            active.keys.toList().forEach {
+                active[it]?.publishPreset(null)
+                publishContinuedFor(it)
+            }
             if (retry && sender != null && streamOpener === opener) scheduleControlRetryLocked(opener)
         }
     }
@@ -624,6 +656,7 @@ internal class SessionControls(
         ticket: PendingHostRequest? = null,
         settle: Boolean = true,
         continuedQuestion: ContinuedQuestion? = null,
+        shownPreset: SessionPreset? = null,
     ): JsonElement? {
         val unary = synchronized(lock) { current(actions) }
         val request = args["request"] as? JsonObject
@@ -643,6 +676,9 @@ internal class SessionControls(
         if (endpoint == "userQuestions/answer" || endpoint == "userQuestions/holdTimeout") {
             require(args["agentId"] == JsonPrimitive(actions.sessionId))
         }
+        if (endpoint == "agentPresets/select") {
+            require(shownPreset != null && args["agentId"] == JsonPrimitive(actions.sessionId))
+        }
         val line = (args["line"] as? JsonPrimitive)?.content.orEmpty()
         val timeout = if (endpoint == "commands/execute" && line.takeWhile { !it.isWhitespace() } == "/compact") {
             30.minutes
@@ -650,7 +686,7 @@ internal class SessionControls(
         val key = when (endpoint) {
             "commands/execute" -> endpoint
             "session/prompt" -> "prompt:" + field("requestId")
-            "session/cancel", "session/fork", "session/selectModel", "session/resumeQueue" -> endpoint
+            "session/cancel", "session/fork", "session/selectModel", "session/resumeQueue", "agentPresets/select" -> endpoint
             "session/updateQueue" -> "queue:" + field("sessionId") + ":" + field("itemId")
             "userQuestions/answer" -> "continued:" + (args["callId"] as? JsonPrimitive)?.content.orEmpty()
             else -> null
@@ -660,6 +696,7 @@ internal class SessionControls(
             val result = unary.call(endpoint, args, timeout) { call ->
                 synchronized(lock) {
                     current(actions)
+                    if (shownPreset != null && shownPreset !== actions.preset.value) throw RetiredSessionOperation()
                     if (ticket != null && requests[ticket.eventId] !== ticket) throw RetiredSessionOperation()
                     // Payload encoding runs outside the owner lock. Recheck the projection at dispatch.
                     if (continuedQuestion != null && continuedQuestion !in actions.continuedQuestions.value) {

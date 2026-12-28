@@ -273,7 +273,11 @@ internal fun ConversationQuickPanel(
                                 SessionModeRows(carrier, frame, s, row?.projections?.permissionPreset, under, readOnly,
                                     local = if (model.managedLocal && !model.safeMode) app?.localPermissions else null,
                                     current = ::mounted)
-                                SessionOverviewPreset(s, frame.progress.agentPreset ?: row?.projections?.agentPreset, under)
+                                SessionOverviewPreset(s, frame.progress.agentPreset ?: row?.projections?.agentPreset, under,
+                                    carrier, registration) {
+                                    mounted() && !readOnly && !chat.stopping && !chat.busy &&
+                                        !chat.session.state.value.running && model.owns(carrier)
+                                }
                                 SessionOverviewSetting(s.shellPanelHost, host.ifBlank { s.commonThisPhone }, under,
                                     0xe07b, "overview-host")
                                 if (mounted()) {
