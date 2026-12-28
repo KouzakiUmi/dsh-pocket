@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,9 +39,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -92,7 +95,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -109,10 +111,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetHeader
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
@@ -181,7 +187,6 @@ object ChatHomeTags {
     const val Settings = "home-settings"
     const val Library = "home-library"
     const val Host = "home-host"
-    const val Agents = "home-agents"
     const val WebSwitch = "home-web-switch"
     const val HostDetails = "home-host-details"
     const val Features = "home-features"
@@ -235,7 +240,6 @@ fun ChatHomeShell(
     hostLabel: String? = null,
     onSwitchHost: (() -> Unit)? = null,
     onOpenLibrary: (() -> Unit)? = null,
-    onOpenAgents: (() -> Unit)? = null,
     webMode: Boolean = false,
     onSwitchWeb: (() -> Unit)? = null,
     onCalendar: (() -> Unit)? = null,
@@ -385,7 +389,6 @@ fun ChatHomeShell(
             // Picking the current host or dismissing its sheet leaves the drawer in place.
             onSwitchHost = onSwitchHost,
             onOpenLibrary = leave(onOpenLibrary),
-            onOpenAgents = leave(onOpenAgents),
             webMode = webMode,
             onSwitchWeb = leave(onSwitchWeb),
             onCalendar = onCalendar, todayPending = todayPending,
@@ -510,7 +513,6 @@ private fun Sidebar(
     hostLabel: String?,
     onSwitchHost: (() -> Unit)?,
     onOpenLibrary: (() -> Unit)?,
-    onOpenAgents: (() -> Unit)?,
     webMode: Boolean,
     onSwitchWeb: (() -> Unit)?,
     onCalendar: (() -> Unit)?, todayPending: Boolean,
@@ -557,7 +559,7 @@ private fun Sidebar(
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
         else DrawerBrand(labels, if (engineChosenId == null) status == ChatHomeStatus.Ready else agentList?.canOpen == true,
-            onNewSession, onOpenAgents,
+            onNewSession,
             webMode, onSwitchWeb, onCalendar, todayPending)
         recovery?.invoke()
         if (onOpenLibrary != null) {
@@ -748,14 +750,14 @@ private fun Modifier.drawerPill(height: Float): Modifier {
 }
 
 @Composable
-private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit, onOpenAgents: (() -> Unit)?,
+private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit,
                         webMode: Boolean, onSwitchWeb: (() -> Unit)?, onCalendar: (() -> Unit)?, todayPending: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
         val style = MaterialTheme.typography.labelLarge
         val measurer = rememberTextMeasurer()
         val width = measurer.measure(labels.newChat, style, maxLines = 1).size.width
         val compact = with(LocalDensity.current) { width.toDp() } + 51.dp +
-            (if (onOpenAgents == null) 0.dp else 44.dp) + (if (onSwitchWeb == null) 0.dp else 44.dp) > maxWidth
+            (if (onSwitchWeb == null) 0.dp else 44.dp) > maxWidth
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).padding(end = 8.dp).semantics { heading() }
@@ -775,13 +777,6 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
                 Box(Modifier.size(36.dp).drawerPill(36f).clickable(role = Role.Button, onClick = onSwitchWeb)
                     .testTag(ChatHomeTags.WebSwitch), contentAlignment = Alignment.Center) {
                     ChatGlyph(0xe07c, if (webMode) labels.switchToNative else labels.switchToWeb, 22)
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-            if (onOpenAgents != null) {
-                Box(Modifier.size(36.dp).drawerPill(36f).clickable(role = Role.Button, onClick = onOpenAgents)
-                    .testTag(ChatHomeTags.Agents), contentAlignment = Alignment.Center) {
-                    ChatGlyph(0xe0c1, labels.manageAgents, 22)
                 }
                 Spacer(Modifier.width(8.dp))
             }
@@ -1070,8 +1065,27 @@ private fun SearchField(
     }
 }
 
+/** Present above the drawer, Agent and Hive. Only the list owns vertical drags. */
+@Composable
+private fun WorkspacePickerPage(
+    labels: ChatHomeLabels, close: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = close,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize().testTag("home-workspace-picker")) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxSize()) {
+                    DshSheetHeader(labels.workspace, closeContentDescription = labels.close, onClose = close)
+                    content()
+                }
+            }
+        }
+    }
+}
+
 /** Shared by the drawer and new-chat workspace button. Selection belongs to the caller's login. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatHomeWorkspaceSheet(
     workspaces: List<Workspace>,
@@ -1110,12 +1124,10 @@ fun ChatHomeWorkspaceSheet(
     }
     val list = rememberLazyListState()
     LaunchedEffect(list, query) { list.scrollToItem(0) }
-    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * .8f
-    DrawerBottomSheet(onDismissRequest = { finish() }, title = labels.workspace, closeContentDescription = labels.close,
-        modifier = Modifier.heightIn(max = maxHeight)) {
+    WorkspacePickerPage(labels, close = { finish() }) {
         if (searchable) SearchField(search, labels, "home-workspace-search", labels.workspace)
         LazyColumn(
-            Modifier.fillMaxWidth().weight(1f, fill = searchable).imePadding().testTag("home-workspace-options"),
+            Modifier.fillMaxWidth().weight(1f).testTag("home-workspace-options"),
             state = list, contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (query.isEmpty()) {

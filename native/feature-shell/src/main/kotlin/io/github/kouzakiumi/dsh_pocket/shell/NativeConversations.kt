@@ -1756,7 +1756,7 @@ private fun ChatListContent(
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
             onSwitchHost = { switchingHost = true }, onOpenLibrary = { navigate(LibraryRoute()) },
             onCalendar = { calendar = true }, todayPending = visits.value?.lit == false,
-            onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
+            onSettingsSearch = onSettingsSearch,
             webMode = webHome,
             onSwitchWeb = onSwitchWeb,
             onHostDetails = when {

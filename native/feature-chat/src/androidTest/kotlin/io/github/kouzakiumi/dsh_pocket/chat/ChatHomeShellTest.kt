@@ -39,8 +39,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
@@ -139,7 +141,6 @@ class ChatHomeShellTest {
                     onHostDetails = if (host) ({ events += "details" }) else null,
                     onOpenLibrary = if (host) ({ events += "library" }) else null,
                     onOpenFeatures = if (host) ({ events += "features" }) else null,
-                    onOpenAgents = if (host) ({ events += "agents" }) else null,
                     webMode = web,
                     onSwitchWeb = if (web) ({ events += "web" }) else null,
                     onSettingsSearch = if (host) ({ events += "search-settings" }) else null,
@@ -699,7 +700,7 @@ class ChatHomeShellTest {
 
     @Test fun productionSearchAndIdentityBarRouteAndCloseTheCompactDrawer() {
         compose.setContent { Shell(host = true) }
-        for (action in listOf(ChatHomeTags.Library, ChatHomeTags.Agents,
+        for (action in listOf(ChatHomeTags.Library,
             ChatHomeTags.HostDetails, ChatHomeTags.Features)) {
             openDrawer()
             tag(ChatHomeTags.Search).assertDoesNotExist()
@@ -713,14 +714,15 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         openDrawer()
         tag(ChatHomeTags.Settings).performClick()
-        assertEquals(listOf("library", "agents", "details", "features", "switch", "search-settings", "settings"),
+        assertEquals(listOf("library", "details", "features", "switch", "search-settings", "settings"),
             recorded())
     }
 
-    @Test fun webSwitchRemainsSeparateFromAgentManagement() {
+    @Test fun brandKeepsWebSwitchAndNewChatWithoutTheRedundantAgentShortcut() {
         compose.setContent { Shell(host = true, web = true) }
         openDrawer()
-        tag(ChatHomeTags.Agents).assertIsDisplayed()
+        tag("home-agents").assertDoesNotExist()
+        tag(ChatHomeTags.NewChat).assertIsDisplayed()
         tag(ChatHomeTags.WebSwitch).assertIsDisplayed().performClick()
         tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         assertEquals(listOf("web"), recorded())
@@ -784,6 +786,30 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.filter(ChatHomeFilter.Unread)).assertIsSelected()
         compose.onNodeWithText(labels.noUnread).assertIsDisplayed()
         assertEquals(listOf("open:b"), recorded())
+    }
+
+    @Test fun workspacePickerKeepsItsFrameDuringVerticalDragsAndDismissesWithoutChangingFilter() {
+        val folders = (1..40).map { Workspace("w$it", "/tmp/w$it", "Folder $it", emptyList()) }
+        compose.setContent { Shell(folders = folders, onSelect = { events += "select:$it" }) }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        val picker = tag("home-workspace-picker").assertIsDisplayed()
+        val bounds = picker.fetchSemanticsNode().boundsInRoot
+        val list = tag("home-workspace-options")
+        val top = list.fetchSemanticsNode().boundsInRoot.top
+        list.performTouchInput { swipeDown() }
+        tag("home-workspace-all").assertIsDisplayed()
+        list.performTouchInput { swipeUp() }
+        tag("home-workspace-all").assertIsNotDisplayed()
+        list.performScrollToNode(hasTestTag("home-workspace-w40"))
+        tag("home-workspace-w40").assertIsDisplayed()
+        list.performTouchInput { swipeDown() }
+        assertEquals(bounds, picker.fetchSemanticsNode().boundsInRoot)
+        assertEquals(top, list.fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithContentDescription(labels.close).performClick()
+        picker.assertDoesNotExist()
+        row("a").assertIsDisplayed().assertIsSelected()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun searchableWorkspaceSheetMatchesPinnedGroupAndRoutesAdd() {
