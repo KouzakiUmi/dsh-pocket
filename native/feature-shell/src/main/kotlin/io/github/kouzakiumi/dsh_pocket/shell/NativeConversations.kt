@@ -444,8 +444,8 @@ private fun HostDestinations(
     val agentHost = model.agentCarrier ?: return
     val hivePrivate = model.hivePrivate ?: return
     val profile = model.chatView?.hostId
-    val agentDefaults = remember(agentHost, profile) {
-        profile?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.')) }
+    val agentDefaults = remember(agentHost, profile, model.loginIdentity) {
+        profile?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.'), model.loginIdentity) }
     }
     val availability = remember(carrier, profile) {
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
@@ -2518,8 +2518,10 @@ private fun EmbeddedAgentSurface(
             onBack = onLeaveAgents,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
-            modeDefaults = remember(agentHost, model.chatView?.hostId) {
-                model.chatView?.hostId?.let { AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.')) }
+            modeDefaults = remember(agentHost, model.chatView?.hostId, model.loginIdentity) {
+                model.chatView?.hostId?.let {
+                    AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.loginIdentity)
+                }
             },
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
             agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
