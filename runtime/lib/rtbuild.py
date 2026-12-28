@@ -539,7 +539,7 @@ def cmd_patch_dsh(args):
         pins["schema"] = 2
         pins["targetSets"] = {target: select_dsh_patches(pins, args.patches, target)[0]
                               for target in ("android", "ohos")}
-        with open(pins_path + ".tmp", "w") as f:
+        with open(pins_path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             json.dump(pins, f, indent=2, sort_keys=True)
             f.write("\n")
         os.replace(pins_path + ".tmp", pins_path)
@@ -1109,7 +1109,7 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
         if with_bridge:
             # The phone can reach its own authenticated loopback without an Android
             # default network. Keep the real gateway handshake and reconnect policy.
-            if runtime_info.get("dshVersion") == "0.3.0-rc.4":
+            if runtime_info.get("dshVersion") in ("0.3.0-rc.4", "0.4.0-rc.1"):
                 patch += ("- id: connection\n"
                           "  config:\n"
                           "    recovery:\n"

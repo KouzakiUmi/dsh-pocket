@@ -41,8 +41,8 @@ LOCKS="$HERE/locks"
 PY=(python3 -I "$HERE/lib/rtbuild.py")
 
 # ---- pinned inputs (override via environment; pinned hashes then must be updated too) ----
-RUNTIME_REVISION="${RUNTIME_REVISION:-r19}"  # DSH 0.3.0-rc.4 (the Root builder pins its own Node 26)
-DSH_VERSION="${DSH_VERSION:-0.3.0-rc.4}"
+RUNTIME_REVISION="${RUNTIME_REVISION:-r20}"  # DSH 0.4.0-rc.1 (the separate Pocket Root builder uses r30 and Node 26)
+DSH_VERSION="${DSH_VERSION:-0.4.0-rc.1}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 # pnpm runs DSH's plugin installs (pluginManager / `dsh plugin`); the version the DSH repo pins.
 PNPM_VERSION="${PNPM_VERSION:-11.28.5}"

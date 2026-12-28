@@ -396,7 +396,9 @@ class PatchDsh(unittest.TestCase):
                 self.assertFalse(os.path.exists(os.path.join(self.patches, "pins.json")))
 
     def test_nested_package_patches_record_and_apply_in_series_order(self):
-        _, android, rel, ohos = self.target_fixture()
+        common_state, android, rel, _ = self.target_fixture()
+        # The two platform leaves now share the same input, not each other's output.
+        ohos = common_state + "feature on\n"
         renamed = {"zz-later.diff": "android/web.diff"}
         for old, new in renamed.items():
             target = Path(self.patches, new)
@@ -416,9 +418,13 @@ class PatchDsh(unittest.TestCase):
                                 "--target-report", report)
         self.assertEqual(recorded.returncode, 0, recorded.stdout)
         self.assertEqual(read(self.target), ohos)
-        self.assertEqual(load(report)["selected"], order)
+        self.assertEqual(load(report)["selected"], order[:2])
         self.assertEqual(set(load(os.path.join(self.patches, "pins.json"))["patches"]), set(order))
 
+        Path(self.target).write_text(ORIGINAL, newline="\n")
+        recorded = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
+        self.assertEqual(recorded.returncode, 0, recorded.stdout)
+        self.assertEqual(read(self.target), android)
         Path(self.target).write_text(ORIGINAL, newline="\n")
         common = self.run_cli("--target", "android", "--dsh-version", "1.0.0",
                               "--target-report", report)
@@ -426,6 +432,7 @@ class PatchDsh(unittest.TestCase):
         self.assertEqual(read(self.target), android)
         self.assertEqual(load(report)["selected"], [order[0], order[2]])
         self.assertEqual(load(report)["excluded"], [order[1]])
+        Path(self.target).write_text(ORIGINAL, newline="\n")
         platform = self.run_cli("--target", "ohos", "--dsh-version", "1.0.0")
         self.assertEqual(platform.returncode, 0, platform.stdout)
         self.assertEqual(read(os.path.join(self.prefix, rel)), ohos)
@@ -486,7 +493,7 @@ class PatchDsh(unittest.TestCase):
         package = Path(self.prefix, "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib")
         package.mkdir(parents=True)
         args = SimpleNamespace(prefix=self.prefix, patches=self.patches, target="android",
-                               dsh_version="0.3.0-rc.1", record=True, out=None, target_report=None)
+                               dsh_version="0.4.0-rc.1", record=True, out=None, target_report=None)
         with mock.patch.object(rtbuild, "__file__", str(runtime / "lib/rtbuild.py")):
             rtbuild.cmd_patch_dsh(args)
             self.assertEqual((package / "dsh-go-deletion.mjs").read_bytes(), source.read_bytes())
@@ -519,8 +526,14 @@ class PatchDsh(unittest.TestCase):
         for name in rtbuild.patch_names(shipped):
             files = rtbuild.parse_unified_diff(read(os.path.join(shipped, name)))
             self.assertTrue(files and all(hunks for _, hunks in files), name)
-            for version, by_file in pins["patches"][name].items():
-                self.assertEqual(sorted(by_file), sorted(rel for rel, _ in files), (name, version))
+            # Historical digests describe older diffs, including files removed upstream.
+            by_file = pins["patches"][name]["0.4.0-rc.1"]
+            self.assertEqual(sorted(by_file), sorted(rel for rel, _ in files), name)
+            for version, historical in pins["patches"][name].items():
+                self.assertTrue(historical, (name, version))
+                for hashes in historical.values():
+                    for key in ("before", "after"):
+                        self.assertRegex(hashes[key], r"^[0-9a-f]{64}$", (name, version))
 
     def test_shipped_chains_share_a_prefix_before_platform_patches(self):
         shipped = os.path.join(HERE, "..", "patches")
@@ -545,8 +558,8 @@ class PatchDsh(unittest.TestCase):
         name = "dsh-util-file-operations.diff"
         rel = "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js"
         pins = load(os.path.join(shipped, "pins.json"))
-        pin = pins["patches"][name]["0.3.0-rc.1"][rel]
-        for path in pins["patches"][name]["0.3.0-rc.1"]:
+        pin = pins["patches"][name]["0.4.0-rc.1"][rel]
+        for path in pins["patches"][name]["0.4.0-rc.1"]:
             target_file = Path(self.prefix, path)
             target_file.parent.mkdir(parents=True, exist_ok=True)
             source_rel = Path(path).relative_to("node_modules/@deepseek-ai/dsh-util-file-operations/lib")
@@ -565,15 +578,15 @@ class PatchDsh(unittest.TestCase):
             json.dump({"schema": 2, "targetSets": {"android": [name], "ohos": [name]},
                        "patches": {name: pins["patches"][name]}}, out)
 
-        result = self.run_cli("--target", "android", "--dsh-version", "0.3.0-rc.1")
+        result = self.run_cli("--target", "android", "--dsh-version", "0.4.0-rc.1")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(sha(read(target)), pin["after"])
-        again = self.run_cli("--target", "android", "--dsh-version", "0.3.0-rc.1")
+        again = self.run_cli("--target", "android", "--dsh-version", "0.4.0-rc.1")
         self.assertEqual(again.returncode, 0, again.stdout)
         self.assertIn("already patched", again.stdout)
         with open(target, "wb") as out:
             out.write(original + b"// upstream drift\n")
-        changed = self.run_cli("--target", "android", "--dsh-version", "0.3.0-rc.1")
+        changed = self.run_cli("--target", "android", "--dsh-version", "0.4.0-rc.1")
         self.assertNotEqual(changed.returncode, 0)
         self.assertIn("differs from the vetted", changed.stdout)
         with open(target, "rb") as source:

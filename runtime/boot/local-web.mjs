@@ -21,9 +21,9 @@ const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLA
 
 const imported = elapsed();
 
-// DSH 0.2.x settings writes persisted inherited non-volatile defaults (such as
-// agent-loop.agents: []) into cordis.patch.yml; DSH 0.3.0-rc.1 rejects them with z.never().
+// Older profiles persisted removed settings. DSH 0.4 runs PTC only in scoped REPL mode.
 const REMOVED_CONFIG_KEYS = {
+  'ptc-runtime': ['executionMode', 'scriptPersistence', 'replScoped'],
   'agent-loop': ['agents'],
   tools: ['mode', 'maxParallelSubCalls'],
   'api-session-controller': ['nativeOpen'],

@@ -3,7 +3,7 @@
 # Skip the registry scan when no services changed; 0.3.0 visits every fiber; cordis-reflect-notify.test.mjs.
 --- a/node_modules/@deepseek-ai/cordis/lib/index.js
 +++ b/node_modules/@deepseek-ai/cordis/lib/index.js
-@@ -494,12 +494,26 @@
+@@ -534,12 +534,26 @@
  			if (disposing) return disposalTask;
  			disposing = true;
  			let task;
@@ -36,7 +36,7 @@
  		};
  		const meta = {
  			label,
-@@ -566,6 +580,7 @@
+@@ -606,6 +620,7 @@
  		removeWrapper = this._disposables.push(wrapper);
  		try {
  			task = this._execute(runner);
@@ -44,11 +44,11 @@
  		} catch (reason) {
  			executing = false;
  			setupFailed = true;
-@@ -1268,6 +1283,7 @@
+@@ -1340,6 +1355,7 @@
  	* @param filter — restricts notification to matching isolation scopes.
  	*/
  	notify(names, filter = (ctx, name) => ctx[symbols.isolate][name] === this.ctx[symbols.isolate][name]) {
 +		if (!names.length) return;
+ 		names = names.map(normalizeServiceName);
  		for (const runtime of this.ctx.registry.values()) for (const fiber of runtime.fibers) {
  			let hasUpdate = false;
- 			for (const name of names) {

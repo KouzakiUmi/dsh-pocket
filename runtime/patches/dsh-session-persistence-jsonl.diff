@@ -2,7 +2,7 @@
 # Bound decoder allocation, reuse frozen events and identical cold reads; upstream still duplicates these costs (jsonl-* tests).
 # Isolate unreadable listing entries while strict open/stat still reject; retain retry after a failed root scan (session-artifact-isolation, jsonl-root-check-retry).
 # Retain hard-link-denied publication under writer leases; upstream still propagates EPERM/EACCES (session-deletion-migration-stage).
-# Fence deletion lifecycle using the generated owner seam; upstream has no permanent deletion primitive (session-deletion-*).
+# Fence deletion lifecycle using the generated owner seam; upstream deletion does not fence late writes across restarts (session-deletion-*).
 # Remove only an acquired temporary after write, sync or close failure: 0.3 leaks its path before materialize can clean it; materialize-temp.test.mjs covers retry, aggregate errors and foreign ownership.
 # Keep asynchronous schedule notices outside management leases and fence first live writes before queue publication (session-first-write.test.mjs).
 # Recheck live input after joining a drain: an already-resolved empty drain can hide newly buffered recovery from flush; input-recovery-jsonl-drain covers publication, shared failures and retry.
@@ -11,16 +11,11 @@
 # Attempt append rollback even when close rejects; 0.3 skips recovery after a sync/write error plus close error; jsonl-append-cleanup.test.mjs covers real JSONL prefix restoration, both causes, retry and cold read.
 --- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
-@@ -1,7 +1,8 @@
+@@ -1,3 +1,4 @@
 +import { createDeletionSeam } from "./dsh-go-deletion.mjs";
  import z from "@deepseek-ai/schemastery";
  import { SessionFormatUnsupportedMigrationError, createSessionFormatCatalogWithChildren, historicalSessionFormatCatalog, sessionFormatCatalog } from "@deepseek-ai/dsh-session-format-catalog";
  import { readdirSync } from "node:fs";
--import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";
-+import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";
- import { basename, dirname, isAbsolute, join, parse, resolve, toNamespacedPath } from "node:path";
- import { performance } from "node:perf_hooks";
- import { scheduler } from "node:timers/promises";
 @@ -38,7 +39,7 @@
  	chain = Promise.resolve();
  	closing;
@@ -68,7 +63,20 @@
  		return this.draining ??= this.drainBuffered().finally(() => {
  			this.draining = void 0;
  		});
-@@ -402,8 +417,7 @@
+@@ -237,10 +252,10 @@
+ 			this.state.tornTruncateTo = void 0;
+ 		}
+ 		if (this.state.recoveredTail !== void 0) {
+-			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount);
++			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount, this.state);
+ 			this.state.recoveredTail = void 0;
+ 		}
+-		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount);
++		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount, this.state);
+ 		this.state.materialized = true;
+ 		this.state.cursor += batch.length;
+ 		this.state.primed = void 0;
+@@ -443,8 +458,7 @@
  		for (const writer of [...this.writers.values()]) {
  			if (writer === null) continue;
  			try {
@@ -78,7 +86,7 @@
  			} catch (error) {
  				if (error instanceof SessionHandleClosedError) continue;
  				errors.push(error);
-@@ -442,8 +456,7 @@
+@@ -490,8 +504,7 @@
  				const writer = writers.get(session.id);
  				if (writer === null || writer === void 0) return void 0;
  				return (async () => {
@@ -88,7 +96,7 @@
  				})();
  			});
  			yield ctx.on("session/disposed", (session) => {
-@@ -816,7 +829,7 @@
+@@ -942,7 +955,7 @@
  */
  function assertNoRetiredHeaderFields(value) {
  	if (typeof value !== "object" || value === null) return;
@@ -97,7 +105,7 @@
  }
  /**
  * Build the header line object from a {@link SessionHeader}.
-@@ -1194,7 +1207,7 @@
+@@ -1320,7 +1333,7 @@
  	* @returns a shared decoder, or `undefined` when callers must use the public fallback.
  	*/
  	static create() {
@@ -106,7 +114,7 @@
  		const privateAccess = privateZstdStream(stream);
  		/* v8 ignore next -- reached only when a supported Node release changes its private stream shape. */
  		if (privateAccess !== void 0) return new NodePrivateZstdFrameDecoder(privateAccess.stream, privateAccess.errorKey);
-@@ -1628,6 +1641,7 @@
+@@ -1746,6 +1759,7 @@
  	stat: (path) => stat(path, { bigint: true }),
  	lstat: (path) => lstat(path),
  	link,
@@ -114,7 +122,7 @@
  	rm: (path) => rm(path, { force: true })
  };
  const defaultInternals = {
-@@ -2053,10 +2067,16 @@
+@@ -2171,10 +2185,16 @@
  	try {
  		await internals.fs.link(staged, currentPath);
  	} catch (error) {
@@ -134,7 +142,7 @@
  	}
  	await syncDirectory(dirname(currentPath), internals);
  	return true;
-@@ -2501,6 +2521,11 @@
+@@ -2635,6 +2655,11 @@
  			isUnsupportedMigrationError: (error) => error instanceof SessionFormatUnsupportedMigrationError
  		};
  		this.assertUsableRoot();
@@ -146,25 +154,25 @@
  	}
  	/**
  	* Refusal-diagnostics hook: the absolute target path, without touching the filesystem.
-@@ -2557,6 +2582,8 @@
+@@ -2697,6 +2722,8 @@
  	async create(header, options) {
  		options?.signal?.throwIfAborted();
  		const snapshot = materializeCreateHeader(header);
 +		this.dshGoDeletion.assertAdmit(snapshot.id);
 +		this.dshGoDeletion.assertParent(snapshot);
- 		const seed = options?.parentSource?.events;
+ 		const source = options?.parentSource;
  		toHeaderLine(snapshot, options?.inheritedEventCount);
- 		const inheritedEventCount = SessionLogOffset(options?.inheritedEventCount ?? 0);
-@@ -2564,6 +2591,8 @@
+ 		if (source !== void 0) {
+@@ -2708,6 +2735,8 @@
  		options?.signal?.throwIfAborted();
  		if (this.tracker.hasPending(snapshot.id) || await this.findLog(snapshot.id, options?.signal) !== void 0) throw new SessionAlreadyExistsError(snapshot.id);
  		options?.signal?.throwIfAborted();
 +		this.dshGoDeletion.assertAdmit(snapshot.id);
 +		this.dshGoDeletion.assertParent(snapshot);
  		this.tracker.registerCreated(snapshot, inheritedEventCount);
- 		const handle = this.tracker.adopt(new JsonlSessionHandle(this, snapshot.id, snapshot, "write", {
+ 		if (options?.parentSource === void 0) return this.tracker.adopt(new JsonlSessionHandle(this, snapshot.id, snapshot, "write", {
  			cursor: 0,
-@@ -2592,6 +2621,7 @@
+@@ -2762,6 +2791,7 @@
  	* @returns the open handle.
  	*/
  	async open(id, access, options) {
@@ -172,7 +180,7 @@
  		options?.signal?.throwIfAborted();
  		await this.ensureRootEncoding();
  		options?.signal?.throwIfAborted();
-@@ -2676,6 +2706,7 @@
+@@ -2859,6 +2889,7 @@
  	*   `undefined` when the session does not exist.
  	*/
  	async stat(id, options) {
@@ -180,7 +188,7 @@
  		options?.signal?.throwIfAborted();
  		await this.ensureRootEncoding();
  		options?.signal?.throwIfAborted();
-@@ -2717,7 +2748,7 @@
+@@ -2900,7 +2931,7 @@
  		const snapshots = [];
  		const listed = /* @__PURE__ */ new Set();
  		const pending = [...this.tracker.pendingEntries()];
@@ -189,16 +197,16 @@
  		const corpusRevision = artifacts.some((artifact) => artifact.sourceVersion < SESSION_FORMAT_VERSION) ? corpusDigest(revisions) : void 0;
  		for (const artifact of artifacts) {
  			const { identity } = artifact;
-@@ -2738,7 +2769,7 @@
+@@ -2921,7 +2952,7 @@
  			revision: entry.revision
  		});
  		signal?.throwIfAborted();
 -		return snapshots;
 +		return snapshots.filter(({ header }) => !this.dshGoDeletion.deleted(header.id));
  	}
- 	/** Resolve and read one stored log, refusing loudly when the artifact is absent. */
- 	async requireStoredLog(id, signal) {
-@@ -2939,6 +2970,13 @@
+ 	/**
+ 	* Report the optional operations this backend supports.
+@@ -3176,6 +3207,13 @@
  	}
  	/** Decode and memoize one already-stable current physical snapshot. */
  	async decodeStoredLog(path, expectedId, buffer, revision, signal) {
@@ -212,7 +220,7 @@
  		let parsed;
  		try {
  			if (this.compression === "zstd") parsed = await this.readZstdPrefix(buffer, signal);
-@@ -2973,7 +3011,8 @@
+@@ -3210,7 +3248,8 @@
  			status: "current",
  			...rest,
  			...freezeStoredEvents(events),
@@ -222,7 +230,20 @@
  		};
  		this.memoizeStoredLog(expectedId, stored);
  		return stored;
-@@ -3067,7 +3106,7 @@
+@@ -3249,10 +3288,10 @@
+ 	* @param isMaterialized - whether the session already has a durable artifact.
+ 	* @param inheritedEventCount - the exact fork-inherited prefix length written into a materializing header line.
+ 	*/
+-	async persistBatch(header, events, isMaterialized, inheritedEventCount) {
++	async persistBatch(header, events, isMaterialized, inheritedEventCount, recovery) {
+ 		this.coldLogMemo.delete(header.id);
+ 		await this.ensureRootEncoding();
+-		if (isMaterialized) await this.appendLines(header, events);
++		if (isMaterialized) await this.appendLines(header, events, recovery);
+ 		else {
+ 			await this.materialize(header, inheritedEventCount, events);
+ 			this.tracker.materialized(header.id);
+@@ -3306,7 +3345,7 @@
  	* @returns the held lock.
  	*/
  	acquireLease(id, cwd, dir = sessionDir(this.root, cwd, id)) {
@@ -231,7 +252,7 @@
  	}
  	/**
  	* Acquire the cross-process write lock for a materializing created session,
-@@ -3077,7 +3116,7 @@
+@@ -3316,7 +3355,7 @@
  	*/
  	async acquireWriteLease(header) {
  		await this.rejectOppositeArtifact(header.cwd, header.id);
@@ -240,7 +261,7 @@
  	}
  	/** Decode complete frames and retain complete JSONL records from a torn final frame. */
  	async readZstdPrefix(buffer, signal) {
-@@ -3147,11 +3186,11 @@
+@@ -3386,11 +3425,11 @@
  		}
  	}
  	/** Enumerate selected physical generations without interpreting their headers or bodies. */
@@ -254,7 +275,7 @@
  	}
  	/**
  	* Apply `task` to every Session directory through the shared listing
-@@ -3162,9 +3201,16 @@
+@@ -3401,9 +3440,16 @@
  	* @param signal - optional cancellation for directory listings.
  	* @returns per-directory results in traversal order.
  	*/
@@ -273,7 +294,7 @@
  		const dirs = [];
  		let projectFailure;
  		for (const outcome of projects) {
-@@ -3174,7 +3220,13 @@
+@@ -3413,7 +3459,13 @@
  			}
  			for (const dir of outcome.value) dirs.push(dir);
  		}
@@ -288,7 +309,7 @@
  		if (projectFailure !== void 0) throw projectFailure.reason;
  		return results;
  	}
-@@ -3199,9 +3251,18 @@
+@@ -3438,9 +3490,18 @@
  	* @returns the readable artifacts, and the revision of every generation
  	*   (`missing` when it vanished) for {@link corpusDigest}.
  	*/
@@ -309,7 +330,7 @@
  		const previous = this.listedHeaders;
  		const listed = /* @__PURE__ */ new Map();
  		const headers = await settleLimited(this.listLimit, generations, async (selected) => {
-@@ -3211,10 +3272,10 @@
+@@ -3450,10 +3511,10 @@
  				identity = await stat(selected.sourcePath, { bigint: true });
  			} catch (error) {
  				signal?.throwIfAborted();
@@ -322,7 +343,7 @@
  					identity: void 0,
  					metadata: void 0
  				};
-@@ -3222,7 +3283,7 @@
+@@ -3461,7 +3522,7 @@
  			signal?.throwIfAborted();
  			const revision = fileRevision(identity);
  			const memo = previous.get(selected.sourcePath);
@@ -331,7 +352,7 @@
  			listed.set(selected.sourcePath, {
  				revision,
  				metadata
-@@ -3236,14 +3297,21 @@
+@@ -3475,14 +3536,21 @@
  		});
  		const artifacts = [];
  		const revisions = [];
@@ -357,7 +378,7 @@
  			artifacts.push({
  				...metadata,
  				path: selected.sourcePath,
-@@ -3254,17 +3322,20 @@
+@@ -3493,17 +3561,20 @@
  		signal?.throwIfAborted();
  		this.listedHeaders = listed;
  		return {
@@ -371,19 +392,20 @@
 +	async readListedHeader(selected, signal, tolerateUnreadable = false) {
  		try {
 -			return await this.readGenerationHeader(selected, void 0, signal);
+-		} catch (error) {
+-			if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return;
+-			throw error;
 +			const metadata = await this.readGenerationHeader(selected, void 0, signal);
 +			if (tolerateUnreadable && metadata === void 0) this.ctx.logger.warn(`${this.name}: skipped session entry ${JSON.stringify(selected.sourcePath)}: no readable compatible header`);
 +			return metadata;
- 		} catch (error) {
--			if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return;
--			throw error;
++		} catch (error) {
 +			if (tolerateUnreadable) {
 +				if (!this.dshGoSkipListingEntry(selected.sourcePath, error, signal)) throw error;
 +			} else if (!(error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError)) throw error;
  		}
  	}
  	/** Read and translate one selected generation header without inspecting its body. */
-@@ -3287,7 +3358,7 @@
+@@ -3526,7 +3597,7 @@
  		}
  		assertNoRetiredHeaderFields(value);
  		const result = sessionFormatCatalog.readHeader(value);
@@ -392,7 +414,7 @@
  		if (result.status === "unsupported") {
  			const physicalId = String(value.id);
  			let reason = result.reason;
-@@ -3324,6 +3395,9 @@
+@@ -3563,6 +3634,9 @@
  	}
  	/** Atomically write the header line + first batch (temp-write, fsync, publish). */
  	async materialize(meta, inheritedEventCount, events) {
@@ -402,7 +424,7 @@
  		const project = projectDir(this.root, meta.cwd);
  		const dir = sessionDir(this.root, meta.cwd, meta.id);
  		const finalPath = logPath(this.root, meta.cwd, meta.id, this.compression);
-@@ -3354,16 +3428,38 @@
+@@ -3593,16 +3667,38 @@
  		const tmp = await this.writeSyncedTempFile(finalPath, content);
  		let linked = false;
  		try {
@@ -446,7 +468,7 @@
  	}
  	/* v8 ignore stop */
  	/* v8 ignore start -- native Windows coverage exercises this integration path */
-@@ -3389,10 +3485,19 @@
+@@ -3628,10 +3724,19 @@
  		const tmp = `${finalPath}.${randomBytes(6).toString("hex")}.tmp`;
  		const handle = await open(tmp, "wx", 384);
  		try {
@@ -470,7 +492,21 @@
  		}
  		return tmp;
  	}
-@@ -3442,13 +3547,20 @@
+@@ -3666,7 +3771,7 @@
+ 	* previous size before rethrowing because the unchanged cursor will retry the
+ 	* batch; leaving partial bytes would create duplicate sequence numbers.
+ 	*/
+-	async appendLines(meta, events) {
++	async appendLines(meta, events, recovery) {
+ 		const content = await this.encodeEventBatch(events);
+ 		const path = logPath(this.root, meta.cwd, meta.id, this.compression);
+ 		const handle = await open(path, "a");
+@@ -3678,21 +3783,31 @@
+ 		};
+ 		try {
+ 			const { size: before } = await handle.stat();
++			// Retain this writer's boundary if append or its rollback cannot finish.
++			if (recovery !== void 0) recovery.tornTruncateTo = before;
  			try {
  				await handle.writeFile(content);
  				await handle.sync();
@@ -492,7 +528,13 @@
  				throw error;
  			}
  		} finally {
-@@ -3511,7 +3623,7 @@
+ 			await closeAppendHandle();
+ 		}
++		if (recovery !== void 0) recovery.tornTruncateTo = void 0;
+ 	}
+ 	async rollbackAppend(path, size) {
+ 		const handle = await open(path, "r+");
+@@ -3750,7 +3865,7 @@
  		const handle = await open(path, "r");
  		try {
  			signal?.throwIfAborted();
@@ -501,7 +543,7 @@
  			const chunk = Buffer.alloc(8192);
  			for (;;) {
  				signal?.throwIfAborted();
-@@ -3519,20 +3631,23 @@
+@@ -3758,20 +3873,23 @@
  				signal?.throwIfAborted();
  				if (bytesRead === 0) return void 0;
  				signal?.throwIfAborted();
@@ -512,12 +554,12 @@
  				try {
  					const first = scanZstdFrames(content, 1).frames[0];
 -					if (first === void 0) continue;
--					const plaintext = await decompressZstdFrame(content.subarray(first.start, first.end));
+-					const plaintext = zstdDecompressSync(content.subarray(first.start, first.end));
 -					signal?.throwIfAborted();
 -					assertZstdHeaderFrame(plaintext);
 -					return plaintext.subarray(0, -1).toString("utf8");
 +					if (first !== void 0) {
-+						const plaintext = await decompressZstdFrame(content.subarray(first.start, first.end));
++						const plaintext = zstdDecompressSync(content.subarray(first.start, first.end));
 +						signal?.throwIfAborted();
 +						assertZstdHeaderFrame(plaintext);
 +						return plaintext.subarray(0, -1).toString("utf8");
@@ -531,7 +573,7 @@
  			}
  		} finally {
  			await handle.close();
-@@ -3561,6 +3676,7 @@
+@@ -3800,6 +3918,7 @@
  	}
  	/** Find the unique authoritative generation for an id across project directories. */
  	async findLog(id, signal) {
@@ -539,7 +581,7 @@
  		const matches = [];
  		for (const project of await this.listProjectDirs(signal)) {
  			signal?.throwIfAborted();
-@@ -3586,14 +3702,14 @@
+@@ -3825,14 +3944,14 @@
  	/** Reject metadata that does not identify the selected physical log. */
  	async assertStoredIdentity(path, storedVersion, meta, expectedId, signal) {
  		signal?.throwIfAborted();
@@ -557,13 +599,12 @@
  		signal?.throwIfAborted();
  	}
  	/** Validate a supported historical header against the selected source path. */
-@@ -3627,19 +3743,24 @@
+@@ -3866,14 +3985,14 @@
  			signal?.throwIfAborted();
  			const entries = await readdir(this.root, { withFileTypes: true });
  			signal?.throwIfAborted();
--			return entries.filter((e) => e.isDirectory()).map((e) => join(this.root, e.name));
-+			// Runtime-owned leases and tombstones are not project/session generations.
-+			return entries.filter((e) => e.isDirectory() && e.name !== ".dsh-go-lifecycle").map((e) => join(this.root, e.name));
+-			return entries.filter((e) => e.isDirectory() && !e.name.startsWith(".dsh-mkdir-")).map((e) => join(this.root, e.name));
++			return entries.filter((e) => e.isDirectory() && e.name !== ".dsh-go-lifecycle" && !e.name.startsWith(".dsh-mkdir-")).map((e) => join(this.root, e.name));
  		} catch (error) {
  			if (isENOENT(error)) return [];
  			throw error;
@@ -573,7 +614,11 @@
 -	async listSessionDirs(project, signal) {
 +	async listSessionDirs(project, signal, tolerateUnreadable = false) {
  		signal?.throwIfAborted();
- 		const entries = await readdir(project, { withFileTypes: true });
+ 		let entries;
+ 		try {
+@@ -3883,8 +4002,12 @@
+ 			throw error;
+ 		}
  		signal?.throwIfAborted();
 -		const legacy = entries.find((entry) => entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zstd")));
 -		if (legacy !== void 0) throw this.legacyLayout(join(project, legacy.name));
@@ -583,10 +628,10 @@
 +			if (!tolerateUnreadable) throw error;
 +			this.dshGoSkipListingEntry(path, error, signal);
 +		}
- 		return entries.filter((entry) => entry.isDirectory()).map((entry) => join(project, entry.name));
- 	}
- 	/** Reject a root that already belongs to the other physical encoding. */
-@@ -3653,7 +3774,11 @@
+ 		const dirs = [];
+ 		for (const entry of entries) {
+ 			if (!entry.isDirectory()) continue;
+@@ -3905,7 +4028,11 @@
  	*/
  	checkRootEncoding() {
  		const generations = this.listGenerations();
@@ -599,7 +644,7 @@
  		return {
  			checked: this.rootEncodingCheck,
  			generations
-@@ -3707,10 +3832,10 @@
+@@ -3959,10 +4086,10 @@
  		return this.compression === "zstd" ? "none" : "zstd";
  	}
  	encodingMismatch(path) {
@@ -612,57 +657,3 @@
  	}
  	async exists(path) {
  		try {
---- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
-@@ -252,10 +252,10 @@
- 			this.state.tornTruncateTo = void 0;
- 		}
- 		if (this.state.recoveredTail !== void 0) {
--			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount);
-+			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount, this.state);
- 			this.state.recoveredTail = void 0;
- 		}
--		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount);
-+		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount, this.state);
- 		this.state.materialized = true;
- 		this.state.cursor += batch.length;
- 		this.state.primed = void 0;
-@@ -3051,10 +3051,10 @@
- 	* @param isMaterialized - whether the session already has a durable artifact.
- 	* @param inheritedEventCount - the exact fork-inherited prefix length written into a materializing header line.
- 	*/
--	async persistBatch(header, events, isMaterialized, inheritedEventCount) {
-+	async persistBatch(header, events, isMaterialized, inheritedEventCount, recovery) {
- 		this.coldLogMemo.delete(header.id);
- 		await this.ensureRootEncoding();
--		if (isMaterialized) await this.appendLines(header, events);
-+		if (isMaterialized) await this.appendLines(header, events, recovery);
- 		else {
- 			await this.materialize(header, inheritedEventCount, events);
- 			this.tracker.materialized(header.id);
-@@ -3521,7 +3521,7 @@
- 	* previous size before rethrowing because the unchanged cursor will retry the
- 	* batch; leaving partial bytes would create duplicate sequence numbers.
- 	*/
--	async appendLines(meta, events) {
-+	async appendLines(meta, events, recovery) {
- 		const content = await this.encodeEventBatch(events);
- 		const path = logPath(this.root, meta.cwd, meta.id, this.compression);
- 		const handle = await open(path, "a");
-@@ -3533,6 +3533,8 @@
- 		};
- 		try {
- 			const { size: before } = await handle.stat();
-+			// Retain this writer's boundary if append or its rollback cannot finish.
-+			if (recovery !== void 0) recovery.tornTruncateTo = before;
- 			try {
- 				await handle.writeFile(content);
- 				await handle.sync();
-@@ -3548,6 +3550,7 @@
- 		} finally {
- 			await closeAppendHandle();
- 		}
-+		if (recovery !== void 0) recovery.tornTruncateTo = void 0;
- 	}
- 	async rollbackAppend(path, size) {
- 		const handle = await open(path, "r+");

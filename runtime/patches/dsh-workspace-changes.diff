@@ -8,8 +8,8 @@
 +import { copyFile, mkdir, mkdtemp, open, readFile, realpath, rm } from "node:fs/promises";
  import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
  import { createHash } from "node:crypto";
- import { structuredPatch } from "diff";
-@@ -491,10 +491,25 @@
+ import { isBinary } from "@deepseek-ai/dsh-util-text-detection";
+@@ -597,10 +597,25 @@
  	}
  	const file = join(directory, createHash("sha1").update(bytes).digest("hex"));
  	await mkdir(directory, { recursive: true });

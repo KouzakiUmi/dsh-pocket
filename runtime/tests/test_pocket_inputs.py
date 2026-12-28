@@ -39,11 +39,12 @@ class PocketInputs(unittest.TestCase):
             files = rt.overlay_entries({"dshVersion": version}, with_pnpm=True, with_bridge=bridge)
             return files[rt.DSH_WEB_PATCH.lstrip("/")].read()
 
-        patch = overlay("0.3.0-rc.4")
+        patch = overlay(builder["VERSION"])
         self.assertIn(b"- id: connection\n  config:\n    recovery:\n      followBrowserNetwork: false\n", patch)
         self.assertIn(b"- id: dsh-go-bridge", patch)
         self.assertNotIn(b"trustedHosts", patch)
-        self.assertNotIn(b"followBrowserNetwork", overlay("0.3.0-rc.4", bridge=False))
+        self.assertNotIn(b"followBrowserNetwork", overlay(builder["VERSION"], bridge=False))
+        self.assertIn(b"followBrowserNetwork", overlay("0.3.0-rc.4"))
         self.assertNotIn(b"followBrowserNetwork", overlay("0.2.1-rc.4"))
 
     def test_linux_tool_cache_must_match_both_size_and_sha256(self):

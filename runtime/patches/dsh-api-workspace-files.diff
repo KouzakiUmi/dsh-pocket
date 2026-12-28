@@ -2,15 +2,23 @@
 # Preserve the first watcher failure across pending metadata reads; upstream can lose it or replace cancellation (workspace-watch-error.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js
-@@ -61,6 +61,7 @@
- 				throw error;
+@@ -311,6 +311,7 @@
  			});
  			if (target === void 0 || aborted()) return;
+ 			let directoryAuthorized = false;
 +			follower.targetKey = target.targetKey;
  			const stat = async () => {
  				const info = await this.ctx.fs.stat(target, signal).catch((error) => {
  					if (aborted()) return void 0;
-@@ -110,6 +111,7 @@
+@@ -350,6 +351,7 @@
+ 			for await (const [observed] of follower.read()) {
+ 				if (observed.targetKey !== target.targetKey) continue;
+ 				const info = await stat();
++				if (follower.error !== void 0) throw follower.error;
+ 				if (aborted()) return;
+ 				const absolutePath = this.ctx.fs.processPath(target);
+ 				yield {
+@@ -372,6 +374,7 @@
  /** One generation's queue: observations wait here until its consumer pulls them. */
  var ChangeFollower = class {
  	release;
@@ -18,7 +26,7 @@
  	controller = new AbortController();
  	initialized = Promise.withResolvers();
  	error;
-@@ -125,7 +127,7 @@
+@@ -387,7 +390,7 @@
  		return this.closed;
  	}
  	push(observed) {
@@ -27,17 +35,7 @@
  		this.queue.pushBack(observed);
  		this.wake?.();
  	}
---- a/node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js
-@@ -89,6 +89,7 @@
- 			for await (const [observed] of follower.read()) {
- 				if (observed.targetKey !== target.targetKey) continue;
- 				const info = await stat();
-+				if (follower.error !== void 0) throw follower.error;
- 				if (aborted()) return;
- 				const absolutePath = this.ctx.fs.processPath(target);
- 				yield {
-@@ -140,6 +141,7 @@
+@@ -400,6 +403,7 @@
  		return this.closing;
  	}
  	fail(error) {

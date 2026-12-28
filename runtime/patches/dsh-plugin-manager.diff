@@ -42,11 +42,10 @@
  	}
  }
  /**
-@@ -320,6 +324,92 @@
- 		if (Date.now() >= deadline) return;
+@@ -321,6 +325,92 @@
  		await new Promise((resolve) => setTimeout(resolve, TREE_POLL_MS));
  	}
-+}
+ }
 +/** Private service guard. A settled parent does not establish that its group stopped. */
 +function ownedRunGuard(dir, tree, signal, internals = {}) {
 +	if (tree.grouped !== true || (internals.platform ?? process.platform) === "win32" || tree.pid !== void 0 && (!Number.isSafeInteger(tree.pid) || tree.pid <= 0)) throw new Error("Invalid owned package process group");
@@ -132,9 +131,10 @@
 +	const results = await Promise.allSettled(runs.map((run) => run.stop()));
 +	const failure = ownedStopFailure(runs) ?? results.find((result) => result.status === "rejected")?.reason;
 +	if (failure !== void 0) throw failure;
- }
++}
  //#endregion
  //#region lib/types/failure.js
+ /** Expected management rejection; presentation belongs to the caller's locale. */
 @@ -675,7 +765,7 @@
  		const logPath = join(await mkdtemp(join(logRoot, "operation-")), "pnpm.log");
  		const log = __addDisposableResource(env_1, await open(logPath, "wx", 384), true);
@@ -501,7 +501,7 @@
  			for (const name of names) {
 -				const installed = dependencies.includes(name);
 +				const installed = typeof name === "string" && Object.prototype.propertyIsEnumerable.call(recorded, name);
- 				const optional = OPTIONAL_BUNDLES.includes(name);
+ 				const optional = OPTIONAL_BUNDLES.some((bundle) => bundle === name);
 -				const enabled = selected.includes(name);
 +				const enabled = selectedNames?.has(name) ?? selected.includes(name);
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);

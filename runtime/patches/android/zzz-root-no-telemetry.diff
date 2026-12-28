@@ -22,7 +22,7 @@
  		}
  		/**
  		* Read the collection policy.
- 		* @returns whether this Host currently accepts Desktop analytics.
+ 		* @returns whether this Host currently accepts analytics for its profile.
  		*/
  		enabled() {
 -			return this.active && this.config.enabled.get();

@@ -11,9 +11,8 @@
 +}
  //#region lib/types/data.js
  /**
-@@ -149,7 +153,13 @@
+@@ -149,6 +153,12 @@
  			signal?.throwIfAborted();
- 			dshGoRecall.guardSession(this.ctx, { sessionId: id, operation: "resume", recallHistory: dshGoRecall.hasHistory(read.events) });
 -			const closers = interruptedTurnClosers(read.events);
 +			const lifecycle = ohosLifecycle();
 +			const originalClosers = interruptedTurnClosers(read.events);

@@ -14,7 +14,7 @@
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
 @@ -1,3 +1,4 @@
 +import { mapThinkingLevelToEffort, usesAdaptiveThinking } from "./anthropic-messages.lazy.js";
- import Anthropic, {} from "@anthropic-ai/sdk";
+ import Anthropic from "@anthropic-ai/sdk";
  import { ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV, ANTHROPIC_WORKSPACE_ID_ENV, } from "../env-api-keys.js";
  import { calculateCost } from "../models.js";
 @@ -421,19 +422,45 @@
@@ -65,7 +65,7 @@
          if (sse.event === "error") {
              throw new Error(sse.data);
          }
-@@ -584,7 +611,8 @@
+@@ -593,7 +620,8 @@
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
@@ -75,7 +75,7 @@
                  await options?.onProviderStreamEvent?.(event, model);
                  if (event.type === "message_start") {
                      output.responseId = event.message.id;
-@@ -600,11 +628,11 @@
+@@ -609,11 +637,11 @@
                      usageModel = fallbackCost ? { ...model, id: responseModel, cost: fallbackCost } : model;
                      // Capture initial token usage from message_start event
                      // This ensures we have input token counts even if the stream is aborted early
@@ -92,7 +92,7 @@
                      // Anthropic doesn't provide total_tokens, compute from components
                      output.usage.totalTokens =
                          output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
-@@ -817,27 +845,6 @@
+@@ -836,27 +864,6 @@
      })();
      return stream;
  };
@@ -120,7 +120,7 @@
  export const streamSimple = (model, context, options) => streamSimpleWith(model, context, {}, options);
  /** `stream` and `streamSimple` with `settings` applied to every request; a request's own options win. */
  export function anthropicMessagesStreams(settings) {
-@@ -863,7 +870,7 @@
+@@ -882,7 +889,7 @@
      }
      // For models with adaptive thinking: use an effort level.
      // For older models: use budget-based thinking.
@@ -129,7 +129,7 @@
          const effort = mapThinkingLevelToEffort(model, options.reasoning);
          return stream(model, context, {
              ...base,
-@@ -980,7 +987,7 @@
+@@ -999,7 +1006,7 @@
      if (model.reasoning &&
          options?.thinkingEnabled === true &&
          (options.interleavedThinking ?? true) &&
@@ -138,7 +138,7 @@
          features.push(INTERLEAVED_THINKING_BETA);
      }
      if (shouldUseServerSideFallbackBeta(model))
-@@ -1103,7 +1110,7 @@
+@@ -1122,7 +1129,7 @@
          // Default to "summarized" so Opus 4.7 and Mythos Preview behave like
          // older Claude 4 models (whose API default is also "summarized").
          const display = options.thinkingDisplay ?? "summarized";

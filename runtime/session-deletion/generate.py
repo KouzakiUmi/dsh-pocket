@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate per-package deletion diffs from untouched 0.3.0 npm code.
+"""Generate per-package deletion diffs from untouched 0.4.0 npm code.
 
 The explicit output directory is an intermediate for the package patch owners.
 No source, shipped patch chain, or shipped pins are changed by this generator.
@@ -10,10 +10,10 @@ import hashlib
 import json
 from pathlib import Path
 
-DSH_VERSION = '0.3.0-rc.1'
+DSH_VERSION = '0.4.0-rc.1'
 PURPOSES = {
     'dsh-session-persistence-jsonl': [
-        'Add durable deletion leases/tombstones; upstream has no delete API (session-deletion-core, inherited).',
+        'Add durable deletion leases/tombstones; upstream deletion does not fence late writes across restarts (session-deletion-core, inherited).',
         'Fence late creation, writers, and discovery; upstream has no tombstone lifecycle (session-deletion-inbox, live).',
         'Acquire the first live-write fence before sharing its drain or empty flush (session-first-write).',
     ],
@@ -188,7 +188,7 @@ def transforms():
 \t\t\tlet document;
 \t\t\ttry { document = JSON.parse(await readFile(unit.path, "utf8")); }
 \t\t\tcatch (error) { if (error.code === "ENOENT") return false; throw error; }
-\t\t\tif (document.unit?.name !== "schedule" || ![1, 2].includes(document.unit.version) || !document.tables?.tasks)
+\t\t\tif (document.unit?.name !== "schedule" || ![1, 2, 3].includes(document.unit.version) || !document.tables?.tasks)
 \t\t\t\tthrow Object.assign(new Error("invalid schedule storage"), { code: "unavailable" });
 \t\t\treturn Object.values(document.tables.tasks).some((task) => task.sessionId === id || task.target?.sessionId === id || task.involvedSessionIds?.includes(id));
 \t\t}
@@ -197,8 +197,8 @@ def transforms():
 \t\t\treturn unit?.descriptor?.name === "schedule" && typeof unit.path === "string";
 \t\t}
 \t\tserialize(work) {''')
-    add('dsh-schedule', '\t\t\t\t\treturn await work();', '''\t\t\t\t\tconst seam = this.ctx.sessionPersistence.dshGoDeletion;
-\t\t\t\t\treturn seam === void 0 ? await work() : await seam.withMutation(work);''')
+    add('dsh-schedule', '\t\t\t\ttry {\n\t\t\t\t\treturn await work();\n\t\t\t\t} finally {', '''\t\t\t\ttry {\n\t\t\t\t\tconst seam = this.ctx.sessionPersistence.dshGoDeletion;
+\t\t\t\t\treturn seam === void 0 ? await work() : await seam.withMutation(work);\n\t\t\t\t} finally {''')
     add('dsh-schedule', '\t\t\tthis.notifications = this.notifications.then(() => this.notify(task, actorSessionId, change));', '''\t\t\tconst notify = () => this.notify(task, actorSessionId, change);
 \t\t\tconst seam = this.ctx.sessionPersistence.dshGoDeletion;
 \t\t\tthis.notifications = seam === void 0 ? this.notifications.then(notify) : seam.queueScheduleNotification(this.notifications, notify);''')
@@ -215,18 +215,7 @@ def transforms():
         '\tasync sessionKnown(id) {\n\t\tif (this.ctx.sessionPersistence.dshGoDeletion?.deleted(id)) return false;')
     add('dsh-workspace', '\tconstructor(ctx, config = {}) {\n\t\tsuper(ctx, "workspaceRegistry");', '''\tdshGoDeletionVersion = 1;
 \tasync dshGoForget(id) {
-\t\treturn this.enqueueOperation(async () => {
-\t\t\tfor (const entity of this.entities.values()) await entity.detachSession(id);
-\t\t\tconst state = this.requireState();
-\t\t\tawait this.setState({ ...state,
-\t\t\t\tarchivedSessionIds: state.archivedSessionIds.filter((value) => value !== id),
-\t\t\t\tpinnedSessionIds: state.pinnedSessionIds.filter((value) => value !== id)
-\t\t\t});
-\t\t\tthis.headers.delete(id);
-\t\t\tthis.sessionPaths.delete(id);
-\t\t\tthis.missingSessionPaths.delete(id);
-\t\t\tthis.invalidSessionPaths.delete(id);
-\t\t});
+\t\tawait this.enqueueOperation(() => this.forgetDeletedSessions([id]));
 \t}
 \tconstructor(ctx, config = {}) {
 \t\tsuper(ctx, "workspaceRegistry");''')

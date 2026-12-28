@@ -48,9 +48,9 @@
  /** First-party Host inspect providers that the runner registers into its inspection registry. */
  import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
  import { projectToolSchema } from '@deepseek-ai/dsh-tools';
--import { EVENT_API, queryEventApi, queryServiceApi } from "./api-catalog.js";
- import { queryLiveConfig } from "./inspect-config.js";
- import { InspectError } from "./inspect-registry.js";
+-import { EVENT_API, queryEventApi, queryServiceApi } from './api-catalog.js';
+ import { queryLiveConfig } from './inspect-config.js';
+ import { InspectError } from './inspect-registry.js';
  const EMPTY_INPUT = { type: 'object', properties: {}, additionalProperties: false };
 @@ -30,7 +29,7 @@
  const RUNTIME_OUTPUT = {

@@ -59,7 +59,7 @@ class PocketReleaseTests(unittest.TestCase):
             release.extract(self.apk, self.out, self.sha)
         self.assertEqual(list(self.out.iterdir()), [])
 
-    def release_apk(self, checksum=None, corrupt_backend=False):
+    def release_apk(self, checksum=None, corrupt_backend=False, *, revision='r30', core='0.4.0-rc.1', lock=None):
         engine = b'rebuilt engine'
         asset = 'engine-arm64-v8a.tar.xz'
         with zipfile.ZipFile(self.apk) as old, zipfile.ZipFile(self.work / 'release.apk', 'w') as new:
@@ -80,18 +80,23 @@ class PocketReleaseTests(unittest.TestCase):
                 path = path.replace('assets/flutter_assets/assets/', 'assets/')
                 if path == release.MANIFEST:
                     manifest = json.loads(data)
-                    manifest.update(dshVersion='0.3.0-rc.4', runtimeVersion='r29-dsh0.3.0-rc.4-node26.15.0-test',
-                                    build={'dshLockSha256': release.CORE_LOCK},
+                    manifest.update(dshVersion=core, runtimeVersion=f'{revision}-dsh{core}-node26.15.0-test',
+                                    build={'dshLockSha256': lock or release.CORE_LOCK},
                                     layers={'engine': {'asset': asset, 'sha256': checksum or hashlib.sha256(engine).hexdigest()}})
                     data = json.dumps(manifest)
                 new.writestr(path, data)
         return self.work / 'release.apk'
 
     def test_signer_requires_rebuilt_engine_and_current_lock(self):
-        lock = release.ROOT / 'runtime/locks/dsh-0.3.0-rc.4/package-lock.json'
+        lock = release.ROOT / 'runtime/locks/dsh-0.4.0-rc.1/package-lock.json'
         self.assertEqual(release.digest(lock), release.CORE_LOCK)
         with self.assertRaisesRegex(ValueError, 'Unexpected runtime'):
             release.verify_apk(self.apk, self.work, '1.9.2', 42)
+        for bad in (dict(revision='r29'), dict(core='0.3.0-rc.4')):
+            with self.assertRaisesRegex(ValueError, 'Unexpected runtime'):
+                release.verify_apk(self.release_apk(**bad), self.work, '1.9.2', 42)
+        with self.assertRaisesRegex(ValueError, 'Unexpected Core lock'):
+            release.verify_apk(self.release_apk(lock='0' * 64), self.work, '1.9.2', 42)
         with self.assertRaisesRegex(ValueError, 'Unexpected engine'):
             release.verify_apk(self.release_apk(release.DONOR_ENGINE), self.work, '1.9.2', 42)
         with self.assertRaisesRegex(ValueError, 'checksum'):

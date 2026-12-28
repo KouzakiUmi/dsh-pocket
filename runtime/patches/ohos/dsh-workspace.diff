@@ -13,7 +13,7 @@
  import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
 +const ohosWorkspacePaths = process.platform === "openharmony" ? globalThis[Symbol.for("dsh.go.ohos.workspace-paths")] : void 0;
 +async function stat(path) { return ohosWorkspacePaths?.handles(path) ? ohosWorkspacePaths.stat(path) : hostStat(path); }
- //#region lib/types/paths.js
+ //#region lib/types/deletion.js
  /**
 @@ -56,4 +58,5 @@
  async function realpathNormalize(path) {
@@ -28,11 +28,7 @@
 +			if (!ohosWorkspacePaths?.handles(path)) await mkdir(direct ? await direct.prepareDirectory(path) : path, { recursive: true });
  			const canonical = await realpathNormalize(path);
  			if ((await this.listStoredHeaders()).length > 0 || sessions.list().length > 0) return void 0;
-@@ -1050,5 +1053,6 @@
- 			return;
- 		}
--		if (cwd.missing) this.missingSessionPaths.add(header.id);
-+		if (ohosWorkspacePaths?.isRoot(header.cwd)) this.sessionPaths.set(header.id, header.cwd);
-+		else if (cwd.missing) this.missingSessionPaths.add(header.id);
- 		this.invalidSessionPaths.set(header.id, cwd.reason);
- 	}
+@@ -756,2 +756,3 @@
+ async function resolveSessionCwd(cwd) {
++	if (ohosWorkspacePaths?.isRoot(cwd)) return cwd;
+ 	try {

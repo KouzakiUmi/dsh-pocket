@@ -1,14 +1,12 @@
-# Migrate only the exact shipped 0.2.1-rc.4 delegation trees; their removed tool subpaths otherwise prevent mounting (preset-legacy-delegation-live.py).
+# Adapt only exact shipped delegation groups from 0.2/0.3; 0.4 removed workflow packages (preset-delegation.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-agent-preset/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-agent-preset/lib/index.js
-@@ -1,7 +1,42 @@
+@@ -1,7 +1,46 @@
 +import { isDeepStrictEqual } from "node:util";
  import { Service } from "@deepseek-ai/cordis";
  import { EntryGroup } from "@deepseek-ai/cordis-plugin-loader";
  import z from "@deepseek-ai/schemastery";
  //#region lib/types/index.js
-+// Only the unchanged rc4 delegation composition is compatible automatically.
-+// User declarations outside this exact subtree are retained without modification.
 +const legacyDelegation = {
 + id: "delegation", name: "cordis:group", group: true,
 + isolate: { workflowEngine: true },
@@ -30,21 +28,27 @@
 + config: legacyDelegation.config.map(row => row.id === "workflow-ptc" || row.id === "tool-workflow"
 +  ? { ...row, disabled: true } : row)
 +};
++// Match the entire shipped group. Never discard customized workflow rows.
++const previousDelegations = [legacyDelegation, legacyPtcDelegation].flatMap(group => [true, false].map(interruptFlag => ({
++ ...group,
++ config: group.config.filter(row => row.id !== "tool-subagent-list-agents").map(row => {
++  if (interruptFlag && row.id === "tool-subagent-control") return { ...row, config: { interrupt: false } };
++  if (row.id !== "tool-subagent") return row;
++  const { modelSelectionSettings, ...config } = row.config;
++  return { ...row, config: { ...config, modelSelection: true, modelDiscovery: true } };
++ })
++})));
 +function compatiblePlugins(plugins) {
 + return plugins.map(entry => {
-+  if (!isDeepStrictEqual(entry, legacyDelegation) && !isDeepStrictEqual(entry, legacyPtcDelegation)) return entry;
-+  const config = entry.config.filter(row => row.id !== "tool-subagent-list-agents").map(row => {
-+   if (row.id !== "tool-subagent") return row;
-+   const { modelSelectionSettings, ...config } = row.config;
-+   return { ...row, config: { ...config, modelSelection: true, modelDiscovery: true } };
-+  });
-+  return { ...entry, config };
++  if (![legacyDelegation, legacyPtcDelegation, ...previousDelegations].some(group => isDeepStrictEqual(entry, group))) return entry;
++  const { isolate, ...group } = entry;
++  return { ...group, config: structuredClone(previousDelegations[0].config.filter(row => row.id !== "workflow-ptc" && row.id !== "tool-workflow")) };
 + });
 +}
  /** A declarative preset row in an ordinary Cordis composition. */
  /** Registers child plugin configuration without owning Agents using older revisions. */
  var AgentPreset = class {
-@@ -22,7 +57,7 @@
+@@ -22,7 +61,7 @@
  		this.config = config;
  	}
  	async *[Service.init]() {

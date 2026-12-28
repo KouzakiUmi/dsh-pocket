@@ -104,7 +104,10 @@ export function createAppSshSubprocessPlugin(SubprocessRuntime, { host, broker, 
       }
       const separator = args.indexOf('--');
       const options = args.slice(1, separator);
-      if (program !== APP_SSH || args[0] !== '-T' || separator !== 7 || args.length !== 10
+      // DSH 0.4 appends the OpenSSH connection timeout. Older providers omit
+      // it. Neither form may inject other options before the saved alias.
+      const timed = separator === 9 && options[6] === '-o' && /^ConnectTimeout=[1-9]\d*$/.test(options[7]);
+      if (program !== APP_SSH || args[0] !== '-T' || (separator !== 7 && !timed) || args.length !== separator + 3
         || args[separator + 1] !== alias || !args[separator + 2] || args[separator + 2].includes('\0')
         || options[0] !== '-o' || options[1] !== 'BatchMode=yes'
         || options[2] !== '-o' || options[3] !== 'StrictHostKeyChecking=yes'
