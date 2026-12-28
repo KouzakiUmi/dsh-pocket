@@ -159,6 +159,45 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     ['hub.js', 'routes.js', 'watch.js', 'commands.js'].map(file => import(new URL(path + file, import.meta.url))),
   );
   const implementation = { Hub, channel, watchAgent, createAgentCommands };
+  test(name + ' socket and watch replay a single large Unicode tool result without splitting characters', async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const text = '测🚀"\\\n'.repeat(400000);
+    sessions[0].emit({ type: 'tool.result', callId: 'tool1', text });
+    const original = hub.attach(key, () => {});
+    original.detach();
+    const stream = watchAgent(hub, key, [], true);
+    t.after(() => stream.return());
+    const head = (await stream.next()).value;
+    assert.equal(head.replayMore, true);
+    const reply = await socket.request({ id: 2, op: 'attach', key, replayChunks: true });
+    assert.equal(reply.ok, true);
+    assert.equal(reply.result.replayMore, true);
+    assert.deepEqual(reply.result.events, head.events);
+    const restored = [...head.events];
+    let buffer = '';
+    for (const item of socket.sent.filter(row => row.op === 'events')) {
+      assert.deepEqual((await stream.next()).value, item);
+      assert.equal(item.instanceId, original.instanceId);
+      assert.equal(item.key, key);
+      assert.ok(Buffer.byteLength(JSON.stringify(item)) <= 512 * 1024);
+      const fragment = item.replayFragment;
+      if (fragment) {
+        assert.equal(fragment.offset, buffer.length);
+        assert.ok(fragment.text.isWellFormed());
+        buffer += fragment.text;
+        if (fragment.done) { restored.push(JSON.parse(buffer)); buffer = ''; }
+      } else restored.push(...item.events);
+    }
+    assert.equal(socket.sent.at(-1).replayMore, false);
+    assert.equal(buffer, '');
+    assert.deepEqual(restored, JSON.parse(JSON.stringify(original.events)));
+    assert.equal(restored.find(event => event.type === 'tool.result').text.length, text.length);
+    sessions[0].emit({ type: 'turn.start', turn: 42 });
+    assert.equal((await stream.next()).value.events[0].turn, 42);
+    assert.equal(socket.sent.at(-1).events[0].turn, 42);
+    socket.close();
+  });
   for (const carrier of ['watch', 'channel', 'unary']) {
     test(`${name} ${carrier} rejects an attachment whose session was replaced during capability discovery`, async t => {
       const f = fixture(t, implementation);

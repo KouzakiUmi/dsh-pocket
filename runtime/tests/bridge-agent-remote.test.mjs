@@ -152,6 +152,72 @@ test('slow watch overflow fails only that observer and never closes its session'
   assert.deepEqual(hub.closes, []);
 });
 
+test('negotiated replay separates large retained history from queued live deltas and close', async () => {
+  const { hub, remote } = await fixture(), { key } = await opened(remote);
+  const attach = hub.attach;
+  hub.attach = (...args) => ({ ...attach(...args), instanceId: 'run1', activeTurn: { turnToken: 9 } });
+  const events = Array.from({ length: 28 }, (_, seq) => ({ type: 'notice', seq, text: '字'.repeat(55000) }));
+  hub.emit(key, events);
+  // Same retained data reproduces the legacy refusal even with a fast reader.
+  await assert.rejects(remote.watch({ key }).next(), { code: 'watch-overflow' });
+  assert.equal(hub.observers(key), 0);
+  const stream = remote.watch({ key, replayChunks: true });
+  let { value: frame } = await stream.next();
+  assert.equal(frame.op, 'attached');
+  assert.equal(frame.activeTurn.turnToken, 9);
+  assert.equal(frame.replayMore, true);
+  const history = [...frame.events];
+  assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= 512 * 1024);
+  hub.emit(key, [{ type: 'notice', text: 'live' }]);
+  hub.end(key);
+  while (frame.replayMore) {
+    frame = (await stream.next()).value;
+    assert.equal(frame.op, 'events');
+    assert.equal(frame.key, key);
+    assert.equal(frame.instanceId, 'run1');
+    assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= 512 * 1024);
+    history.push(...frame.events);
+  }
+  assert.equal(frame.replayMore, false);
+  assert.deepEqual(history, [{ type: 'session.ready', sessionId: 's1' }, ...events]);
+  assert.deepEqual((await stream.next()).value.events, [{ type: 'notice', text: 'live' }]);
+  assert.equal((await stream.next()).value.op, 'closed');
+  assert.equal((await stream.next()).done, true);
+  assert.equal(hub.attaches, hub.detaches);
+});
+
+test('chunked watch can be aborted during replay and still enforces live observer bounds', async () => {
+  const { hub, remote } = await fixture(), { key } = await opened(remote);
+  const small = remote.watch({ key, replayChunks: true });
+  const snapshot = (await small.next()).value;
+  assert.equal(snapshot.replayMore, undefined);
+  assert.equal(snapshot.events[0].type, 'session.ready');
+  await small.return();
+  hub.emit(key, [{ type: 'notice', text: 'x'.repeat(600000) }]);
+  for (const action of ['abort', 'return', 'overflow']) {
+    const abort = new AbortController();
+    const stream = remote.watch({ key, replayChunks: true }, abort.signal);
+    assert.equal((await stream.next()).value.replayMore, true);
+    if (action === 'abort') abort.abort();
+    if (action === 'return') await stream.return();
+    if (action === 'overflow') {
+      hub.emit(key, [{ type: 'notice', text: 'x'.repeat(4 * 1024 * 1024) }]);
+      await assert.rejects(stream.next(), { code: 'watch-overflow' });
+    } else assert.equal((await stream.next()).done, true);
+    assert.equal(hub.observers(key), 0);
+  }
+  assert.equal(hub.liveSessions().length, 1);
+  assert.equal(hub.starts.length, 1);
+});
+
+test('a retained event above the reassembly budget fails before publishing a partial snapshot', async () => {
+  const { hub, remote } = await fixture(), { key } = await opened(remote);
+  hub.emit(key, [{ type: 'notice', text: 'x'.repeat(16 * 1024 * 1024) }]);
+  await assert.rejects(remote.watch({ key, replayChunks: true }).next(), { code: 'too-large' });
+  assert.equal(hub.observers(key), 0);
+  assert.equal(hub.liveSessions().length, 1);
+});
+
 test('an already aborted call is not dispatched; an abort after dispatch does not retry', async () => {
   const { hub, remote } = await fixture(), view = await opened(remote), abort = new AbortController();
   abort.abort();

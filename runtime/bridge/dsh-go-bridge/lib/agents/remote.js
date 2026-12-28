@@ -50,7 +50,7 @@ export function createAgentRemote(ctx, { getHub }) {
         if (node) return watchFrames(getHub(), node, [signal, peer.signal]);
         const key = agentString(request?.key, 1024);
         if (!key) throw new AgentError('bad-request', 'key is required');
-        return watchAgent(getHub(), key, [signal, peer.signal]);
+        return watchAgent(getHub(), key, [signal, peer.signal], request.replayChunks === true);
       } catch (error) { throw remoteAgentError(error); }
     },
     async image(request, signal) {

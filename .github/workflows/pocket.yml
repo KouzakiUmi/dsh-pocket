@@ -50,7 +50,7 @@ jobs:
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs runtime/tests/pocket-pi-compaction.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-builtin-acp.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/personal-model-window.test.mjs runtime/tests/agent-host-gateway-translate.test.mjs \
-            runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
+            runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs runtime/tests/agent-host-channel-lifecycle.test.mjs \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-login.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-host-agy-api-keys.test.mjs runtime/tests/agent-host-claude-install.test.mjs runtime/tests/agent-host-install-group.test.mjs \
@@ -483,6 +483,7 @@ jobs:
             --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
             --tests '*LaunchStartTest' --tests '*InitialProbeGateTest' --tests '*SafePolicyTest' \
             --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
+            --tests '*InstallAlertTest' --tests '*Issue75HeapOomTest' \
             --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
             --tests '*LegacyDownloadsTest' --tests '*WebFilePolicyTest' --tests '*SelectedFileBudgetTest' \
             --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \

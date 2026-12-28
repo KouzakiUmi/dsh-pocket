@@ -313,7 +313,7 @@ export function createAgentCommands(hub, {
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {
       const key = str(message.key, 1024) ?? '';
-      return message.feed === true ? hub.view(key) : attach(key);
+      return message.feed === true ? hub.view(key) : attach(key, message.replayChunks === true);
     },
     async close(message) {
       await hub.close(str(message.key, 1024) ?? '');

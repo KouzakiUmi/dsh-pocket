@@ -18,6 +18,7 @@ import { acceptUpgrade } from '../native/ws.js';
 import { AgentError } from './hub.js';
 import { agentString as str, createAgentCommands } from './commands.js';
 import { readAgentImage } from './image-bytes.js';
+import { attachmentFrames } from './watch.js';
 
 export const AGENTS_ROOT = '/dsh-go/v1/agent-backends';
 export const AGENTS_CHANNEL_PATH = `${AGENTS_ROOT}/channel`;
@@ -106,7 +107,7 @@ export function serve(connection, hub) {
   let link;
   const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
   const cancelled = () => new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
-  const attach = async key => {
+  const attach = async (key, replayChunks) => {
     const pending = {};
     attaching.set(key, pending);
     try {
@@ -126,16 +127,32 @@ export function serve(connection, hub) {
         }
       };
       attached.get(key)?.detach();
-      attachment = prepared(message => {
+      const { detach, ...view } = prepared(message => {
         if (!current()) return;
         if (held === null) deliver(message);
         else held.push(message);
       });
+      // The socket needs only the release handle once the replay is delivered.
+      attachment = { detach };
       attached.set(key, attachment);
-      const { detach, ...view } = attachment;
+      const frames = replayChunks ? attachmentFrames(view) : null;
+      let first;
+      try { first = frames ? frames.next().value : view; }
+      catch (error) {
+        attached.delete(key);
+        detach();
+        throw error;
+      }
       // Iterating the array itself: an event held during the flush is flushed too.
-      const release = () => { for (const message of held) deliver(message); held = null; };
-      return { ...view, [SNAPSHOT]: { current, release } };
+      const release = () => {
+        if (frames) for (const frame of frames) {
+          if (!current()) return;
+          push(frame);
+        }
+        for (const message of held) deliver(message);
+        held = null;
+      };
+      return { ...first, [SNAPSHOT]: { current, release } };
     } finally {
       if (attaching.get(key) === pending) attaching.delete(key);
     }
