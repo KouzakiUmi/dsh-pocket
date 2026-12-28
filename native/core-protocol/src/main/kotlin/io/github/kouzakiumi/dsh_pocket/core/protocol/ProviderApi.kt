@@ -47,8 +47,50 @@ private fun providerIssue(error: Exception, headers: Boolean): ProviderIssue = w
     else -> ProviderIssue.Failed
 }
 
+/** Resolve just llm-pi-ai.providers.*.api. Hosts can use inline or referenced Schemastery nodes. */
+private fun JsonObject.advertisesGemini(): Boolean {
+    val refs = this["refs"] as? JsonObject
+    var remaining = 1024
+    fun resolve(address: JsonElement?): JsonObject? {
+        var next = address
+        repeat(9) {
+            if (--remaining < 0) return null
+            val node = next as? JsonObject ?: (next as? JsonPrimitive)?.let { refs?.get(it.content) as? JsonObject }
+                ?: return null
+            if (node.text("type") !in setOf("transform", "lazy")) return node
+            next = node["inner"]
+        }
+        return null
+    }
+    fun fields(address: JsonElement?, depth: Int = 0): Map<String, JsonElement>? {
+        if (depth > 8) return null
+        val node = resolve(address) ?: return null
+        if (node.text("type") == "object") return node["dict"] as? JsonObject
+        if (node.text("type") != "intersect") return null
+        val merged = mutableMapOf<String, JsonElement>()
+        for (item in node["list"] as? JsonArray ?: return null) {
+            merged.putAll(fields(item, depth + 1) ?: return null)
+        }
+        return merged
+    }
+    val root = if (refs == null) this else this["uid"]
+    val providers = resolve(fields(root)?.get("providers")) ?: return false
+    if (providers.text("type") != "dict") return false
+    val api = resolve(fields(providers["inner"])?.get("api")) ?: return false
+    if (api.text("type") == "const") return api.text("value") == ProviderProtocol.Gemini.id
+    if (api.text("type") != "union") return false
+    var found = false
+    for (member in api["list"] as? JsonArray ?: return false) {
+        val choice = resolve(member) ?: return false
+        if (choice.text("type") != "const") return false
+        if (choice.text("value") == ProviderProtocol.Gemini.id) found = true
+    }
+    return found
+}
+
 private class Settings(val sections: Map<String, JsonObject>, val writable: Boolean) {
     val section = sections[namespace]
+    val supportsGemini = (section?.get("schema") as? JsonObject)?.advertisesGemini() == true
     val revision = section?.revision()
     val providers = section?.obj("value")?.obj("providers") ?: JsonObject(emptyMap())
     private val user = section?.obj("user")?.obj("providers").orEmpty()
@@ -97,7 +139,8 @@ private class Settings(val sections: Map<String, JsonObject>, val writable: Bool
         return ProviderProfile(
             id, raw.text("displayName")?.takeIf { it.isNotBlank() } ?: id, api, url, headerNames, entries,
             keyRequired = ref != null, credential = credential, health = health,
-            editable = routeValid && healthyModels && api != null && url.isNotEmpty() && entries.isNotEmpty(),
+            editable = routeValid && healthyModels && api != null && url.isNotEmpty() && entries.isNotEmpty() &&
+                (api != ProviderProtocol.Gemini || supportsGemini),
             removable = routeValid && removable(id),
             contextWindow = raw.positive("defaultContextWindow") ?: 1_000_000,
             maxTokens = raw.positive("defaultMaxTokens") ?: 128_000,
@@ -291,7 +334,7 @@ class ProviderApi(
                 if (row?.removesKey == true && !carrier.allowsEndpoint("credentials/unset")) row.copy(removesKey = false)
                 else row
             },
-            keys[deepSeekRef], defaults, models.await(), accounts,
+            keys[deepSeekRef], defaults, models.await(), accounts, settings.supportsGemini,
         )
     }
 
@@ -364,11 +407,14 @@ class ProviderApi(
 
     suspend fun discover(before: ProviderSnapshot, id: String?, draft: ProviderDraft): ProviderDiscovery {
         requireOwner(before)
+        if (draft.protocol == ProviderProtocol.Gemini && !before.supportsGemini) failProvider(ProviderIssue.Unsupported)
         val previous = id?.let { before.profile(it) ?: failProvider(ProviderIssue.Conflict) }
         val url = normalizedUrl(previous, draft)
         val same = sameTarget(previous, draft, url)
         val key = normalizeProviderKey(draft.key, required = !same || previous?.health == ProviderHealth.MissingKey)
-        val source = if (id == null) JsonObject(emptyMap()) else current(before, id, write = false).raw(id)
+        val data = if (id != null || draft.protocol == ProviderProtocol.Gemini) current(before, id, write = false) else null
+        if (draft.protocol == ProviderProtocol.Gemini && data?.supportsGemini != true) failProvider(ProviderIssue.Unsupported)
+        val source = if (id == null) JsonObject(emptyMap()) else checkNotNull(data).raw(id)
         val headers = resolveProviderHeaders(draft.headers, source.obj("headers"), same)
         suspend fun ask(base: String): ProviderDiscovery {
             val method = if (headers == null) "llm/discoverModels" else "llm/discoverModelsWithHeaders"
@@ -396,7 +442,8 @@ class ProviderApi(
         return try {
             ask(url)
         } catch (error: ProviderFailure) {
-            if (error.issue != ProviderIssue.DiscoveryMissing || draft.protocol == ProviderProtocol.Anthropic ||
+            if (error.issue != ProviderIssue.DiscoveryMissing ||
+                draft.protocol in setOf(ProviderProtocol.Anthropic, ProviderProtocol.Gemini) ||
                 URI(url).rawPath.orEmpty().isNotEmpty()) throw error
             // Only a bare OpenAI endpoint's /models 404 may be retried. Keep all headers.
             ask("$url/v1")
@@ -429,6 +476,10 @@ class ProviderApi(
         if (draft.models.isEmpty()) failProvider(ProviderIssue.NoModels)
         if (draft.models.distinctBy { it.id }.size != draft.models.size) failProvider(ProviderIssue.DuplicateModel)
         val data = current(before, id)
+        if (draft.protocol == ProviderProtocol.Gemini && (!before.supportsGemini || !data.supportsGemini)) {
+            failProvider(ProviderIssue.Unsupported)
+        }
+        val models = draft.models.map { it.forProtocol(draft.protocol) }
         val route = id ?: newProviderId(draft.name, url, data.providers.keys)
         val old = id?.let { data.raw(it) } ?: JsonObject(emptyMap())
         val headers = resolveProviderHeaders(draft.headers, old.obj("headers"), same)
@@ -443,8 +494,9 @@ class ProviderApi(
             if (previous?.protocol != draft.protocol) put("api", draft.protocol.id)
             if (previous?.baseUrl != url) put("baseURL", url)
             if (ref != oldRef && ref != null) put("apiKeyEnv", ref)
-            if (previous?.models != draft.models) putJsonArray("models") {
-                draft.models.forEach { add(it.encode(rawModels[it.id])) }
+            if (previous?.models != models ||
+                draft.protocol == ProviderProtocol.Gemini && previous?.protocol != draft.protocol) putJsonArray("models") {
+                models.forEach { add(it.encode(rawModels[it.id], draft.protocol)) }
             }
             if (headers != null) put("headers", headers)
         }
@@ -466,7 +518,7 @@ class ProviderApi(
             val record = after.raw(route)
             val visible = after.profile(route, emptyMap(), null, emptySet())
             if (visible == null || visible.name != name || visible.protocol != draft.protocol ||
-                visible.baseUrl != url || visible.models != draft.models || after.ref(route) != ref ||
+                visible.baseUrl != url || visible.models != models || after.ref(route) != ref ||
                 record.obj("headers") != (headers ?: old.obj("headers")) ||
                 (key.isNotEmpty() && (ref == null || !after.managedRef(route, ref)))) {
                 failProvider(ProviderIssue.ConfirmFailed)

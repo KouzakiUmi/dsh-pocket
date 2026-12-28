@@ -54,6 +54,7 @@ class ProviderApiTest {
         var failKey = false
         var omitConfigured = false
         var defaults: JsonObject? = null
+        var schema: JsonElement? = null
         var signedIn = true
         var authChange = false
         var afterMutation: suspend () -> Unit = {}
@@ -68,6 +69,7 @@ class ProviderApiTest {
             putJsonArray("namespaces") {
                 add(buildJsonObject {
                     put("ns", "llm-pi-ai")
+                    schema?.let { put("schema", it) }
                     put("revision", revision)
                     putJsonObject("value") { put("providers", JsonObject(routes.toMap())) }
                     putJsonObject("user") { put("providers", JsonObject(routes.toMap())) }
@@ -207,6 +209,41 @@ class ProviderApiTest {
         assertEquals(0, ProviderApi(host).restoreLocalKeys({ true }, { reads++; "fixture" }, { true }))
         assertEquals(0, reads)
         assertTrue(host.requests("credentials/set").isEmpty())
+    }
+
+    @Test fun geminiUsesOnlyAdvertisedProtocolAndFiveWireNamesAcrossAProtocolChange(): Unit = runBlocking {
+        val host = Host().saved()
+        val api = ProviderApi(host)
+        val changed = draft.copy(protocol = ProviderProtocol.Gemini, baseUrl = "https://example.test/models/",
+            models = listOf(ProviderModel("m1", efforts = providerEfforts.toSet())))
+        val legacy = api.load()
+        assertFalse(legacy.supportsGemini)
+        issue(ProviderIssue.Unsupported) { api.discover(legacy, null, changed) }
+        issue(ProviderIssue.Unsupported) { api.save(legacy, route, changed) }
+        assertTrue(host.requests("llm/discoverModels").isEmpty())
+        host.schema = json("""{"uid":0,"refs":{
+            "0":{"type":"object","dict":{"providers":1}},"1":{"type":"dict","inner":2},
+            "2":{"type":"transform","inner":3},"3":{"type":"object","dict":{"api":4}},
+            "4":{"type":"union","list":[5,6]},"5":{"type":"const","value":"openai-completions"},
+            "6":{"type":"const","value":"google-generative-ai"}
+        }}""")
+        val supported = api.load()
+        assertTrue(supported.supportsGemini)
+        host.discovery = { throw DshRemoteException("llm/rejected", "answered 404") }
+        issue(ProviderIssue.DiscoveryMissing) { api.discover(supported, null, changed) }
+        val request = host.requests("llm/discoverModels").single().obj("request")
+        assertEquals("google-generative-ai", request.text("api"))
+        assertEquals("https://example.test", request.text("baseURL"))
+        val schema = host.schema
+        host.schema = json("""{"uid":1,"refs":{"1":{"type":"lazy","inner":1}}}""")
+        issue(ProviderIssue.Unsupported) { api.save(supported, route, changed) }
+        assertTrue(host.requests("settings/mutate").isEmpty())
+        host.schema = schema
+        api.save(supported, route, changed)
+        val saved = host.routes.getValue(route).jsonObject.getValue("models").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(true), saved.obj("compat")["keep"])
+        assertEquals(json("""{"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh"}"""),
+            saved["reasoningEfforts"])
     }
 
     @Test fun createNormalizesAndIsolatesSecretFromRevisionedSettings(): Unit = runBlocking {

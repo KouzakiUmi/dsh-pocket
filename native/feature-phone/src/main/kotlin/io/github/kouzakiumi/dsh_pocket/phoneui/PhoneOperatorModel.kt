@@ -34,6 +34,7 @@ internal fun operatorOptions(target: OperatorTarget, row: ModelInfo, spec: JsonO
     val options = mutableMapOf<String, JsonElement>()
     fun thinking(type: String) = buildJsonObject { put("type", type) }
     when (protocol) {
+        ProviderProtocol.Gemini -> return null
         ProviderProtocol.Anthropic -> {
             var total = minOf(2000, max)
             if (minimum == null) options["thinking"] = thinking("disabled")
@@ -129,6 +130,7 @@ internal fun operatorAnswer(protocol: ProviderProtocol, data: JsonObject): Strin
     fun JsonObject.items(key: String) = (getValue(key) as JsonArray).map { it.jsonObject }
     check("error" !in data || data["error"] == JsonNull)
     val text = when (protocol) {
+        ProviderProtocol.Gemini -> error("Unsupported operator protocol")
         ProviderProtocol.Anthropic -> {
             check(data.opText("stop_reason") == "end_turn" && data.opText("role") == "assistant")
             val content = data.items("content")
@@ -178,6 +180,7 @@ class PhoneOperatorModel internal constructor(
                         receipt: PhoneOperatorRequest? = null): String {
         require(context.length in 1..128_000)
         val protocol = target.protocol
+        require(protocol != ProviderProtocol.Gemini)
         val body = buildJsonObject {
             put("model", choice.model)
             put("stream", false)
