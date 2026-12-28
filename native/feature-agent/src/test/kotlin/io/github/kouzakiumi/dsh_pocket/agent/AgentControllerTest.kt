@@ -324,6 +324,64 @@ class AgentControllerTest {
         assertEquals(1, chat.acceptedCount)
     }
 
+    @Test fun commandHintsAreScopedToOneLoginAndAnExplicitEmptyInventoryWithdrawsThem() {
+        val login = AgentCommandInventory()
+        fun defaults(owner: AgentCommandInventory = login, host: String = "ssh.office") =
+            AgentModeDefaults(host, { null }, { _, _ -> error("must not persist command hints") }, Dispatchers.Unconfined, owner)
+        controller.modeDefaults = defaults()
+        replies["open"] = { attachment().replace("\"capabilities\":{}",
+            """"capabilities":{"commands":[{"name":"review","argumentHint":"private path",
+            "description":"private account"}]}""") }
+        controller.startNew("claude")
+        assertTrue(chat.capabilities.commandsDeclared)
+        controller.modeDefaults = null
+        open()
+        assertTrue(chat.capabilities.commands.isEmpty())
+        controller.modeDefaults = defaults()
+        assertEquals("review", chat.capabilities.commands.single().name)
+        assertEquals("…", chat.capabilities.commands.single().argumentHint)
+        assertNull(chat.capabilities.commands.single().description)
+        assertFalse(chat.capabilities.commandsDeclared)
+        controller.refreshCapabilities()
+        assertEquals("review", chat.capabilities.commands.single().name)
+        controller.modeDefaults = defaults(AgentCommandInventory())
+        assertTrue(chat.capabilities.commands.isEmpty())
+        controller.modeDefaults = defaults(host = "ssh.other")
+        assertTrue(chat.capabilities.commands.isEmpty())
+        controller.modeDefaults = defaults()
+        open("codex")
+        assertTrue(chat.capabilities.commands.isEmpty())
+        open()
+        assertEquals("review", chat.capabilities.commands.single().name)
+        val secondRoute = checkNotNull(defaults().commands("claude"))
+        val snapshot = secondRoute.value
+        secondRoute.value = emptyList()
+        assertTrue(chat.capabilities.commands.isEmpty())
+        secondRoute.value = snapshot
+        assertEquals("review", chat.capabilities.commands.single().name)
+        replies["commands"] = { """{"commands":[]}""" }
+        pushes.tryEmit(events("""{"type":"commands.changed"}"""))
+        assertTrue(chat.capabilities.commandsDeclared)
+        assertTrue(chat.capabilities.commands.isEmpty())
+        assertTrue(secondRoute.value.isEmpty())
+        controller.modeDefaults = defaults()
+        open()
+        assertTrue(chat.capabilities.commands.isEmpty())
+    }
+
+    @Test fun resetRequeriesTheFilteredCommandSourceOnTheReplacementAttachment() {
+        open()
+        val pending = CompletableDeferred<String>()
+        replies["commands"] = { pending.await() }
+        val changed = """{"type":"commands.changed","commands":[{"name":"raw"}]}"""
+        pushes.tryEmit(events(changed))
+        replies["commands"] = { """{"commands":[{"name":"safe"}]}""" }
+        pushes.tryEmit(events(changed).copy(reset = true))
+        assertEquals(2, ops("commands"))
+        pending.complete("""{"commands":[{"name":"stale"}]}""")
+        assertEquals("safe", chat.capabilities.commands.single().name)
+    }
+
     @Test fun onlyTheLatestCommandInventoryOnTheSameAttachmentIsApplied() {
         open()
         val changed = """{"type":"commands.changed"}"""
