@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -144,7 +145,7 @@ fun ChatWelcomeContent(
     val editorial = spec.layout == ThemeEmptyLayout.editorial
     val collapsible = spec.suggestionsDisplay == ThemeSuggestionsDisplay.collapsible
     var expanded by remember(spec) { mutableStateOf(!collapsible) }
-    BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = Alignment(0f, -0.25f)) {
+    BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = BiasAlignment(0f, -0.25f)) {
         val height = maxHeight
         Column(
             Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth().verticalScroll(rememberScrollState())

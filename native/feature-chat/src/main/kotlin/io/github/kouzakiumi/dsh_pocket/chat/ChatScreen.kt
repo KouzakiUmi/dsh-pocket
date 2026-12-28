@@ -572,7 +572,7 @@ fun ChatScreen(
                         if (bandPx <= 0f || size.height <= 0f) return@drawBehind
                         val bandTopY = (size.height - bandPx).coerceAtLeast(0f)
                         val brush = Brush.verticalGradient(
-                            colorStops = veilColorStops(stops, bandTopY, bandPx, size.height, backdropTop, backdropBottom),
+                            colorStops = veilColorStops(stops, bandTopY, bandPx, size.height, backdropTop, backdropBottom).toTypedArray(),
                             startY = bandTopY,
                             endY = size.height,
                         )
@@ -598,7 +598,7 @@ fun ChatScreen(
                         .drawBehind {
                             if (size.height <= 0f) return@drawBehind
                             val brush = Brush.verticalGradient(
-                                colorStops = fadeColorStops,
+                                colorStops = fadeColorStops.toTypedArray(),
                                 startY = 0f,
                                 endY = size.height,
                             )
