@@ -136,7 +136,7 @@ void main() {
     expect(notice, contains('DSH Go 2.1.0'));
     expect(notice, contains('2026-12-18'));
     expect(notice, endsWith(File('../LICENSE').readAsStringSync()));
-    expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.4'));
+    expect(textOf('DeepSeek Harness'), contains('0.4.0-rc.1'));
     expect(textOf('Node.js'), contains(_mit));
   });
 

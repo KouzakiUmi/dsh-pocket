@@ -5,9 +5,9 @@ import 'package:dsh_app/plugins/seams/seams.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('every slot of 0.3.0-rc.4 plus the app surface, keyed by their own key', () {
-    expect(slotCatalogRelease, '0.3.0-rc.4');
-    expect(slotCatalog.length, 153);
+  test('every slot of 0.4.0-rc.1 plus the app surface, keyed by their own key', () {
+    expect(slotCatalogRelease, '0.4.0-rc.1');
+    expect(slotCatalog.length, 162);
     expect(slotInfo('app-cast.overlay')!.policy, SeatPolicy.other);
     expect(slotCatalog.values.where((s) => s.synthetic).map((s) => s.key), [Slots.dshGoPanel]);
     for (final MapEntry(:key, :value) in slotCatalog.entries) {
@@ -15,12 +15,21 @@ void main() {
     }
   });
 
+  test('only session model options get a directly openable page', () {
+    final options = slotInfo(Slots.modelOptions)!;
+    expect(options.scope, SlotScope.session);
+    expect(options.policy, SeatPolicy.p1ViewPage);
+    expect(Slots.seated, contains(Slots.modelOptions));
+    expect(slotInfo(Slots.modelPane)!.policy.islands, isEmpty);
+    expect(Slots.seated, isNot(contains(Slots.modelPane)));
+  });
+
   test('the table matches the extracted catalog', () {
     // Extracted from DSH's client runner (docs/design/plugin-seams.md, appendix A);
     // key / kind / scope / replaceRisk only. A DSH bump brings a new extract.
     final file = File('test/plugins/seams/fixtures/slot-catalog-$slotCatalogRelease.json');
     final rows = (jsonDecode(file.readAsStringSync()) as List).cast<Map<String, Object?>>();
-    expect(rows.length, 152);
+    expect(rows.length, 161);
     expect(
       rows.map((row) => row['key']).toSet(),
       slotCatalog.values.where((info) => !info.synthetic).map((info) => info.key).toSet(),
@@ -38,7 +47,7 @@ void main() {
     }
   });
 
-  test('older remote hosts retain their removed owner without adding it to the current catalog', () {
+  test('older remote hosts retain their removed owners without adding them to the current catalog', () {
     final old = (jsonDecode(
       File('test/plugins/seams/fixtures/slot-catalog-0.2.2-rc.1.json').readAsStringSync(),
     ) as List).cast<Map<String, Object?>>();
@@ -48,6 +57,11 @@ void main() {
     expect(info.scope, SlotScope.root);
     expect(info.policy, SeatPolicy.p1MaskedPage);
     expect(info.synthetic, isFalse);
+    expect(slotCatalog, isNot(contains('connectors.actions')));
+    final actions = slotInfo('connectors.actions')!;
+    expect(actions.kind, SlotKind.list);
+    expect(actions.scope, SlotScope.root);
+    expect(actions.policy, SeatPolicy.other);
     expect(slotInfo('unknown.remote.slot'), isNull);
   });
 
@@ -56,6 +70,7 @@ void main() {
     expect(wrappers.map((info) => info.key).toSet(), {
       'conversation.chat.markdown.fence',
       'conversation.hero.frame',
+      'conversation.hero.headline',
       'sidebar.session.action',
     });
     for (final info in wrappers) {
@@ -126,6 +141,7 @@ void main() {
       'sidebar',
       'conversation.header',
       'conversation.composer.bar',
+      'conversation.input.model.teamIcon',
       'conversation.session',
       'main.conversation',
       'shell.leading',
