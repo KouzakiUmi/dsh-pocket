@@ -29,6 +29,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperInlineSection
 import io.github.kouzakiumi.dsh_pocket.settings.readVoiceModeLabel
+import io.github.kouzakiumi.dsh_pocket.settings.rememberSettingsAccount
 import io.github.kouzakiumi.dsh_pocket.ssh.sshBookmarks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +108,19 @@ internal fun SettingsHome(
         !current.safeMode && !current.connecting && current.carrier?.let(current::owns) == true
     }
     val relay = connected?.takeIf { it.relayHost && !it.agentOnly }?.carrier
+    val local = connected?.takeIf { !remote && availability.device && it.managedLocal && !it.agentOnly }
+    val origin = local?.localOrigin
+    val carrier = local?.carrier
+    val login = local?.loginIdentity
+    val appVersion = version
+    val accountOverview = if (local != null && carrier != null && origin != null && appVersion != null) {
+        key(login) {
+            rememberSettingsAccount(carrier, origin, appVersion, strings.locale.tag, local.modelRevision) {
+                local.loginIdentity == login && local.owns(carrier) && !local.connecting &&
+                    !local.safeMode && !local.agentOnly && local.localOrigin == origin
+            }
+        }
+    } else null
     // These are local preferences. Re-read on return from the child pages without probing a host.
     val voice by key(connected?.loginIdentity, relay, strings) {
         produceState<String?>(null, resume) {
@@ -196,9 +210,9 @@ internal fun SettingsHome(
                     DshSettingsRow(
                         if (account == ShellPage.Remote) strings.commonRemoteHost else strings.hubSettingsAccount,
                         Modifier.testTag("settings-overview").heightIn(min = 72.dp),
-                        subtitle = remoteKind?.let { strings.remoteActiveHost(it) },
+                        subtitle = remoteKind?.let { strings.remoteActiveHost(it) } ?: accountOverview?.label,
                         leading = {
-                            DshSettingsIconBadge(tintIndex = 0) {
+                            if (accountOverview != null) accountOverview.Avatar() else DshSettingsIconBadge(tintIndex = 0) {
                                 ChatGlyph(if (account == ShellPage.Remote) 0xe07b else 0xe0b9, color = LocalContentColor.current)
                             }
                         },

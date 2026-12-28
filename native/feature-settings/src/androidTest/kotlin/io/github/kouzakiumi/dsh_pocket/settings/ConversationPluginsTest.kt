@@ -28,6 +28,18 @@ class ConversationPluginsTest {
     private val chat = ConversationPanelEntry("tools", "chat", "Tools", "A", true, false, false)
     private val tab = ConversationPanelEntry("tools", "tab", "Usage", "A", true, true, false)
 
+    @Test fun aPluginPictureNeverLingersWhenTheRowIsReusedForAGlyphOrMissingIcon() {
+        val icon = mutableStateOf<String?>("data:image/png;base64," +
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        compose.setContent { DshTheme(darkTheme = true) { PluginAvatar("tools", "Tools", icon.value) } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("plugin-avatar-image").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { icon.value = "chart" }
+        compose.onNodeWithTag("plugin-avatar-image").assertDoesNotExist()
+        compose.onNodeWithTag("plugin-avatar-glyph").assertIsDisplayed()
+        compose.runOnIdle { icon.value = null }
+        compose.onNodeWithTag("plugin-avatar-initial").assertIsDisplayed()
+    }
+
     @Test fun transparentOverlayLeavesAllTapsOutsideItsReportedControlsToTheChat() {
         val native = AtomicInteger()
         val web = AtomicInteger()

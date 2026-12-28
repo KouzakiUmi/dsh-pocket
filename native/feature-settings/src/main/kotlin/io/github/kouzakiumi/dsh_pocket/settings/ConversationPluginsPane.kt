@@ -295,7 +295,8 @@ internal fun ConversationPluginDetails(
         item {
             DshSettingsSection {
                 panes.panels.forEach { item ->
-                    DshSettingsRow(item.title, modifier = Modifier.testTag(item.key), leading = { PluginIcon(20) },
+                    DshSettingsRow(item.title, modifier = Modifier.testTag(item.key),
+                        leading = { PluginAvatar(item.pkg, item.source, item.icon) },
                         onClick = { selected = item })
                 }
                 panes.pages.forEach { page -> ConversationPageLink(page, strings, onWeb, onPage) }
@@ -309,7 +310,8 @@ private fun ConversationPageLink(
     page: ConversationWebPage, strings: L10n, onWeb: (String?) -> Unit, onPage: ((ConversationWebPage) -> Unit)?,
 ) {
     DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = if (onPage == null || page.webOnly) strings.commonWeb else null,
-        leading = { PluginIcon(20) }, onClick = { if (onPage != null) onPage(page) else onWeb(if (page.global) page.pkg else null) })
+        leading = { PluginAvatar(page.pkg, page.title, page.icon) },
+        onClick = { if (onPage != null) onPage(page) else onWeb(if (page.global) page.pkg else null) })
 }
 
 @Composable
@@ -335,7 +337,7 @@ internal fun ConversationPluginContent(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                panes.panels.forEach { panel -> PaneChip(panel.key, panel.title, selected == panel, select) }
+                panes.panels.forEach { panel -> PaneChip(panel.key, panel.title, selected == panel, select, panel) }
                 if (panes.web) PaneChip("plugins", strings.hubPlugins, selected == null, select)
             }
         }
@@ -347,7 +349,9 @@ internal fun ConversationPluginContent(
 }
 
 @Composable
-private fun PaneChip(id: String, title: String, selected: Boolean, select: (String) -> Unit) {
+private fun PaneChip(
+    id: String, title: String, selected: Boolean, select: (String) -> Unit, panel: ConversationPanelEntry? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
     CompositionLocalProvider(LocalContentColor provides if (selected) colors.onSurface else colors.onSurfaceVariant) {
@@ -362,7 +366,7 @@ private fun PaneChip(id: String, title: String, selected: Boolean, select: (Stri
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            PluginIcon(16)
+            if (panel == null) PluginIcon(16) else PluginAvatar(panel.pkg, panel.source, panel.icon, 20)
             Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
@@ -413,6 +417,7 @@ private fun ConversationWebLinks(
                 panes.sources.forEach { bundle ->
                     DshSettingsRow(strings.commonSettings, modifier = Modifier.testTag("chat-plugins-settings|${bundle.name}"),
                         value = if (panes.sources.size > 1) bundle.title(strings.locale.tag) else null,
+                        leading = { PluginAvatar(bundle.name, bundle.title(strings.locale.tag), bundle.meta?.icon) },
                         onClick = { onWeb(bundle.name) })
                     DshSettingsDivider()
                 }

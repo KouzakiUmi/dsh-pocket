@@ -537,6 +537,7 @@ internal fun PluginSettingsContent(
                                 DshSettingsSwitchRow(
                                     title = strings.commonEnable,
                                     subtitle = bundle.summary(locale),
+                                    leading = { PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon, 40) },
                                     checked = bundle.enabled,
                                     onCheckedChange = { enabled -> onToggleBundle(bundle.name, enabled) },
                                     enabled = "bundle:${bundle.name}" !in state.busyKeys,
@@ -547,6 +548,8 @@ internal fun PluginSettingsContent(
                     }
                     item(key = "detail-info") {
                         DshSettingsSection(title = strings.pluginsDetailsTitle) {
+                            if (!canToggleDetail) DshSettingsRow(bundle.name, subtitle = bundle.summary(locale),
+                                leading = { PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon, 40) })
                             DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
                             DshSettingsDivider()
                             DetailRow(strings.pluginsSource, bundle.source ?: bundle.availability)
@@ -771,6 +774,7 @@ private fun BundleListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
+        PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon, 40)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = bundle.title(locale),
@@ -831,6 +835,7 @@ private fun PluginEntryListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
+        PluginAvatar(entry.moduleName.ifBlank { entry.entryId }, entry.title(locale), entry.meta?.icon)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title(locale),

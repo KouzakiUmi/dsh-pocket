@@ -138,6 +138,20 @@ class PluginSettingsLogicTest {
     }
 
 
+    @Test fun marketIconsResolveAgainstTheSelectedMirrorAndOnlyAcceptBoundedPictures() {
+        val index = Json.parseToJsonElement("""{"format":1,"plugins":[
+            {"name":"pkg","icon":"icons/pkg.webp","versions":[{"version":"1.1.0","publishTimestamp":1,"source":{"type":"npm"}}]}
+        ]}""").jsonObject
+        val entry = parseMarket(index, null, "en", "2.3.31", "https://mirror.example.org/catalog/index.json").single()
+        assertEquals("https://mirror.example.org/catalog/icons/pkg.webp", entry.icon)
+        assertEquals("data:image/png;base64,YQ==", pluginPicture("data:image/png;base64,YQ=="))
+        assertNull(pluginPicture("data:image/svg+xml;base64,YQ=="))
+        assertNull(pluginPicture("data:image/png;base64,broken"))
+        assertNull(pluginPicture("data:image/jpeg;base64," + "A".repeat(43692)))
+        assertNull(pluginPicture("http://cdn.example.org/a.png"))
+        assertNull(pluginPicture("content://local/avatar"))
+    }
+
     @Test
     fun marketUpdateRequiresPinnedIntegrityAndUnchangedInventoryBeforeRemoval(): Unit = runBlocking {
         val index = Json.parseToJsonElement(

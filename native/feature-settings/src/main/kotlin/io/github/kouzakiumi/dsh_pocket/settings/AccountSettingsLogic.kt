@@ -95,7 +95,7 @@ internal class AccountView(
     }
 }
 
-internal class AccountProfile(val id: String?, val name: String?, val contact: String?)
+internal class AccountProfile(val id: String?, val name: String?, val contact: String?, val avatarUrl: String? = null)
 internal class AccountWallets(
     val recharge: List<String>,
     val bonus: List<String>,
@@ -190,7 +190,8 @@ internal class AccountService(
         val reply = rpc("account/getProfile", clientArgs()).presetObject()
         requirePreset(reply.textField("status") == "ready")
         val user = reply["value"].presetObject()
-        AccountProfile(user.textField("id"), user.textField("name"), user.textField("contact")?.takeIf { '*' in it })
+        AccountProfile(user.textField("id"), user.textField("name")?.trim(),
+            user.textField("contact")?.trim()?.takeIf { '*' in it }, avatarUrl(user.textField("avatarUrl", 4096)?.trim()))
     }
 
     suspend fun balance(): AccountWallets? = host.optional {
