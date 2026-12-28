@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
+import io.github.kouzakiumi.dsh_pocket.agent.AgentCommandKind
 import io.github.kouzakiumi.dsh_pocket.agent.AgentTimelineSnapshot
 import io.github.kouzakiumi.dsh_pocket.agent.AgentUsage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -17,6 +18,44 @@ class AgentCommandsTest {
             AgentCommand("status"), AgentCommand("review"), AgentCommand("bad name"), AgentCommand("/inject")),
         compact = true, init = true, login = true,
     )
+
+    @Test fun directSubmissionUsesOnlyExactNamesAndDoesNotLeakUnavailableActions() {
+        val other = AgentBackendInfo("claude", "Claude", false, true, oauth = "missing")
+        val host = AgentChat("codex", capabilities = AgentSessionCapabilities(commands = listOf(
+            AgentCommand("model-preview"), AgentCommand("model"), AgentCommand("Review-PR"),
+            AgentCommand("Review", argumentHint = "<PR>"), AgentCommand("review"), AgentCommand("terminal"),
+        )))
+        val rows = agentCommands(strings, host, other, terminalSupported = false)
+        assertEquals(AgentCommandKind.App, agentCommandKind(rows, "SETTINGS"))
+        assertEquals(AgentCommandKind.App, agentCommandKind(rows, "new"))
+        assertEquals(AgentCommandKind.App, agentCommandKind(rows, "clear"))
+        assertEquals("clear", agentCommandMatches(withAgentAlias(strings, rows, "clear"), "clear").first().name)
+        assertEquals(AgentCommandKind.Unsupported, agentCommandKind(rows, "channel"))
+        assertEquals(AgentCommandKind.Unsupported, agentCommandKind(rows, "login"))
+        assertEquals(AgentCommandKind.Unsupported, agentCommandKind(rows, "terminal"))
+        assertEquals(AgentCommandKind.Unsupported, agentCommandKind(rows, "model"))
+        assertTrue(agentCommandMatches(rows, "model").isEmpty())
+        assertEquals(AgentCommandKind.Unknown, agentCommandKind(rows, "modeled"))
+        assertEquals(AgentCommandKind.Unknown, agentCommandKind(rows, "rev"))
+        assertEquals(AgentCommandKind.Vendor, agentCommandKind(rows, "review-pr"))
+        assertEquals(AgentCommandKind.Argument, agentCommandKind(rows, "review"))
+        assertEquals("Review", agentCommandMatches(rows, "review").first().name)
+        assertEquals(1, rows.count { it.name.equals("review", true) })
+    }
+
+    @Test fun agentPaletteUsesTheCaretAndNeverReopensTheHintForWrittenArguments() {
+        fun query(text: String, caret: Int = text.length) = AgentPickerInput(text, caret).query()
+        assertEquals("", query("/"))
+        assertEquals("re", query("  /reexisting draft", 5))
+        assertEquals("review ", query("/review "))
+        assertNull(query("/review argument"))
+        assertNull(query("/review argument", 8))
+        assertEquals("review", query("/review argument", 7))
+        assertNull(query("/review\n"))
+        assertNull(query("prompt /status"))
+        assertNull(query("/status", 0))
+        assertNull(query("/status", 8))
+    }
 
     @Test fun capacityAloneNeverCreatesAContextActionAndVendorUsageCanStillRun() {
         val host = AgentBackendInfo("acp:probe", "Probe", true, true, auth = "ok")
