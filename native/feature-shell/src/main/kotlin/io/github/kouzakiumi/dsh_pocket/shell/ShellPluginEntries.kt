@@ -5,6 +5,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostPage
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostDirectory
@@ -34,9 +35,17 @@ internal class PluginEntrySession {
         val web = StablePluginWeb()
         val directory = PluginHostDirectory()
     }
-    var grant by mutableStateOf(Grant())
-        private set
-    fun renew() { grant = Grant() }
+    private var active by mutableStateOf<Grant?>(Grant())
+
+    fun grant(status: ChatHomeStatus): Grant? =
+        active?.takeUnless { status == ChatHomeStatus.SignInRequired }
+
+    fun renew() {
+        // A late workspace update cannot restore a refused login. Signing in creates a new Host.
+        if (active != null) active = Grant()
+    }
+
+    fun retire() { active = null }
 }
 
 /** Keep one PluginWebHost per login: callers that key composition on web identity must not
@@ -93,11 +102,10 @@ internal fun rememberPluginEntries(
 ): PluginEntries? {
     val carrier = model?.carrier ?: return null
     val login = model.loginIdentity ?: return null
-    val session = model.pluginEntrySession ?: return null
-    val grant = session.grant
+    val grant = model.pluginEntryGrant ?: return null
     val owner = model.pluginPreferenceHost ?: return null
     if (model.agentOnly || model.safeMode) return null
-    fun current() = session.grant === grant && model.loginIdentity === login && model.owns(carrier) &&
+    fun current() = model.pluginEntryGrant === grant && model.loginIdentity === login && model.owns(carrier) &&
         model.pluginPreferenceHost == owner && !model.safeMode && !model.agentOnly
     val activeWeb = rememberStablePluginWeb(model, carrier, grant.web)
     var page by remember(login, carrier, owner, grant) { mutableStateOf<PluginHostPage?>(null) }

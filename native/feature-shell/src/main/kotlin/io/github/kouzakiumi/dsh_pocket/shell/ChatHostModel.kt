@@ -218,7 +218,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun stayOnLogin() { firstLogin = false }
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
-    internal val pluginEntrySession get() = host?.pluginEntries
+    internal val pluginEntryGrant get() = host?.pluginEntries?.grant(status)
     val voiceModel get() = host?.voiceModel
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
@@ -306,7 +306,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
     val safeMode get() = host?.run?.safeMode == true
-    fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
+    fun pluginWeb(source: DshCarrier) = host?.takeIf {
+        it.carrier === source && it.pluginEntries.grant(status) != null
+    }?.connection?.pluginWeb()
     fun gistSession(source: DshCarrier) = host?.takeIf { it.carrier === source && it.current() }?.gist
     fun voiceAccount(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.voiceAccount()
     var modelRevision by mutableIntStateOf(0)
@@ -732,6 +734,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         shortcutStrings = null
         host?.childDrafts?.close()
         host?.agentDirectory?.retire()
+        host?.pluginEntries?.retire()
         host?.agentDrafts?.close()
         host?.gist?.clear()
         if (signOut) host?.view?.state?.signOut()
@@ -875,6 +878,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (selection != null) return
         status = ChatHomeStatus.SignInRequired
         host?.agentDirectory?.retire()
+        host?.pluginEntries?.retire()
         host?.catalog?.retire()
         host?.voiceModel?.close()
         stopDirectory()

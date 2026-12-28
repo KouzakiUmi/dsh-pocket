@@ -821,18 +821,29 @@ private fun HostDestinations(
         }
         composable<PluginSettingsPage> { entry ->
             val route = entry.toRoute<PluginSettingsPage>()
-            val web = rememberStablePluginWeb(model, carrier)
-            PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
-                local = model.managedLocal, web = web, safeMode = model.safeMode,
-                relay = model.relayHost,
-                restart = pluginRestart(model.engine) {
-                    nav.currentBackStackEntry === entry && model.owns(carrier) && model.managedLocal && !model.safeMode
-                },
-                linked = route.plugin, initialBundle = route.initialBundle, preferenceHost = model.pluginPreferenceHost,
-                sessionId = model.selection?.id, localDirect = model.localDirect,
-                onConnectors = {
-                    if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(McpSettingsPage)
-                })
+            val grant = model.pluginEntryGrant
+            if (grant == null) {
+                LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
+                return@composable
+            }
+            // PluginSettings remembers its gateway. Replace the gateway and its Web bridge together.
+            key(grant) {
+                fun current() = model.pluginEntryGrant === grant && model.owns(carrier)
+                val web = rememberStablePluginWeb(model, carrier)
+                PluginSettings(carrier, strings, onBack = {
+                    if (nav.currentBackStackEntry === entry && current()) back()
+                }, current = ::current,
+                    local = model.managedLocal, web = web, safeMode = model.safeMode,
+                    relay = model.relayHost,
+                    restart = pluginRestart(model.engine) {
+                        nav.currentBackStackEntry === entry && current() && model.managedLocal && !model.safeMode
+                    },
+                    linked = route.plugin, initialBundle = route.initialBundle, preferenceHost = model.pluginPreferenceHost,
+                    sessionId = model.selection?.id, localDirect = model.localDirect,
+                    onConnectors = {
+                        if (nav.currentBackStackEntry === entry && current()) nav.navigate(McpSettingsPage)
+                    })
+            }
         }
         composable<MediaSettingsPage> { entry ->
             MediaSettings(carrier, strings, back, current = { model.owns(carrier) }, onPlugins = {

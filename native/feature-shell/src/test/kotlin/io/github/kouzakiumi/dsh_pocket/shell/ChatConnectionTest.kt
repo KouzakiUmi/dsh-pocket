@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
@@ -166,18 +167,43 @@ class ChatConnectionTest {
 
     @Test fun sameCarrierGrantReplacementInvalidatesThePluginDirectoryAndWebBridgeTogether() {
         val session = PluginEntrySession()
-        val first = session.grant
-        val allowed = { session.grant === first }
+        val first = checkNotNull(session.grant(ChatHomeStatus.Ready))
+        val allowed = { session.grant(ChatHomeStatus.Ready) === first }
         val oldWeb = io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost(12345, "old-grant")
         assertSame(oldWeb, first.web.accept(oldWeb))
         assertTrue(allowed())
         session.renew()
         assertFalse(allowed())
-        assertNotSame(first.directory, session.grant.directory)
-        assertNull(session.grant.web.locked)
+        val replacement = checkNotNull(session.grant(ChatHomeStatus.Ready))
+        assertNotSame(first.directory, replacement.directory)
+        assertNull(replacement.web.locked)
         // A late completion from the old grant cannot install the old bridge in the new one.
         first.web.accept(oldWeb)
-        assertNull(session.grant.web.locked)
+        assertNull(replacement.web.locked)
+    }
+
+    @Test fun directorySignInRefusalBlocksPluginReentryUntilANewLoginEvenOnALiveCarrier() {
+        val session = PluginEntrySession()
+        var status = ChatHomeStatus.Ready
+        val grant = checkNotNull(session.grant(status))
+        val oldWeb = io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost(12345, "old-grant")
+        assertSame(oldWeb, grant.web.accept(oldWeb))
+        val captured = { session.grant(status) === grant }
+        // A normal reload or temporary failure is not a revoked login.
+        assertSame(grant, session.grant(ChatHomeStatus.Loading))
+        assertSame(grant, session.grant(ChatHomeStatus.Failed))
+        assertTrue(captured())
+        status = ChatHomeStatus.SignInRequired
+        assertFalse(captured())
+        assertNull(session.grant(status))
+        session.retire()
+        status = ChatHomeStatus.Ready
+        session.renew()
+        assertFalse(captured())
+        assertNull(session.grant(status))
+        val replacement = checkNotNull(PluginEntrySession().grant(status))
+        assertNotSame(grant.directory, replacement.directory)
+        assertNull(replacement.web.locked)
     }
 
     @Test fun stablePluginWebLocksFirstNonNullBridgeAndNeverReplacesIt() {
