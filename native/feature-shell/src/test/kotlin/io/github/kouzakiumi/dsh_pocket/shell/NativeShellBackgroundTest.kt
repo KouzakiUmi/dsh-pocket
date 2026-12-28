@@ -158,6 +158,58 @@ class NativeShellBackgroundTest {
         assertTrue(NativeShellBackgroundPolicy.serviceNeeded(connected = true, activityVisible = false))
     }
 
+    @Test fun homeDuringManagedWorkKeepsTheEngineAsSoleForegroundService() {
+        val state = NativeShellServiceState()
+        state.onActivityVisible(true, engineRunning = true)
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        state.onWorkActive(true)
+        repeat(2) {
+            assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false, engineRunning = true))
+            assertFalse(state.activityVisible)
+            assertTrue(state.connected)
+            assertTrue(state.workActive)
+            assertFalse(state.serviceNeeded())
+            assertFalse(state.wakeLockNeeded())
+            assertNull(state.pendingStart)
+            assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true, engineRunning = true))
+        }
+    }
+
+    @Test fun aLiveLoginCanLoseAndRegainEngineProtectionWhileStillHidden() {
+        val state = NativeShellServiceState()
+        state.onActivityVisible(false, engineRunning = true)
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        state.onWorkActive(true)
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false, engineRunning = false))
+        val first = checkNotNull(state.pendingStart)
+        assertTrue(state.wakeLockNeeded())
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false, engineRunning = true))
+        assertFalse(state.onServiceStarted(first))
+        assertFalse(state.wakeLockNeeded())
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false, engineRunning = false))
+        assertTrue(state.onServiceStarted(checkNotNull(state.pendingStart)))
+        assertEquals(NativeShellServiceAction.STOP_SELF, state.onActivityVisible(false, engineRunning = true))
+        assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
+        assertFalse(state.wakeLockNeeded())
+        assertTrue(state.workActive)
+        state.onStop()
+        // The next standalone login cannot inherit the previous engine's coverage or work.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onStart())
+        assertFalse(state.wakeLockNeeded())
+    }
+
+    @Test fun restoredEngineProtectionRetiresARejectedShellStartAndItsRetry() {
+        val state = NativeShellServiceState()
+        state.onStart()
+        state.onActivityVisible(false)
+        val rejected = checkNotNull(state.pendingStart)
+        state.onStartFailed(rejected)
+        assertEquals(rejected, state.failure.value)
+        state.onActivityVisible(true, engineRunning = true)
+        assertNull(state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(rejected))
+    }
+
     @Test fun wakeLockRequiresHiddenConnectedShellAndActiveWork() {
         assertFalse(
             NativeShellBackgroundPolicy.wakeLockNeeded(
