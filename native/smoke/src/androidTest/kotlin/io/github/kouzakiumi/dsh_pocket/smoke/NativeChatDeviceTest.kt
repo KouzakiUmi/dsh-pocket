@@ -1376,6 +1376,18 @@ class NativeChatDeviceTest {
                 assertDraft("")
                 assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
 
+                // Exercise the actual embedded route, not a standalone AgentScreen supplied with a test picker.
+                // A plain /status must open this Agent's details and never reach the host as a prompt.
+                node("composer-field").performTextReplacement("/status")
+                node("composer-candidates").assertIsDisplayed()
+                enabledNode("composer-primary").performClick()
+                node("agent-details").assertIsDisplayed()
+                node("agent-pane-close").performClick()
+                compose.waitUntil(10_000) { gone("agent-details") && gone("composer-candidates") }
+                assertDraft("")
+                assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") })
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+
                 openHostPicker()
                 enabledNode("switcher-agent-claude").assertIsSelected()
                 enabledNode("switcher-dsh").assertIsNotSelected().performScrollTo().assertIsDisplayed().performClick()
