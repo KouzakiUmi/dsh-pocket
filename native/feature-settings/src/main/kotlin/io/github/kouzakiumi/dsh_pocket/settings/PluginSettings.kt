@@ -223,6 +223,13 @@ fun PluginSettings(
             if (change == null && current()) change = it
         }
     } else {
+        val detail = state.page as? PluginScreenPage.Detail
+        val extensions = if (detail != null && web != null && !safeMode && state.error == null && !state.loading) {
+            state.bundles.firstOrNull { it.name == detail.bundleName && it.canOpenInPane() }?.let { bundle ->
+                val pane = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
+                rememberPluginDetailCatalog(pane, bundle, web, current)
+            }
+        } else null
         val closeDetail = (initialBundle != null && state.page is PluginScreenPage.Detail) ||
             (initialConfig != null && state.page is PluginScreenPage.Config && !state.configSaving)
         BackHandler(enabled = state.page != PluginScreenPage.List) {
@@ -245,7 +252,7 @@ fun PluginSettings(
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = { bundle ->
                 ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true)
-                if (web != null && !safeMode) PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current, { seam = it }) {
+                if (extensions != null && extensions.bundle == bundle) PluginDetailExtensions(extensions, strings, current, { seam = it }) {
                     if (it == PluginWebPlace.Plugins) island = bundle.name else webPlace = it
                 }
             },

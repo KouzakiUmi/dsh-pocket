@@ -11,7 +11,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
@@ -77,36 +76,61 @@ internal fun JsonObject.pluginWebPlaces(pkg: String, overlaySeated: Boolean = fa
     }.distinct().sorted()
 }
 
-@Composable
-internal fun PluginDetailExtensions(
-    carrier: DshCarrier, bundle: PluginBundle, strings: L10n, local: Boolean, preferenceHost: String?,
-    web: PluginWebHost, current: () -> Boolean, page: (PluginSeam) -> Unit, open: (PluginWebPlace) -> Unit,
+internal class PluginDetailCatalog(
+    val scope: PaneScope, val bundle: PluginBundle, val web: PluginWebHost, val prefs: FlutterSharedPrefsStore,
 ) {
-    val scope = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
+    var retry by mutableIntStateOf(0)
+    var failed by mutableStateOf(false)
+    var plugins by mutableStateOf<ConversationPlugins?>(null)
+    var hidden by mutableStateOf<String?>(null)
+}
+
+// The catalog belongs to the open detail, even when its lazy item is recycled.
+// Keep action handlers and live panel streams scoped to the mounted item below.
+@Composable
+internal fun rememberPluginDetailCatalog(
+    scope: PaneScope, bundle: PluginBundle, web: PluginWebHost, current: () -> Boolean,
+    read: suspend (PresetHost) -> ConversationPlugins = { host ->
+        web.conversationPlugins(scope.local, scope.locale, listOf(bundle), scope.version, true, host::live)
+    },
+): PluginDetailCatalog {
     val context = LocalContext.current
-    val prefs = remember(context) { FlutterSharedPrefsStore(context) }
-    val pkg = bundle.name
-    key(scope, web, bundle) {
-        val host = rememberPaneHost(carrier, current)
-        var retry by remember { mutableIntStateOf(0) }
-        var failed by remember { mutableStateOf(false) }
-        var catalog by remember { mutableStateOf<ConversationPlugins?>(null) }
-        var hidden by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(retry, pluginSurfaceRevision.longValue) {
-            failed = false
+    return key(scope, web, bundle, context) {
+        val host = rememberPaneHost(scope.owner.carrier, current)
+        val catalog = remember { PluginDetailCatalog(scope, bundle, web, FlutterSharedPrefsStore(context)) }
+        LaunchedEffect(catalog.retry, pluginSurfaceRevision.longValue) {
+            catalog.failed = false
             try {
                 host.verify()
-                hidden = withContext(Dispatchers.IO) { prefs.string(SURFACE_KEY) }
-                catalog = web.conversationPlugins(local, scope.locale, listOf(bundle), scope.version, true, host::live)
+                val hidden = withContext(Dispatchers.IO) { catalog.prefs.string(SURFACE_KEY) }
                 host.verify()
+                catalog.hidden = hidden
+                val plugins = read(host)
+                host.verify()
+                catalog.plugins = plugins
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (host.live()) failed = true
+                if (host.live()) catalog.failed = true
             }
         }
-        if (failed) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = { retry++ })
-        catalog?.let { all ->
+        catalog
+    }
+}
+
+@Composable
+internal fun PluginDetailExtensions(
+    catalog: PluginDetailCatalog, strings: L10n, current: () -> Boolean,
+    page: (PluginSeam) -> Unit, open: (PluginWebPlace) -> Unit,
+) {
+    val scope = catalog.scope
+    val bundle = catalog.bundle
+    val prefs = catalog.prefs
+    val pkg = bundle.name
+    key(catalog) {
+        val host = rememberPaneHost(scope.owner.carrier, current)
+        if (catalog.failed) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = { catalog.retry++ })
+        catalog.plugins?.let { all ->
             val surfaces = linkedMapOf(
                 "composer.actions" to strings.plugslotsSurfaceComposerActions,
                 "message.actions" to strings.plugslotsSurfaceMessageActions,
@@ -121,7 +145,7 @@ internal fun PluginDetailExtensions(
                 else all.actions.any { it.surface == name }
             }
             val owner = scope.preferenceHost
-            val runtime = rememberPluginRuntime(host, scope, web, strings, all)
+            val runtime = rememberPluginRuntime(host, scope, catalog.web, strings, all)
             val jobs = rememberCoroutineScope()
             var saving by remember { mutableStateOf(false) }
             val voice = all.media[pkg]?.features?.contains("voice") == true
@@ -138,7 +162,7 @@ internal fun PluginDetailExtensions(
                 }
                 if ((surfaces.isNotEmpty() || voice) && owner != null) DshSettingsSection(title = strings.plugslotsNativeUi) {
                     for ((surface, title) in surfaces) {
-                        val enabled = pkg !in hiddenConversationPanels(hidden, owner, surface)
+                        val enabled = pkg !in hiddenConversationPanels(catalog.hidden, owner, surface)
                         DshSettingsSwitchRow(title, enabled, { on ->
                             if (!saving && host.live()) {
                                 saving = true
@@ -150,7 +174,7 @@ internal fun PluginDetailExtensions(
                                             check(prefs.putString(SURFACE_KEY, next))
                                             next
                                         }
-                                        hidden = next
+                                        catalog.hidden = next
                                         pluginSurfaceRevision.longValue++
                                     } catch (cancel: CancellationException) {
                                         throw cancel
@@ -173,7 +197,7 @@ internal fun PluginDetailExtensions(
                         }
                     }, Modifier.testTag("native-switch-voice"), enabled = !saving)
                 }
-                if (pkg !in hiddenConversationPanels(hidden, owner)) {
+                if (pkg !in hiddenConversationPanels(catalog.hidden, owner)) {
                     all.pluginPanels.forEach { panel ->
                         key(panel.key) { NativeConversationPanel(panel, runtime, inline = true) }
                     }

@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -30,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -47,6 +51,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
@@ -259,6 +264,56 @@ class PluginSettingsTest {
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("other")).performClick()
         rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
         rule.onNodeWithText("Module 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun extensionCatalogCanFinishOffscreenAndIsRetiredWhenTheLoginChanges() {
+        var carrier by mutableStateOf<DshCarrier>(UnsupportedCarrier())
+        val web = PluginWebHost(0, "unused")
+        val bundle = PluginBundle("tools", enabled = true, installed = true)
+        var first: PresetHost? = null
+        val gate = CompletableDeferred<ConversationPlugins>()
+        val reads = AtomicInteger()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = paneScope(carrier, "", "en", false, "same-host")
+                val catalog = rememberPluginDetailCatalog(scope, bundle, web, { true }) { host ->
+                    if (reads.incrementAndGet() == 1) {
+                        first = host
+                        gate.await()
+                    } else ConversationPlugins()
+                }
+                LazyColumn {
+                    item(key = "native-extensions") {
+                        Column {
+                            Text("Extensions")
+                            PluginDetailExtensions(catalog, en, { true }, {}, {})
+                        }
+                    }
+                    items(60) { Text("Entry $it", Modifier.height(64.dp)) }
+                }
+            }
+        }
+        rule.waitUntil(5_000) { reads.get() > 0 }
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(60)
+        rule.onNodeWithText("Extensions").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(true, first?.live())
+            gate.complete(ConversationPlugins(turnNotes = mapOf("tools" to "summary")))
+        }
+        list.performScrollToIndex(0)
+        rule.onNodeWithTag("native-switch-$TURN_NOTE").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(1, reads.get())
+            carrier = UnsupportedCarrier()
+        }
+        rule.waitUntil(5_000) { reads.get() >= 2 }
+        rule.onNodeWithTag("native-switch-$TURN_NOTE").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(false, first?.live())
+            assertEquals(2, reads.get())
+        }
     }
 
     @Test
