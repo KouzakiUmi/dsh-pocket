@@ -90,6 +90,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.SecondLookSheet
 import io.github.kouzakiumi.dsh_pocket.chat.secondLookAgents
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActions
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -931,13 +932,14 @@ private fun BoxWithConstraintsScope.ChatPage(
                         TextButton({ attachFailed = false }) { Text(strings.commonClose) }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChatComposerActions(leading = {
                     if (!typingLandscape && !welcome && chat.showsMode) {
                         Box(Modifier.widthIn(max = 160.dp)) {
                             AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
                                 onReset = ::resetMode, onOpen = { openControls(permissions = true) })
                         }
                     }
+                }) {
                     if (!details && (!typingLandscape || chat.activity.panel != null)) {
                         AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
                     }
