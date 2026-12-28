@@ -1319,7 +1319,7 @@ private fun HostDestinations(
         }
         composable<LibraryRoute> { entry ->
             SessionLibrary(carrier, strings, back, { id ->
-                if (model.owns(carrier)) {
+                if (model.owns(carrier) && nav.currentBackStackEntry === entry) {
                     model.requestSession(carrier, id)
                     back()
                 }
@@ -2147,6 +2147,14 @@ private fun ChatListContent(
         // Only the pending import belongs to the login. A replacement baseline
         // always retires the old editor, including destructive confirmations.
         val importHost = model.carrier ?: return@Surface
+        fun leaveWorkspacePicker() {
+            chooseWorkspace = false
+            shell.dismissOverlay()
+            managing = false
+            managingWorkspace = null
+            browseFirst = false
+            closePanels()
+        }
         val importWorkspace = WorkspaceImportHost(
             importHost, strings, managing, workspace?.workspaces,
             current = { model.owns(importHost) },
@@ -2156,10 +2164,9 @@ private fun ChatListContent(
             onOpen = { row, id ->
                 model.workspaceActions?.let { actions ->
                     model.filterWorkspace(actions, row.workspaceId)
+                    selectEngine(null)
                     model.open(id)
-                    managing = false
-                    managingWorkspace = null
-                    browseFirst = false
+                    leaveWorkspacePicker()
                 }
             },
         )
@@ -2168,9 +2175,7 @@ private fun ChatListContent(
                 WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace, managingWorkspace,
                     onNewConversation = { row ->
                         if (model.startWorkspaceChat(workspaceActions, row)) {
-                            managing = false
-                            managingWorkspace = null
-                            closePanels()
+                            leaveWorkspacePicker()
                         }
                     }) {
                     managing = false

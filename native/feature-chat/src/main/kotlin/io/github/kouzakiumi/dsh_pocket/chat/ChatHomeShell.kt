@@ -156,7 +156,11 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
 
     /** A compact list can cover the chat while it is still receiving events. */
     internal var closeRequested by mutableStateOf(false)
-    fun dismissOverlay() { if (overlayVisible) closeRequested = true }
+    internal var pickingWorkspace by mutableStateOf(false)
+    fun dismissOverlay() {
+        pickingWorkspace = false
+        if (overlayVisible) closeRequested = true
+    }
 
     var overlayVisible: Boolean by mutableStateOf(false)
         internal set
@@ -388,7 +392,8 @@ fun ChatHomeShell(
             hostLabel = hostLabel,
             // Picking the current host or dismissing its sheet leaves the drawer in place.
             onSwitchHost = onSwitchHost,
-            onOpenLibrary = leave(onOpenLibrary),
+            // Search is a picker. Only a confirmed result dismisses the drawer.
+            onOpenLibrary = onOpenLibrary,
             webMode = webMode,
             onSwitchWeb = leave(onSwitchWeb),
             onCalendar = onCalendar, todayPending = todayPending,
@@ -398,12 +403,7 @@ fun ChatHomeShell(
             onSettingsSearch = leave(onSettingsSearch),
             onOpenFeatures = leave(onOpenFeatures),
             onAddWorkspace = onAddWorkspace,
-            onWorkspaceLongPress = onWorkspaceLongPress?.let { open ->
-                { row ->
-                    closeDrawer()
-                    open(row)
-                }
-            },
+            onWorkspaceLongPress = onWorkspaceLongPress,
             engineOptions = engineOptions,
             engineChosenId = engineChosenId,
             agentList = agentList,
@@ -533,7 +533,7 @@ private fun Sidebar(
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)?,
     closeDrawer: () -> Unit,
 ) {
-    var pickingWorkspace by remember(state) { mutableStateOf(false) }
+    var pickingWorkspace by state::pickingWorkspace
     val selecting = selection?.selected != null
     val visibleIds = remember(groups) { groups.selectableIds() }
     val workspaceBar = workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null
@@ -1167,7 +1167,9 @@ fun ChatHomeWorkspaceSheet(
                         WorkspaceChoice(
                             workspace.drawerTitle(labels.defaultWorkspace), 0xe089, "home-workspace-${workspace.workspaceId}",
                             selectedId == workspace.workspaceId, path, count,
-                            onLongPress = onWorkspaceLongPress?.let { open -> { finish { open(workspace) } } },
+                            onLongPress = onWorkspaceLongPress?.let { open ->
+                                { if (!dismissed && scope.isActive) open(workspace) }
+                            },
                         ) { finish { onSelected(workspace.workspaceId) } }
                     }
                 }

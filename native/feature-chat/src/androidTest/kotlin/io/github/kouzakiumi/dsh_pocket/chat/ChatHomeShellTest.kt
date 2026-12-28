@@ -621,10 +621,11 @@ class ChatHomeShellTest {
         row("a").assertIsDisplayed().assertIsSelected()
         tag(ChatHomeTags.Workspace).performClick()
         tag("home-workspace-w").performSemanticsAction(SemanticsActions.OnLongClick)
-        tag("home-workspace-options").assertDoesNotExist()
-        tag(ChatHomeTags.Sidebar).assertDoesNotExist()
+        tag("home-workspace-options").assertIsDisplayed()
+        tag(ChatHomeTags.Sidebar).assertExists()
         compose.runOnIdle { assertNull(state.workspaceId) }
-        openDrawer()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        tag("home-workspace-options").assertDoesNotExist()
         row("a").assertIsDisplayed().assertIsSelected()
         assertEquals(listOf("menu:/tmp/w"), recorded())
     }
@@ -702,15 +703,17 @@ class ChatHomeShellTest {
         assertEquals(listOf("retry"), recorded())
     }
 
-    @Test fun productionSearchAndIdentityBarRouteAndCloseTheCompactDrawer() {
+    @Test fun searchKeepsTheDrawerUntilSelectionWhileTheIdentityBarClosesIt() {
         compose.setContent { Shell(host = true) }
-        for (action in listOf(ChatHomeTags.Library,
-            ChatHomeTags.HostDetails, ChatHomeTags.Features)) {
-            openDrawer()
-            tag(ChatHomeTags.Search).assertDoesNotExist()
-            tag(action).assertIsDisplayed().performClick()
-            tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
-        }
+        openDrawer()
+        tag(ChatHomeTags.Search).assertDoesNotExist()
+        tag(ChatHomeTags.Library).assertIsDisplayed().performClick()
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed()
+        tag(ChatHomeTags.HostDetails).performClick()
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        openDrawer()
+        tag(ChatHomeTags.Features).performClick()
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         openDrawer()
         tag(ChatHomeTags.Host).performClick()
         tag(ChatHomeTags.Sidebar).assertIsDisplayed()

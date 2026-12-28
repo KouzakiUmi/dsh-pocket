@@ -386,6 +386,13 @@ class NativeChatDeviceTest {
                                 else -> return MockResponse().setResponseCode(404)
                             }
                         }
+                        "/api/session/search" -> {
+                            val query = rpc.getJSONObject("payload").getJSONObject("args")
+                                .getJSONObject("request").getString("query")
+                            JSONObject().put("items", JSONArray().apply {
+                                if (query == "needle") put(JSONObject().put("sessionId", "main").put("snippet", "needle"))
+                            })
+                        }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .apply { if (hiveEnabled.get()) put(JSONObject().put("sessionId", "member")) }
                             .put(JSONObject().put("sessionId", "main"))
@@ -627,6 +634,12 @@ class NativeChatDeviceTest {
         node("home-workspace").performClick()
         node("home-workspace-section-1").assert(hasText("Focus"))
         captureFixture("workspaces")
+        node("home-workspace-b").performSemanticsAction(SemanticsActions.OnLongClick)
+        node("workspace-actions").assertIsDisplayed()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("workspace-actions") }
+        node("home-workspace-picker").assertIsDisplayed()
+        node("home-session-main").assertIsSelected()
         node("home-workspace-b").performClick()
         awaitFilter("Beta")
         compose.onNodeWithTag("home-session-main").assertDoesNotExist()
@@ -1392,6 +1405,22 @@ class NativeChatDeviceTest {
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(10_000) { gone("home-sidebar") }
         }
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun drawerSearchCancelReturnsToListAndSelectingTheSameChatClosesIt() = withMainChat(3) {
+        node("composer-field").performTextInput("keep search draft")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-library").performClick()
+        node("session-library-prompt").assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("session-library") }
+        node("home-session-main").assertIsSelected()
+        node("home-library").performClick()
+        node("session-library-search").performTextInput("needle")
+        node("session-library-row:main").performClick()
+        compose.waitUntil(10_000) { gone("session-library") && gone("home-sidebar") }
+        node("composer-field").assert(hasText("keep search draft"))
         assertTrue(prompts.isEmpty())
     }
 

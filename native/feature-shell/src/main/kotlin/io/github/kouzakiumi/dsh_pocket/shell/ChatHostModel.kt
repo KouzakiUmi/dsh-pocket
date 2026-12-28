@@ -392,8 +392,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun requestSession(previous: DshCarrier, id: String) {
-        if (carrier !== previous) return
-        host?.view?.state?.cancelRestore()
+        val source = host?.takeIf { it.carrier === previous && it.current() } ?: return
+        source.drawer.dismissOverlay()
+        source.view.engine.select(null)
+        source.view.state.cancelRestore()
         requestedSession = id
     }
 
