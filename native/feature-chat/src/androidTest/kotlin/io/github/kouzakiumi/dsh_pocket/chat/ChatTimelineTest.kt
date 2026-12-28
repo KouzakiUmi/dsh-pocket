@@ -1,5 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
@@ -16,11 +20,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -467,6 +476,129 @@ class ChatTimelineTest {
         rule.onNodeWithText("Choice?").assertExists()
         rule.onNodeWithText(chatMaskedText(secret)).assertExists()
         rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+    }
+
+    @Test fun expandedCommandYieldsToTheFollowingToolAtTheEndOfItsOutput() {
+        val output = (1..50).joinToString("\n") { "long command output line number " + it }
+        val items = listOf(
+            UserChatItem(1, 0, "run", emptyList(), emptyList()),
+            ToolChatItem("long", "bash", "{}", ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(output))),
+            ToolChatItem("next", "read", "{}", ToolStatus.SUCCEEDED),
+        ) + (3..14).map { UserChatItem(it, 0, "prompt " + it, emptyList(), emptyList()) }
+        val taps = mutableListOf<String>()
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(items, labels(), Modifier.height(220.dp), state = timeline,
+                    contentPadding = PaddingValues(0.dp), onTool = { taps.add(it.callId) })
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        list.performScrollToIndex(0)
+        val title = rule.onNodeWithTag("chat_item-tlong-tool")
+        title.performClick()
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        val height = title.fetchSemanticsNode().boundsInRoot.height.toInt()
+        val size = rule.runOnIdle { timeline.listState.layoutInfo.visibleItemsInfo.single { it.key == "tlong" }.size }
+        assertTrue(size > viewport.height)
+        rule.runOnIdle { timeline.listState.requestScrollToItem(1, size / 2) }
+        assertEquals(viewport.top, title.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        rule.runOnIdle { timeline.listState.requestScrollToItem(1, size - height / 2) }
+        val next = rule.onNodeWithTag("chat_item-tnext-tool")
+        val edge = next.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertEquals(viewport.top + height / 2, edge, 1f)
+        assertEquals(edge, title.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        next.performTouchInput { click(center) }
+        assertEquals(listOf("long", "next"), taps)
+    }
+
+    @Test fun lateToolCardSlidesBehindTheRealHeaderWithoutPaintingOverTheBackdrop() {
+        fun command(done: Boolean) = ToolChatItem("cmd", "bash", "{}",
+            if (done) ToolStatus.SUCCEEDED else ToolStatus.RUNNING,
+            meta = if (done) mapOf("dsh-go/view" to "result") else null)
+        var current by mutableStateOf(command(false))
+        val render: (Any) -> ChatPluginToolCard? = {
+            ChatPluginToolCard("Result") { Box(Modifier.fillMaxWidth().height(480.dp).background(Color.Cyan)) }
+        }
+        val taps = mutableListOf<String>()
+        val next = ToolChatItem("next", "read", "{}", ToolStatus.SUCCEEDED)
+        val tail = (1..12).map { UserChatItem(it, 0, "prompt " + it, emptyList(), emptyList()) }
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                timeline = rememberChatTimelineState()
+                CompositionLocalProvider(LocalChatPluginToolCard provides render) {
+                    ChatTimeline(listOf(current, next) + tail, labels(),
+                        Modifier.height(240.dp).background(Color.Magenta), state = timeline,
+                        contentPadding = PaddingValues(top = 16.dp), onTool = { taps.add(it.callId) })
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        list.performScrollToIndex(0)
+        val viewport = list.fetchSemanticsNode()
+        val density = viewport.layoutInfo.density
+        val header = rule.onNodeWithTag("chat_item-tcmd-tool")
+        header.performClick()
+        rule.runOnIdle { current = command(true) }
+        rule.onNodeWithTag("chat_item-tcmd-tool-details").assertExists()
+        rule.runOnIdle { timeline.listState.requestScrollToItem(0, with(density) { 128.dp.roundToPx() }) }
+        val title = header.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val top = viewport.boundsInRoot.top
+        assertEquals(top + with(density) { 16.dp.toPx() }, title.top, 1f)
+        val pixels = list.captureToImage().toPixelMap()
+        // Sample the empty space between the 24 dp icon and its text, then the card below it.
+        val x = (title.left - viewport.boundsInRoot.left).toInt() + with(density) { 28.dp.roundToPx() }
+        assertEquals(Color.Magenta.toArgb(), pixels[x, (title.center.y - top).toInt()].toArgb())
+        assertEquals(Color.Cyan.toArgb(), pixels[x, (title.bottom - top).toInt() + 4].toArgb())
+        header.performTouchInput { click(center) }
+        header.assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-tcmd-tool-details").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-tnext-tool").performTouchInput { click(center) }
+        assertEquals(listOf("cmd", "cmd", "next"), taps)
+    }
+
+    @Test fun expandedToolRunKeepsItsCollapseActionOnlyInsideItsOwnRows() = checkDisclosurePin(false)
+
+    @Test fun expandedProcessOwnsThePinWhileAnInnerToolRunScrolls() = checkDisclosurePin(true)
+
+    private fun checkDisclosurePin(foldTurn: Boolean) {
+        val items = (1..18).map { ToolChatItem("cmd" + it, "bash", "{}", ToolStatus.SUCCEEDED, seq = it + 1) } +
+            AssistantChatItem("answer", "Finished", "", seq = 20, isFinalAnswer = true) +
+            ToolChatItem("next", "read", "{}", ToolStatus.SUCCEEDED, seq = 22) +
+            (23..38).map { UserChatItem(it, 0, "prompt " + it, emptyList(), emptyList()) }
+        val turns = sessionTurnsOf(listOf(SessionTraceEvent(Kind.Start, 1, 1, 1),
+            SessionTraceEvent(Kind.End, 21, 100, 1, reason = "completed")))
+        val layout = ChatTurnLayout(items, turns, running = false, foldCompletedTurns = foldTurn)
+        val taps = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatTurnLayout provides layout) {
+                    ChatTimeline(items, labels(), Modifier.height(240.dp), contentPadding = PaddingValues(top = 16.dp),
+                        onTool = { taps.add(it.callId) })
+                }
+            }
+        }
+        val list = rule.onNodeWithTag(TIMELINE_TAG)
+        val group = rule.onNodeWithTag("chat-disclosure-fold:tools:tcmd1")
+        val title = if (foldTurn) rule.onNodeWithTag("chat-disclosure-fold:turn:1:tcmd1") else group
+        list.performScrollToIndex(0)
+        if (foldTurn) title.performClick()
+        group.performClick()
+        list.performScrollToIndex(9)
+        val viewport = list.fetchSemanticsNode()
+        val top = viewport.boundsInRoot.top + with(viewport.layoutInfo.density) { 16.dp.toPx() }
+        assertEquals(top, title.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        list.performScrollToIndex(if (foldTurn) 20 else 19)
+        title.assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-tnext-tool").performTouchInput { click(center) }
+        assertEquals(listOf("next"), taps)
+        list.performScrollToIndex(9)
+        title.performTouchInput { click(center) }
+        title.assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-tcmd1-tool").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-answer").assertIsDisplayed()
     }
 
     @Test fun foldedToolsExpandInTheSameLazyListAndTheNextPromptUsesItsVisiblePosition() {

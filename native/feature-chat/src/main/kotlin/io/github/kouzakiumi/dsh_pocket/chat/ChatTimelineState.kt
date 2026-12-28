@@ -131,6 +131,16 @@ class ChatTimelineState internal constructor(
         if (pinned) expandingFrom = listState.layoutInfo
     }
 
+    /** An explicit collapse can remove the current reading row. Anchor the surviving
+     * title on that tap, before the next measure, never from placement or drawing. */
+    internal fun holdCollapsedHeader(key: String, topGapPx: Int) {
+        val index = visibleKeys.indexOf(key)
+        val first = listState.firstVisibleItemIndex
+        if (index < 0 || index > first || (first == index && listState.firstVisibleItemScrollOffset <= topGapPx)) return
+        onUserScroll()
+        listState.requestScrollToItem(index, topGapPx)
+    }
+
     internal fun toggleStamp(key: String) {
         stamp = key.takeUnless { it == stamp }
     }

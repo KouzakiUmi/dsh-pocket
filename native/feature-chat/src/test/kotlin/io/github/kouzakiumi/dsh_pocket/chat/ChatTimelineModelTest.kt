@@ -347,8 +347,27 @@ class ChatTimelineModelTest {
         assertEquals(listOf(0, 2), folded.sourceToRow.toList())
         val open = display(setOf(folded.keys.first()))
         assertTrue(open.rows[1].cardOutside)
+        assertEquals(listOf(0..1), open.openBlocks)
         assertEquals(view, open.rows.single { it.cardOnly != null }.cardOnly)
         assertEquals(listOf(1, 3), open.sourceToRow.toList())
+    }
+
+    @Test fun disclosureBoundsUseLazyRowsAndExcludeTheAnswerAndFollowingPrompt() {
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
+            Event(Kind.End, 6, 1000, 3, reason = "completed")))
+        val items = (1..3).map { ToolChatItem("cmd" + it, "bash", "{}", ToolStatus.SUCCEEDED, seq = it + 1) } +
+            AssistantChatItem("answer", "done", "", seq = 5, isFinalAnswer = true) +
+            UserChatItem(7, 0, "again", emptyList(), emptyList())
+        fun display(vararg opened: String) = timelineRows(items, chatTimelineKeys(items), turns,
+            running = false, foldCompleted = true, expanded = opened.toSet(), withHistory = true)
+        val process = "fold:turn:1:tcmd1"
+        val group = "fold:tools:tcmd1"
+        assertTrue(display(group).openBlocks.isEmpty())
+        assertEquals(listOf(1..2), display(process).openBlocks)
+        val both = display(group, process)
+        assertEquals(listOf(1..5, 2..5), both.openBlocks)
+        assertEquals(listOf(3, 4, 5, 6, 7), both.sourceToRow.toList())
+        assertEquals(listOf("answer", "u7"), both.keys.takeLast(2))
     }
 
     @Test fun foldedTurnsNeverConsumeAnInterjectionOrAnExplicitFinalAnswer() {
@@ -374,6 +393,7 @@ class ChatTimelineModelTest {
         assertTrue(folded.rows[5].hideReasoning)
         assertEquals(listOf(0, 1, 2, 3, 4, 5, 4, 6, 7, 8), folded.sourceToRow.toList())
         val opened = timelineRows(rows, keys, turns, false, true, setOf("fold:turn:1:b"))
+        assertEquals(listOf(4..5), opened.openBlocks)
         assertEquals("tagain", opened.keys[opened.sourceToRow[6]])
         assertFalse(opened.rows[opened.sourceToRow[5]].hideReasoning)
         assertEquals(keys, timelineRows(rows, keys, turns, false, false, emptySet()).keys)
