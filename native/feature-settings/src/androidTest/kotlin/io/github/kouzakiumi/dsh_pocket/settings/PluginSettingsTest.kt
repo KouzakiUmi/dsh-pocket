@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -228,6 +229,58 @@ class PluginSettingsTest {
         rule.runOnIdle { session = PluginHostDirectory() }
         rule.onNodeWithText("Installed 4").assertExists()
         rule.runOnIdle { assertEquals(4, reads.get()) }
+    }
+
+    @Test fun replacingAGrantDropsOldActionsWithoutClampingTheSettingsScrollDuringRefresh() {
+        val pending = CompletableDeferred<JsonElement>()
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                check(endpoint == "pluginManager/listBundles")
+                return DshRpcResult.Ok(pending.await())
+            }
+        }
+        val bundles = (1..6).map { PluginBundle("cap-$it", enabled = true, installed = true) }
+        val catalog = PluginHostCatalog(bundles, configs = bundles.map {
+            PluginConfigEntrySummary(it.name, it.name, configurable = true)
+        })
+        var generation by mutableStateOf(0)
+        var opens = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = paneScope(carrier, "", en.locale.tag, false, "test")
+                val directory = remember(generation) {
+                    PluginHostDirectory().also {
+                        if (generation != 1) it.publish(scope, null, false, pluginSurfaceRevision.longValue, catalog)
+                    }
+                }
+                LazyColumn(Modifier.height(180.dp)) {
+                    item("capabilities") {
+                        PluginHostTiles(carrier, en, { true }, false, null, false, "test", false,
+                            management = { Text("Manage") }, directory = directory) { opens++ }
+                    }
+                    item("next") { Text("Next group", Modifier.height(48.dp)) }
+                }
+            }
+        }
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        val tail = rule.onNodeWithText("Next group")
+        val before = tail.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val row = rule.onNodeWithTag("plugin-seat:config|cap-6|cap-6")
+        val revoked = checkNotNull(row.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle { generation = 1 }
+        row.assertDoesNotExist()
+        assertEquals(before, tail.getUnclippedBoundsInRoot())
+        rule.runOnIdle { generation = 2 }
+        row.assertIsDisplayed()
+        rule.runOnIdle {
+            revoked()
+            assertEquals(0, opens)
+            pending.complete(JsonArray(emptyList()))
+        }
+        assertEquals(before, tail.getUnclippedBoundsInRoot())
+        row.performClick()
+        rule.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test fun directorySeparatesHostWebLanguageAndSurfaceAndDoesNotReuseFailures() {

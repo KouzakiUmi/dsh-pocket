@@ -27,11 +27,16 @@ internal class StablePluginWeb {
     }
 }
 
-/** One login owns the two directory snapshots and their Web identity. No activity, live
- * callback, WebView or open form is retained when settings leaves the back stack. */
+/** A workspace grant can change without replacing the login or carrier. Drop the Web
+ * wrapper and both catalogues together so a late reply can only reach the old grant. */
 internal class PluginEntrySession {
-    val web = StablePluginWeb()
-    val directory = PluginHostDirectory()
+    class Grant {
+        val web = StablePluginWeb()
+        val directory = PluginHostDirectory()
+    }
+    var grant by mutableStateOf(Grant())
+        private set
+    fun renew() { grant = Grant() }
 }
 
 /** Keep one PluginWebHost per login: callers that key composition on web identity must not
@@ -89,24 +94,25 @@ internal fun rememberPluginEntries(
     val carrier = model?.carrier ?: return null
     val login = model.loginIdentity ?: return null
     val session = model.pluginEntrySession ?: return null
+    val grant = session.grant
     val owner = model.pluginPreferenceHost ?: return null
     if (model.agentOnly || model.safeMode) return null
-    fun current() = model.loginIdentity === login && model.owns(carrier) &&
+    fun current() = session.grant === grant && model.loginIdentity === login && model.owns(carrier) &&
         model.pluginPreferenceHost == owner && !model.safeMode && !model.agentOnly
-    val activeWeb = rememberStablePluginWeb(model, carrier, session.web)
-    var page by remember(login, carrier, owner) { mutableStateOf<PluginHostPage?>(null) }
+    val activeWeb = rememberStablePluginWeb(model, carrier, grant.web)
+    var page by remember(login, carrier, owner, grant) { mutableStateOf<PluginHostPage?>(null) }
     val selected = page
     val destination: (@Composable () -> Unit)? = if (selected == null) null else ({
-        key(login, carrier, owner, selected) {
+        key(login, carrier, owner, grant, selected) {
             PluginHostPageContent(selected, carrier, strings, { current() && selected === page },
                 model.managedLocal, activeWeb, model.safeMode, owner,
-                directory = session.directory,
+                directory = grant.directory,
                 onBack = { if (selected === page) page = null })
         }
     })
     return PluginEntries(destination) { management ->
         PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features,
-            management, session.directory) {
+            management, grant.directory) {
             if (current() && page == null) page = it
         }
     }
