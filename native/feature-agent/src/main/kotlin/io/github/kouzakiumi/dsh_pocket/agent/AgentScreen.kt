@@ -139,6 +139,7 @@ data class AgentScreenActions(
     val controls: AgentControlActions,
     val activity: AgentActivityController,
     val onBack: () -> Unit = {},
+    val onOpenDrawer: (() -> Unit)? = null,
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
     val onHistory: (backendId: String) -> Unit = {},
@@ -237,6 +238,8 @@ fun AgentScreen(
                 title = strings.agentsTitle,
                 back = strings.commonBack,
                 onBack = actions.onBack,
+                onOpenDrawer = actions.onOpenDrawer,
+                drawerLabel = strings.chatChats,
                 action = strings.pluginsRefresh to actions.onRefresh,
             )
         }
@@ -250,13 +253,21 @@ private fun Header(
     title: String,
     back: String,
     onBack: () -> Unit,
+    onOpenDrawer: (() -> Unit)? = null,
+    drawerLabel: String = back,
     action: Pair<String, () -> Unit>? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onBack, Modifier.testTag(AgentTags.Back)) { Text(back) }
+        if (onOpenDrawer != null) {
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.testTag("open-session-list")) {
+                ChatGlyph(0xe003, drawerLabel)
+            }
+        } else {
+            TextButton(onBack, Modifier.testTag(AgentTags.Back)) { Text(back) }
+        }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(
                 title,
@@ -731,7 +742,9 @@ private fun ChatPage(
         if (!typingLandscape) ChatTopBar(
             state = chat.header(strings, backend, narrow),
             strings = strings,
-            onNavigateBack = actions.onLeaveChat,
+            onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
+            onOpenDrawer = actions.onOpenDrawer,
+            menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
             onTitle = { details = true },
             modelPicker = if (modelInHeader) modelPicker else null,
             headerActions = actions.hive?.let { button -> { button(chat.key) } },

@@ -162,7 +162,7 @@ internal fun AgentBackendSettings(
         if (backend.canUninstall) item { DshSettingsSection {
             DshSettingsRow(s.agentUninstallTitle, Modifier.testTag("agent-settings-uninstall"), danger = true,
                 enabled = idle, onClick = { if (owns()) remove = true })
-        } } else if (backend.installed && id in updateableAgents) item {
+        } } else if (backend.installed && (id in updateableAgents || !backend.installVersion.isNullOrBlank())) item {
             DshSettingsSection { DshSettingsRow(s.agentUninstallUnmanaged) }
         }
         if (!backend.unchecked && !backend.installed) item {

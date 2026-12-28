@@ -50,6 +50,11 @@ class AgentSettingsLogicTest {
         assertTrue(managed.supports(AgentMaintenance.Repair))
         assertTrue(!managed.copy(stale = true).supports(AgentMaintenance.Repair))
         assertTrue(managed.copy(installed = true, stale = true).supports(AgentMaintenance.Update))
+        val directCli = AgentBackendInfo("acp:kiro", "Kiro", acp = true, installed = true, stale = true, installVersion = "2")
+        assertTrue(directCli.supports(AgentMaintenance.Update))
+        assertTrue(!directCli.copy(installVersion = null).supports(AgentMaintenance.Update))
+        assertTrue("acp:agy" in alwaysListedAgents && "acp:kiro" in alwaysListedAgents)
+        assertTrue("acp:perch" in alwaysListedAgents && "acp:devin" in alwaysListedAgents)
         assertNull(manualAgentInstall("acp:custom-qwen"))
         assertEquals("npm i -g @qwen-code/qwen-code", manualAgentInstall("acp:qwen"))
     }

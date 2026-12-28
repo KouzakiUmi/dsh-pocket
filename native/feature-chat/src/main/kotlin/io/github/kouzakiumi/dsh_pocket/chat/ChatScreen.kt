@@ -196,6 +196,7 @@ data class ChatScreenCallbacks(
     val editorOwner: Any? = null,
     val onInterruptAndSend: ((ChatDraftSubmission) -> Unit)? = null,
     val balanceBanner: (@Composable () -> Unit)? = null,
+    val composerBanners: (@Composable () -> Unit)? = null,
     val onVisualReply: ((AssistantChatItem, String) -> Unit)? = null,
 )
 
@@ -661,7 +662,8 @@ fun ChatScreen(
                     }
                 }
                 if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
-                inlineBridge.composerBanners?.let { banners ->
+                val activeComposerBanners = callbacks.composerBanners ?: inlineBridge.composerBanners
+                activeComposerBanners?.let { banners ->
                     Box(
                         Modifier.fillMaxWidth()
                             .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -21,14 +22,14 @@ fun chatAgentMarkName(id: String, label: String): String? = when (id) {
 }
 
 @Composable
-fun ChatAgentMark(id: String, label: String, size: Int = 30) {
+fun ChatAgentMark(id: String, label: String, size: Int = 30, tint: Color? = null) {
     val name = chatAgentMarkName(id, label)
     if (name != null) {
         val mono = name == "opencode" || name == "pi" || name == "goose" || name == "devin"
         AsyncImage(
             model = "file:///android_asset/agents/$name.png", contentDescription = null,
             modifier = Modifier.size(size.dp),
-            colorFilter = if (mono) ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
+            colorFilter = if (mono) ColorFilter.tint(tint ?: MaterialTheme.colorScheme.onSurface) else null,
         )
     } else {
         val letters = remember(label) {
@@ -38,7 +39,7 @@ fun ChatAgentMark(id: String, label: String, size: Int = 30) {
             }
         }
         Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
-            Text(letters, style = MaterialTheme.typography.titleMedium)
+            Text(letters, style = MaterialTheme.typography.titleMedium, color = tint ?: Color.Unspecified)
         }
     }
 }

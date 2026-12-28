@@ -312,4 +312,49 @@ class PluginSettingsTest {
         rule.onNodeWithTag(PluginSettingsTags.Save).performClick()
         assertEquals(1, saved)
     }
+
+    @Test
+    fun detailPageShowsEnableToggleAndGroupedActions() {
+        val bundle = PluginBundle(
+            name = "bundle-a",
+            enabled = true,
+            installed = true,
+            version = "1.2.3",
+        )
+        val toggles = mutableListOf<Pair<String, Boolean>>()
+        val state = PluginSettingsState(
+            loading = false,
+            capabilities = PluginHostCapabilities(
+                canListBundles = true,
+                canListPlugins = true,
+                canToggleBundles = true,
+                canTogglePlugins = true,
+                canConfigure = true,
+            ),
+            bundles = listOf(bundle),
+            page = PluginScreenPage.Detail("bundle-a"),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginSettingsContent(
+                    state = state,
+                    strings = L10n.forTag("en"),
+                    onBack = {},
+                    onRefresh = {},
+                    onQueryChange = {},
+                    onOpenDetail = {},
+                    onOpenConfig = {},
+                    onToggleBundle = { name, enb -> toggles.add(name to enb) },
+                    onTogglePlugin = { _, _ -> },
+                    onDraftChange = { _, _ -> },
+                    onDraftUnset = {},
+                    onDiscardDraft = {},
+                    onSaveConfig = {},
+                    onDismissNotice = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("plugin-detail-toggle:bundle-a").assertIsDisplayed().performClick()
+        assertEquals(listOf("bundle-a" to false), toggles)
+    }
 }

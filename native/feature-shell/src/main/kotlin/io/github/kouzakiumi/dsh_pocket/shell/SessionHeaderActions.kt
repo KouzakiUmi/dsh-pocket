@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -22,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.headerAgents
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
-import io.github.kouzakiumi.dsh_pocket.chat.LocalChatInlineBridge
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -57,26 +57,6 @@ private fun HeaderKey(
 internal fun SessionHeaderAgents(
     model: ChatHostModel, chat: Conversation, s: L10n, onTeam: () -> Unit, onChildren: () -> Unit,
 ) {
-    // Bridge composer-level maintenance/safe-mode banners once per conversation; single writer
-    // for composerBanners, no extra subscriptions (ChatSessionComposerBanners subscribes once).
-    val bridge = LocalChatInlineBridge.current
-    val composerBanners: @Composable () -> Unit = remember(model, s) {
-        { ChatSessionComposerBanners(model, s) }
-    }
-    val currentBanners by rememberUpdatedState(composerBanners)
-    SideEffect {
-        if (bridge != null && bridge.composerBanners !== composerBanners) {
-            bridge.composerBanners = composerBanners
-        }
-    }
-    DisposableEffect(bridge) {
-        onDispose {
-            if (bridge != null && bridge.composerBanners === currentBanners) {
-                bridge.composerBanners = null
-            }
-        }
-    }
-
     val state = remember(chat, model.hostSessions) { headerAgents(chat.id, model.hostSessions) }
     if (!state.team && state.children == 0) return
     val n = state.children.toLong()
@@ -95,13 +75,19 @@ internal fun SessionHeaderAgents(
 
 /**
  * Flutter chat composer banner slots for SafeModeBanner and RootMaintenanceBanner
- * (chat_screen.dart:2414-2416). Rendered above the composer via ChatInlineBridge.
+ * (chat_screen.dart:2414-2416). Rendered unconditionally above the composer via ChatScreenCallbacks.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatSessionComposerBanners(model: ChatHostModel, strings: L10n) {
+internal fun ChatSessionComposerBanners(
+    model: ChatHostModel,
+    strings: L10n,
+    onRepairDraft: ((ShellEntry.Repair) -> Unit)? = null,
+    onEngineDetails: (() -> Unit)? = null,
+) {
     val host = model.engine ?: return
     var report by remember(host) { mutableStateOf<EngineReport?>(null) }
+    var repairPlan by remember(host) { mutableStateOf<EngineRepairPlan?>(null) }
     var busy by remember(host) { mutableStateOf(false) }
     var failed by remember(host) { mutableStateOf(false) }
     var dirty by remember(host) { mutableStateOf(true) }
@@ -118,6 +104,18 @@ internal fun ChatSessionComposerBanners(model: ChatHostModel, strings: L10n) {
         dirty = false
         val next = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() }
         if (next != null) report = next
+    }
+    val snapForInspect = report
+    LaunchedEffect(host, snapForInspect, busy, onRepairDraft != null) {
+        if (host is EngineRepairHost && onRepairDraft != null && !busy &&
+            snapForInspect != null && snapForInspect.safe && snapForInspect.phase == "running" &&
+            !snapForInspect.maintenance) {
+            repairPlan = withContext(Dispatchers.IO) {
+                runCatching { host.inspect(snapForInspect) }.getOrNull()
+            }
+        } else {
+            repairPlan = null
+        }
     }
     LaunchedEffect(host, repair, leaveMaintenance) {
         val request = repair
@@ -152,24 +150,32 @@ internal fun ChatSessionComposerBanners(model: ChatHostModel, strings: L10n) {
 
     val snap = report ?: return
     val safeActive = snap.safe && snap.phase !in setOf("notInstalled", "installing")
+    val probationActive = !snap.safe && snap.probation && snap.phase in setOf("starting", "running")
     val maintenanceHost = host as? RootMaintenanceHost
     val maintenanceActive = maintenanceHost != null && snap.maintenance
-    if (!safeActive && !maintenanceActive) return
+    if (!safeActive && !probationActive && !maintenanceActive) return
 
     val colors = DshThemeTokens.colors
-    val foreground = colors.onWarningContainer
     Column(verticalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
         if (safeActive) {
+            val foreground = colors.onWarningContainer
             val subtitle = when (snap.phase) {
                 "starting" -> strings.phoneEngineStartingSafeEllipsis
                 "running" -> strings.phoneSafeBannerRunningHint
+                "stopping" -> strings.phoneEngineStoppingEllipsis
                 "error" -> strings.phoneSafeBannerFailedHint
                 else -> strings.phoneSafeBannerStoppedHint
             }
             val leaveRequest = SafeRepair.Profile(false)
-            val canLeave = host is EngineRecoveryHost && !snap.maintenance && snap.allows(leaveRequest)
+            val canLeave = host is EngineRecoveryHost && !snap.maintenance &&
+                snap.phase != "starting" && snap.phase != "stopping" && snap.allows(leaveRequest)
+            val identity = model.loginIdentity
+            val available = repairPlan
+            val canRepair = snap.phase == "running" && onRepairDraft != null &&
+                available != null && identity != null && model.managedLocal && model.safeMode
             Surface(
                 Modifier.fillMaxWidth().testTag("safe-mode-banner")
+                    .then(if (onEngineDetails != null) Modifier.clickable(onClick = onEngineDetails) else Modifier)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 color = colors.warningContainer,
                 contentColor = foreground,
@@ -183,16 +189,49 @@ internal fun ChatSessionComposerBanners(model: ChatHostModel, strings: L10n) {
                         Spacer(Modifier.height(2.dp))
                         Text(strings.commonFailedTryAgain, style = MaterialTheme.typography.bodySmall, color = foreground)
                     }
-                    if (canLeave) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(
-                                onClick = { askLeaveSafe = true },
-                                enabled = !busy,
-                                colors = ButtonDefaults.textButtonColors(contentColor = foreground),
-                                modifier = Modifier.testTag("safe-mode-leave"),
-                            ) { Text(strings.phoneFailureStartNormal) }
+                    if (canRepair || canLeave) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        ) {
+                            if (canRepair && available != null && identity != null && onRepairDraft != null) {
+                                TextButton(
+                                    onClick = {
+                                        if (identity == model.loginIdentity && model.managedLocal && model.safeMode) {
+                                            onRepairDraft(ShellEntry.Repair(identity, available.draft(strings)))
+                                        }
+                                    },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = foreground),
+                                    modifier = Modifier.testTag("safe-mode-repair"),
+                                ) { Text(strings.phoneSafeRepair) }
+                            }
+                            if (canLeave) {
+                                TextButton(
+                                    onClick = { askLeaveSafe = true },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = foreground),
+                                    modifier = Modifier.testTag("safe-mode-leave"),
+                                ) { Text(strings.phoneFailureStartNormal) }
+                            }
                         }
                     }
+                }
+            }
+        } else if (probationActive) {
+            val foreground = colors.onInfoContainer
+            Surface(
+                Modifier.fillMaxWidth().testTag("safe-mode-probation-banner")
+                    .then(if (onEngineDetails != null) Modifier.clickable(onClick = onEngineDetails) else Modifier)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.infoContainer,
+                contentColor = foreground,
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Column(Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp)) {
+                    Text(strings.phoneSafeBannerProbation, style = MaterialTheme.typography.titleSmall, color = foreground)
+                    Spacer(Modifier.height(2.dp))
+                    Text(strings.phoneSafeBannerProbationHint, style = MaterialTheme.typography.bodySmall, color = foreground)
                 }
             }
         }

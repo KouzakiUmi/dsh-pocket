@@ -21,6 +21,27 @@ internal class AgentProvider(val id: String, val name: String, data: JsonObject)
     }
 }
 
+internal fun knownAccountAuth(backend: AgentBackendInfo): String? {
+    if (backend.id in setOf("acp:qwen", "acp:kiro", "acp:perch", "acp:devin", "acp:opencode") && backend.oauth == "ok") return "ok"
+    if (backend.id == "acp:agy" && backend.oauth != null) return backend.oauth
+    return backend.auth
+}
+
+internal fun agentKnownAccountAuth(
+    backend: AgentBackendInfo,
+    checked: String? = null,
+    keyActive: Boolean = false,
+    justSignedIn: Boolean = false,
+): String? {
+    if (backend.id == "acp:agy") {
+        if (backend.oauth == "ok" || checked == "ok") return "ok"
+        if (justSignedIn) return "unknown"
+        if (checked != null || backend.oauth != null) return checked ?: backend.oauth
+    }
+    if (checked == "ok" || checked == "missing") return checked
+    return if (keyActive) null else knownAccountAuth(backend)
+}
+
 /** Login jobs never live in a transcript, saved state, a route, or a log message. */
 internal class AgentLogin(val data: JsonObject) {
     val backend = data.text("backend")

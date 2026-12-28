@@ -166,6 +166,12 @@ class ChatHomeShellTest {
                         onNewSession = {}, onOpenSettings = {}, workspaces = emptyList(), currentSessionId = "a",
                         onManageWorkspaces = {}, engineOptions = options, engineChosenId = chosen,
                         engineTones = mapOf("claude" to ChatEngineTone.Busy, "codex" to ChatEngineTone.Warn),
+                        engineChannelChip = if (chosen != null) ({
+                            androidx.compose.material3.Text(
+                                "channel:$chosen",
+                                modifier = androidx.compose.ui.Modifier.testTag("home-engine-channel"),
+                            )
+                        }) else null,
                         onSelectEngine = { id -> picked += id; chosen = id },
                         onManageEngines = { eventsList += "manage" },
                     ) { }
@@ -175,6 +181,7 @@ class ChatHomeShellTest {
         compose.waitForIdle()
         tag(ChatHomeTags.EngineBar).assertIsDisplayed()
         tag(ChatHomeTags.engine("claude")).assertIsSelected()
+        tag("home-engine-channel").assertIsDisplayed()
         // External engine chosen: status filter capsules yield to the agent list (sessions_drawer.dart).
         tag(ChatHomeTags.filter(ChatHomeFilter.All)).assertDoesNotExist()
         compose.onNodeWithTag(ChatHomeTags.engineTone("claude"), useUnmergedTree = true).assertIsDisplayed()

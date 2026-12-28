@@ -110,11 +110,11 @@
 | 主题 UI/等宽字体角色与 `rule` 回退 | 已完成 | 初始 checkpoint；未改正常主题默认值。 |
 | 设置开关样式、语义与乐观状态机 | 已完成 | 设置线；快速点击 latest-wins，失败只回弹一次。 |
 | 静态壁纸空间遮罩 | 已完成 | 设置线；动态播放与未保护路径保留原均匀 veil。 |
-| AgentEngineBar | 部分完成 | 胶囊、状态点、管理齿轮、原地切换和持久化已完成；渠道 chip、引擎图标、缺失登录直达未移植。 |
+| AgentEngineBar | 已完成（待缺失登录直达） | 胶囊、状态点、管理齿轮、原地切换、持久化、引擎图标与渠道 chip 已完成；`signInMissing → AgentSignInPage(choose: true)` 仍可按需再对齐。 |
 | 抽屉内联搜索 | 已核实非缺陷 | Flutter 稳定版同样用胶囊跳独立搜索页，原生保持该行为。 |
 | 排队提示内联用户气泡 | 已完成 | 聊天线；保留批量管理 sheet。 |
 | 审批/提问内联、busy、Medium 风险确认 | 已完成 | 聊天线；附着卡片不重复，孤立请求进时间线尾部。 |
-| SafeMode/RootMaintenance/error/balance 横幅 | 已完成默认路径 | 聊天线；自定义 `headerActions` 非空时不注入，见剩余清单。 |
+| SafeMode/RootMaintenance/error/balance 横幅 | 已完成 | 改经 `ChatScreenCallbacks.composerBanners` 无条件注入（不受自定义 `headerActions` 影响）；补齐试用期横幅（`safeState == "probation"`）、停止中文案、点击进入引擎详情及「帮我修复」草稿按钮。 |
 | 欢迎块偏上、抽屉空状态 | 已完成 | 聊天线 + 壳层线。 |
 | 子代理顶栏模型胶囊 | 已核实跳过 | 窄屏已有会话在 Flutter 也不显示顶栏模型胶囊；原生走 composer footer。 |
 | Web/模式切换、子代理全屏路由、引导页 | 已完成 | 壳层线 + Agent 线。 |
@@ -127,22 +127,30 @@
 | 插件滚动、401、部分失败、ACK/代际隔离 | 已完成 | 插件线；冷启动 slots probe 由壳层接线。 |
 | Channel/MCP/Provider/Voice 表单分组 | 已完成 | 设置线；共享 `FormGroupSection`。 |
 | 工作区管理全页路由 | 待后续 | 仍为底部面板；返回栈与进程恢复承载不同。 |
-| Agent API Key 表单、插件详情操作分组 | 待后续 | 矩阵代表页尚未完全按 Flutter 分组落地。 |
+| Agent API Key 表单、插件详情操作分组 | 已完成 | 已拆分已保存 Key 与回退账号/新增分组，API Key 表单按 BasicInfo/Connection 分组；插件详情增加启用开关卡片并合并操作卡片。 |
+| 窄屏内嵌 Agent 菜单按钮 | 已完成 | `EmbeddedAgentSurface` 窄屏列表与聊天顶栏透传 `onOpenDrawer` 并提供 `open-session-list` 按钮。 |
+
+### 既有 Pocket Flutter 补丁复核（相对本地 `main`）
+
+- **已对齐（无需重复移植）**：
+  - `c4941ba73`（更新安装优先走系统默认 APK 处理器 `ACTION_VIEW`，仅在无处理者时回退会话安装）与 `5a8e76ce4`（`.dshdelta` 差分更新与完整 APK 回退）→ `PocketUpdates.kt`、`PocketUpdateStatus.kt`。
+  - `01d71fadd` + `9ca1a38a3`（受管 Pocket Agent 确认卸载、`in-use`/`unmanaged` 提示与卸载后刷新）→ `AgentBackendSettings.kt`、`AgentSettingsLogic.kt`。
+  - `450d38901` + `9ba3ad97e` + `pocket-hive-disable`（按主机禁用 Agent 的 Hive 派发、接收人拨盘、侧栏、任务板、`say` 与 `hive-availability` 同步）→ `HiveSeats.kt`、`HiveRecipientDial.kt`、`HiveRoomSide.kt`、`HiveTaskBoard.kt`、`HiveRoute.kt`、`AgentSettingsLogic.kt`。
+  - `20eb42831` + `47108b413` + `87de6b99e`（本机运行会话后台网络检查与独立重试提示）→ `BackgroundTransportNotice.kt`。
+  - `b78a02d06` + `247267535`（校验登录链接与 Kiro/Perch/Devin CLI 自动登录）→ `AgentLogin.kt`、`AgentSignInPage.kt`。
+- **已修复补丁缺口（本轮合入）**：
+  - `956401960` + `42bda51b6`（AGY 登录视图与 CLI 账号状态对账、API Key 不遮蔽/冒充账号登录状态、登录后后台复核状态且不因过期 `signInMissing` 回退提示）→ `AgentLogin.kt`、`AgentSignInPage.kt`、`AgentLoginTest.kt`。
+  - `b0ef1d2c1`（遵循宿主下发的 `installVersion` 能力，补齐直装 CLI 更新/非受管卸载提示与 `alwaysListedAgents` 在 `main` 分组保底展示）→ `AgentSettingsLogic.kt`、`AgentBackendSettings.kt`、`AgentSettings.kt`、`AgentSettingsLogicTest.kt`。
 
 ### 剩余问题清单
 
-1. **AgentEngineBar 渠道 chip 与缺失登录直达**：当前只完成引擎胶囊、状态点、管理齿轮和原地切换；Flutter 的 `AgentRouteChip`、`signInMissing → AgentSignInPage(choose: true)` 和引擎图标尚未接入。
+1. **AgentEngineBar 缺失登录直达**：引擎图标与渠道 chip 已补齐；`signInMissing → AgentSignInPage(choose: true)` 直达仍待后续对齐。
 2. **工作区管理全页路由**：仍使用底部面板；`ShellPage.menuRoute()` 的 `Workspaces` 自映射也未注册 `composable<ShellPage>`，目前由兜底逻辑承接。
-3. **窄屏内嵌 Agent 菜单**：`EmbeddedAgentSurface` 没有独立抽屉按钮，仍靠左缘手势打开抽屉。
-4. **自定义顶栏维护横幅**：`ui.json` 的 `headerActions` 非空时 `SessionHeaderAgents` 不组合，SafeMode/RootMaintenance 横幅不发布；默认配置不受影响。
-5. **安全模式修复草稿**：只接「退出安全模式」恢复链，Flutter「帮我修复」提示词草稿未扩展。
-6. **Agent API Key 与插件详情分组**：尚未完全按矩阵中的 BasicInfo/Connection、Enable/Info/Config 分组落地。
-7. **UnknownResults**：当前协议/状态没有对应未送达结果模型，未虚构 UI。
-8. **底 veil 模糊**：保留原生 `.chatScrollEdges`，未叠加 Flutter 分离的第二层 blur shader。
-9. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
+3. **UnknownResults**：当前协议/状态没有对应未送达结果模型，未虚构 UI。
+4. **底 veil 模糊**：保留原生 `.chatScrollEdges`，未叠加 Flutter 分离的第二层 blur shader。
+5. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
 
 ### 验证边界
 
-- 本文件是静态对照与交付记录，不代表真机验收通过。
-- 已执行 `git diff --check`、测试清单、版本/文案键和调用链轻量核对；Gradle/Flutter/Dart 测试、APK 构建、签名和 Release 资产核对均待 CI/发布作业。
-- 用户授权推送 `main` 触发发布，未授权安装 APK；推送与 CI 结果须另行记录，不能把本地合并当成发布成功。
+- 本轮在 Windows 本机完成离线 Gradle 与隔离 Android 11 模拟器（`DshParity26` / `emulator-5582`）验证：4 个受影响模块 JVM 单测 1,125/1,125 通过（`feature-chat` 271、`feature-agent` 117、`feature-settings` 393 含 1 项既有 Windows 符号链接跳过、`feature-shell` 344），`tooling/test_check_native_results.py` 与 CI 注册检查通过；模拟器 Compose 用例 136/136 通过（`ChatHomeShellTest`+`ChatScreenTest` 50/50、`AgentScreenTest`+`AgentActivityScreenTest` 42/42、`AgentSettingsTest`+`PluginSettingsTest` 17/17、`SetupPagesTest`+`AboutPageTest` 27/27）。
+- 本文件仍不代表真机验收通过；完整 Linux CI、签名 Release APK、小米 15 高刷上滑手势与真机回归均待推送后 CI 与真机完成。

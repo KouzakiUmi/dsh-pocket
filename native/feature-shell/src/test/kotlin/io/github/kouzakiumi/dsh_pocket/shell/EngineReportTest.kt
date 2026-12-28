@@ -299,4 +299,11 @@ class EngineReportTest {
         val installing = EngineReport("installing", null, null, "1", false, true, false, progress = 0.4)
         assertEquals(s.phoneEngineInstallPercent(40L), engineDetailText(installing, s))
     }
+
+    @Test fun fromParsesProbationStateAndClearsWhenSafeOrOff() {
+        val base = mapOf("phase" to "running", "autoSafe" to true, "mode" to "normal")
+        assertTrue(EngineReport.from(base + ("safeState" to "probation")).probation)
+        assertFalse(EngineReport.from(base + ("safeState" to "off")).probation)
+        assertFalse(EngineReport.from(base).probation)
+    }
 }

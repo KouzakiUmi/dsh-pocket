@@ -506,6 +506,22 @@ internal fun PluginSettingsContent(
                         PluginStatusBox(text = strings.pluginsNoPlugins, tag = PluginSettingsTags.Empty)
                     }
                 } else {
+                    val canToggleDetail = state.capabilities.canToggleBundles &&
+                        bundle.readOnlyReason == null && bundle.availability != "missing"
+                    if (canToggleDetail) {
+                        item(key = "detail-enable") {
+                            DshSettingsSection {
+                                DshSettingsSwitchRow(
+                                    title = strings.commonEnable,
+                                    subtitle = bundle.summary(locale),
+                                    checked = bundle.enabled,
+                                    onCheckedChange = { enabled -> onToggleBundle(bundle.name, enabled) },
+                                    enabled = "bundle:${bundle.name}" !in state.busyKeys,
+                                    modifier = Modifier.testTag("plugin-detail-toggle:${bundle.name}"),
+                                )
+                            }
+                        }
+                    }
                     item(key = "detail-info") {
                         DshSettingsSection(title = strings.pluginsDetailsTitle) {
                             DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
@@ -524,25 +540,34 @@ internal fun PluginSettingsContent(
                     if (pluginDetails != null && bundle.canOpenInPane() && state.error == null && !state.loading) {
                         item(key = "native-extensions") { pluginDetails(bundle) }
                     }
-                    if (onWeb != null && bundle.enabled && (bundle.installed || bundle.optional) &&
-                        validPluginName(bundle.name) && state.error == null && !state.loading && state.busyKeys.isEmpty()) {
-                        item(key = "web") {
-                            DshSettingsRow(strings.commonOpenInWeb, onClick = { onWeb(bundle.name) })
-                        }
-                    }
-                    if (onChange != null) {
-                        val target = bundle.onDemand()
-                        if (target != null && target.allowsInstall(bundle)) item(key = "install") {
-                            DshSettingsRow(if (commandOnly) strings.hubPluginInstallCommand else strings.commonInstall,
-                                value = target.version, onClick = {
-                                onChange(PluginChange(bundle, target))
-                            })
-                        }
-                        if (bundle.canRemove && validPluginName(bundle.name)) item(key = "uninstall") {
-                            DshSettingsRow(if (commandOnly) strings.hubPluginRemoveCommand else strings.pluginsUninstall,
-                                danger = !commandOnly, onClick = {
-                                onChange(PluginChange(bundle, null))
-                            })
+                    val showOpenWeb = onWeb != null && bundle.enabled && (bundle.installed || bundle.optional) &&
+                        validPluginName(bundle.name) && state.error == null && !state.loading && state.busyKeys.isEmpty()
+                    val installTarget = if (onChange != null) bundle.onDemand()?.takeIf { it.allowsInstall(bundle) } else null
+                    val showUninstall = onChange != null && bundle.canRemove && validPluginName(bundle.name)
+                    if (showOpenWeb || installTarget != null || showUninstall) {
+                        item(key = "detail-actions") {
+                            DshSettingsSection {
+                                var hasPrev = false
+                                if (showOpenWeb && onWeb != null) {
+                                    DshSettingsRow(strings.commonOpenInWeb, onClick = { onWeb(bundle.name) })
+                                    hasPrev = true
+                                }
+                                if (installTarget != null && onChange != null) {
+                                    if (hasPrev) DshSettingsDivider()
+                                    DshSettingsRow(if (commandOnly) strings.hubPluginInstallCommand else strings.commonInstall,
+                                        value = installTarget.version, onClick = {
+                                        onChange(PluginChange(bundle, installTarget))
+                                    })
+                                    hasPrev = true
+                                }
+                                if (showUninstall && onChange != null) {
+                                    if (hasPrev) DshSettingsDivider()
+                                    DshSettingsRow(if (commandOnly) strings.hubPluginRemoveCommand else strings.pluginsUninstall,
+                                        danger = !commandOnly, onClick = {
+                                        onChange(PluginChange(bundle, null))
+                                    })
+                                }
+                            }
                         }
                     }
                     if (bundle.rows.isNotEmpty()) {

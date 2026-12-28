@@ -70,7 +70,12 @@ class AgentScreenTest {
     private val events = mutableListOf<String>()
     private var state by mutableStateOf(AgentUiState())
 
-    private fun show(initial: AgentUiState, drafts: AgentDrafts? = null, busySteer: Boolean = false) {
+    private fun show(
+        initial: AgentUiState,
+        drafts: AgentDrafts? = null,
+        busySteer: Boolean = false,
+        onOpenDrawer: (() -> Unit)? = null,
+    ) {
         state = initial
         compose.setContent {
             DshTheme(darkTheme = false) {
@@ -79,6 +84,7 @@ class AgentScreenTest {
                     strings,
                     AgentScreenActions(
                         activity = host.controller.activity,
+                        onOpenDrawer = onOpenDrawer,
                         controls = AgentControlActions(
                             onRefresh = { events += "refresh" },
                             onModel = { events += "model:$it" },
@@ -522,5 +528,18 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat-jump-to-bottom").performClick()
         compose.onNodeWithText("line 41").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
+    }
+
+    @Test fun embeddedAgentShowsDrawerButtonOnListAndChat() {
+        var opened = 0
+        val log = AgentTimelineSnapshot(items = emptyList())
+        show(AgentUiState(chat = null), onOpenDrawer = { opened++ })
+        compose.onNodeWithTag("open-session-list").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            state = AgentUiState(chat = chat(log))
+        }
+        compose.onNodeWithTag("open-session-list").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(2, opened) }
     }
 }

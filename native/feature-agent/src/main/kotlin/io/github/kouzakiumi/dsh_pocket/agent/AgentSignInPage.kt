@@ -74,7 +74,20 @@ fun AgentSignInPage(
             job = null
             code = ""
             when (result.state) {
-                "completed" -> signedIn = true
+                "completed" -> {
+                    signedIn = true
+                    val owner = attempt
+                    scope.launch {
+                        try {
+                            val fresh = client.status()
+                            if (attempt === owner && client.active() && signedIn) status = fresh
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Keep signedIn state; a transient re-probe failure must not revert it.
+                        }
+                    }
+                }
                 "done" -> if (backend.id == "acp:pi") refresh++
                 "cancelled" -> Unit
                 else -> error = if (result.data.text("error") == "auth-expired") s.agentLoginExpired else s.agentLoginFailed
@@ -178,7 +191,13 @@ fun AgentSignInPage(
         }
     }
     val view = status
-    val authenticated = signedIn || (view?.account ?: backend.oauth ?: backend.auth) == "ok"
+    val accountAuth = agentKnownAccountAuth(
+        backend,
+        checked = view?.account,
+        keyActive = backend.apiKey != null,
+        justSignedIn = signedIn,
+    )
+    val authenticated = signedIn || accountAuth == "ok"
     val available = !checking && !busy && waiting == null
     BackHandler(onBack = back)
     if (keys) {
@@ -240,7 +259,7 @@ fun AgentSignInPage(
                 val hint = when {
                     checking -> s.agentLoginChecking
                     authenticated -> s.agentLoginSignedIn(backend.label)
-                    backend.signInMissing || view?.account == "missing" -> s.agentSignInMissing
+                    accountAuth == "missing" -> s.agentSignInMissing
                     else -> s.agentSignInUnknown
                 }
                 DshSettingsRow(s.agentSignInAccount, Modifier.testTag("agent-login-account"), subtitle = hint,

@@ -1,0 +1,44 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class AgentLoginTest {
+    @Test
+    fun agyReconcilesAccountStatusWithoutStaleMissingPromptOrKeyShadowing() {
+        val staleMissing = AgentBackendInfo(
+            id = "acp:agy",
+            label = "Antigravity",
+            acp = true,
+            installed = true,
+            oauth = "missing",
+            auth = "missing",
+        )
+        assertEquals("ok", agentKnownAccountAuth(staleMissing, checked = "ok"))
+        assertEquals("ok", agentKnownAccountAuth(staleMissing.copy(oauth = "ok"), checked = "missing"))
+        assertEquals("unknown", agentKnownAccountAuth(staleMissing, checked = "missing", justSignedIn = true))
+        assertEquals("unknown", agentKnownAccountAuth(staleMissing, checked = "unknown"))
+        assertEquals("missing", agentKnownAccountAuth(staleMissing))
+
+        val withKey = AgentBackendInfo(
+            id = "claude",
+            label = "Claude",
+            acp = false,
+            installed = true,
+            auth = "ok",
+            apiKey = buildJsonObject { put("id", "k1") },
+        )
+        assertNull(agentKnownAccountAuth(withKey, keyActive = true))
+        assertEquals("ok", agentKnownAccountAuth(withKey, checked = "ok", keyActive = true))
+        assertEquals("missing", agentKnownAccountAuth(withKey, checked = "missing", keyActive = true))
+
+        val kiroOauth = AgentBackendInfo(id = "acp:kiro", label = "Kiro", acp = true, installed = true, oauth = "ok")
+        assertEquals("ok", agentKnownAccountAuth(kiroOauth))
+        val qwenOauth = AgentBackendInfo(id = "acp:qwen", label = "Qwen", acp = true, installed = true, oauth = "ok")
+        assertEquals("ok", agentKnownAccountAuth(qwenOauth))
+    }
+}

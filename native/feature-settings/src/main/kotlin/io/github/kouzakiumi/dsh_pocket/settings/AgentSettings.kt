@@ -299,7 +299,7 @@ internal fun AgentSettingsScreen(
     // Featured engines and anything present come first; other ACP agents follow.
     val visible = if (actions.onProviders == null) state.backends else state.backends.filterNot { it.id == "acp:dsh" }
     val (main, more) = visible.partition {
-        !it.acp || it.installed || it.unchecked || it.detectionTimedOut || it.installVersion != null
+        !it.acp || it.installed || it.unchecked || it.detectionTimedOut || it.installVersion != null || it.id in alwaysListedAgents
     }
 
     DshSettingsScaffold(

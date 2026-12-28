@@ -26,6 +26,10 @@ import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelState
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1708,6 +1712,56 @@ private fun ChatListContent(
             engineOptions = engineOptions,
             engineChosenId = engineChoice,
             engineTones = engineTones,
+            engineChannelChip = run {
+                val id = engineChoice
+                val chosen = id?.let { key -> model.knownAgents.singleOrNull { it.id == key } }
+                if (id != null && agentSocket != null && engineDrawerShown &&
+                    chosen != null && chosen.hasSharedChannels
+                ) {
+                    {
+                        val chipChannel = remember(agentSocket, id) {
+                            io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel(agentSocket)
+                        }
+                        DisposableEffect(chipChannel) {
+                            onDispose {
+                                CoroutineScope(Dispatchers.Default).launch {
+                                    chipChannel.close()
+                                }
+                            }
+                        }
+                        val label = io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(chipChannel, id, strings)
+                        if (label != null) {
+                            Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .clickable {
+                                        closePanels()
+                                        if (carrier != null && model.owns(carrier)) navigate(AgentChannelsPage(id))
+                                    }
+                                    .testTag("home-engine-channel"),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    ChatGlyph(0xe0b9, size = 14, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    ChatGlyph(0xe006, size = 14, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                }
+                            }
+                        }
+                    }
+                } else null
+            },
             onSelectEngine = { id -> selectEngine(id) },
             onManageEngines = {
                 val source = model.carrier
@@ -1848,6 +1902,7 @@ private fun ChatListContent(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
                                         backendId = chosenEngine, strings = strings,
                                         current = { model.owns(selectedHost) && engineChoice == chosenEngine },
+                                        onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
                                         openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
                                     )
                                 }
@@ -1896,6 +1951,7 @@ private fun ChatListContent(
                                     },
                                     openFeatures = ::showFeatures, openTerminal = { navigate(TerminalRoutePage) },
                                     openExport = { navigate(ExportRoutePage) },
+                                    openEngineDetails = onEngine.takeIf { model.managedLocal },
                                     previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
                                     create = if (drawerStatus == ChatHomeStatus.Ready) {
                                         { if (model.selection === chat) createChat(shell.workspaceId) }
@@ -2255,7 +2311,7 @@ private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strin
 @Composable
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
-    strings: L10n, current: () -> Boolean, openRoute: (Any) -> Unit,
+    strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
 ) {
     val context = LocalContext.current
     val storeOwner: androidx.lifecycle.ViewModelStoreOwner = remember(backendId) {
@@ -2283,6 +2339,7 @@ private fun EmbeddedAgentSurface(
         AgentRoute(
             carrier = agentHost, strings = strings,
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
+            onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
@@ -2305,7 +2362,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?,
-                       openSubagent: (io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit = {}) {
+    openSubagent: (io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit = {},
+    openEngineDetails: (() -> Unit)? = null,
+) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     ConfirmRestoredPermission(strings, chat, front && !callOpen && actions != null && frame.phase == Phase.READY)
@@ -2678,6 +2737,13 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
         ChatScreen(state, strings, ChatScreenCallbacks(
             balanceBanner = { LowBalanceBanner(strings, frame.running) },
+            composerBanners = {
+                ChatSessionComposerBanners(
+                    model, strings,
+                    onRepairDraft = { inbox.offer(it) },
+                    onEngineDetails = openEngineDetails,
+                )
+            },
             showRequests = !callOpen, editorOwner = chat, onEditor = { editor.field = it },
             placeholder = generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,

@@ -14,6 +14,7 @@
 - **表单分组**　模型渠道、MCP、Provider 模型和朗读服务按 Basic / Endpoints / Auth / Models / Advanced 等语义分组，保留既有字段标签和测试 tag。
 - **Web 与壳层**　WebHome 全屏绘制并处理安全区、镜像左右和 IME；设置搜索支持引擎焦点定位；子代理全屏路由、插件入口、引导页固定顶栏与切步动画完成接线。
 - **插件协议**　设置与 features 面板使用单一滚动所有者；子资源 401 不再卸载整页；目录部分失败保留可用摘要；ACK 按普通→文件→媒体顺序并继承 deferred 手势窗口；补 stale/changed/end/失联重读、代际隔离、`effectPanel` 扩展调用、options/document 身份和冷启动 slots probe。
+- **补丁与 UI 逻辑进一步对齐**　复核既有 Pocket Flutter 补丁后补齐 AGY 登录状态对账（`956401960`/`42bda51b6`）与直装 CLI 宿主能力对齐（`b0ef1d2c1`）；抽屉 `AgentEngineBar` 补齐引擎图标与渠道 chip；窄屏内嵌 Agent 列表和聊天顶栏增加抽屉菜单按钮；SafeMode/RootMaintenance 横幅改为经 `ChatScreenCallbacks.composerBanners` 无条件渲染（不受自定义 `headerActions` 影响），并补齐试用期提示横幅、停止中文案、点击查看引擎详情和「帮我修复」草稿按钮；Agent API Key 列表/表单与插件详情页完成分组卡片对齐。
 
 ## 修复
 
@@ -22,17 +23,18 @@
 - 修复设置开关异步写盘期间点击被吞、快速连续点击丢失，以及首写失败后同目标点击不重试的状态机边界。
 - 修复模型渠道、MCP、Provider 和朗读表单缺少共享分组组件导致的编译阻断。
 - 修复文件目录不自动刷新、文件无法直接交给其他 App、终端登录链接需手动复制等入口缺失。
-- 修复 `2.3.29` 原生模块在 CI 暴露的编译与测试问题：补齐 `WallpaperBackdrop`、`WebHome`、`AppearanceChoices`、`EngineStatus`、`OnboardingPages`、`SettingsSearch`、`SessionHeaderActions` 和 `NativeConversations` 缺失导入/作用域与参数传递；补齐 TypeScript `interface` 语法高亮关键字；为子代理行增加 `key` 与销毁保护，避免切换模式后过期点击触发新节点；修复 `ChatHomeShell` 测试中筛选态未直接更新 `home.filter` 等回归用例，并在 `tooling/check_native_results.py` 注册本版新增的 6 个测试类。
+- 修复 `2.3.29` 原生模块在 CI 暴露的编译与测试问题：补齐 `WallpaperBackdrop`、`WebHome`、`AppearanceChoices`、`EngineStatus`、`OnboardingPages`、`SettingsSearch`、`SessionHeaderActions` 和 `NativeConversations` 缺失导入/作用域与参数传递；补齐 TypeScript `interface` 语法高亮关键字；为子代理行增加 `key` 与销毁保护，避免切换模式后过期点击触发新节点；修复 `ChatHomeShell` 测试中筛选态未直接更新 `home.filter` 等回归用例，并在 `tooling/check_native_results.py` 注册本版新增的 6 个测试类（以及本轮新增的 `AgentLoginTest`）。
 - 移植上游 `#4556`（`8d197d8a9`）Android 本机引擎运行时稳定性修复：服务重建时若引擎仍在运行则保留后台回合保护状态；非零退出的晚发 V8 堆内存不足（OOM）保留错误摘要；仅真实解包安装才会接管引擎前台服务并清除恢复状态，避免重复/受阻安装打断运行中引擎；重启退避期间若前台服务已消失，自动改走 `START` 重新拉起（保留 Pocket 的 `prepareServiceStart`、`startRequestedProcess`、`awaitingServiceStart`、`pendingPersonalRoot` 与 `RuntimeNetwork` 约束）。
+- 修复 AGY 登录视图沿用过期 `signInMissing` 与 API Key 遮蔽/冒充账号登录状态的问题，登录后后台复核 CLI 状态而不回退已登录提示；修复直装 CLI 更新判断与 `alwaysListedAgents` 在 `main` 分组保底显示。
+- 修复 `ui.json` 自定义 `headerActions` 非空时 SafeMode/RootMaintenance 横幅不显示的问题。
 
 ## 破坏性变化与已知限制
 
 - 没有新增需要手动迁移的数据格式；Agent 引擎选择沿用原版 SharedPreferences 键，覆盖安装后保留。
-- AgentEngineBar 的胶囊、状态点、管理齿轮和原地切换已完成；渠道 chip、引擎图标和缺失登录直达仍待后续对齐。
-- 工作区管理仍使用底部面板，尚未改为 Flutter 的全页路由；窄屏内嵌 Agent 聊天仍靠左缘手势打开抽屉。
-- 自定义 `ui.json` 顶栏操作非空时，SafeMode/RootMaintenance 横幅沿用原顶栏边界不注入；安全模式「帮我修复」草稿入口未扩展。
+- AgentEngineBar 的胶囊、状态点、管理齿轮、原地切换、引擎图标和渠道 chip 已完成；`signInMissing` 直达登录页仍待后续对齐。
+- 工作区管理仍使用底部面板，尚未改为 Flutter 的全页路由。
 - `UnknownResults` 因当前原生协议没有对应模型而跳过；子代理顶栏模型胶囊已核实窄屏与 Flutter 一致，未重复添加。
-- 本机（Windows PC）已完成离线验证：15 个原生 core/feature 模块 JVM 单测 1,929 项通过（2 项既有 Windows 符号链接跳过），`:smoke:testDebugUnitTest` 通过，`python tooling/check_native_results.py unit` 通过（根模块另有 1 项既有 Windows 符号链接失败）；Android 11 模拟器（`DshParity26`）通过 `DshThemeAndComponentsTest`（12/12）、`AgentActivityScreenTest`+`AgentScreenTest`（41/41）、`feature-chat`（119/119）、`feature-settings`（49/49）、`feature-shell`（32/32）与手机宽度 `NativeChatDeviceTest`（43/43）；`app/android` 运行时单测中 `InstallAlertTest`（4/4）、`Issue75HeapOomTest`（7/7）、`LaunchStartTest`（4/4）、`RuntimeServiceRecoveryTest`（16/16）通过，`SafePolicyTest` 7/9（2 项 Windows 符号链接/文件替换限制）。**完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
+- 本机（Windows PC）已完成离线验证：最新一轮补丁与 UI 对齐覆盖 4 个受影响模块 JVM 单测 1,125/1,125 通过（`feature-chat` 271、`feature-agent` 117、`feature-settings` 393 含 1 项既有 Windows 符号链接跳过、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；Android 11 模拟器（`DshParity26`）通过 `ChatHomeShellTest`+`ChatScreenTest`（50/50）、`AgentScreenTest`+`AgentActivityScreenTest`（42/42）、`AgentSettingsTest`+`PluginSettingsTest`（17/17）、`SetupPagesTest`+`AboutPageTest`（27/27）。此前 2.3.29 全量原生 15 个模块（1,929/1,929）、`:smoke:testDebugUnitTest`、`NativeChatDeviceTest`（43/43）与 `app/android` 运行时单测（`InstallAlertTest` 4/4、`Issue75HeapOomTest` 7/7、`LaunchStartTest` 4/4、`RuntimeServiceRecoveryTest` 16/16、`SafePolicyTest` 7/9）亦已记录。**完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
 
 ## 升级注意
 

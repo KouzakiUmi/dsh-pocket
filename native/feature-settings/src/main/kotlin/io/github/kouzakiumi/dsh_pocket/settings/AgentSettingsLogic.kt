@@ -96,12 +96,13 @@ internal enum class AgentMaintenance { Install, Repair, Update, Uninstall }
 internal enum class AgentMaintenanceResult { Installed, Uninstalled, InstallFailed, UninstallFailed, InUse, Unmanaged }
 
 internal val updateableAgents = setOf("claude", "codex", "acp:pi", "acp:agy")
+internal val alwaysListedAgents = setOf("acp:agy", "acp:kiro", "acp:perch", "acp:devin")
 
 internal fun AgentBackendInfo.supports(action: AgentMaintenance): Boolean = when (action) {
     AgentMaintenance.Install -> !installed && !unchecked && !detectionTimedOut && !installVersion.isNullOrBlank() &&
         !(id == "acp:pi" && canUninstall)
     AgentMaintenance.Repair -> id == "acp:pi" && canUninstall && !stale && !unchecked
-    AgentMaintenance.Update -> installed && !unchecked && stale && id in updateableAgents
+    AgentMaintenance.Update -> installed && !unchecked && stale && (id in updateableAgents || !installVersion.isNullOrBlank())
     AgentMaintenance.Uninstall -> canUninstall
 }
 

@@ -103,23 +103,37 @@ fun AgentKeyPage(
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         error?.let { failure -> item { DshSettingsRow(s.commonRetry, subtitle = failure,
             enabled = !busy, onClick = { if (valid()) refresh++ }) } }
-        if (keys != null) item {
-            DshSettingsSection(title = if (endpoint) s.agentEndpointsSaved else s.agentApiKeysSaved,
-                footer = if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly) {
-                keys.rows.forEachIndexed { index, key ->
-                    DshSettingsRow(key.name, Modifier.testTag("agent-key-$index"), subtitle = key.detail,
-                        enabled = !busy && keys.owns(key), value = "✓".takeIf { key.id == keys.active },
-                        onClick = { if (valid()) selected = key })
+        if (keys != null) {
+            if (keys.rows.isNotEmpty()) item {
+                DshSettingsSection(
+                    title = if (endpoint) s.agentEndpointsSaved else s.agentApiKeysSaved,
+                    footer = if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly,
+                ) {
+                    keys.rows.forEachIndexed { index, key ->
+                        if (index > 0) DshSettingsDivider()
+                        DshSettingsRow(key.name, Modifier.testTag("agent-key-$index"), subtitle = key.detail,
+                            enabled = !busy && keys.owns(key), value = "✓".takeIf { key.id == keys.active },
+                            onClick = { if (valid()) selected = key })
+                    }
                 }
-                if (!endpoint && keys.active != null) DshSettingsRow(s.agentApiKeyUseAccount,
-                    enabled = !busy, onClick = { if (valid()) act { store.use(keys, null) } })
-                DshSettingsRow(if (endpoint) s.agentEndpointsAdd else s.agentApiKeysAdd,
-                    Modifier.testTag("agent-key-add"), enabled = !busy, onClick = {
-                        if (valid()) {
-                            editing = null
-                            editor = true
-                        }
-                    })
+            }
+            item {
+                DshSettingsSection(
+                    footer = if (keys.rows.isEmpty()) (if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly) else null,
+                ) {
+                    if (!endpoint && keys.active != null) {
+                        DshSettingsRow(s.agentApiKeyUseAccount, enabled = !busy,
+                            onClick = { if (valid()) act { store.use(keys, null) } })
+                        DshSettingsDivider()
+                    }
+                    DshSettingsRow(if (endpoint) s.agentEndpointsAdd else s.agentApiKeysAdd,
+                        Modifier.testTag("agent-key-add"), enabled = !busy, onClick = {
+                            if (valid()) {
+                                editing = null
+                                editor = true
+                            }
+                        })
+                }
             }
         }
     }
@@ -191,45 +205,60 @@ private fun AgentKeyForm(
     }) {
         if (saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         error?.let { reason -> item { Text(reason, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
-        if (endpoint) item {
-            DshSettingsSection(title = s.agentEndpointProtocol) {
-                endpointProtocols.forEach { (id, title) ->
-                    DshSettingsRow(title, value = "✓".takeIf { id == api }, enabled = !saving,
-                        showChevron = false, onClick = { api = id })
+        if (endpoint) {
+            item {
+                DshSettingsSection(title = s.engineProviderBasicInfo) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), enabled = !saving,
+                            label = { Text(s.agentEndpointName) }, singleLine = true)
+                    }
                 }
             }
-            OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth().padding(16.dp), enabled = !saving,
-                label = { Text(s.agentEndpointName) }, singleLine = true)
+            item {
+                DshSettingsSection(title = s.agentEndpointProtocol) {
+                    endpointProtocols.entries.forEachIndexed { index, (id, title) ->
+                        if (index > 0) DshSettingsDivider()
+                        DshSettingsRow(title, value = "✓".takeIf { id == api }, enabled = !saving,
+                            showChevron = false, onClick = { api = id })
+                    }
+                }
+            }
         } else if (!keyOnly) item {
             DshSettingsSection(title = s.agentApiKeyProvider) {
-                for (option in presets + listOf(null)) DshSettingsRow(option?.name ?: s.agentApiKeyCustom,
-                    value = "✓".takeIf { option === preset }, enabled = !saving, showChevron = false,
-                    onClick = {
-                        if (preset !== option && !saving) {
-                            preset = option
-                            url = option?.url.orEmpty()
-                            model = option?.model.orEmpty()
-                            secret = ""
-                            error = null
-                        }
-                    })
+                val options = presets + listOf(null)
+                options.forEachIndexed { index, option ->
+                    if (index > 0) DshSettingsDivider()
+                    DshSettingsRow(option?.name ?: s.agentApiKeyCustom,
+                        value = "✓".takeIf { option === preset }, enabled = !saving, showChevron = false,
+                        onClick = {
+                            if (preset !== option && !saving) {
+                                preset = option
+                                url = option?.url.orEmpty()
+                                model = option?.model.orEmpty()
+                                secret = ""
+                                error = null
+                            }
+                        })
+                }
             }
         }
         item {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!keyOnly) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("agent-key-url"),
-                    label = { Text("Base URL") }, enabled = !saving, readOnly = preset != null, singleLine = true)
-                OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth().testTag("agent-key-secret"),
-                    enabled = !saving, singleLine = true, label = { Text("API Key") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(), supportingText = {
-                        Text(replaced?.let { s.agentApiKeyReplaces("…$it") } ?: if (keyOnly) s.agentApiKeyGeminiHelper else s.agentApiKeyStaysOnHost)
-                    })
-                if (!keyOnly) OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth().testTag("agent-key-model"),
-                    label = { Text(if (endpoint) s.agentEndpointModels else s.agentApiKeyModel) },
-                    enabled = !saving, singleLine = true, supportingText = {
-                        Text(if (endpoint) s.agentEndpointModelsHint else s.agentApiKeyModelHint)
-                    })
+            DshSettingsSection(title = s.engineProviderConnection) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!keyOnly) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("agent-key-url"),
+                        label = { Text("Base URL") }, enabled = !saving, readOnly = preset != null, singleLine = true)
+                    OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth().testTag("agent-key-secret"),
+                        enabled = !saving, singleLine = true, label = { Text("API Key") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(), supportingText = {
+                            Text(replaced?.let { s.agentApiKeyReplaces("…$it") } ?: if (keyOnly) s.agentApiKeyGeminiHelper else s.agentApiKeyStaysOnHost)
+                        })
+                    if (!keyOnly) OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth().testTag("agent-key-model"),
+                        label = { Text(if (endpoint) s.agentEndpointModels else s.agentApiKeyModel) },
+                        enabled = !saving, singleLine = true, supportingText = {
+                            Text(if (endpoint) s.agentEndpointModelsHint else s.agentApiKeyModelHint)
+                        })
+                }
             }
         }
     }

@@ -199,6 +199,7 @@ fun AgentRoute(
     workspacePicker: AgentWorkspacePicker? = null,
     shareReply: AgentShareReply? = null,
     replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
+    onOpenDrawer: (() -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -327,6 +328,7 @@ fun AgentRoute(
             }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
+                    onOpenDrawer = onOpenDrawer.takeUnless { overHive },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     // Custom agent management also opens from the active chat's inventory.

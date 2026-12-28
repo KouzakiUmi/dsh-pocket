@@ -237,6 +237,7 @@ fun ChatHomeShell(
     engineOptions: List<ChatEngineOption> = emptyList(),
     engineChosenId: String? = null,
     engineTones: Map<String, ChatEngineTone> = emptyMap(),
+    engineChannelChip: (@Composable () -> Unit)? = null,
     onSelectEngine: ((String?) -> Unit)? = null,
     onManageEngines: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
@@ -364,6 +365,7 @@ fun ChatHomeShell(
             engineOptions = engineOptions,
             engineChosenId = engineChosenId,
             engineTones = engineTones,
+            engineChannelChip = engineChannelChip,
             onSelectEngine = onSelectEngine,
             onManageEngines = leave(onManageEngines),
             leading = leading.takeIf { state.filter == ChatHomeFilter.All && query.isBlank() },
@@ -482,6 +484,7 @@ private fun Sidebar(
     engineOptions: List<ChatEngineOption>,
     engineChosenId: String?,
     engineTones: Map<String, ChatEngineTone>,
+    engineChannelChip: (@Composable () -> Unit)?,
     onSelectEngine: ((String?) -> Unit)?,
     onManageEngines: (() -> Unit)?,
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)?,
@@ -534,6 +537,7 @@ private fun Sidebar(
         if (engineOptions.isNotEmpty()) {
             AgentEngineBar(
                 options = engineOptions, chosenId = engineChosenId, tones = engineTones, labels = labels,
+                channelChip = engineChannelChip,
                 onSelect = { id -> if (onSelectEngine != null) onSelectEngine(id) },
                 onManage = onManageEngines,
             )
@@ -768,7 +772,7 @@ internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = 
 @Composable
 private fun AgentEngineBar(
     options: List<ChatEngineOption>, chosenId: String?, tones: Map<String, ChatEngineTone>, labels: ChatHomeLabels,
-    onSelect: (String?) -> Unit, onManage: (() -> Unit)?,
+    channelChip: (@Composable () -> Unit)?, onSelect: (String?) -> Unit, onManage: (() -> Unit)?,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp)
@@ -801,6 +805,9 @@ private fun AgentEngineBar(
                 }
             }
         }
+        if (channelChip != null) {
+            Box(Modifier.padding(top = 6.dp)) { channelChip() }
+        }
     }
 }
 
@@ -813,6 +820,7 @@ private fun EngineCapsule(
     val shape = CircleShape
     val idleFill = if (style.pack != null) DshThemeTokens.surfaces.pill.fallbackFill
         else colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    val ink = if (selected) colors.surface else colors.onSurfaceVariant
     Row(
         Modifier.height(32.dp).clip(shape).background(if (selected) colors.onSurface else idleFill)
             .then(if (selected) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
@@ -820,9 +828,11 @@ private fun EngineCapsule(
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ChatAgentMark(option.backendId ?: "dsh", option.label, size = 15, tint = ink)
+        Spacer(Modifier.width(6.dp))
         Text(
             option.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
-            color = if (selected) colors.surface else colors.onSurfaceVariant, maxLines = 1,
+            color = ink, maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (tone != null && option.backendId != null) {
