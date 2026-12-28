@@ -70,6 +70,22 @@ class SessionCommandsTest {
         assertEquals(listOf(call, call), rpc.calls)
     }
 
+    @Test fun imageReadsPreserveOnlyTheKnownCoordinateMapping(): Unit = runBlocking {
+        val raw = JSONObject("""{"attachmentId":"a","mediaType":"image/png","other":"ignore",
+            "originalDimensions":{"width":2,"height":3,"path":"ignore"},"coordinateSpace":{"width":4.5,"height":5}}""")
+        val image = ImageAttachment.fromJson(raw)
+        val rpc = FakeRpc { _, args ->
+            assertEquals(kotlinx.serialization.json.Json.parseToJsonElement("""{"request":{"sessionId":"s","attachment":{
+                "attachmentId":"a","mediaType":"image/png","originalDimensions":{"width":2,"height":3},
+                "coordinateSpace":{"width":4.5,"height":5}}}}"""), args)
+            buildJsonObject { put("data", "AQID") }
+        }
+        assertTrue(SessionCommands("s", rpc).image(image).contentEquals(byteArrayOf(1, 2, 3)))
+        raw.getJSONObject("coordinateSpace").put("height", "5")
+        assertEquals(null, ImageAttachment.fromJson(raw).coordinateSpace)
+        assertEquals(1, rpc.calls.size)
+    }
+
     @Test fun imageReadsSendOnlyTheReferenceAndRetryOldGatewaysById(): Unit = runBlocking {
         val image = ImageAttachment("a", "image/png", bytes = 3, raw = JSONObject().put("private", true))
         val rpc = FakeRpc { endpoint, args ->

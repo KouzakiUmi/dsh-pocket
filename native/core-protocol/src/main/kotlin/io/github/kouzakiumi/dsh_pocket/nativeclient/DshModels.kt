@@ -42,6 +42,16 @@ sealed interface Part {
 data class TextPart(val text: String) : Part
 data class ReasoningPart(val text: String) : Part
 
+data class ImageDimensions(val width: Number, val height: Number) {
+    companion object {
+        internal fun parse(value: JSONObject?): ImageDimensions? {
+            fun number(key: String): Number? = (value?.opt(key) as? Number)
+                ?.takeIf { it.toDouble().isFinite() }
+            return ImageDimensions(number("width") ?: return null, number("height") ?: return null)
+        }
+    }
+}
+
 data class ImageAttachment(
     val attachmentId: String,
     val mediaType: String,
@@ -50,6 +60,8 @@ data class ImageAttachment(
     val height: Int? = null,
     val name: String? = null,
     val raw: JSONObject = JSONObject(),
+    val originalDimensions: ImageDimensions? = null,
+    val coordinateSpace: ImageDimensions? = null,
 ) {
     companion object {
         fun fromJson(json: Any?): ImageAttachment {
@@ -62,6 +74,8 @@ data class ImageAttachment(
                 height = jInt(map, "height"),
                 name = jStr(map, "name"),
                 raw = map,
+                originalDimensions = ImageDimensions.parse(map.optJSONObject("originalDimensions")),
+                coordinateSpace = ImageDimensions.parse(map.optJSONObject("coordinateSpace")),
             )
         }
     }

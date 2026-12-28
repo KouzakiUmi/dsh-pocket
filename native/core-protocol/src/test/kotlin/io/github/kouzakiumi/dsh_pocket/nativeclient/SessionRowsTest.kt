@@ -112,6 +112,8 @@ class SessionRowsTest {
     @Test fun durableUserAttachmentsExposeOnlyImmutableDisplayMetadata() {
         val image = JSONObject().put("attachmentId", "a").put("mediaType", "image/png")
             .put("bytes", 42).put("width", 3).put("height", 4).put("name", "photo.png")
+            .put("originalDimensions", JSONObject().put("width", 6).put("height", 8).put("unknown", 13))
+            .put("coordinateSpace", JSONObject().put("width", 30).put("height", 40))
             .put("data", "private").put("path", "/private/image").put("raw", JSONObject())
         val file = JSONObject().put("attachmentId", "b").put("bytes", 7).put("name", "doc.txt")
             .put("mediaType", "text/plain").put("path", "/private/file").put("url", "private")
@@ -124,7 +126,9 @@ class SessionRowsTest {
         val items = rows(follow(listOf(attached, user(1, "plain")))).items()
         assertEquals(listOf(
             mapOf("attachmentId" to "a", "mediaType" to "image/png", "bytes" to 42L,
-                "width" to 3, "height" to 4, "name" to "photo.png"),
+                "width" to 3, "height" to 4, "name" to "photo.png",
+                "originalDimensions" to mapOf("width" to 6, "height" to 8),
+                "coordinateSpace" to mapOf("width" to 30, "height" to 40)),
             mapOf("attachmentId" to "c", "mediaType" to "image/jpeg"),
         ), items[0]["images"])
         assertEquals(listOf(

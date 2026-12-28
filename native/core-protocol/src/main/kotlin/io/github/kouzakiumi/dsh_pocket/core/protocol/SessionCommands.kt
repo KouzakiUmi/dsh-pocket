@@ -111,6 +111,12 @@ class SessionCommands internal constructor(
                     reference.bytes?.let { put("bytes", it) }
                     reference.width?.let { put("width", it) }
                     reference.height?.let { put("height", it) }
+                    reference.originalDimensions?.let { size ->
+                        putJsonObject("originalDimensions") { put("width", size.width); put("height", size.height) }
+                    }
+                    reference.coordinateSpace?.let { size ->
+                        putJsonObject("coordinateSpace") { put("width", size.width); put("height", size.height) }
+                    }
                     reference.name?.let { put("name", it) }
                 } else put("attachmentId", reference.attachmentId)
             }

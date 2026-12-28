@@ -268,7 +268,9 @@ internal object SessionRows {
                 optional("name", image.name) +
                 (if (image.bytes != null) names("bytes") else 0L) +
                 (if (image.width != null) names("width") else 0L) +
-                (if (image.height != null) names("height") else 0L)
+                (if (image.height != null) names("height") else 0L) +
+                (if (image.originalDimensions != null) names("originalDimensions", "width", "height") else 0L) +
+                (if (image.coordinateSpace != null) names("coordinateSpace", "width", "height") else 0L)
         }
         if (item.files.isNotEmpty()) size += names("files")
         for (file in item.files) {
@@ -285,12 +287,22 @@ internal object SessionRows {
         }
         if (item.images.isNotEmpty()) {
             put("images", Collections.unmodifiableList(item.images.map { image ->
-                row("attachmentId", "mediaType", "bytes", "width", "height", "name") {
+                row("attachmentId", "mediaType", "bytes", "width", "height", "name", "originalDimensions", "coordinateSpace") {
                     put("attachmentId", image.attachmentId)
                     put("mediaType", image.mediaType)
                     image.bytes?.let { put("bytes", it) }
                     image.width?.let { put("width", it) }
                     image.height?.let { put("height", it) }
+                    image.originalDimensions?.let { size ->
+                        put("originalDimensions", row("width", "height") {
+                            put("width", size.width); put("height", size.height)
+                        })
+                    }
+                    image.coordinateSpace?.let { size ->
+                        put("coordinateSpace", row("width", "height") {
+                            put("width", size.width); put("height", size.height)
+                        })
+                    }
                     image.name?.let { put("name", it) }
                 }
             }))
