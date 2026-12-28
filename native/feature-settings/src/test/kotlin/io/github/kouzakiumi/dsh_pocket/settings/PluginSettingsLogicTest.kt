@@ -390,6 +390,33 @@ class PluginSettingsLogicTest {
     }
 
     @Test(timeout = 10_000)
+    fun retryKeepsTheOriginatingDetailOnlyForTheCurrentVisit(): Unit = runBlocking {
+        val detail = sampleDetail()
+        var attempts = 0
+        val gateway = FakeGateway(onReadConfig = {
+            if (++attempts == 1) error("offline")
+            detail
+        })
+        val controller = PluginSettingsController(gateway, this)
+        controller.openDetail("tools")
+        controller.openConfig(detail.entryId)
+        yield()
+        assertEquals(PluginNoticeKind.ConfigFailed, controller.state.value.noticeKind)
+        controller.openConfig(detail.entryId)
+        yield()
+        assertEquals(detail, controller.state.value.configDetail)
+        assertEquals(PluginScreenPage.Detail("tools"), controller.state.value.page.detailPage)
+        assertTrue(controller.navigateBack())
+        assertEquals(PluginScreenPage.Detail("tools"), controller.state.value.page)
+        assertTrue(controller.navigateBack())
+        controller.openConfig(detail.entryId)
+        assertNull(controller.state.value.page.detailPage)
+        assertTrue(controller.navigateBack())
+        assertEquals(PluginScreenPage.List, controller.state.value.page)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
     fun catalogRefreshCannotStrandDirectConfigReadOrItsSaveReadback(): Unit = runBlocking {
         val detail = sampleDetail()
         val first = CompletableDeferred<PluginConfigEntryDetail>()

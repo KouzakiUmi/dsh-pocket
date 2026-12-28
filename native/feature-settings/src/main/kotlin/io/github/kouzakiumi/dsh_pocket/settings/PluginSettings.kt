@@ -157,7 +157,6 @@ fun PluginSettings(
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope, initialBundle, initialConfig) }
-    val inventoryScroll = rememberLazyListState()
     var market by remember { mutableStateOf(false) }
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
@@ -165,11 +164,11 @@ fun PluginSettings(
     // Only the contextual Web destination depends on chat selection, not the host catalog.
     var webPlace by remember(sessionId) { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
+    val pageScroll = rememberPluginScroll(state.page)
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
 
     LaunchedEffect(controller) {
         controller.load()
-        initialBundle?.let(controller::openDetail)
         initialConfig?.let(controller::openConfig)
     }
     DisposableEffect(controller) {
@@ -266,9 +265,19 @@ fun PluginSettings(
             onSaveConfig = controller::saveConfig,
             onDismissNotice = controller::dismissNotice,
             modifier = modifier,
-            inventoryScroll = inventoryScroll,
+            listState = pageScroll,
         )
     }
+}
+
+// Remember the active detail while its configuration or browser is open. The
+// enclosing login key and leaving the bundle both end this visit.
+@Composable
+private fun rememberPluginScroll(page: PluginScreenPage): LazyListState {
+    val inventory = rememberLazyListState()
+    val detail = page.detailPage?.let { key(it) { rememberLazyListState() } }
+    return if (page is PluginScreenPage.Config) key(page) { rememberLazyListState() }
+        else detail ?: inventory
 }
 
 @Composable
@@ -296,11 +305,10 @@ internal fun PluginSettingsContent(
     pluginDetails: (@Composable (PluginBundle) -> Unit)? = null,
     commandOnly: Boolean = false,
     onRestart: (() -> Unit)? = null,
-    inventoryScroll: LazyListState = rememberLazyListState(),
+    listState: LazyListState? = null,
 ) {
     val locale = strings.locale.tag
-    val scroll = if (state.page == PluginScreenPage.List) inventoryScroll
-        else key(state.page) { rememberLazyListState() }
+    val scroll = listState ?: rememberPluginScroll(state.page)
     val pageTitle = when (val page = state.page) {
         PluginScreenPage.List -> strings.pluginsTitle
         is PluginScreenPage.Detail -> state.bundles.firstOrNull { it.name == page.bundleName }?.title(locale)

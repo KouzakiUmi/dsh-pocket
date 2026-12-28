@@ -607,8 +607,15 @@ internal class CarrierPluginSettingsGateway(
 sealed interface PluginScreenPage {
     data object List : PluginScreenPage
     data class Detail(val bundleName: String) : PluginScreenPage
-    data class Config(val entryId: String) : PluginScreenPage
+    data class Config(val entryId: String, val parent: Detail? = null) : PluginScreenPage
 }
+
+internal val PluginScreenPage.detailPage: PluginScreenPage.Detail?
+    get() = when (this) {
+        PluginScreenPage.List -> null
+        is PluginScreenPage.Detail -> this
+        is PluginScreenPage.Config -> parent
+    }
 
 enum class PluginNoticeKind {
     None,
@@ -687,11 +694,9 @@ internal class PluginSettingsController(
     // The first composition precedes the effect that starts the host reads. Do not
     // advertise an empty inventory or briefly draw the list on a direct entry.
     private val _state = MutableStateFlow(gateway.capabilities().let { caps ->
-        val page = when {
-            initialConfig != null && caps.canConfigure -> PluginScreenPage.Config(initialConfig)
-            initialBundle != null -> PluginScreenPage.Detail(initialBundle)
-            else -> PluginScreenPage.List
-        }
+        val bundle = initialBundle?.let { PluginScreenPage.Detail(it) }
+        val page = if (initialConfig != null && caps.canConfigure) PluginScreenPage.Config(initialConfig, bundle)
+            else bundle ?: PluginScreenPage.List
         PluginSettingsState(
             capabilities = caps,
             page = page,
@@ -707,7 +712,6 @@ internal class PluginSettingsController(
     private var configGeneration = 0
     private var loadJob: Job? = null
     private var configJob: Job? = null
-    private var configReturn: PluginScreenPage = PluginScreenPage.List
 
     fun load() {
         val caps = gateway.capabilities()
@@ -794,13 +798,12 @@ internal class PluginSettingsController(
 
     fun openConfig(entryId: String) {
         if (cancelled || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
-        if (_state.value.page !is PluginScreenPage.Config) configReturn = _state.value.page
         configJob?.cancel()
         // Inventory refreshes do not supersede an explicitly opened entry.
         val gen = ++configGeneration
         _state.update {
             it.copy(
-                page = PluginScreenPage.Config(entryId),
+                page = PluginScreenPage.Config(entryId, it.page.detailPage),
                 configDetail = null,
                 configDraft = emptyMap(),
                 configLoading = true,
@@ -833,14 +836,14 @@ internal class PluginSettingsController(
     }
 
     fun navigateBack(): Boolean {
-        return when (_state.value.page) {
+        return when (val page = _state.value.page) {
             is PluginScreenPage.Config -> {
                 if (_state.value.configSaving) return true
                 configGeneration++
                 configJob?.cancel()
                 _state.update {
                     it.copy(
-                        page = configReturn,
+                        page = page.parent ?: PluginScreenPage.List,
                         configDetail = null,
                         configDraft = emptyMap(),
                         configLoading = false,
