@@ -293,4 +293,19 @@ class NativeSettingsSearchIndexTest {
             assertTrue(index.search(query).isEmpty())
         }
     }
+
+    @Test fun focusRowsRouteEngineSwitchAndDeviceAnchorsWithoutCrossPageLeak() {
+        val template = settingsSearchIndex(L10n.forTag("zh"), SettingsAvailability(true, true, true, false))
+            .search("API").first()
+        val engine = template.copy(id = "Engine/phoneEngineReset")
+        assertEquals("phoneEngineReset", settingsSearchFocusRow(engine, ShellPage.Engine, ShellPage.Engine))
+        assertNull(settingsSearchFocusRow(engine, ShellPage.Engine, ShellPage.Interface))
+
+        val key = SwitchKey.Animations
+        val switch = template.copy(id = "switch-${key.name}")
+        val page = key.settingsPage
+        assertEquals(key.name, settingsSearchFocusRow(switch, page, page))
+        assertNull(settingsSearchFocusRow(switch, page, ShellPage.Settings))
+        assertNull(settingsSearchFocusRow(template.copy(id = "Remote"), ShellPage.Remote, ShellPage.Remote))
+    }
 }

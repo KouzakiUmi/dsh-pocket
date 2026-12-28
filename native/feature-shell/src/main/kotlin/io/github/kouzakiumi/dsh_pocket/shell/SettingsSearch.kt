@@ -3,7 +3,6 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +30,18 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
+/** Inline row anchors reachable via LocalSettingFocus / settingFocus on their destination page. */
+internal fun settingsSearchFocusRow(hit: NativeSettingsHit, page: ShellPage, destination: ShellPage): String? {
+    val row = when {
+        hit.id.startsWith("switch-") -> hit.id.removePrefix("switch-")
+        else -> hit.id.substringAfter('/', "")
+    }
+    return row.takeIf {
+        it.isNotEmpty() && destination == page &&
+            (page in devicePages || page == ShellPage.Remote || page == ShellPage.Engine)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsSearch(
@@ -57,49 +68,52 @@ internal fun SettingsSearch(
         model.change { rememberSearch(value) }
         val page = hit.targetPage()
         val destination = availability.destination(page)
-        val row = when {
-            hit.id.startsWith("switch-") -> hit.id.removePrefix("switch-")
-            else -> hit.id.substringAfter('/', "")
-        }
-        if (row.isNotEmpty() && destination == page && (page in devicePages || page == ShellPage.Remote)) openSetting(page, row)
-        else navigate(destination)
+        val row = settingsSearchFocusRow(hit, page, destination)
+        if (row != null) openSetting(page, row) else navigate(destination)
     }
 
-    SettingsFrame(strings.searchSettingsHint, strings, back, "page-Search") {
+    DshSettingsScaffold(
+        title = strings.searchSettingsHint,
+        modifier = Modifier.testTag("page-Search"),
+        onNavigateBack = back,
+        backContentDescription = strings.commonBack,
+        listState = list,
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
         val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(24.dp)
-        Row(
-            Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
-                .fillMaxWidth().heightIn(min = 48.dp).background(colors.surfaceContainerLow, shape)
-                .border(if (focused) 1.5.dp else 1.dp, if (focused) colors.primary else colors.outlineVariant, shape)
-                .padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ChatGlyph(0xe03a, size = 20, color = if (focused) colors.primary else colors.onSurfaceVariant)
-            BasicTextField(
-                query, onValueChange = { if (it.text.length <= 160) query = it },
-                modifier = Modifier.weight(1f).padding(start = 8.dp, end = 4.dp).testTag("settings-query")
-                    .focusRequester(focus).onFocusChanged { focused = it.isFocused },
-                singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                decorationBox = { field ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp),
-                        contentAlignment = Alignment.CenterStart) {
-                        if (query.text.isEmpty()) Text(strings.searchSettingsHint, fontSize = 15.sp, color = colors.onSurfaceVariant)
-                        field()
-                    }
-                },
-            )
-            if (query.text.isNotEmpty()) IconButton(
-                onClick = { fill("") }, modifier = Modifier.testTag("settings-clear"),
-            ) { ChatGlyph(0xe002, strings.commonClear, size = 18, color = colors.onSurfaceVariant) }
-        }
-        LazyColumn(
-            Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
+        // Like Flutter AppPage.hero, the search capsule lives inside the scroll view and
+        // scrolls away, instead of squeezing the list into the space left above the IME.
+            item(key = "query-field") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .heightIn(min = 48.dp).background(colors.surfaceContainerLow, shape)
+                        .border(if (focused) 1.5.dp else 1.dp, if (focused) colors.primary else colors.outlineVariant, shape)
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChatGlyph(0xe03a, size = 20, color = if (focused) colors.primary else colors.onSurfaceVariant)
+                    BasicTextField(
+                        query, onValueChange = { if (it.text.length <= 160) query = it },
+                        modifier = Modifier.weight(1f).padding(start = 8.dp, end = 4.dp).testTag("settings-query")
+                            .focusRequester(focus).onFocusChanged { focused = it.isFocused },
+                        singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = colors.onSurface),
+                        cursorBrush = SolidColor(colors.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        decorationBox = { field ->
+                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp),
+                                contentAlignment = Alignment.CenterStart) {
+                                if (query.text.isEmpty()) Text(strings.searchSettingsHint, fontSize = 15.sp, color = colors.onSurfaceVariant)
+                                field()
+                            }
+                        },
+                    )
+                    if (query.text.isNotEmpty()) IconButton(
+                        onClick = { fill("") }, modifier = Modifier.testTag("settings-clear"),
+                    ) { ChatGlyph(0xe002, strings.commonClear, size = 18, color = colors.onSurfaceVariant) }
+                }
+            }
             if (query.text.isBlank()) {
                 item(key = "common") {
                     Column(Modifier.padding(horizontal = 16.dp)) {
@@ -166,12 +180,11 @@ internal fun SettingsSearch(
                     }
                 }
             }
-        }
     }
     LaunchedEffect(focus) {
         if (first) {
             first = false
-            focus.requestFocus()
+            runCatching { focus.requestFocus() }
             keyboard?.show()
         }
     }

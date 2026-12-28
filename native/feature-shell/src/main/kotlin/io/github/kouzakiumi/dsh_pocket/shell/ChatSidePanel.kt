@@ -21,7 +21,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentNode
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentRow
-import io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit
 import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
@@ -168,6 +167,7 @@ internal fun ConversationQuickPanel(
     open: (QuickPanelDestination) -> Unit, details: (DetailTab) -> Unit, terminal: () -> Unit,
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
     sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
+    onOpenSubagent: ((SubagentNode) -> Unit)? = null,
 ) {
     val view = model.chatView?.state
     var plugins by remember(view) { mutableStateOf(view?.overviewPlugins == true) }
@@ -309,7 +309,8 @@ internal fun ConversationQuickPanel(
                                 }
                                 SessionProgressOverview(frame.progress, frame.running, s) { details(DetailTab.Progress) }
                                 SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
-                                OverviewSubagents(model, frame, carrier, s, { registration != null && mounted() }) {
+                                OverviewSubagents(model, frame, carrier, s, { registration != null && mounted() },
+                                    onOpenSubagent) {
                                     details(DetailTab.Subagents)
                                 }
                             }
@@ -330,7 +331,7 @@ internal fun ConversationQuickPanel(
 @Composable
 private fun OverviewSubagents(
     model: ChatHostModel, frame: NativeChatFrame, carrier: DshCarrier, s: L10n,
-    current: () -> Boolean, openList: () -> Unit,
+    current: () -> Boolean, onOpenSubagent: ((SubagentNode) -> Unit)?, openList: () -> Unit,
 ) {
     val nodes = remember(frame.session, model.hostSessions) { subagentLineage(frame.session, model.hostSessions) }
     val direct = nodes.filter { it.depth == 0 }
@@ -341,24 +342,12 @@ private fun OverviewSubagents(
         running.takeIf { it > 0 }?.let { s.botsRunningCount(it.toLong()) },
         nested.takeIf { it > 0 }?.let { s.botsNestedCount(it.toLong()) },
     ).joinToString(" · ").ifEmpty { s.botsSubagentCount(direct.size.toLong()) }
-    var selection by remember(frame.session, frame.actions) { mutableStateOf<SubagentNode?>(null) }
     SessionOverviewCard(s.hubTabSubagents, summary, openList, "overview-subagents") {
         for (node in direct.take(3)) {
             SubagentRow(node, s, Modifier.testTag("overview-subagent|" + node.id), enabled = current()) {
-                if (current()) selection = node
+                if (current()) onOpenSubagent?.invoke(node)
             }
         }
         if (direct.size > 3) DshSettingsRow(s.shellPanelMore((direct.size - 3).toLong()), onClick = openList)
-    }
-    val selected = selection
-    if (selected != null && current()) {
-        fun close() { if (selection === selected) selection = null }
-        Dialog(onDismissRequest = ::close,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Surface(Modifier.fillMaxSize()) {
-                SubagentVisit(carrier, nodes, frame, selected, s, current = { current() && selection === selected },
-                    drafts = model.childDrafts, back = ::close)
-            }
-        }
     }
 }

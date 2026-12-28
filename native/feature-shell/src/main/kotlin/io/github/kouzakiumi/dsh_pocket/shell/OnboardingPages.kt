@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -13,9 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -30,35 +33,98 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference as Mode
 
-/** The original single scrolling column also works with large text and a visible keyboard. */
+/** Fixed 56dp top row with a centred 120dp step bar and optional leading key above
+ * one scrolling column. Works with large text and a visible keyboard. */
 @Composable
 internal fun OnboardingScaffold(
     step: Int = 0, count: Int = 5, capsule: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null, animate: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (step > 0) Row(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)
-                .testTag("setup-progress-$step-$count"),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            repeat(count) { index ->
-                Spacer(Modifier.weight(1f).height(3.dp).background(
-                    if (index < step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    CircleShape))
+    Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.fillMaxWidth().height(56.dp).testTag("setup-top-bar"),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (step > 0) {
+                    val scheme = MaterialTheme.colorScheme
+                    val track = scheme.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.14f else 0.10f)
+                    Row(
+                        Modifier.width(120.dp).testTag("setup-progress-$step-$count"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        repeat(count) { index ->
+                            val position = index + 1
+                            val fill = remember { Animatable(if (!animate || position != step) 1f else 0f) }
+                            LaunchedEffect(step, count, animate, position) {
+                                if (position == step && animate) {
+                                    fill.snapTo(0f)
+                                    fill.animateTo(1f, tween(480, easing = LinearOutSlowInEasing))
+                                } else fill.snapTo(if (position <= step) 1f else 0f)
+                            }
+                            Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(track)) {
+                                val amount = when {
+                                    position < step -> 1f
+                                    position == step -> fill.value
+                                    else -> 0f
+                                }
+                                if (amount > 0f) Spacer(
+                                    Modifier.fillMaxWidth(amount).fillMaxHeight().background(scheme.primary),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (leading != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { leading() }
+            }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val minimum = maxHeight
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minimum)
+                        .padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center, content = content,
+                )
             }
         }
-        BoxWithConstraints(Modifier.weight(1f).widthIn(max = 440.dp).fillMaxWidth()) {
-            val minimum = maxHeight
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minimum)
-                    .padding(horizontal = 24.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center, content = content,
-            )
+        val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+        if (capsule != null && imeBottom == 0) {
+            Box(Modifier.padding(bottom = 12.dp).testTag("setup-capsule-slot")) { capsule() }
         }
-        capsule?.invoke()
     }
+}
+
+private val onboardingFlowOrder = listOf(
+    LaunchPage.Welcome, LaunchPage.Channels, LaunchPage.Runtime, LaunchPage.Slim,
+    LaunchPage.Appearance, LaunchPage.Access, LaunchPage.Key, LaunchPage.Finishing,
+)
+
+internal fun onboardingSwitchForward(from: LaunchPage, to: LaunchPage): Boolean {
+    val a = onboardingFlowOrder.indexOf(from)
+    val b = onboardingFlowOrder.indexOf(to)
+    return if (a < 0 || b < 0 || a == b) true else b > a
+}
+
+/** Flutter OnboardingSwitcher: from = (incoming == forward ? 1 : -1) * 24. */
+internal fun onboardingDriftDp(forward: Boolean, incoming: Boolean, drift: Float = 24f): Float =
+    (if (incoming == forward) 1f else -1f) * drift
+
+internal fun onboardingContentTransform(
+    initial: LaunchPage, target: LaunchPage, animate: Boolean, driftPx: Int,
+): ContentTransform {
+    if (!animate || initial == target) return ContentTransform(EnterTransition.None, ExitTransition.None)
+    val forward = onboardingSwitchForward(initial, target)
+    val enterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val exitEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    val enter = fadeIn(tween(300, easing = enterEasing)) + slideInHorizontally(tween(300, easing = enterEasing)) {
+        onboardingDriftDp(forward, incoming = true, driftPx.toFloat()).roundToInt()
+    }
+    val exit = fadeOut(tween(300, easing = exitEasing)) + slideOutHorizontally(tween(300, easing = exitEasing)) {
+        onboardingDriftDp(forward, incoming = false, driftPx.toFloat()).roundToInt()
+    }
+    return ContentTransform(enter, exit, sizeTransform = SizeTransform(clip = false))
 }
 
 @Composable

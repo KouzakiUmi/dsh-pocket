@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
@@ -298,23 +300,16 @@ internal fun BeforeLocalLogin(
         return
     }
     val enabled = !busy
-    if (current == LaunchPage.Welcome) {
-        WelcomeNotice(strings, options.animations && !options.lightweight, enabled) { advance(current) }
-        return
-    }
-    if (current == LaunchPage.Channels) {
-        ChannelsNotice(strings, enabled) { advance(current) }
-        return
-    }
-    if (runtime == null) return
-    val issue = runtime.failed || (!runtime.active && (report?.maintenance == true || report?.phase == "error"))
+    if (runtime == null && current != LaunchPage.Welcome && current != LaunchPage.Channels) return
+    val rt = runtime
+    val issue = rt?.let { it.failed || (!it.active && (report?.maintenance == true || report?.phase == "error")) } ?: false
     val locked = report?.maintenance == true || report?.rootProgress != null
     val done = report?.finishedSetup == true
     val waiting = current == LaunchPage.Finishing || current == LaunchPage.Runtime && !choosing
-    LaunchedEffect(report, waiting, enabled, runtime.active, issue, target, requested, model.connecting) {
+    if (rt != null) LaunchedEffect(report, waiting, enabled, rt.active, issue, target, requested, model.connecting) {
         if (busy || issue || locked) return@LaunchedEffect
-        if (done && (beside || (waiting && options.autoStart))) runtime.resumeAfterInstall()
-        if (waiting && done && !runtime.active) advance(current)
+        if (done && (beside || (waiting && options.autoStart))) rt.resumeAfterInstall()
+        if (waiting && done && !rt.active) advance(current)
         val pending = target
         if (current == LaunchPage.Key && pending != null && report?.phase == "running" && !report.safe &&
             !model.connecting && !requested) {
@@ -329,9 +324,9 @@ internal fun BeforeLocalLogin(
     }
     fun retry() {
         requested = false
-        runtime.ensure(retry = true)
+        rt?.ensure(retry = true)
     }
-    val capsule: (@Composable () -> Unit)? = if (!beside || waiting) null else ({
+    fun capsuleFor(waitingPage: Boolean): (@Composable () -> Unit)? = if (!beside || waitingPage) null else ({
         Surface(Modifier.padding(horizontal = 24.dp, vertical = 12.dp).testTag("setup-capsule"),
             shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -348,72 +343,87 @@ internal fun BeforeLocalLogin(
             }
         }
     })
-    key(current) {
-        OnboardingScaffold(setupStepIndex(current, beside, choosing), capsule = capsule) {
-            val maintenance = model.engine as? RootMaintenanceHost
-            if (report != null && report.rootProgress != null) {
-                Text(report.rootProgress.hint(strings), Modifier.testTag("setup-root-progress"))
-                if (EngineAction.RECHECK in report.actions()) {
-                    SetupButton(strings.rootRestartCheck, "setup-root-recheck", !busy && !runtime.active && !model.connecting) {
-                        if (report == runtime.report && !runtime.active && !model.connecting) {
-                            target = null
-                            requested = false
-                            runtime.ensure(retry = true, start = false, recheck = report)
+    val motionEnabled = options.animations && !options.lightweight
+    val driftPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    AnimatedContent(
+        targetState = current, modifier = Modifier.fillMaxSize(),
+        transitionSpec = { onboardingContentTransform(initialState, targetState, motionEnabled, driftPx) },
+        label = "onboarding-step-switch",
+    ) { shown ->
+        val paneWaiting = shown == LaunchPage.Finishing || shown == LaunchPage.Runtime && !choosing
+        when (shown) {
+            LaunchPage.Welcome -> WelcomeNotice(strings, motionEnabled, enabled) { advance(shown) }
+            LaunchPage.Channels -> ChannelsNotice(strings, enabled) { advance(shown) }
+            else -> OnboardingScaffold(
+                setupStepIndex(shown, beside, choosing), capsule = capsuleFor(paneWaiting),
+                animate = motionEnabled,
+            ) {
+                val setup = rt ?: return@OnboardingScaffold
+                val maintenance = model.engine as? RootMaintenanceHost
+                if (report != null && report.rootProgress != null) {
+                    Text(report.rootProgress.hint(strings), Modifier.testTag("setup-root-progress"))
+                    if (EngineAction.RECHECK in report.actions()) {
+                        SetupButton(strings.rootRestartCheck, "setup-root-recheck", !busy && !setup.active && !model.connecting) {
+                            if (report == setup.report && !setup.active && !model.connecting) {
+                                target = null
+                                requested = false
+                                setup.ensure(retry = true, start = false, recheck = report)
+                            }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(12.dp))
-            }
-            if (maintenance != null && report != null && report.maintenance) {
-                RootMaintenanceBanner(maintenance, strings, busy || runtime.active || model.connecting, runtime.failed) { start ->
-                    if (!busy && !runtime.active && !model.connecting && report == runtime.report) {
-                        requested = false
-                        runtime.ensure(retry = true, start = start, release = report)
+                if (maintenance != null && report != null && report.maintenance) {
+                    RootMaintenanceBanner(maintenance, strings, busy || setup.active || model.connecting, setup.failed) { start ->
+                        if (!busy && !setup.active && !model.connecting && report == setup.report) {
+                            requested = false
+                            setup.ensure(retry = true, start = start, release = report)
+                        }
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(12.dp))
-            }
-            when {
-                current == LaunchPage.Runtime && choosing -> RuntimeChoice(strings, footprint, options.lightweight,
-                    enabled, local = { advance(current) }, remote = ::chooseRemote)
-                waiting -> {
-                    val updating = report?.installed != null && !done
-                    SetupHeader(0xe085, when {
-                        issue -> strings.shellRuntimeIncomplete
-                        updating -> strings.shellRuntimeUpdating
-                        else -> strings.shellRuntimePreparing
-                    }, if (updating) strings.shellRuntimeFilesKept else strings.shellRuntimeFirstSetup)
-                    if (!issue) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 16.dp))
-                    else {
-                        if (!locked) SetupButton(strings.commonRetry, "setup-retry", !runtime.active, ::retry)
-                        TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
-                        TextButton(onClick = { onOpen(ShellPage.Diagnostics) }) { Text(strings.phoneEngineDiagnostics) }
+                when {
+                    shown == LaunchPage.Runtime && choosing -> RuntimeChoice(strings, footprint, options.lightweight,
+                        enabled, local = { advance(shown) }, remote = ::chooseRemote)
+                    paneWaiting -> {
+                        val updating = report?.installed != null && !done
+                        SetupHeader(0xe085, when {
+                            issue -> strings.shellRuntimeIncomplete
+                            updating -> strings.shellRuntimeUpdating
+                            else -> strings.shellRuntimePreparing
+                        }, if (updating) strings.shellRuntimeFilesKept else strings.shellRuntimeFirstSetup)
+                        if (!issue) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 16.dp))
+                        else {
+                            if (!locked) SetupButton(strings.commonRetry, "setup-retry", !setup.active, ::retry)
+                            TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
+                            TextButton(onClick = { onOpen(ShellPage.Diagnostics) }) { Text(strings.phoneEngineDiagnostics) }
+                        }
                     }
-                }
-                current == LaunchPage.Slim -> SlimOptions(strings, enabled) { onSimple(it); advance(current) }
-                current == LaunchPage.Appearance -> SetupAppearance(strings, shell, config, footprint?.lowMemory == true) {
-                    advance(current)
-                }
-                current == LaunchPage.Access -> SetupAccess(strings, enabled) { advance(current) }
-                current == LaunchPage.Key && target == null -> SetupConnect(strings, busy, failed) { choice, secret ->
-                    if (choice == SetupConnection.Skip || choice == SetupConnection.ApiKey) advance(current, choice, secret)
-                    else {
-                        target = choice
-                        requested = false
-                        if (report?.phase != "installing" && !runtime.active) runtime.ensure(retry = true)
+                    shown == LaunchPage.Slim -> SlimOptions(strings, enabled) { onSimple(it); advance(shown) }
+                    shown == LaunchPage.Appearance -> SetupAppearance(strings, shell, config, footprint?.lowMemory == true) {
+                        advance(shown)
                     }
-                }
-                current == LaunchPage.Key -> {
-                    val failure = issue || requested && model.loginFailed || report?.safe == true
-                    SetupHeader(0xe0b9, when {
-                        failure -> strings.remoteErrSignIn
-                        report?.phase == "running" -> strings.chatConnecting
-                        else -> strings.shellRuntimePreparing
-                    }, if (target == SetupConnection.Account) strings.setupAwaitSignIn else strings.setupWaitingBody)
-                    if (!failure) CircularProgressIndicator()
-                    else if (!locked) SetupButton(strings.commonRetry, "setup-retry", !runtime.active && !model.connecting, ::retry)
-                    TextButton(onClick = { target = null; requested = false }, enabled = !model.connecting) {
-                        Text(strings.commonCancel)
+                    shown == LaunchPage.Access -> SetupAccess(strings, enabled) { advance(shown) }
+                    shown == LaunchPage.Key && target == null -> SetupConnect(strings, busy, failed) { choice, secret ->
+                        if (choice == SetupConnection.Skip || choice == SetupConnection.ApiKey) advance(shown, choice, secret)
+                        else {
+                            target = choice
+                            requested = false
+                            if (report?.phase != "installing" && !setup.active) setup.ensure(retry = true)
+                        }
+                    }
+                    shown == LaunchPage.Key -> {
+                        val failure = issue || requested && model.loginFailed || report?.safe == true
+                        SetupHeader(0xe0b9, when {
+                            failure -> strings.remoteErrSignIn
+                            report?.phase == "running" -> strings.chatConnecting
+                            else -> strings.shellRuntimePreparing
+                        }, if (target == SetupConnection.Account) strings.setupAwaitSignIn else strings.setupWaitingBody)
+                        if (!failure) CircularProgressIndicator()
+                        else if (!locked) SetupButton(strings.commonRetry, "setup-retry", !setup.active && !model.connecting, ::retry)
+                        TextButton(onClick = { target = null; requested = false }, enabled = !model.connecting) {
+                            Text(strings.commonCancel)
+                        }
                     }
                 }
             }

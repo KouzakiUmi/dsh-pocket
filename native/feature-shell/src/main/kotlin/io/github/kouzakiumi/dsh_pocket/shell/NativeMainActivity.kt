@@ -108,7 +108,7 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Home
 @Serializable internal object Appearance
 @Serializable internal object Conversations
-@Serializable internal object EnginePage
+@Serializable internal data class EnginePage(val focus: String? = null)
 @Serializable internal object SharePreview
 @Serializable internal data class ConnectedPreferences(val destination: ShellPage, val focus: String? = null)
 @Serializable internal data class PreferencesPage(val destination: ShellPage, val focus: String? = null)
@@ -311,7 +311,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 page == ShellPage.ChatTextSize || page == ShellPage.Language -> editor = page
                 page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
                 page == ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
-                page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage) { launchSingleTop = true }
+                page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage(focus)) { launchSingleTop = true }
                 page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share(hostedOnly = true))
                 page in devicePages -> {
                     // A search result and its parent share the PreferencesPage route. SingleTop
@@ -405,7 +405,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                                 )
                                 if (engine != null) DshSettingsRow(
                                     title = strings.phoneEngineTitle, modifier = Modifier.testTag("open-engine"),
-                                    onClick = { nav.navigate(EnginePage) { launchSingleTop = true } },
+                                    onClick = { nav.navigate(EnginePage()) { launchSingleTop = true } },
                                 )
                                 if (standalone) DshSettingsRow(
                                     title = strings.shellChatList,
@@ -463,7 +463,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             navigate = ::go,
                             openSetting = { target, focus ->
                                 if (nav.currentBackStackEntry === entry) {
-                                    if (target == ShellPage.Remote) openPage(target, focus)
+                                    if (target == ShellPage.Remote || target == ShellPage.Engine) openPage(target, focus)
                                     else nav.navigate(PreferencesPage(target, focus))
                                 }
                             },
@@ -551,17 +551,20 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     }
                 }
                 composable<EnginePage> { entry ->
+                    val route = entry.toRoute<EnginePage>()
                     val chat = if (managed) remember(entry) {
                         runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
                     } else null
-                    if (engine != null) EngineStatus(engine, strings,
-                        sessionOwner = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
-                        onReset = ::showChat,
-                        onRepairDraft = if (options.webHome || model.inbox.current != null) null else ({ draft ->
-                            if (model.inbox.current == null) model.inbox.offer(draft)
-                        }),
-                        onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
-                    ) { if (nav.currentBackStackEntry === entry) nav.popBackStack() }
+                    if (engine != null) CompositionLocalProvider(LocalSettingFocus provides route.focus) {
+                        EngineStatus(engine, strings,
+                            sessionOwner = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
+                            onReset = ::showChat,
+                            onRepairDraft = if (options.webHome || model.inbox.current != null) null else ({ draft ->
+                                if (model.inbox.current == null) model.inbox.offer(draft)
+                            }),
+                            onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
+                        ) { if (nav.currentBackStackEntry === entry) nav.popBackStack() }
+                    }
                 }
                 composable<ConnectedPreferences> { entry ->
                     val target = entry.toRoute<ConnectedPreferences>()
@@ -698,7 +701,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     in devicePages -> openPage(checkNotNull(page))
                     ShellPage.Settings -> openPage(ShellPage.Settings)
                     ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
-                    ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage) { launchSingleTop = true }
+                    ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage((entry as? ShellEntry.Page)?.focus)) { launchSingleTop = true }
                         else {
                             delivery.entry = ShellEntry.Invalid
                             return@LaunchedEffect

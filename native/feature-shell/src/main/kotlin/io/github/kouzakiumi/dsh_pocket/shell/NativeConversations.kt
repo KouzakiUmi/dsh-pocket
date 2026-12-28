@@ -84,6 +84,7 @@ import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
 import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveWorkspacePicker
+import io.github.kouzakiumi.dsh_pocket.settings.share.ShareScreen
 import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveHostPreferenceKey
 import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,7 +134,20 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal object TerminalRoutePage
 @Serializable internal data class ScheduleSettingsPage(val task: String? = null)
 @Serializable internal object McpSettingsPage
-@Serializable internal data class PluginSettingsPage(val plugin: String? = null)
+@Serializable internal data class PluginSettingsPage(val plugin: String? = null, val initialBundle: String? = null)
+@Serializable internal data class SubagentVisitRoute(
+    val rootId: String, val parent: String, val id: String, val label: String? = null,
+    val title: String? = null, val mode: String, val depth: Int, val running: Boolean = false,
+    val model: String? = null, val teamMember: Boolean = false,
+)
+
+internal fun subagentRouteOf(rootId: String, node: io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) =
+    SubagentVisitRoute(rootId, node.parent, node.id, node.label, node.title, node.mode, node.depth,
+        node.running, node.model, node.teamMember)
+
+internal fun SubagentVisitRoute.subagentAddress() = io.github.kouzakiumi.dsh_pocket.agent.SubagentNode(
+    parent, id, label, title, mode, depth, running, model, teamMember,
+)
 @Serializable internal object MediaSettingsPage
 @Serializable internal object AgentRoutePage
 @Serializable internal data class LibraryRoute(val archivedOnly: Boolean = false)
@@ -656,6 +670,7 @@ private fun HostDestinations(
                     }
                 }
             }
+            val agentExtras = remember(model, carrier, strings) { shellAgentCallbacks(model, carrier, strings) }
             val disabled by produceState<Set<String>?>(null, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
@@ -750,19 +765,24 @@ private fun HostDestinations(
                     },
                     onInitialSessionHandled = {
                         if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
-                    })
+                    },
+                    newChatCwd = agentExtras.newChatCwd,
+                    workspacePicker = agentExtras.workspacePicker,
+                    shareReply = agentExtras.shareReply,
+                    replyReader = agentExtras.replyReader)
                 terminal.Notice(strings)
             }
         }
         composable<PluginSettingsPage> { entry ->
-            val web = remember(carrier) { model.pluginWeb(carrier) }
+            val route = entry.toRoute<PluginSettingsPage>()
+            val web = rememberStablePluginWeb(model, carrier)
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
                 local = model.managedLocal, web = web, safeMode = model.safeMode,
                 relay = model.relayHost,
                 restart = pluginRestart(model.engine) {
                     nav.currentBackStackEntry === entry && model.owns(carrier) && model.managedLocal && !model.safeMode
                 },
-                linked = entry.toRoute<PluginSettingsPage>().plugin, preferenceHost = model.pluginPreferenceHost,
+                linked = route.plugin, initialBundle = route.initialBundle, preferenceHost = model.pluginPreferenceHost,
                 sessionId = model.selection?.id, localDirect = model.localDirect,
                 onConnectors = {
                     if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(McpSettingsPage)
@@ -893,7 +913,26 @@ private fun HostDestinations(
                     unavailable = { failed, refresh ->
                         io.github.kouzakiumi.dsh_pocket.settings.TeamPlugin(
                             carrier, strings, model.managedLocal, model.safeMode, failed, ::active, refresh)
+                    },
+                    onOpenSubagent = { node ->
+                        if (active() && selected != null) nav.navigate(subagentRouteOf(selected.id, node))
                     })
+            } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
+        }
+        composable<SubagentVisitRoute> { entry ->
+            val route = entry.toRoute<SubagentVisitRoute>()
+            val selected = model.selection
+            if (selected != null && selected.id == route.rootId && model.owns(carrier)) {
+                val frame by selected.session.state.collectAsStateWithLifecycle()
+                val nodes = io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, model.hostSessions)
+                fun popToRoot() {
+                    if (nav.currentBackStackEntry !== entry) return
+                    if (!nav.popBackStack<ChatListRoute>(inclusive = false)) back()
+                }
+                io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
+                    carrier, nodes, frame, route.subagentAddress(), strings,
+                    current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
+                    drafts = model.childDrafts, back = ::popToRoot)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<ArtifactsRoute> { entry ->
@@ -1455,7 +1494,7 @@ private fun ChatListContent(
                 "agents" -> navigate(AgentRoutePage)
                 "plugins" -> navigate(PluginSettingsPage())
                 "hive" -> navigate(RoomsRoute())
-                "cot-translation" -> navigate(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle"))
+                "cot-translation" -> navigate(PluginSettingsPage(initialBundle = "@deepseek-ai/dsh-experimental-cot-translation-bundle"))
                 "forum" -> onSetupPage(ShellPage.Forum)
                 "community" -> onSetupPage(ShellPage.Community)
                 "share-profile" -> inbox.offer(ShellEntry.Share())
@@ -1560,6 +1599,58 @@ private fun ChatListContent(
             covered = editing != null || managing || chooseWorkspace || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
         val catalogueOpen = features && details == null && !managing
+        // In-place external agent engine selection (agent_backend_state.dart key format). No inner
+        // route is pushed; Back with the drawer open closes the drawer, Back to root chat stays put.
+        val engineAppContext = LocalContext.current.applicationContext
+        val enginePrefs = remember { FlutterSharedPrefsStore(engineAppContext) }
+        val hostKey = model.chatView?.hostId
+        val enginePrefKey = remember(hostKey, model.hostKind) {
+            if (hostKey != null && ':' in hostKey) chatEnginePreferenceKey(hostKey.substringBefore(':'), hostKey.substringAfter(':'))
+            else chatEnginePreferenceKey(model.hostKind, "default")
+        }
+        var engineChoice by remember(carrier, enginePrefKey) {
+            mutableStateOf(enginePrefs.string(enginePrefKey)?.takeIf { it.isNotBlank() })
+        }
+        fun selectEngine(id: String?) {
+            if (engineChoice == id) return
+            engineChoice = id
+            if (id == null) enginePrefs.remove(enginePrefKey) else enginePrefs.putString(enginePrefKey, id)
+            closePanels()
+        }
+        val agentSocket = model.agentCarrier
+        val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
+        var liveAgentSessions by remember(carrier) {
+            mutableStateOf(emptyList<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>())
+        }
+        LaunchedEffect(agentSocket, engineDrawerShown) {
+            if (agentSocket == null || !engineDrawerShown) {
+                liveAgentSessions = emptyList()
+                return@LaunchedEffect
+            }
+            model.refreshKnownAgents(carrier)
+            while (true) {
+                val channel = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel(agentSocket)
+                try {
+                    if (agentSocket.allowsEndpoint("agentBackends/call")) {
+                        val snapshot = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations(channel)
+                            .list(strings.locale.tag, refresh = false)
+                        if (model.owns(carrier) && model.agentCarrier === agentSocket) liveAgentSessions = snapshot.live
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // Cached known agents keep the switcher usable while a live read fails.
+                } finally {
+                    channel.close()
+                }
+                kotlinx.coroutines.delay(4_000L)
+            }
+        }
+        val engineOptions = remember(model.knownAgents, labels.engine, model.agentOnly, agentSocket != null) {
+            if (agentSocket == null) emptyList()
+            else resolveChatEngineOptions(model.knownAgents, labels.engine, hasNativeDsh = !model.agentOnly)
+        }
+        val engineTones = remember(liveAgentSessions) { chatEngineTones(liveAgentSessions) }
         ChatHomeShell(
             unreadIds = unread,
             drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
@@ -1590,7 +1681,11 @@ private fun ChatListContent(
             labels = labels,
             state = shell,
             onOpenSession = { id ->
-                if (workspaceActions != null && model.workspaceActions === workspaceActions) model.open(id)
+                if (workspaceActions != null && model.workspaceActions === workspaceActions) {
+                    // Selecting a DSH conversation returns the chat surface to DSH (home_shell.dart ref.listen).
+                    selectEngine(null)
+                    model.open(id)
+                }
             },
             onNewSession = ::createChat,
             onOpenSettings = onSettings,
@@ -1607,6 +1702,14 @@ private fun ChatListContent(
             },
             onSessionLongPress = { editing = it },
             onManageWorkspaces = manage,
+            engineOptions = engineOptions,
+            engineChosenId = engineChoice,
+            engineTones = engineTones,
+            onSelectEngine = { id -> selectEngine(id) },
+            onManageEngines = {
+                val source = model.carrier
+                if (source != null && model.owns(source)) navigate(AgentSettingsPage)
+            },
             onWorkspaceLongPress = workspaceMenu,
             prefs = view.state.prefs,
             onWorkspaceSelected = { id ->
@@ -1698,6 +1801,7 @@ private fun ChatListContent(
                         manageSchedule = { visit(ScheduleSettingsPage(it)) },
                         open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
                         onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
+                        onOpenSubagent = { node -> chat?.id?.let { root -> visit(subagentRouteOf(root, node)) } },
                         rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
                             { closePanels(); editing = row }
                         })
@@ -1733,7 +1837,18 @@ private fun ChatListContent(
                                 )
                             }
                             ChatBackgroundNotice(model, strings, inbox)
-                            if (chat == null) {
+                            val chosenEngine = engineChoice
+                            val agentHostNow = model.agentCarrier
+                            if (chosenEngine != null && agentHostNow != null) {
+                                key(chosenEngine, agentHostNow) {
+                                    EmbeddedAgentSurface(
+                                        model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
+                                        backendId = chosenEngine, strings = strings,
+                                        current = { model.owns(selectedHost) && engineChoice == chosenEngine },
+                                        openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
+                                    )
+                                }
+                            } else if (chat == null) {
                                 model.error?.let { message ->
                                     BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
                                         model.error = null
@@ -1762,7 +1877,7 @@ private fun ChatListContent(
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     onPhoneConfirmation = { visit(HostSettingsPage(ShellPage.PhoneConfirm)) },
                                     openPlugins = { showDetails(DetailTab.Plugins) },
-                                    translationSettings = { visit(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle")) },
+                                    translationSettings = { visit(EngineSettingsPage("cot-translation")) },
                                     manageSchedule = { visit(ScheduleSettingsPage(it)) },
                                     openDetails = { if (beside) closePanels() else resumePanel() },
                                     headerActions = {
@@ -1782,6 +1897,7 @@ private fun ChatListContent(
                                     create = if (drawerStatus == ChatHomeStatus.Ready) {
                                         { if (model.selection === chat) createChat(shell.workspaceId) }
                                     } else null,
+                                    openSubagent = { node -> visit(subagentRouteOf(chat.id, node)) },
                                 )
                             }
                         }
@@ -1809,7 +1925,8 @@ private fun ChatListContent(
                                             timeline.refreshPinned()
                                         } else model.error = strings.activityStepMissing
                                     }
-                                })
+                                },
+                                onOpenSubagent = { node -> visit(subagentRouteOf(chat.id, node)) })
                         }
                     }
                     if (chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
@@ -2088,6 +2205,93 @@ private fun chatLinkHandler(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private class ShellAgentCallbacks(
+    val newChatCwd: () -> String?,
+    val workspacePicker: io.github.kouzakiumi.dsh_pocket.agent.AgentWorkspacePicker,
+    val shareReply: io.github.kouzakiumi.dsh_pocket.agent.AgentShareReply,
+    val replyReader: (@Composable (Any, () -> Boolean) -> io.github.kouzakiumi.dsh_pocket.agent.AgentReplyReader),
+)
+
+private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strings: L10n): ShellAgentCallbacks {
+    val newChatCwd: () -> String? = {
+        model.workspace?.workspaces?.firstOrNull { it.workspaceId == model.drawer?.workspaceId }?.path ?: model.defaultCwd
+    }
+    val workspacePicker: io.github.kouzakiumi.dsh_pocket.agent.AgentWorkspacePicker = { cwd, select, dismiss ->
+        val registry = model.workspace
+        val prefs = model.chatView?.state?.prefs ?: WorkspacePrefs()
+        val items = registry?.workspaces.orEmpty()
+        ChatHomeWorkspaceSheet(items, ChatHomeLabels.from(strings), prefs,
+            items.firstOrNull { it.path == cwd }?.workspaceId
+                ?: items.firstOrNull { it.workspaceId == model.drawer?.workspaceId }?.workspaceId,
+            onDismiss = dismiss,
+            onSelected = { id ->
+                val row = items.firstOrNull { it.workspaceId == id }
+                if (!model.owns(carrier)) dismiss() else {
+                    model.workspaceActions?.let { actions -> model.filterWorkspace(actions, row?.workspaceId) }
+                    select(row?.path ?: model.defaultCwd)
+                }
+            },
+            sessions = model.sessions, archivedIds = registry?.archivedIds.orEmpty(), local = model.managedLocal)
+    }
+    val shareReply: io.github.kouzakiumi.dsh_pocket.agent.AgentShareReply = { items, title, replyKey, valid, close ->
+        strings.ShareScreen(onBack = close, items = items, title = title, replyKey = replyKey, current = valid)
+    }
+    val replyReader: (@Composable (Any, () -> Boolean) -> io.github.kouzakiumi.dsh_pocket.agent.AgentReplyReader) = { owner, valid ->
+        val voice = rememberVoiceSession(
+            strings, owner, localCarrier = carrier.takeIf { model.managedLocal },
+            remoteCarrier = carrier.takeIf { model.relayHost && !model.agentOnly },
+            account = model.voiceAccount(carrier), current = valid, onDraft = {}, onError = {},
+        )
+        io.github.kouzakiumi.dsh_pocket.agent.AgentReplyReader(voice.reading, voice::read, voice::stop)
+    }
+    return ShellAgentCallbacks(newChatCwd, workspacePicker, shareReply, replyReader)
+}
+
+/** In-place Agent chat for the drawer's chosen engine; keeps its own ViewModelStore per backend so
+ * switching capsules cannot reuse a controller bound to the previous backend. Inner NavHost stack is untouched. */
+@Composable
+private fun EmbeddedAgentSurface(
+    model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
+    strings: L10n, current: () -> Boolean, openRoute: (Any) -> Unit,
+) {
+    val context = LocalContext.current
+    val storeOwner: androidx.lifecycle.ViewModelStoreOwner = remember(backendId) {
+        object : androidx.lifecycle.ViewModelStoreOwner {
+            override val viewModelStore = androidx.lifecycle.ViewModelStore()
+        }
+    }
+    DisposableEffect(storeOwner) { onDispose { storeOwner.viewModelStore.clear() } }
+    val availability = remember(agentHost, model.chatView?.hostId) {
+        val profile = model.chatView?.hostId
+        profile?.let {
+            AgentAvailability(FlutterSharedPrefsStore(context.applicationContext), it.substringBefore(':'), it.substringAfter(':'))
+        }
+    }
+    val disabled by produceState<Set<String>?>(null, availability) {
+        value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
+    }
+    val extras = remember(model, dshCarrier, strings) { shellAgentCallbacks(model, dshCarrier, strings) }
+    val hidden = disabled
+    if (hidden == null) {
+        LinearProgressIndicator()
+        return
+    }
+    CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
+        AgentRoute(
+            carrier = agentHost, strings = strings,
+            onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
+            disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
+            channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
+            onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
+            current = current, local = model.managedLocal,
+            onBackendChannels = { if (current()) openRoute(AgentChannelsPage(it)) },
+            onProviders = if (model.agentOnly || model.safeMode) null else ({ if (current()) openRoute(ProviderSettingsPage) }),
+            newChatCwd = extras.newChatCwd, workspacePicker = extras.workspacePicker,
+            shareReply = extras.shareReply, replyReader = extras.replyReader,
+        )
+    }
+}
+
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, memberBack: (() -> Unit)?, previewFile: (String?, String) -> Unit,
@@ -2097,7 +2301,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        onPhoneConfirmation: () -> Unit,
                        manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
-                       openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
+                       openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?,
+                       openSubagent: (io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit = {}) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     ConfirmRestoredPermission(strings, chat, front && !callOpen && actions != null && frame.phase == Phase.READY)
@@ -2439,7 +2644,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
             labels = ChatMarkdownLabels.fromL10n(strings))
     }
-    val childOpener = rememberComposerChildren(model, chat, frame, strings, front && !callOpen)
+    val childOpener = rememberComposerChildren(model, chat, frame, strings, front && !callOpen,
+        onOpenSubagent = openSubagent)
     val toolCard = remember(strings) { { raw: Any -> pluginToolCard(raw, strings) } }
     CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards, LocalChatSecondLook provides secondLook,
         LocalChatPluginToolCard provides toolCard,

@@ -84,7 +84,7 @@ internal fun AllFeaturesPage(
     val plugins = rememberPluginEntries(host, strings, features = true)
     val sections = remember(strings, simple) { featureGroups(strings, simple) }
     SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
-        LazyColumn(Modifier.fillMaxWidth().testTag("feature-list"), state = scroll,
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("feature-list"), state = scroll,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item(key = "conversation") {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

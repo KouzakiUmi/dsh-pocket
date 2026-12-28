@@ -93,6 +93,7 @@ internal fun ConversationDetails(
     presentation: DetailPresentation, width: Dp, initialTurn: Int? = null, current: () -> Boolean, back: () -> Unit, more: () -> Unit,
     terminal: () -> Unit, plugins: () -> Unit, renderMarkdown: @Composable (String) -> Unit, jump: (Int) -> Unit,
     sharedJobs: SessionJobs? = null, resume: Boolean = false,
+    onOpenSubagent: ((io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit)? = null,
 ) {
     // Keep the editor, request cards and the single session reader mounted behind the detail.
     val frame by chat.session.state.collectAsStateWithLifecycle()
@@ -189,7 +190,7 @@ internal fun ConversationDetails(
                                         SubagentsTab(carrier, lineage, frame, calls, strings, drafts = model.childDrafts, current = {
                                             active() && registration != null &&
                                                 chat.session.state.value.actions === registration
-                                        })
+                                        }, onOpenSubagent = onOpenSubagent)
                                     }
                                     DetailTab.Jobs -> SessionJobsTab(jobs, strings, back, embedded = true)
                                     DetailTab.Plugins -> ConversationPluginsPane(carrier, chat.id, strings,

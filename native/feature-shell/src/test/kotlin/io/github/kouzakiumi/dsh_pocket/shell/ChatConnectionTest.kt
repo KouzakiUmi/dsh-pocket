@@ -163,4 +163,29 @@ class ChatConnectionTest {
             }
         }
     }
+
+    @Test fun stablePluginWebLocksFirstNonNullBridgeAndNeverReplacesIt() {
+        val holder = StablePluginWeb()
+        assertNull(holder.accept(null))
+        assertNull(holder.locked)
+        val first = io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost(12345, "cookie-a")
+        val second = io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost(12345, "cookie-b")
+        assertSame(first, holder.accept(first))
+        assertSame(first, holder.accept(second))
+        assertSame(first, holder.accept(null))
+        assertSame(first, holder.locked)
+    }
+
+    @Test fun subagentVisitRoutePreservesIdentityAndTeamMemberFlagVerbatim() {
+        val team = io.github.kouzakiumi.dsh_pocket.agent.SubagentNode(
+            parent = "root", id = "member-session", label = "Builder", title = "Build task",
+            mode = "team", depth = 1, running = true, model = "m", teamMember = true,
+        )
+        val teamRoundTrip = subagentRouteOf("root", team).subagentAddress()
+        assertEquals(team, teamRoundTrip)
+        assertTrue(teamRoundTrip.teamMember)
+        val plain = team.copy(teamMember = false, mode = "live")
+        assertEquals(plain, subagentRouteOf("root", plain).subagentAddress())
+        assertFalse(subagentRouteOf("root", plain).subagentAddress().teamMember)
+    }
 }
