@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import io.github.kouzakiumi.dsh_pocket.settings.AgentEnginePickerRows
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -422,6 +424,66 @@ internal class HostSwitcher(
     val selectAgent: (SelectedBackend) -> Unit,
 )
 
+/** The host switcher and empty-composer sheet use a fresh, visit-owned directory.
+ * No cached red dot can force sign-in or authorize an action for a later login. */
+@Composable
+private fun LiveAgentPicker(
+    s: L10n, model: ChatHostModel, carrier: DshCarrier, agent: DshCarrier,
+    select: (SelectedBackend) -> Unit, manage: () -> Unit, modifier: Modifier = Modifier,
+) = key(model.loginIdentity, agent) {
+    var attempt by remember { mutableIntStateOf(0) }
+    key(attempt) {
+        val scope = rememberCoroutineScope()
+        var rows by remember { mutableStateOf(emptyList<AgentBackendInfo>()) }
+        var detecting by remember { mutableStateOf(true) }
+        var failed by remember { mutableStateOf(false) }
+        fun owns() = scope.isActive && model.owns(carrier) && model.agentCarrier === agent &&
+            agent.allowsEndpoint("agentBackends/call")
+        fun current() = owns() && !model.connecting
+        LaunchedEffect(Unit) {
+            val channel = AgentSocketChannel(agent)
+            try {
+                val snapshot = AgentOperations(channel).list(s.locale.tag, refresh = attempt != 0)
+                if (owns()) {
+                    rows = snapshot.backends
+                    model.rememberAgents(carrier, agent, rows)
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { failed = true }
+            finally { detecting = false; channel.close() }
+        }
+        fun pick(row: AgentBackendInfo?, details: Boolean) {
+            if (!current()) return
+            if (row != null) {
+                val disabled = model.disabledAgents ?: return
+                if (detecting || failed || row.id in disabled || rows.singleOrNull { it.id == row.id } !== row) return
+            }
+            select(SelectedBackend(row, details))
+        }
+        val disabled = model.disabledAgents
+        AgentEnginePickerRows(s, rows.takeIf { disabled != null }.orEmpty(), disabled.orEmpty(),
+            selected = model.chatView?.engine?.selected, hasNativeDsh = !model.agentOnly,
+            onPick = { pick(it, false) }, onSettings = { pick(it, true) },
+            onManage = { if (current()) manage() }, modifier = modifier,
+            loading = detecting || (!failed && disabled == null), failed = failed,
+            onRetry = { if (current() && failed && !detecting) attempt++ }, enabled = current())
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChatEngineSheet(
+    s: L10n, model: ChatHostModel, carrier: DshCarrier, agent: DshCarrier,
+    open: (Any) -> Unit, dismiss: () -> Unit,
+) {
+    DshBottomSheet(dismiss, Modifier.testTag("chat-engine-sheet"), title = s.agentsPick,
+        closeContentDescription = s.commonClose) {
+        DshSettingsSection(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+            LiveAgentPicker(s, model, carrier, agent, { open(it) }, { open(AgentSettingsPage) })
+        }
+    }
+}
+
 /** The drawer host pill is a chooser. Only the last row opens the remote directory. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -487,38 +549,10 @@ private fun HostChooser(
                         value = model.knownAgents.find { it.id == choice }?.label ?: choice ?: s.agentBackendDsh,
                         enabled = available, onClick = { expanded = !expanded })
                     if (expanded) {
-                        var attempt by remember { mutableIntStateOf(0) }
-                        var rows by remember(agent, attempt) { mutableStateOf(emptyList<AgentBackendInfo>()) }
-                        var detecting by remember { mutableStateOf(true) }
-                        var failed by remember { mutableStateOf(false) }
-                        LaunchedEffect(agent, attempt) {
-                            val channel = AgentSocketChannel(agent)
-                            detecting = true
-                            failed = false
-                            try {
-                                val snapshot = AgentOperations(channel).list(s.locale.tag, refresh = attempt != 0)
-                                if (model.owns(carrier) && model.agentCarrier === agent) {
-                                    rows = snapshot.backends
-                                    model.rememberAgents(carrier, agent, rows)
-                                }
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { failed = true }
-                            finally { detecting = false; channel.close() }
-                        }
-                        DshSettingsRow(s.agentBackendDsh, Modifier.testTag("switcher-dsh"),
-                            subtitle = s.agentBackendDshSubtitle, enabled = available,
-                            onClick = { switcher.selectAgent(SelectedBackend(null)) })
-                        if (detecting) DshSettingsRow(s.agentBackendDetecting)
-                        else if (failed) DshSettingsRow(s.agentBackendDetectFailed,
-                            Modifier.testTag("switcher-retry"), onClick = { attempt++ })
-                        val known = model.knownAgents.map { it.id }.toSet()
-                        for (row in rows.filter { it.id in known && it.id != "acp:dsh" }) {
-                            DshSettingsRow(row.label, Modifier.testTag("switcher-agent-" + row.id),
-                                enabled = available && !detecting && !failed,
-                                onClick = { switcher.selectAgent(SelectedBackend(row)) })
-                        }
-                        DshSettingsRow(s.agentsManage, Modifier.testTag("switcher-manage-agents"),
-                            subtitle = s.agentsManageHint, onClick = switcher.agents)
+                        LiveAgentPicker(s, model, carrier, agent, switcher.selectAgent, switcher.agents,
+                            Modifier.fillMaxWidth().heightIn(max =
+                                (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .36f)
+                                    .coerceIn(144.dp, 336.dp)).verticalScroll(rememberScrollState()))
                     }
                 }
             }

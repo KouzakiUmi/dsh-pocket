@@ -167,7 +167,6 @@ internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when 
 internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
     !activityStarted && !routeLeaving
 
-
 internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit, val focus: String? = null)
 
 // Host-bound settings share the active connection but must have their own route stack.
@@ -1610,6 +1609,7 @@ private fun ChatListContent(
         val voiceKey = chat?.inputKey ?: draft.key
         var call by remember(voiceKey) { mutableStateOf(false) }
         if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
+        var pickingEngine by remember(view, model.agentCarrier) { mutableStateOf(false) }
         var switchingHost by remember(model.carrier) { mutableStateOf(false) }
         var networkDetails by remember(model.carrier) { mutableStateOf(false) }
         val hostLabel = when (model.hostKind) {
@@ -1623,7 +1623,7 @@ private fun ChatListContent(
             frame.actions?.pending?.collectAsStateWithLifecycle()?.value?.isNotEmpty() == true
         }
         PocketUpdateLaunch(updates, strings, mayOffer = drawerStatus == ChatHomeStatus.Ready &&
-            inbox.current == null && !call && !pending && !shell.overlayVisible && !chooseWorkspace &&
+            inbox.current == null && !call && !pending && !shell.overlayVisible && !chooseWorkspace && !pickingEngine &&
             !managing && editing == null && managingWorkspace == null && !expanded && !shortcuts &&
             !features && details == null && !resumeDetails && chat?.busy != true && model.error == null,
             onPair = { onSetupPage(ShellPage.AndroidShell) })
@@ -1637,7 +1637,7 @@ private fun ChatListContent(
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         val unread = rememberDrawerUnread(model, shell, chat,
-            covered = editing != null || managing || chooseWorkspace || features || expanded || shortcuts ||
+            covered = editing != null || managing || chooseWorkspace || pickingEngine || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
         val catalogueOpen = features && details == null && !managing
         // A drawer tap is an explicit in-place switch. Cached sign-in hints may be stale.
@@ -1943,7 +1943,7 @@ private fun ChatListContent(
                                     drawer = if (shell.sidebarPersistent) null else drawer, memberBack = memberBack,
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { memberBack?.invoke() ?: visit(RoomsRoute(it)) } },
-                                    onAgents = { navigate(AgentRoutePage) },
+                                    onAgents = { if (model.chatView === view) pickingEngine = true },
                                     workspaceTitle = newChatWorkspace(shell.workspaceId, model.defaultCwd,
                                         workspace?.workspaces.orEmpty(), model.sessions)?.drawerTitle(strings.stateDefaultWorkspace)
                                         ?: strings.viewEmptyHostDefaultDirectory.takeIf {
@@ -2046,6 +2046,14 @@ private fun ChatListContent(
                     }
                 }
             }
+        }
+        if (pickingEngine && carrier != null && agentSocket != null) {
+            ChatEngineSheet(strings, model, carrier, agentSocket, open = { destination ->
+                if (pickingEngine && model.owns(carrier) && model.agentCarrier === agentSocket && model.chatView === view) {
+                    pickingEngine = false
+                    navigate(destination)
+                }
+            }, dismiss = { pickingEngine = false })
         }
         if (switchingHost) {
             val source = model.carrier ?: return@Surface

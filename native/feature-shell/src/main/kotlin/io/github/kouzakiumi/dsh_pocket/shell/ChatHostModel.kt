@@ -204,6 +204,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
     private val knownAgentIo = Mutex()
+    val disabledAgents get() = host?.disabled
     val knownAgents: List<AgentBackendInfo> get() {
         val owner = host ?: return emptyList()
         val disabled = owner.disabled ?: return emptyList()
