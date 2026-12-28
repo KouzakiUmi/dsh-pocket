@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -244,7 +243,9 @@ private fun StudioPreview(
     val labels = remember(s) { buildChatTimelineLabels(s) }
     val composer = remember(s) { ChatComposerLabels.from(s) }
     val value = remember(newChat) { TextFieldState(if (newChat) s.studio("你好", "Hello") else "") }
-    BoxWithConstraints(modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp))
+    // The preview frame sits outside its own DshTheme. Use the draft, independently of the editor theme.
+    val frame = remember(preview.shapes) { DshShapeTokens.materialShapes(preview).medium }
+    BoxWithConstraints(modifier.fillMaxHeight().clip(frame)
         .clearAndSetSemantics { contentDescription = s.studio("主题预览", "Theme preview") },
         contentAlignment = Alignment.Center) {
         val scale = minOf(maxHeight.value / 500f, maxWidth.value / 390f)

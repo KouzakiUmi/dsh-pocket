@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,7 +79,7 @@ internal fun <T> Choices(label: String, value: T, items: List<Pair<T, String>>, 
     Text(label, style = MaterialTheme.typography.bodyMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((choice, name) in items) FilterChip(value == choice, { write(choice) },
-            label = { Text(name) }, shape = CircleShape)
+            label = { Text(name) }, shape = DshThemeTokens.style.pillShape(32f))
     }
 }
 

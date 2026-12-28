@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import kotlin.time.Duration
@@ -36,6 +37,7 @@ class AgentCustomPageTest {
     }
 
     private var host by mutableStateOf(Host())
+    private var theme by mutableStateOf<ThemePack?>(null)
 
     @Test fun keyManagerShowsTheSelectedRouteAndDiscardsEditStateWhenTheBackendChanges() {
         val hostA = object : AgentChannel {
@@ -66,7 +68,9 @@ class AgentCustomPageTest {
     private fun show() {
         rule.setContent {
             val active = host
-            DshTheme(darkTheme = false) { AgentCustomPage(active, s, { host === active }) {} }
+            DshTheme(darkTheme = theme == ThemePack.TERMINAL_NOIR, themePack = theme) {
+                AgentCustomPage(active, s, { host === active }) {}
+            }
         }
     }
 
@@ -82,6 +86,7 @@ class AgentCustomPageTest {
         rule.onNodeWithTag("agent-custom-name").assertTextContains("TRAE CLI")
         rule.onNodeWithTag("agent-custom-command").performScrollTo()
             .performTextReplacement("traecli acp serve --profile \"two words\"")
+        rule.runOnIdle { theme = ThemePack.TERMINAL_NOIR }
         rule.onNodeWithTag("agent-custom-word-4").assertTextEquals("two words")
         rule.onNodeWithTag("agent-custom-save").performClick()
         rule.onNodeWithTag("agent-custom-row-$id").performClick()

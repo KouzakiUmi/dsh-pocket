@@ -133,6 +133,7 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
         }
         deleting?.let { row ->
             AlertDialog(onDismissRequest = { deleting = null },
+                shape = DshThemeTokens.style.groupShape(),
                 title = { Text(s.agentCustomRemoveTitle(row.label)) },
                 text = { Text(s.agentCustomRemoveBody) },
                 dismissButton = { TextButton({ deleting = null }) { Text(s.commonCancel) } },
@@ -162,16 +163,17 @@ private fun CustomAgentForm(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((name, line) in customAgentPresets) {
                         FilterChip(selected = label == name && command == line, enabled = !busy,
+                            shape = DshThemeTokens.style.pillShape(32f),
                             onClick = { if (!busy) { label = name; command = line; edited() } },
                             label = { Text(name) })
                     }
                 }
                 OutlinedTextField(label, { label = it; edited() },
                     Modifier.fillMaxWidth().testTag("agent-custom-name"), singleLine = true,
-                    enabled = !busy, label = { Text(s.commonName) })
+                    enabled = !busy, shape = MaterialTheme.shapes.medium, label = { Text(s.commonName) })
                 OutlinedTextField(command, { command = it; edited() },
                     Modifier.fillMaxWidth().testTag("agent-custom-command"), singleLine = true,
-                    enabled = !busy, label = { Text(s.agentCustomCommand) },
+                    enabled = !busy, shape = MaterialTheme.shapes.medium, label = { Text(s.agentCustomCommand) },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                     supportingText = { Text(s.agentCustomCommandHelper) }, placeholder = { Text("my-agent acp") })
                 if (words.isNotEmpty()) {
@@ -179,7 +181,7 @@ private fun CustomAgentForm(
                     FlowRow(Modifier.testTag("agent-custom-preview"), horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         words.forEachIndexed { index, word ->
-                            Surface(shape = DshShapeTokens.radiusXs, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            Surface(shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                                 Text(word, Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("agent-custom-word-$index"),
                                     fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                             }
@@ -189,6 +191,7 @@ private fun CustomAgentForm(
                 if (error != null) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
             }
             Button({ add(label, words) }, Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("agent-custom-save"),
+                shape = DshThemeTokens.style.pillShape(40f),
                 enabled = !busy && label.isNotBlank() && !words.firstOrNull().isNullOrBlank()) {
                 Text(if (busy) s.agentCustomAdding else s.commonAdd)
             }

@@ -291,7 +291,7 @@ private fun ApprovalRequestCardBody(
             if (preview != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = DshShapeTokens.radiusSm,
+                    shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
                     color = colors.codeWellBg,
                     border = BorderStroke(style.borderWidth, colors.codeWellBorder),
                     tonalElevation = 0.dp,
@@ -331,7 +331,7 @@ private fun ApprovalRequestCardBody(
                 OutlinedButton(
                     onClick = { onTrigger(ChatRequestBusy.Reject) { onRespond(HostOutcome.Reject) } },
                     enabled = enabled,
-                    shape = DshShapeTokens.radiusMd,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
@@ -343,7 +343,7 @@ private fun ApprovalRequestCardBody(
                 Button(
                     onClick = { onTrigger(ChatRequestBusy.AllowOnce) { onRespond(HostOutcome.AllowOnce) } },
                     enabled = enabled,
-                    shape = DshShapeTokens.radiusMd,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
@@ -375,6 +375,7 @@ private fun ApprovalRequestCardBody(
                     },
                     enabled = enabled,
                     modifier = Modifier.align(Alignment.CenterHorizontally).testTag("approval-allow-chat"),
+                    shape = style.pillShape(40f),
                 ) { Text(strings.chatAllowForChat, color = scheme.onSurfaceVariant) }
                 if (riskOpen) {
                     DshBottomSheet(
@@ -423,7 +424,7 @@ private fun ApprovalRequestCardBody(
                                 onTrigger(ChatRequestBusy.AllowForChat) { onAllowForChat() }
                             },
                             enabled = enabled,
-                            shape = DshShapeTokens.radiusMd,
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .padding(horizontal = DshSpace.gutter, vertical = DshSpace.md)
                                 .fillMaxWidth()
@@ -643,7 +644,7 @@ private fun QuestionRequestCardBody(
                 OutlinedButton(
                     onClick = { onTrigger(ChatRequestBusy.DeclineQuestion) { onRespond(HostOutcome.RejectQuestion.declined()) } },
                     enabled = enabled,
-                    shape = DshShapeTokens.radiusMd,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
@@ -658,7 +659,7 @@ private fun QuestionRequestCardBody(
                         if (outcome != null) onTrigger(ChatRequestBusy.SubmitQuestion) { onRespond(outcome) }
                     },
                     enabled = enabled && complete,
-                    shape = DshShapeTokens.radiusMd,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
@@ -737,7 +738,7 @@ fun ContinuedQuestionCard(
                     if (enabled && items != null) currentOnAnswer(items)
                 },
                 enabled = enabled && complete,
-                shape = DshShapeTokens.radiusMd,
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
@@ -797,7 +798,7 @@ private fun QuestionSection(
             ) {
                 question.options.forEachIndexed { oIndex, option ->
                     val selected = oIndex in draft.selected
-                    val shape = DshShapeTokens.radiusSm
+                    val shape = MaterialTheme.shapes.small
                     val rowBg = if (selected) scheme.primaryContainer else scheme.onSurface.copy(alpha = 0.03f)
                     val rowBorder = if (selected) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant
                     val interactionModifier = if (question.multiSelect) {
@@ -865,6 +866,7 @@ private fun QuestionSection(
             if (question.options.isNotEmpty()) {
                 FilterChip(
                     selected = draft.customOpen,
+                    shape = DshThemeTokens.style.pillShape(32f),
                     enabled = enabled,
                     onClick = { onUpdate(ChatRequestLogic.toggleCustom(draft)) },
                     label = { Text(strings.chatCustomAnswer) },
@@ -877,7 +879,7 @@ private fun QuestionSection(
                     onValueChange = { onUpdate(ChatRequestLogic.updateCustomText(draft, it)) },
                     enabled = enabled,
                     placeholder = { Text(strings.chatCustomAnswerHint) },
-                    shape = DshShapeTokens.radiusSm,
+                    shape = MaterialTheme.shapes.small,
                     minLines = 1,
                     maxLines = 4,
                     modifier = Modifier

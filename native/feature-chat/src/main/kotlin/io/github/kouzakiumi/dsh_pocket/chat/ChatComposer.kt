@@ -616,11 +616,11 @@ private fun AttachmentGrid(
                     Row(Modifier.fillMaxWidth().padding(top = gap), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (tile in row) key(tile.key) {
                             val tint = tile.tint.mod(colors.identity.size)
-                            Column(Modifier.weight(1f).testTag(tile.key).clip(DshShapeTokens.radiusMd)
+                            Column(Modifier.weight(1f).testTag(tile.key).clip(MaterialTheme.shapes.medium)
                                 .clickable(enabled = tile.enabled, role = Role.Button) { onPick(tile) }
                                 .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(side).background(colors.identity[tint], DshShapeTokens.radiusLg),
+                                Box(Modifier.size(side).background(colors.identity[tint], DshThemeTokens.style.groupShape()),
                                     contentAlignment = Alignment.Center) {
                                     ChatGlyph(tile.glyph, size = (side.value * 26 / 60).roundToInt().coerceAtLeast(1),
                                         color = colors.onIdentity[tint])
@@ -861,7 +861,7 @@ private fun SmallKey(icon: ImageVector, label: String, tag: String, onClick: () 
         tag = tag,
         enabled = true,
         onTap = onClick,
-        shape = CircleShape,
+        shape = DshThemeTokens.style.pillShape(KeySize.value),
         fill = ink.copy(alpha = 0.06f),
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
@@ -984,7 +984,7 @@ private fun QuoteRow(quote: String, labels: ChatComposerLabels, onRemove: () -> 
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)
-            .heightIn(min = 32.dp).background(colors.onSurface.copy(alpha = 0.05f), CircleShape),
+            .heightIn(min = 32.dp).background(colors.onSurface.copy(alpha = 0.05f), DshThemeTokens.style.pillShape(32f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(ChatComposerIcons.Quote, contentDescription = null, modifier = Modifier.padding(8.dp).size(16.dp),
@@ -1016,7 +1016,7 @@ private fun AttachmentRow(
             Row(
                 Modifier
                     .padding(end = 6.dp)
-                    .clip(DshShapeTokens.radiusSm)
+                    .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1025,7 +1025,7 @@ private fun AttachmentRow(
                     AsyncImage(
                         model = attachment.preview,
                         contentDescription = null,
-                        modifier = Modifier.size(32.dp).clip(DshShapeTokens.radiusXs),
+                        modifier = Modifier.size(32.dp).clip(MaterialTheme.shapes.extraSmall),
                         contentScale = ContentScale.Crop,
                     )
                 }
@@ -1047,7 +1047,7 @@ private fun RemoveMark(label: String, size: Dp = 40.dp, onClick: () -> Unit) {
     Box(
         Modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(DshThemeTokens.style.pillShape(size.value))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

@@ -3,7 +3,6 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,9 +26,10 @@ internal fun AgentGoalEditor(goal: AgentGoal?, s: L10n, dismiss: () -> Unit, sav
         mutableStateOf(goal?.takeUnless { it.phase == "complete" }?.objective.orEmpty())
     }
     AlertDialog(onDismissRequest = dismiss, title = { Text(s.chatEditGoal) },
+        shape = DshThemeTokens.style.groupShape(),
         text = {
             OutlinedTextField(objective, { objective = it }, Modifier.fillMaxWidth().testTag("agent-goal-text"),
-                minLines = 3, maxLines = 8, placeholder = { Text(s.chatGoalHint) })
+                shape = MaterialTheme.shapes.medium, minLines = 3, maxLines = 8, placeholder = { Text(s.chatGoalHint) })
         },
         confirmButton = {
             TextButton({ save(objective.trim()) }, enabled = objective.isNotBlank()) { Text(s.commonSave) }
@@ -46,7 +46,7 @@ internal fun AgentGoalStrip(
     val paused = goal.phase == "paused" || goal.phase == "blocked"
     val blocked = goal.blocked?.trim()?.takeIf { goal.phase == "blocked" && it.isNotEmpty() }
     val budget = goal.budget?.takeIf { it > 0 }
-    val used = goal.used ?: 0
+    val used = goal.used?.takeIf { it >= 0 }
     val colors = DshThemeTokens.colors
     val (glyph, color, state) = when (goal.phase) {
         "paused" -> Triple(0xe066, colors.textTertiary, s.commonPaused)
@@ -57,8 +57,11 @@ internal fun AgentGoalStrip(
     val label = if (state == null) s.chatGoalSemantics(goal.objective)
         else s.chatGoalStateSemantics(goal.objective, state)
     val height = minOf(190.dp, LocalConfiguration.current.screenHeightDp.dp * 0.28f)
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), shape = style.cardShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column(Modifier.animateContentSize()) {
             Row(Modifier.fillMaxWidth().testTag("agent-goal")
                 .clickable(role = Role.Button, onClickLabel = if (open) s.commonCollapse else s.commonDetails) { open = !open }
@@ -70,7 +73,7 @@ internal fun AgentGoalStrip(
                 Text((blocked ?: goal.objective).trim().lineSequence().first(), Modifier.weight(1f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 if (state != null) Text(state, color = color, style = MaterialTheme.typography.labelMedium)
-                else if (budget != null) LinearProgressIndicator(
+                else if (budget != null && used != null) LinearProgressIndicator(
                     progress = { (used.toFloat() / budget).coerceIn(0f, 1f) }, modifier = Modifier.width(48.dp))
                 ChatGlyph(if (open) 0xe007 else 0xe008, size = 16, color = colors.textTertiary)
             }
@@ -80,7 +83,7 @@ internal fun AgentGoalStrip(
                     style = MaterialTheme.typography.bodySmall)
                 blocked?.let { Text(it, color = colors.warning, style = MaterialTheme.typography.bodySmall) }
                 val detail = listOfNotNull(
-                    budget?.let { s.agentControlGoalBudget(sessionTokenLabel(used), sessionTokenLabel(it)) },
+                    if (budget != null && used != null) s.agentControlGoalBudget(sessionTokenLabel(used), sessionTokenLabel(budget)) else null,
                     goal.seconds?.takeIf { it > 0 && it <= Long.MAX_VALUE / 1000 }?.let { sessionSpanLabel(it * 1000, s) },
                 )
                 if (detail.isNotEmpty()) Text(detail.joinToString(" · "), color = colors.textTertiary,
