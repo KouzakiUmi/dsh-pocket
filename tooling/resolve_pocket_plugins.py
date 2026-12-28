@@ -10,11 +10,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bundle_plugins import NPM_FLAGS, PLUGINS, REGISTRY, ROOT, check, check_pin, metadata
+from bundle_plugins import NPM, NPM_FLAGS, PLUGINS, REGISTRY, ROOT, check, check_pin, metadata
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def version(text):
@@ -22,7 +22,7 @@ def version(text):
 
 
 def fetch(name, tag, work):
-    raw = subprocess.check_output(['npm', 'view', f'{name}@{tag}', '--json', '--registry=' + REGISTRY,
+    raw = subprocess.check_output([NPM, 'view', f'{name}@{tag}', '--json', '--registry=' + REGISTRY,
                                    '--fetch-retries=2', '--fetch-timeout=20000'], cwd=work, timeout=125)
     info = json.loads(raw)
     check(info['name'] == name and (tag == 'latest' or tag == info['version']), 'unexpected registry identity')
@@ -66,7 +66,7 @@ def runtime_checker(runtime, work):
     manifest = {'name': 'pocket-build-tools', 'version': '1.0.0', 'dependencies': {'semver': pin['version']}}
     write_json(tools / 'package.json', manifest)
     write_json(tools / 'package-lock.json', {'lockfileVersion': 3, 'packages': {'': manifest, 'node_modules/semver': pin}})
-    subprocess.run(['npm', 'ci', *NPM_FLAGS], cwd=tools, check=True)
+    subprocess.run([NPM, 'ci', *NPM_FLAGS], cwd=tools, check=True)
 
     def compatible(package):
         result = subprocess.run(['node', ROOT / 'tooling/plugin_compat.cjs', tools / 'node_modules/semver',

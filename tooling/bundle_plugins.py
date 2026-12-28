@@ -19,6 +19,7 @@ PLUGINS = {'dsh-prompt-zh', 'dsh-subusage', 'dsh-unified-router'}
 PACKAGES = PLUGINS | {'playwright-core'}
 MARKER = '.pocket-managed.json'
 REGISTRY = 'https://registry.npmjs.org/'
+NPM = shutil.which('npm.cmd') or 'npm'
 NPM_FLAGS = ['--no-audit', '--no-fund', '--ignore-scripts', '--legacy-peer-deps', '--no-bin-links',
              '--registry=' + REGISTRY]
 
@@ -109,7 +110,7 @@ def build(source=SOURCE):
         work = Path(temp)
         for name in ('package.json', 'package-lock.json'):
             shutil.copyfile(source / name, work / name)
-        subprocess.run(['npm', 'ci', *NPM_FLAGS], cwd=work, check=True)
+        subprocess.run([NPM, 'ci', *NPM_FLAGS], cwd=work, check=True)
         files = []
         for directory in sorted(filter(None, lock)):
             for file in (work / directory).rglob('*'):
@@ -130,7 +131,7 @@ def build(source=SOURCE):
 
             put(MARKER, json.dumps(record, sort_keys=True).encode())
             put('package.json', (source / 'package.json').read_bytes())
-            # Match RC2 initProfile. Core only creates these if package.json is absent.
+            # Match the RC1 initProfile defaults on disk for offline installs.
             put('cordis.patch.yml', b'[]\n')
             put('pnpm-workspace.yaml', b'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
             for path in sorted(files):

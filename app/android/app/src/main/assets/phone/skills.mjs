@@ -328,10 +328,10 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const state = lookup(context.agent);
     if (state) {
-      // 0.3 scopes registrations before either the native or PTC root presents them.
+      // 0.4 renamed the scoped registration lookup. Older installed engines still use registered.
       // PTC declares only run_code at its root, so inspect its scoped bindings too.
       state.enabled = context.toolStep
-        ? ctx.tools.registered('mcp__phone__screen', context.agent) !== undefined
+        ? (ctx.tools.getRegistration ?? ctx.tools.registered).call(ctx.tools, 'mcp__phone__screen', context.agent) !== undefined
         : context.toolSet?.view(context.agent).has('mcp__phone__screen') === true;
       if (state.enabled) {
         try {
@@ -467,18 +467,28 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
     return next();
   });
   async function draftResponse(state, run, proposal, signal) {
-    const prepared = await state.llm.prepareCompanionAuxiliaryCall(
-      { ...run.route, maxTokens: 3000 }, signal,
-      { guard: () => {
-        if (disposed || state.closed || run.adapterRevision !== adapterRevision)
-          throw new Error('PHONE_SKILLS_RETIRED');
-      },
-        observe: () => {} });
+    // Pocket ships no Companion. Use the pinned Core's adapter preparation
+    // directly so this private draft never enters session llm/stream observers.
+    const { provider, model } = run.route;
+    const llm = state.llm, registration = llm.registration(provider);
+    const guard = () => {
+      signal.throwIfAborted();
+      if (disposed || state.closed || run.adapterRevision !== adapterRevision ||
+          llm.registration(provider) !== registration) throw new Error('PHONE_SKILLS_RETIRED');
+    };
+    guard();
+    const prepared = await registration.adapter.prepareCall(provider, model, signal);
+    guard();
+    const info = llm.normalizeModelInfo(registration, model, prepared.model);
+    const { config } = llm.resolveCallWithInfo({ provider, model, maxTokens: 3000 }, info);
+    const text = JSON.stringify({ goal: [...run.goals.values()].join('\n'), finalAnswer: run.finalAnswer });
+    const messages = Object.freeze([Object.freeze({ role: 'user',
+      content: Object.freeze([Object.freeze({ type: 'text', text })]) })]);
     const textBlocks = new Map();
     let length = 0, completed = false;
-    for await (const chunk of prepared.stream({ system: proposal.prompt,
-      input: JSON.stringify({ goal: [...run.goals.values()].join('\n'), finalAnswer: run.finalAnswer }) })) {
-      signal.throwIfAborted();
+    guard();
+    for await (const chunk of prepared.stream(Object.freeze({ ...config, signal, system: proposal.prompt, messages }))) {
+      guard();
       if (chunk.type === 'text-delta' || chunk.type === 'block-end' && chunk.block.type === 'text') {
         const previous = textBlocks.get(chunk.index) ?? '';
         const text = chunk.type === 'text-delta' ? previous + chunk.text : chunk.block.text;
@@ -492,6 +502,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
         completed = chunk.reason.kind === 'stop';
       }
     }
+    guard();
     if (!completed) throw new Error('PHONE_SKILLS_DRAFT_INCOMPLETE');
     return [...textBlocks].sort(([a], [b]) => a - b).map(([, text]) => text).join('');
   }
