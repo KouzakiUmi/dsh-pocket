@@ -52,6 +52,6 @@ interface AgentPalette {
     @Composable
     fun Candidates(
         chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
-        current: () -> Boolean, run: (name: String, app: Boolean) -> Unit,
+        allowDefault: Boolean, current: () -> Boolean, run: (name: String, app: Boolean) -> Unit,
     )
 }

@@ -183,7 +183,7 @@ internal class AgentCommandPalette(
     @Composable
     override fun Candidates(
         chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
-        current: () -> Boolean, run: (String, Boolean) -> Unit,
+        allowDefault: Boolean, current: () -> Boolean, run: (String, Boolean) -> Unit,
     ) {
         val terminalSupported = terminal.available
         val catalog = remember(chat.backendId, chat.key, chat.capabilities, chat.hasContextInfo,
@@ -196,7 +196,7 @@ internal class AgentCommandPalette(
             // Preserve the selected command on a live catalog update, but retire the old callbacks.
             val listing = androidx.compose.runtime.key(commands) { rememberCoroutineScope() }
             ComposerCandidates(picker, model, null, field, strings, query, commands, true,
-                agentCurrent = { listing.isActive && active() && current() }) { name ->
+                agentCurrent = { listing.isActive && active() && current() }, allowDefault = allowDefault) { name ->
                 val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
                 run(name, command.app)
             }

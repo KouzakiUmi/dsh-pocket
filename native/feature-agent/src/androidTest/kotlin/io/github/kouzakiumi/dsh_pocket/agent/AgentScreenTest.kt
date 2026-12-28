@@ -169,18 +169,19 @@ class AgentScreenTest {
 
     private class TestPalette : AgentPalette {
         var last: (() -> Unit)? = null
+        var reviewAvailable by mutableStateOf(true)
         override fun key(event: androidx.compose.ui.input.key.KeyEvent) = false
         override fun pick() = false
         override fun destination(chat: AgentChat, name: String, current: () -> Boolean) = Unit
         override fun resolve(chat: AgentChat, backend: AgentBackendInfo?, name: String) = when (name.lowercase()) {
             "channel", "login", "model" -> AgentCommandKind.App
-            "review" -> AgentCommandKind.Argument
+            "review" -> if (reviewAvailable) AgentCommandKind.Argument else AgentCommandKind.Unknown
             "init" -> AgentCommandKind.Unsupported
             else -> AgentCommandKind.Unknown
         }
         @Composable override fun Candidates(
             chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
-            current: () -> Boolean, run: (String, Boolean) -> Unit,
+            allowDefault: Boolean, current: () -> Boolean, run: (String, Boolean) -> Unit,
         ) {
             val name = if (query.startsWith("ch")) "channel" else "review"
             val pick = { if (current()) run(name, name == "channel") }
@@ -232,6 +233,25 @@ class AgentScreenTest {
         choice.performClick()
         compose.onNodeWithTag("slash-channel").assertExists()
         assertEquals(listOf("send:/review PR 37"), recorded())
+    }
+
+    @Test fun withdrawnArgumentCommandKeepsItsDraftWhileNewUnknownPathsStillSend() {
+        val palette = TestPalette()
+        commandScreen(palette)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        val send = compose.onNodeWithTag(ChatComposerTags.Primary)
+        field.performTextInput("/re")
+        compose.onNodeWithTag("slash-choice").performClick()
+        field.assertTextContains("/review ")
+        field.performTextInput("PR 37")
+        compose.runOnIdle { palette.reviewAvailable = false }
+        send.performClick()
+        compose.onNodeWithTag("agent-command-error").assertExists()
+        field.assertTextContains("/review PR 37")
+        assertTrue(recorded().isEmpty())
+        field.performTextReplacement("/tmp/work read this file")
+        send.performClick()
+        assertEquals(listOf("send:/tmp/work read this file"), recorded())
     }
 
     @Test fun typedAppCommandsWithKeyboardSpacesStayLocalAndUnsupportedActionsKeepTheirDraft() {

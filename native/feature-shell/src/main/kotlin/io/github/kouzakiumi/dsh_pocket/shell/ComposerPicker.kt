@@ -56,6 +56,16 @@ internal fun agentCommandMatches(commands: List<ComposerCommand>, token: String)
     return matchingCommands(commands, token)
 }
 
+/** A wire changing from a CLI command to an app action (or losing its argument)
+ * must not inherit the previous Enter key. Titles, order and descriptions may change. */
+internal data class AgentPickerFocus(val wire: String, val app: Boolean, val argument: Boolean) {
+    constructor(command: ComposerCommand) : this(command.name, command.app, command.hint != null)
+
+    fun indexIn(commands: List<ComposerCommand>): Int = commands.indexOfFirst {
+        it.name == wire && it.app == app && (it.hint != null) == argument
+    }
+}
+
 /** The native palette dispatches an index including group headings. Reject taps from a retired listing. */
 @Composable
 internal fun PaletteView(
@@ -98,7 +108,7 @@ internal fun PaletteView(
 internal fun ComposerCandidates(
     picker: ComposerPicker, model: ChatHostModel, chat: Conversation?, field: TextFieldState?,
     s: L10n, slash: String?, commands: List<ComposerCommand>, enabled: Boolean,
-    agentCurrent: (() -> Boolean)? = null, run: (String) -> Unit,
+    agentCurrent: (() -> Boolean)? = null, allowDefault: Boolean = true, run: (String) -> Unit,
 ) {
     val jobs = rememberCoroutineScope()
     if (field == null || !enabled || picker.expanded) return
@@ -153,8 +163,28 @@ internal fun ComposerCandidates(
         }
     }
     val choices = listing.orEmpty().flatMap { it.items }
-    var index by remember(q, command, choices, agentInput) {
-        mutableIntStateOf(if (q?.text == "" || choices.isEmpty() || agentInput != null && command == "") -1 else 0)
+    var ordinaryIndex by remember(q, command, choices) {
+        mutableIntStateOf(if (q?.text == "" || choices.isEmpty()) -1 else 0)
+    }
+    val agentRows = if (agentInput == null) emptyList() else {
+        val byWire = commands.associateBy { it.name }
+        choices.map { byWire.getValue(it.wire) }
+    }
+    // Refreshing the catalog may change the order, remove the selected row or
+    // leave a lone fuzzy match. Only a text edit may choose a new default.
+    var focus by remember(field, agentInput?.text) {
+        mutableStateOf(if (allowDefault && !command.isNullOrEmpty()) agentRows.firstOrNull()?.let { AgentPickerFocus(it) } else null)
+    }
+    var withdrawn by remember(field, agentInput?.text) { mutableStateOf(false) }
+    val index = if (agentInput == null) ordinaryIndex else focus?.indexIn(agentRows) ?: -1
+    if (agentInput != null && focus != null && index < 0) {
+        SideEffect { focus = null; withdrawn = true }
+    }
+    fun select(next: Int) {
+        if (agentInput == null) ordinaryIndex = next else {
+            focus = AgentPickerFocus(agentRows[next])
+            withdrawn = false
+        }
     }
     val active = choices.getOrNull(index)
     fun choose(item: Candidate, drill: Boolean) {
@@ -198,8 +228,8 @@ internal fun ComposerCandidates(
         when {
             event.key == Key.Escape -> { dismissed = true; true }
             choices.isEmpty() -> false
-            event.key == Key.DirectionDown -> { index = (index + 1) % choices.size; true }
-            event.key == Key.DirectionUp -> { index = if (index <= 0) choices.lastIndex else index - 1; true }
+            event.key == Key.DirectionDown -> { select((index + 1) % choices.size); true }
+            event.key == Key.DirectionUp -> { select(if (index <= 0) choices.lastIndex else index - 1); true }
             agentInput != null && active == null && command == "" &&
                 (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed -> true
             active == null || event.nativeKeyEvent.repeatCount != 0 || event.isShiftPressed -> false
@@ -215,7 +245,7 @@ internal fun ComposerCandidates(
                 val unchanged = !dismissed && agentInput.text == field.text.toString() &&
                     field.selection.collapsed && agentInput.caret == field.selection.end
                 if (unchanged && active != null) choose(active, false)
-                unchanged && (active != null || command == "")
+                unchanged && (active != null || command == "" || withdrawn)
             }
             field.composition != null -> false
             active == null || q == null || q.text.isEmpty() -> false
