@@ -100,8 +100,10 @@ fun DshSwitch(
     enabled: Boolean = true,
     mergeWithRowSemantics: Boolean = false,
 ) {
-    val palette = remember(MaterialTheme.colorScheme, DshThemeTokens.isDark) {
-        dshSwitchPalette(DshThemeTokens.isDark, MaterialTheme.colorScheme)
+    val scheme = MaterialTheme.colorScheme
+    val dark = DshThemeTokens.isDark
+    val palette = remember(scheme, dark) {
+        dshSwitchPalette(dark, scheme)
     }
     val colors = rememberDshSwitchColors()
     val checkTint = if (!enabled) palette.disabledCheck else palette.check
