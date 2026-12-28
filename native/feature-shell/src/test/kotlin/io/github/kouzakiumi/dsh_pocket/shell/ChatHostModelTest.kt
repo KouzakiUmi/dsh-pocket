@@ -106,6 +106,35 @@ class ChatHostModelTest {
         assertNull(directory.snapshot("zh"))
     }
 
+    @Test(timeout = 5_000) fun replacingAccessOnTheSameCarrierRevokesRowsAndPendingReads(): Unit = runBlocking {
+        val oldRows = AgentBackendsSnapshot(listOf(AgentBackendInfo("codex", "Codex", false, true)), emptyList())
+        val newRows = oldRows.copy(backends = oldRows.backends.map { it.copy() })
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        var now = 0L
+        val previous = AgentBackendDirectory(this, { true }, { now }) { _, _ ->
+            if (now == 0L) oldRows else {
+                started.complete(Unit)
+                try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+            }
+        }
+        val captured = previous.list("zh")
+        fun canStillPick() = previous.active() && previous.snapshot("zh") === captured
+        assertTrue(canStillPick())
+        now += 4_000L
+        val poll = async { previous.list("zh") }
+        started.await()
+        previous.retire()
+        val replacement = AgentBackendDirectory(this, { true }) { _, _ -> newRows }
+        assertSame(newRows, replacement.list("zh"))
+        stopped.await()
+        poll.join()
+        assertTrue(poll.isCancelled)
+        assertFalse(canStillPick())
+        assertNull(previous.snapshot("zh"))
+        assertTrue(replacement.active())
+    }
+
     @Test(timeout = 5_000) fun aLateProbeCannotAuthenticateAReplacementLoginOrReviveADeniedSnapshot(): Unit = runBlocking {
         supervisorScope {
             val response = CompletableDeferred<AgentBackendsSnapshot>()
