@@ -22,6 +22,20 @@ class ThemeStudioSheetTest {
     private val draft = ThemeStudioDraft(ThemePack.PAPER, false, emptySet(), s)
     private var saved: ThemePack? = null
 
+    @Test fun studioChoicesKeepTheirSelectionWhenSwitchingBetweenRoundAndBeveledPacks() {
+        val value = androidx.compose.runtime.mutableStateOf(ThemeCornerStyle.round)
+        val options = listOf(ThemeCornerStyle.round to "Round", ThemeCornerStyle.bevel to "Bevel")
+        compose.setContent {
+            val pack = ThemePack.PAPER.copy(shapes = ThemeShapeSpec(cornerStyle = value.value))
+            DshTheme(false, themePack = pack) {
+                Choices("Corners", value.value, options) { value.value = it }
+            }
+        }
+        compose.onNodeWithText("Round").assertIsSelected()
+        compose.onNodeWithText("Bevel").performClick().assertIsSelected()
+        compose.onNodeWithText("Round").performClick().assertIsSelected()
+    }
+
     @Test fun modePreviewSelectsImmediatelyButCannotOverrideALiveHostSetting() {
         val mode = androidx.compose.runtime.mutableStateOf(
             io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference.LIGHT)
