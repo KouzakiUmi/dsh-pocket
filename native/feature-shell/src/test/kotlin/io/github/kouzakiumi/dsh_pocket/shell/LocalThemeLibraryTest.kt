@@ -112,6 +112,7 @@ class LocalThemeLibraryTest {
             1, 0, 1, 0, 0, 0, 0, 0x21, -1, 2, 0, 1, 0, 0x2c, 3, 0, 4, 0, 8, 0, 7, 0, 0,
         )
         assertEquals(ThemeArtwork(".gif", 11, 11), inspect(gif))
+        assertTrue(inspect(gif).animated)
         assertTrue(runCatching { inspect(gif.copyOf(13)) }.isFailure)
         assertTrue(runCatching { inspect(gif.clone().apply { this[21] = 16 }) }.isFailure)
         fun webp(layout: String, bytes: ByteArray) =
@@ -119,6 +120,10 @@ class LocalThemeLibraryTest {
         assertEquals(ThemeArtwork(".webp", 1, 1), inspect(webp("VP8L", ByteArray(14))))
         assertEquals(ThemeArtwork(".webp", 3, 2), inspect(webp("VP8 ", ByteArray(10) + byteArrayOf(3, 0, 2, 0))))
         assertEquals(ThemeArtwork(".webp", 512, 1), inspect(webp("VP8X", ByteArray(8) + byteArrayOf(-1, 1, 0, 0, 0, 0))))
+        // The alpha and EXIF bits don't make a still WebP a moving backdrop.
+        fun extended(flags: Byte) = inspect(webp("VP8X", ByteArray(14).apply { this[4] = flags }))
+        assertFalse(extended(0x18).animated)
+        assertTrue(extended(0x1a).animated)
         val big = webp("VP8X", ByteArray(8) + byteArrayOf(0, 8, 0, 0, 8, 0))
         assertTrue(runCatching { inspect(big) }.isFailure)
         assertTrue(runCatching { inspect(webp("VP88", ByteArray(14))) }.isFailure)

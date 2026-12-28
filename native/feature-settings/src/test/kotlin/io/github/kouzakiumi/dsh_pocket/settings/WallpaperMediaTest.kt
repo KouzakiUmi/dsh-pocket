@@ -13,6 +13,22 @@ import org.junit.rules.TemporaryFolder
 import kotlin.math.roundToInt
 
 class WallpaperMediaTest {
+    @Test fun staticWallpapersAndLaunchPicturesNeverEnterThePlaybackLifecycle() {
+        for (slot in listOf(MediaSlot.Wallpaper, MediaSlot.Launch)) {
+            val image = WallpaperMedia(slot, File("picture.png"), 200, 400)
+            assertTrue(image.play)
+            assertFalse(image.motionEnabled(false, false))
+            val animation = image.copy(animated = true)
+            val clip = image.copy(file = File("clip.mp4"), poster = image.file)
+            for (moving in listOf(animation, clip)) {
+                assertTrue(moving.motionEnabled(false, false))
+                assertFalse(moving.motionEnabled(true, false))
+                assertFalse(moving.motionEnabled(false, true))
+                assertFalse(moving.copy(play = false).motionEnabled(false, false))
+            }
+        }
+    }
+
     @Test fun importedLaunchSizeRoundsUpSmallFilesAndShowsOneDecimalBelowTenMegabytes() {
         assertEquals("1 KB", launchMediaSize(1))
         assertEquals("2 KB", launchMediaSize(1025))
