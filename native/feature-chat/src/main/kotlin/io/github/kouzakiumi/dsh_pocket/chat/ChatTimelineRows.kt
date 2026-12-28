@@ -65,6 +65,8 @@ internal data class ToolBatch(val group: String, val all: Set<String>, val shown
 
 internal class TimelineRows(
     val rows: List<TimelineRow>, val sourceToRow: IntArray, val liveBatch: ToolBatch?,
+    /** Inclusive display indices, outer process before any tool run it contains. */
+    val openBlocks: List<IntRange> = emptyList(),
 ) {
     val keys = rows.map { it.key }
 
@@ -155,6 +157,7 @@ internal fun timelineRows(
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
+    val openBlocks = mutableListOf<IntRange>()
     var batch: ToolBatch? = null
     // A host can supply arbitrary assistant row keys, including text that looks like our headers.
     val occupied = keys.filterTo(hashSetOf()) { it.startsWith("fold:") }
@@ -237,8 +240,11 @@ internal fun timelineRows(
         for (index in start until end) {
             if (key in expanded || keys[index] in live) raw(index) else positions[index] = header
         }
+        if (key in expanded) openBlocks.add(header..rows.lastIndex)
     }
     fun piece(start: Int, end: Int, turn: SessionTurn?) {
+        var process = -1
+        var processItems = emptySet<Int>()
         if (foldCompleted && turn?.reason == "completed" && turn.endSeq != null && turn.end != null) {
             val finalAnswers = (start until end).filter { index ->
                 val item = items[index]
@@ -275,7 +281,10 @@ internal fun timelineRows(
                 if (outside.isNotEmpty()) {
                     // A folded tool keeps its raw parameters in the process row. Its card
                     // stays at the original chronological position, even when reopened.
-                    if (key in expanded) for (index in hide) raw(index, cardOutside = index in outside)
+                    if (key in expanded) {
+                        for (index in hide) raw(index, cardOutside = index in outside)
+                        openBlocks.add(processRow..rows.lastIndex)
+                    }
                     for (index in start until end) {
                         val card = outside[index]
                         if (card != null) rows.add(TimelineRow(header("card:" + keys[index]), index, cardOnly = card))
@@ -290,6 +299,8 @@ internal fun timelineRows(
                     }
                     return
                 }
+                process = processRow
+                processItems = hide
             }
         }
         var cursor = start
@@ -301,6 +312,13 @@ internal fun timelineRows(
                 while (cursor < end && (items[cursor] as? ToolChatItem)?.separate() == false) cursor++
                 toolRun(first, cursor)
             }
+        }
+        if (process >= 0) {
+            // Stop at the first row outside this process, even when a turn has multiple
+            // final answers. A nested run or paged reply can change the display indices.
+            var last = process
+            while (last < rows.lastIndex && rows[last + 1].source in processItems) last++
+            if (last > process) openBlocks.add(process..last)
         }
     }
     val remaining = artifactEnds.toMutableSet()
@@ -332,5 +350,6 @@ internal fun timelineRows(
             }
         }
     }
-    return TimelineRows(rows, positions, batch)
+    openBlocks.sortBy { it.first }
+    return TimelineRows(rows, positions, batch, openBlocks)
 }

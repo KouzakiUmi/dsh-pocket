@@ -71,6 +71,7 @@ internal fun ChatTimelineItem(
     item: ChatItem,
     peerQuestions: Map<String, String>,
     itemKey: String,
+    topGapPx: Int,
     timeline: ChatTimelineState,
     showActions: Boolean,
     labels: ChatTimelineLabels,
@@ -141,6 +142,7 @@ internal fun ChatTimelineItem(
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
+                topGapPx = topGapPx,
                 groupedEdit = groupedEdit,
                 pluginCard = pluginCard,
                 brokenCard = brokenCard,
@@ -464,6 +466,7 @@ private fun ProcessCard(
 @Composable
 private fun ToolMessage(
     item: ToolChatItem,
+    topGapPx: Int,
     groupedEdit: Boolean,
     pluginCard: ChatPluginToolCard?,
     brokenCard: Boolean,
@@ -536,12 +539,12 @@ private fun ToolMessage(
     }
     Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TimelineToolBlock(timeline.listState, itemKey, expanded, topGapPx, header = {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
                     .clickable {
                         if (child != null && children?.open?.invoke(child) == true) return@clickable
-                        if (!expanded) timeline.holdExpansion()
+                        if (expanded) timeline.holdCollapsedHeader(itemKey, topGapPx) else timeline.holdExpansion()
                         manual = !expanded
                         onTool?.invoke(item)
                     }
@@ -579,6 +582,7 @@ private fun ToolMessage(
                 }
                 if (child != null) Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp), tint = muted)
             }
+        }) {
             media?.files?.forEach { path ->
                 TextButton(onClick = { onWorkspaceFile?.invoke(path) }, enabled = onWorkspaceFile != null) {
                     Text(path, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)

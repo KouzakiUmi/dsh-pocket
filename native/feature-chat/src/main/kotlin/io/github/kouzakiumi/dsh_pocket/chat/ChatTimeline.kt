@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -253,6 +252,20 @@ fun ChatTimeline(
     val style = DshThemeTokens.style
     val turnDivider = style.components.turnDivider
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    fun gapBefore(position: Int): Float {
+        val row = display.rows[position]
+        val previous = display.rows.getOrNull(position - 1)
+        return timelineRowTopGapDp(row, page.items.getOrNull(row.source), previous,
+            previous?.let { page.items.getOrNull(it.source) }, style.shapes)
+    }
+    val screenDensity = LocalDensity.current
+    val gaps = remember(display, screenDensity, style.shapes) {
+        display.openBlocks.associate { block -> block.first to with(screenDensity) { gapBefore(block.first).dp.roundToPx() } }
+    }
+    fun toggle(key: String) {
+        if (key !in expanded) state.holdExpansion()
+        expanded = ArrayList(expanded).apply { if (!remove(key)) add(key) }
+    }
     val attachedApprovalIds = remember(page.items) {
         page.items.filterIsInstance<ToolChatItem>().mapNotNull { it.pendingApproval?.eventId }.toSet()
     }
@@ -262,8 +275,15 @@ fun ChatTimeline(
     }.orEmpty()
     val questionRequests = requestActions?.requests?.filter { it.event is UserQuestionRequestedEvent }.orEmpty()
     TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
-        LazyColumn(
-            modifier = modifier
+        TimelineDisclosureList(
+            modifier = modifier, padding = contentPadding, display = display, labels = labels,
+            gaps = gaps, collapse = { key, inset ->
+                if (key in expanded) {
+                    state.holdCollapsedHeader(key, inset)
+                    toggle(key)
+                }
+            },
+            listModifier = Modifier
                 .fillMaxSize()
                 .testTag(TIMELINE_TAG)
                 .nestedScroll(gestures)
@@ -279,11 +299,7 @@ fun ChatTimeline(
                     }
                 },
             state = state.listState,
-            // The stretch effect moves painted messages even at a clamped scroll offset.
-            overscrollEffect = null,
-            contentPadding = contentPadding,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        ) { pinned ->
             itemsIndexed(
                 items = display.rows,
                 key = { index, _ -> keys[index] },
@@ -304,7 +320,7 @@ fun ChatTimeline(
                 else TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
                     val previousRow = display.rows.getOrNull(position - 1)
                     val previousItem = previousRow?.source?.takeIf { it >= 0 }?.let(page.items::getOrNull)
-                    val topGap = timelineRowTopGapDp(row, item, previousRow, previousItem, style.shapes)
+                    val topGap = gapBefore(position)
                     val showTurnDivider = turnDivider != ThemeTurnDivider.none &&
                         item is UserChatItem && previousItem != null && previousItem !is UserChatItem
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -334,17 +350,16 @@ fun ChatTimeline(
                             TimelineChanges(row.key, row.changes, labels, onFileChange)
                         } else if (summary != null) {
                             val open = row.key in expanded
-                            TimelineDisclosureRow(summary, row.key, open, labels, footers[position], trailing = {
-                                ToolImageStrip(summary, labels, loadImage, onImageAttachment)
-                            }) {
-                                if (!open) state.holdExpansion()
-                                expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
-                            }
+                            TimelineDisclosureRow(summary, row.key, open, labels, footers[position],
+                                pinnedElsewhere = open && pinned.value?.first == position,
+                                trailing = { ToolImageStrip(summary, labels, loadImage, onImageAttachment) },
+                            ) { toggle(row.key) }
                         } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
                             ChatTimelineItem(
                                 item = item,
                                 peerQuestions = questions,
                                 itemKey = row.key,
+                                topGapPx = with(screenDensity) { topGap.dp.roundToPx() },
                                 hideReasoning = row.hideReasoning,
                                 groupedEdit = row.groupedEdit,
                                 pluginCard = if (item is ToolChatItem) cards[item] else null,
