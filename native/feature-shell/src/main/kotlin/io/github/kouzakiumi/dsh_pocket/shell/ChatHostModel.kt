@@ -315,6 +315,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (owns(source) && managedLocal) {
             host?.replaceCatalog()
             host?.renewAgentDirectory()
+            host?.pluginEntries?.renew()
             modelRevision++
             selection?.chosenModel = null
             refresh()
@@ -917,6 +918,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     // A replacement grant can keep the same carrier and backend IDs.
                     // Retire captured picker actions and any outstanding list probe together.
                     source.renewAgentDirectory()
+                    source.pluginEntries.renew()
                     // A model chosen under the old access grant must not be applied to a new session.
                     source.newChat.model = null
                     // A draft has no session ready event. Retire its rows until the replacement baseline.

@@ -164,6 +164,22 @@ class ChatConnectionTest {
         }
     }
 
+    @Test fun sameCarrierGrantReplacementInvalidatesThePluginDirectoryAndWebBridgeTogether() {
+        val session = PluginEntrySession()
+        val first = session.grant
+        val allowed = { session.grant === first }
+        val oldWeb = io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost(12345, "old-grant")
+        assertSame(oldWeb, first.web.accept(oldWeb))
+        assertTrue(allowed())
+        session.renew()
+        assertFalse(allowed())
+        assertNotSame(first.directory, session.grant.directory)
+        assertNull(session.grant.web.locked)
+        // A late completion from the old grant cannot install the old bridge in the new one.
+        first.web.accept(oldWeb)
+        assertNull(session.grant.web.locked)
+    }
+
     @Test fun stablePluginWebLocksFirstNonNullBridgeAndNeverReplacesIt() {
         val holder = StablePluginWeb()
         assertNull(holder.accept(null))

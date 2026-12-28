@@ -6,7 +6,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -221,6 +223,10 @@ fun PluginHostTiles(
     }
     val scope = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
     val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
+    // Hold only the last measured space during refresh. Removing a tall group for one
+    // frame would clamp the surrounding LazyColumn to its temporary, shorter range.
+    val density = LocalDensity.current
+    var reserved by remember(scope, features) { mutableStateOf(0.dp) }
     key(scope, web, features, directory) {
         val host = rememberPaneHost(carrier, current)
         var retry by remember { mutableIntStateOf(0) }
@@ -247,8 +253,15 @@ fun PluginHostTiles(
                 }
             }
         }
-        PluginHostRows(strings, catalog, rows, management, retry = { if (host.live()) retry++ }) { id ->
-            if (host.live()) onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, id))
+        val revision = pluginSurfaceRevision.longValue
+        val geometry = if (catalog == null) Modifier.heightIn(min = reserved) else Modifier.onSizeChanged {
+            reserved = with(density) { it.height.toDp() }
+        }
+        Column(geometry) {
+            PluginHostRows(strings, catalog, rows, management, retry = { if (host.live()) retry++ }) { id ->
+                if (host.live() && revision == pluginSurfaceRevision.longValue)
+                    onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, id))
+            }
         }
     }
 }
