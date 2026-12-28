@@ -589,7 +589,15 @@ internal class CarrierPluginSettingsGateway(
     suspend fun call(endpoint: String, args: JsonObject, timeout: Duration? = null): JsonElement? {
         check(current() && carrier.allowsEndpoint(endpoint))
         return when (val res = carrier.call(endpoint, args, timeout)) {
-            is DshRpcResult.Ok -> res.value.also { check(current()) }
+            is DshRpcResult.Ok -> res.value.also { value ->
+                check(current())
+                // These writes can replace a settings page even with no active plugin stream.
+                if (endpoint == EP_INSTALL || endpoint == EP_REMOVE || endpoint == EP_SET_BUNDLE_ENABLED ||
+                    endpoint == EP_SET_PLUGIN_ENABLED || endpoint == "pluginManager/waitForInstall") {
+                    val receipt = PluginOperationResult.fromJson(value)
+                    if (receipt.succeeded || receipt.changed) pluginSurfaceRevision.longValue++
+                }
+            }
             is DshRpcResult.Error -> throw res.error
         }
     }
