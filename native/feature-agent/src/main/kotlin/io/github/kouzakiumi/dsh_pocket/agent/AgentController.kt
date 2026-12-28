@@ -1225,7 +1225,10 @@ class AgentController(
             )
         }
         syncCommands(owner)
-        if (!attachment.capabilities.commandsDeclared && attachment.events.commandInventoryChanged()) {
+        // Codex can miss both built-ins and skills if the first skills/list fails.
+        // A single read can recover them even when no skills/changed event follows.
+        if (!attachment.capabilities.commandsDeclared &&
+            (session.backendId == "codex" || attachment.events.commandInventoryChanged())) {
             mutable.value.chat?.let { refreshCommands(owner, it) }
         }
         early.forEach(::receive)
