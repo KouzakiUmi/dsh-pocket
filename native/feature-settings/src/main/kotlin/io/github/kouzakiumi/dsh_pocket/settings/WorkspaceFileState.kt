@@ -80,6 +80,7 @@ internal fun workspaceModified(version: String?, now: Instant = Instant.now()): 
 /** Never retain previous file contents just to navigate back one page. */
 internal class WorkspaceReader(private val carrier: DshCarrier, private val sessionId: String) {
     val files = WorkspaceFileClient(carrier, sessionId)
+    private class RetryLocatedWatch : Exception()
 
     /** A watch is only an invalidation hint. Read the authoritative listing on this same
      * login after each burst and on a late/reconnected ready, never trust paths in frames. */
@@ -93,6 +94,7 @@ internal class WorkspaceReader(private val carrier: DshCarrier, private val sess
                 val id = UUID.randomUUID().toString()
                 val changes = Channel<Unit>(Channel.CONFLATED)
                 try {
+                    val target = files.watchArguments(location.path)
                     val link = carrier.openLink()
                     try {
                         currentCoroutineContext().ensureActive()
@@ -103,16 +105,13 @@ internal class WorkspaceReader(private val carrier: DshCarrier, private val sess
                                     JsonPrimitive("change") -> changes.trySend(Unit)
                                     else -> Unit
                                 }
-                                JsonPrimitive("end"), JsonPrimitive("error") -> changes.close()
+                                JsonPrimitive("end") -> changes.close()
+                                JsonPrimitive("error") -> changes.close(
+                                    if (files.retryWatch(target, frame)) RetryLocatedWatch() else null)
                                 else -> Unit
                             }
                         }, { loss, _ -> changes.close(loss) })
-                        link.open(id, endpoint, buildJsonObject {
-                            putJsonObject("args") {
-                                put("workspaceFileScopeId", sessionId)
-                                put("path", location.path.ifEmpty { "." })
-                            }
-                        })
+                        link.open(id, endpoint, buildJsonObject { put("args", target) })
                         changes.receiveAsFlow().collectLatest {
                             delay(250)
                             invalidate()
@@ -123,6 +122,8 @@ internal class WorkspaceReader(private val carrier: DshCarrier, private val sess
                         runCatching { link.cancel(id) }
                         withContext(NonCancellable) { runCatching { link.close() } }
                     }
+                } catch (_: RetryLocatedWatch) {
+                    continue
                 } catch (_: DshCarrierLostException) {
                     delay(1_000)
                 } catch (_: DshTransportException) {

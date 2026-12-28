@@ -41,7 +41,8 @@ data class WorkspaceFilePayload(val data: ByteArray, val stat: WorkspaceFileStat
 class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId: String) {
     init { require(sessionId.isNotBlank()) }
 
-    val canSearch get() = carrier.allowsEndpoint("fileReferences/list")
+    private val targets = WorkspaceFileTarget(carrier, sessionId)
+    val canSearch get() = carrier.allowsEndpoint("workspaceFiles/search") || carrier.allowsEndpoint("fileReferences/list")
     val canDownload get() = carrier.allowsEndpoint("workspaceFiles/readBytes") && carrier.allowsEndpoint("workspaceFiles/stat")
     val canConvertOffice get() = carrier.allowsEndpoint("workspaceFiles/stat") &&
         (carrier.allowsEndpoint("officeKit/render") || carrier.allowsEndpoint("officeToPdf/render"))
@@ -59,22 +60,42 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
         }
     }
 
-    private suspend fun file(
+    suspend fun watchArguments(folder: String): JsonObject = targets.resolve(folder)
+
+    fun retryWatch(target: JsonObject, frame: JsonObject): Boolean {
+        val error = frame["error"] as? JsonObject ?: return false
+        return targets.retry("workspaceFiles/changes", target, DshRemoteException(
+            error.string("code") ?: return false, error.string("message") ?: return false,
+            error["details"] as? JsonObject,
+        ))
+    }
+
+    private suspend fun read(
         endpoint: String,
         path: String,
-        timeout: Duration? = null,
         options: JsonObjectBuilder.() -> Unit = {},
-    ): JsonObject {
-        require((path.isEmpty() && endpoint == "workspaceFiles/list") || validWorkspaceFilePath(path))
-        return call(endpoint, buildJsonObject {
-            put("workspaceFileScopeId", sessionId)
-            put("path", path.ifEmpty { "." })
-            options()
-        }, timeout) as? JsonObject ?: invalid()
+    ): Pair<JsonObject, JsonObject> {
+        val search = endpoint == "workspaceFiles/search"
+        require((path.isEmpty() && (endpoint == "workspaceFiles/list" || search)) || validWorkspaceFilePath(path))
+        if (!carrier.allowsEndpoint(endpoint)) throw DshRemoteException("workspace-file/unsupported", "Endpoint unavailable")
+        val target = targets.resolve(path, search)
+        suspend fun fetch(args: JsonObject): Pair<JsonObject, JsonObject> {
+            val result = call(endpoint, buildJsonObject {
+                args.forEach { (name, value) -> put(name, value) }
+                options()
+            })
+            return args to (result as? JsonObject ?: invalid())
+        }
+        return try {
+            fetch(target)
+        } catch (failure: DshRemoteException) {
+            if (!targets.retry(endpoint, target, failure)) throw failure
+            fetch(targets.resolve(path, search))
+        }
     }
 
     suspend fun list(path: String): WorkspaceDirectory {
-        val value = file("workspaceFiles/list", path)
+        val value = read("workspaceFiles/list", path).second
         val rows = value["entries"] as? JsonArray ?: invalid()
         val children = rows.take(MAX_ENTRIES).mapNotNull { item ->
             val row = item as? JsonObject ?: return@mapNotNull null
@@ -93,24 +114,51 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
 
     suspend fun search(query: String): WorkspaceDirectory {
         require(query.isNotBlank() && query.length <= 512 && query.none { it.isISOControl() })
+        val endpoint = "workspaceFiles/search"
+        if (carrier.allowsEndpoint(endpoint)) {
+            val result = try {
+                read(endpoint, "") {
+                    putJsonObject("request") {
+                        put("query", query.trim())
+                        putJsonArray("excludedPaths") {}
+                        put("includeHidden", false)
+                        put("respectGitignore", true)
+                    }
+                }.second
+            } catch (failure: DshException) {
+                if (!carrier.allowsEndpoint("fileReferences/list") ||
+                    !carrier.optionalEndpointAbsent(endpoint, failure)) throw failure
+                null
+            }
+            if (result != null) return candidates(result["matches"] as? JsonArray ?: invalid(), "type",
+                result["incomplete"] == JsonPrimitive(true) || result["truncated"] == JsonPrimitive(true))
+        }
         val rows = call("fileReferences/list", buildJsonObject {
             put("agentId", sessionId)
             put("query", query.trim())
         }) as? JsonArray ?: invalid()
+        return candidates(rows, "kind", false)
+    }
+
+    private fun candidates(rows: JsonArray, kind: String, truncated: Boolean): WorkspaceDirectory {
         val hits = rows.take(MAX_ENTRIES).mapNotNull { item ->
             val row = item as? JsonObject ?: return@mapNotNull null
             val path = row.string("path")?.takeIf(::validWorkspaceFilePath) ?: return@mapNotNull null
-            val directory = when (row.string("kind")) {
+            val directory = when (row.string(kind)) {
                 "directory" -> true
-                "file", null -> false
+                "file" -> false
+                null -> if (kind == "kind") false else return@mapNotNull null
                 else -> return@mapNotNull null
             }
             WorkspaceFileEntry(path, directory, null)
         }.distinctBy { it.path }
-        return WorkspaceDirectory(hits, rows.size > MAX_ENTRIES)
+        return WorkspaceDirectory(hits, truncated || rows.size > MAX_ENTRIES)
     }
 
-    suspend fun stat(path: String) = file("workspaceFiles/stat", path).identity()
+    suspend fun stat(path: String) = read("workspaceFiles/stat", path).second.identity()
+
+    private suspend fun stat(target: JsonObject): WorkspaceFileStat =
+        (call("workspaceFiles/stat", target) as? JsonObject ?: invalid()).identity()
 
     /** 1-based, advancing by the actual number returned. Reduce the read-only
      * request on an explicit page-size refusal, never on an ambiguous failure. */
@@ -119,9 +167,9 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
         var limit = LINES
         while (true) {
             val response = try {
-                file("workspaceFiles/read", path) {
+                read("workspaceFiles/read", path) {
                     putJsonObject("range") { put("offset", offset); put("limit", limit) }
-                }
+                }.second
             } catch (e: DshRemoteException) {
                 if (e.code != "workspace-file/too-large" || limit == 1) throw e
                 limit = (limit / 2).coerceAtLeast(1)
@@ -146,20 +194,22 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
         return WorkspaceFilePayload(sink.toByteArray(), stat)
     }
 
-    private suspend fun window(path: String, offset: Long, length: Int): JsonObject {
+    private suspend fun window(target: JsonObject, offset: Long, length: Int): JsonObject {
         require(offset >= 0 && length in 1..WINDOW)
-        val part = file("workspaceFiles/readBytes", path) {
+        val part = call("workspaceFiles/readBytes", buildJsonObject {
+            target.forEach { (name, value) -> put(name, value) }
             putJsonObject("options") {
                 putJsonObject("range") { put("offset", offset); put("length", length) }
             }
-        }
+        }) as? JsonObject ?: invalid()
         if ((part.number("offset") ?: offset) != offset) invalid()
         return part
     }
 
     /** A large archive needs only its footer and directory, never the entries themselves. */
     suspend fun archive(path: String, expected: WorkspaceFileStat? = null): WorkspaceFileArchive {
-        var identity = stat(path)
+        val (target, first) = read("workspaceFiles/stat", path)
+        var identity = first.identity()
         expected?.checkRevision(identity)
         val size = identity.bytes ?: invalid()
         var windows = 0
@@ -170,7 +220,7 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
             while (index < count) {
                 if (++windows > 128) invalid()
                 val length = minOf(WINDOW, count - index)
-                val part = window(path, start + index, length)
+                val part = window(target, start + index, length)
                 val info = part.identity()
                 identity = identity.mergeWindow(info)
                 val bytes = part.binary(length)
@@ -180,7 +230,7 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
             }
             result
         }
-        identity.checkRevision(stat(path))
+        identity.checkRevision(stat(target))
         return WorkspaceFileArchive(entries, identity)
     }
 
@@ -205,7 +255,8 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
         progress: (Long, Long?) -> Unit = { _, _ -> },
     ): WorkspaceFileStat {
         require(limit in 0..WORKSPACE_FILE_TRANSFER_LIMIT)
-        val before = stat(path)
+        val (target, first) = read("workspaceFiles/stat", path)
+        val before = first.identity()
         expected?.checkRevision(before)
         var identity = before
         if ((before.bytes ?: 0) > limit) tooLarge()
@@ -214,7 +265,7 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
         progress(0, before.bytes)
         while (true) {
             if (++windows > 16_384) invalid()
-            val part = window(path, delivered, WINDOW)
+            val part = window(target, delivered, WINDOW)
             identity = identity.mergeWindow(part.identity())
             val total = identity.bytes
             if ((total ?: 0) > limit) tooLarge()
@@ -230,7 +281,7 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
             progress(delivered, total)
             if (eof) break
         }
-        val after = stat(path)
+        val after = stat(target)
         before.checkRevision(after)
         identity = identity.mergeWindow(after)
         if (after.bytes != null && after.bytes != delivered) changed()
@@ -240,7 +291,12 @@ class WorkspaceFileClient(private val carrier: DshCarrier, private val sessionId
     suspend fun office(path: String, expected: WorkspaceFileStat? = null): WorkspaceFilePayload {
         val before = stat(path)
         expected?.checkRevision(before)
-        suspend fun render(endpoint: String) = file(endpoint, path, 3.minutes) { put("priority", "foreground") }
+        // OfficeKit has its own session-scoped contract, including on 0.4.
+        suspend fun render(endpoint: String) = call(endpoint, buildJsonObject {
+            put("workspaceFileScopeId", sessionId)
+            put("path", path)
+            put("priority", "foreground")
+        }, 3.minutes) as? JsonObject ?: invalid()
         val primary = "officeKit/render"
         val legacy = "officeToPdf/render"
         val response = if (!carrier.allowsEndpoint(primary)) render(legacy) else try {
