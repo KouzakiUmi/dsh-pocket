@@ -27,6 +27,8 @@ import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.StatusLines
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Foreground service that keeps the local DSH process alive in the background. */
 class DshService : Service() {
@@ -366,7 +368,11 @@ class DshService : Service() {
                 .build()
 
         private val notificationMain = Handler(Looper.getMainLooper())
-        @Volatile private var running = false
+        private val serviceRunning = MutableStateFlow(false)
+        internal val foregroundRunning = serviceRunning.asStateFlow()
+        private var running: Boolean
+            get() = serviceRunning.value
+            set(value) { serviceRunning.value = value }
         @Volatile private var activeService: DshService? = null
 
         // Only the main looper owns notification IDs. Never cancel the foreground

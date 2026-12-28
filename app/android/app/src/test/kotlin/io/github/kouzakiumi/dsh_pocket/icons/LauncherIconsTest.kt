@@ -96,6 +96,21 @@ class LauncherIconsTest {
         locked: Boolean = false,
     ) = LauncherIcons.keepOriginal(tasks, PKG, visible, resumed, interactive, locked)
 
+    @Test fun latePauseFromTheSameTaskDoesNotClearTheReplacementActivity() {
+        val resumed = LauncherIcons.ResumedTask()
+        val old = Any()
+        val current = Any()
+        resumed.resume(old, 7)
+        resumed.resume(current, 7)
+        resumed.pause(old)
+        assertEquals(7, resumed.id)
+        resumed.pause(current)
+        assertNull(resumed.id)
+        resumed.resume(current, 8)
+        resumed.resume(Any(), null) // A different, non-launcher Activity is now on top.
+        assertNull(resumed.id)
+    }
+
     @Test fun foregroundSwitchKeepsItsTaskUntilHome() {
         val tasks = listOf(task(ORIGINAL, 1))
         val device = Device()

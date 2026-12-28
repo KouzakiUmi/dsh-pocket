@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import kotlinx.coroutines.flow.StateFlow
 
 /** Implemented only by the application that owns Android's local runtime. */
 interface DeviceSettingsHost {
@@ -20,6 +21,8 @@ interface DeviceSettingsHost {
     /** Background protection belongs to DshService and is controlled on the main thread. */
     fun background(): Map<String, Any?>
     fun protection(audio: Boolean? = null, location: Boolean? = null)
+    /** Only covers a login bound to this device's managed engine, never a loopback client. */
+    val localServiceRunning: StateFlow<Boolean>? get() = null
     fun localTurn(running: Boolean)
     fun liveEnabled(enabled: Boolean)
     fun liveTurn(owner: Any, running: Boolean, strings: L10n)

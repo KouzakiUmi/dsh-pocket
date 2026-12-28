@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.notify.LiveContent
 import io.github.kouzakiumi.dsh_pocket.performance.DevicePerformance
 import io.github.kouzakiumi.dsh_pocket.performance.PerformancePolicy
 import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
+import io.github.kouzakiumi.dsh_pocket.runtime.DshService
 import io.github.kouzakiumi.dsh_pocket.runtime.LogRedactor
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceReport
@@ -62,6 +63,7 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
         guard.setEnabled(audio, location)
     }
 
+    override val localServiceRunning get() = DshService.foregroundRunning
     override fun localTurn(running: Boolean) = guard.setTurnRunning(running)
 
     // Main thread. A late disposal must never clear the turn that replaced it.

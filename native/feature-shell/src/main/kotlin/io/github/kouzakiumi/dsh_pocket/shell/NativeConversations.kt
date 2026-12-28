@@ -324,19 +324,31 @@ internal fun NativeConversations(
     // Use the Activity's current visibility before connecting. A previous host might have
     // been disposed while hidden, and leaving an inner destination is not an Activity stop.
     val settings = (context as? StandaloneChatHost)?.deviceSettings
+    val device = settings?.takeIf { model.managedLocal }
     val remote = settings?.remoteProtection?.takeIf { model.remoteHost && !model.safeMode }
     if (remote != null) {
         RemoteProtectionEffect(remote, model, activityLifecycle)
     } else {
-        DisposableEffect(login, activityLifecycle) {
-            fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
-                context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-            )
+        val service = device?.localServiceRunning
+        val scope = rememberCoroutineScope()
+        DisposableEffect(login, activityLifecycle, service) {
+            if (!model.owns(carrier)) return@DisposableEffect onDispose {}
+            fun updateVisibility() {
+                if (!model.owns(carrier)) return
+                NativeShellBackgroundService.setActivityVisible(
+                    context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    engineRunning = service?.value == true,
+                )
+            }
             val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
             updateVisibility()
             NativeShellBackgroundService.start(context)
             activityLifecycle.addObserver(observer)
+            // Keep observing while STOPPED. The service can be replaced without replacing
+            // the running engine. Its wake lock and foreground notification cover this login.
+            val monitor = service?.let { running -> scope.launch { running.collect { updateVisibility() } } }
             onDispose {
+                monitor?.cancel()
                 activityLifecycle.removeObserver(observer)
                 NativeShellBackgroundService.stop(context)
             }
@@ -345,7 +357,6 @@ internal fun NativeConversations(
     val selected = model.selection
     // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
     // background turn starts and completions keep updating the wake-lock gate while STOPPED.
-    val device = settings?.takeIf { model.managedLocal }
     val liveStrings by rememberUpdatedState(strings)
     LaunchedEffect(selected, device, login, remote) {
         val liveOwner = Any()

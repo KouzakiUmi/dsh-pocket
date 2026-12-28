@@ -52,6 +52,7 @@ internal class NativeShellServiceState {
         private set
     var activityVisible: Boolean = true
         private set
+    private var coveredByEngine = false
     var workActive: Boolean = false
         private set
     private var lastAttempt = 0L
@@ -67,10 +68,10 @@ internal class NativeShellServiceState {
     var running: Boolean = false
         private set
 
-    fun serviceNeeded(): Boolean = NativeShellBackgroundPolicy.serviceNeeded(connected, activityVisible)
+    fun serviceNeeded(): Boolean = NativeShellBackgroundPolicy.serviceNeeded(connected && !coveredByEngine, activityVisible)
 
     fun wakeLockNeeded(): Boolean =
-        NativeShellBackgroundPolicy.wakeLockNeeded(connected, activityVisible, workActive)
+        NativeShellBackgroundPolicy.wakeLockNeeded(connected && !coveredByEngine, activityVisible, workActive)
 
     fun onStart(): NativeShellServiceAction {
         if (connected) return NativeShellServiceAction.NONE
@@ -80,17 +81,20 @@ internal class NativeShellServiceState {
 
     fun onStop(): NativeShellServiceAction {
         connected = false
+        coveredByEngine = false
         workActive = false
         lastPromotedAttempt = null
         failedAttempt.value = null
         return stop()
     }
 
-    fun onActivityVisible(visible: Boolean): NativeShellServiceAction {
+    fun onActivityVisible(visible: Boolean, engineRunning: Boolean = false): NativeShellServiceAction {
         // Multiple lifecycle events can report the same visibility. Do not retry a rejected
         // start in a loop or cancel a user-requested foreground retry on ON_RESUME.
-        if (activityVisible == visible) return NativeShellServiceAction.NONE
+        if (activityVisible == visible && coveredByEngine == engineRunning) return NativeShellServiceAction.NONE
         activityVisible = visible
+        coveredByEngine = engineRunning
+        if (coveredByEngine) failedAttempt.value = null
         return reconcile()
     }
 
@@ -152,8 +156,8 @@ internal class NativeShellServiceState {
 /**
  * Keeps a standalone native shell alive while its activity is backgrounded.
  *
- * The production Flutter host has its own services. This service belongs to the debug/smoke
- * native shell only and is deliberately driven by the shell's connection lifecycle. A wake lock
+ * Managed local and remote logins already have foreground services. This service covers
+ * standalone logins and a live local engine whose service is temporarily absent. A wake lock
  * is held only while the shell reports active work, with the shared grace period and stale-callback
  * fencing from [DemandWakeLock].
  */
@@ -325,10 +329,10 @@ class NativeShellBackgroundService : Service() {
             }
         }
 
-        fun setActivityVisible(context: Context, visible: Boolean) {
+        fun setActivityVisible(context: Context, visible: Boolean, engineRunning: Boolean = false) {
             val app = context.applicationContext
             runOnMain {
-                val action = synchronized(lock) { state.onActivityVisible(visible) }
+                val action = synchronized(lock) { state.onActivityVisible(visible, engineRunning) }
                 applyAction(app, action)
                 running?.refreshWakeLock()
             }
