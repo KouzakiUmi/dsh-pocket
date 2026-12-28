@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -234,6 +235,7 @@ fun ChatRequestCard(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun ApprovalRequestCardBody(
     request: ApprovalRequest,
     strings: L10n,

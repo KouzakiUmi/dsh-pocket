@@ -604,7 +604,7 @@ internal fun codeChunks(code: String): List<String> {
         // Single- and double-quoted strings do not span lines (apostrophes / lifetimes stay local).
         if (quote == "\"" || quote == "'") quote = null
     }
-    chunks.add(lines.subList(start).joinToString(""))
+    chunks.add(lines.subList(start, lines.size).joinToString(""))
     return chunks
 }
 

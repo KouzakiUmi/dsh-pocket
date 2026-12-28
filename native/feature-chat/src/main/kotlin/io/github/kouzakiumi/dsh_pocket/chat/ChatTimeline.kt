@@ -256,6 +256,11 @@ fun ChatTimeline(
     val attachedApprovalIds = remember(page.items) {
         page.items.filterIsInstance<ToolChatItem>().mapNotNull { it.pendingApproval?.eventId }.toSet()
     }
+    val orphanApprovals = requestActions?.requests?.filter { ticket ->
+        val event = ticket.event as? ApprovalRequestedEvent
+        event != null && event.request.eventId !in attachedApprovalIds
+    }.orEmpty()
+    val questionRequests = requestActions?.requests?.filter { it.event is UserQuestionRequestedEvent }.orEmpty()
     TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
         LazyColumn(
             modifier = modifier
@@ -393,17 +398,8 @@ fun ChatTimeline(
                 ChatBackgroundTask(task, labels) { state.holdExpansion() }
             }
             if (requestActions != null) {
-                val orphans = remember(requestActions.requests, attachedApprovalIds) {
-                    requestActions.requests.filter { ticket ->
-                        val event = ticket.event as? ApprovalRequestedEvent
-                        event != null && event.request.eventId !in attachedApprovalIds
-                    }
-                }
-                val questionRequests = remember(requestActions.requests) {
-                    requestActions.requests.filter { it.event is UserQuestionRequestedEvent }
-                }
                 itemsIndexed(
-                    orphans,
+                    orphanApprovals,
                     key = { _, ticket -> "inline-approval-${ticket.eventId}" },
                     contentType = { _, _ -> "inline-approval" },
                 ) { _, ticket ->
