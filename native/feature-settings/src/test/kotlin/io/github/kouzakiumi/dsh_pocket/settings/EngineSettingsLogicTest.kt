@@ -117,6 +117,19 @@ private class SettingsPeer : DshCarrier {
 }
 
 class EngineSettingsLogicTest {
+    @Test fun auxiliaryModelReplacementClearsOnlyItsOwnEffortAndAnEffortEditKeepsTheRoute() {
+        val route = buildJsonObject { put("provider", "p"); put("model", "m") }
+        val ops = auxiliaryEdits(false, route).map { it.wire() }
+        assertEquals(Json.parseToJsonElement("""[
+            {"op":"set","path":["model"],"value":{"provider":"p","model":"m"}},
+            {"op":"unset","path":["reasoningEffort"]}
+        ]""").jsonArray, ops)
+        assertEquals(Json.parseToJsonElement("""{"op":"set","path":["reasoningEffort"],"value":"low"}"""),
+            auxiliaryEdits(true, JsonPrimitive("low")).single().wire())
+        assertEquals(Json.parseToJsonElement("""{"op":"unset","path":["reasoningEffort"]}"""),
+            auxiliaryEdits(true, null).single().wire())
+    }
+
     private val peer = SettingsPeer()
     private val api = EngineSettingsApi(peer, "en")
 

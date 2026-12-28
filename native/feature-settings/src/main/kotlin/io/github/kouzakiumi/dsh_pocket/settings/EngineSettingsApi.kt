@@ -164,7 +164,8 @@ internal class EngineSettingsApi(
             val operations = edits.mapIndexedNotNull { index, edit ->
                 val field = fields[index]
                 when {
-                    secret || ns == "web" || ns == SUBAGENT_MODELS || mediaOnly && field.spec.kind == EngineKind.Json -> edit
+                    secret || ns == "web" || ns == SUBAGENT_MODELS || scoped != null && ns.startsWith("auxiliary-model") ||
+                        mediaOnly && field.spec.kind == EngineKind.Json -> edit
                     edit.value == null || sameEngineValue(edit.value, field.inherited) ->
                         if (field.modified) EngineChange(edit.path, null) else null
                     sameEngineValue(edit.value, field.current) -> null

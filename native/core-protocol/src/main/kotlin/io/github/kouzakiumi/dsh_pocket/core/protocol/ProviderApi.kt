@@ -194,7 +194,7 @@ class ProviderApi(
         val value = rpc("settings/describe") as? JsonObject ?: failProvider(ProviderIssue.Malformed)
         val sections = value["namespaces"] as? JsonArray ?: failProvider(ProviderIssue.Malformed)
         val data = sections.filterIsInstance<JsonObject>().filter {
-            it.text("ns") in setOf(namespace, defaultProviderNamespace)
+            it.text("ns") in setOf(namespace, defaultProviderNamespace, "auxiliary-model")
         }
         val map = data.associateBy { it.text("ns")!! }
         val section = map[namespace]
@@ -335,6 +335,7 @@ class ProviderApi(
                 else row
             },
             keys[deepSeekRef], defaults, models.await(), accounts, settings.supportsGemini,
+            "auxiliary-model" in settings.sections && carrier.allowsEndpoint("models/catalog"),
         )
     }
 

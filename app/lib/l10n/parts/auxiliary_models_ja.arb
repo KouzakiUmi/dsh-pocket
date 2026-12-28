@@ -1,0 +1,9 @@
+{
+  "auxiliaryModels": "補助モデル",
+  "auxiliaryAutomatic": "自動",
+  "auxiliaryPrimary": "会話のモデルを使用",
+  "auxiliaryShared": "既定の補助モデルを使用",
+  "auxiliaryHistory": "会話履歴が別のプロバイダーに送信される場合があります。",
+  "auxiliaryAccess": "このモデルはフルアクセスのツール呼び出しを承認できます。",
+  "auxiliarySessionLog": "タイトル生成の依頼が別のプロバイダーに送られる場合があります。ログ送信が有効だと、セッションイベントや環境情報が DeepSeek にも送られる場合があります。"
+}

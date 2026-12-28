@@ -50,6 +50,7 @@ fun ProviderSettings(
     carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, entry: ProviderEntry,
     onAccount: (() -> Unit)?, onConfigurationChanged: () -> Unit, onBack: () -> Unit,
     localOrigin: String? = null, current: () -> Boolean = { false },
+    currentHost: () -> Boolean = current,
 ) {
     key(ProviderOwner(carrier, localSecrets), workOnly, entry) {
         val scope = rememberCoroutineScope()
@@ -72,12 +73,14 @@ fun ProviderSettings(
             }
         }
         var pending by remember { mutableStateOf(entry) }
+        var auxiliary by remember { mutableStateOf(false) }
         LaunchedEffect(controller) { controller.load() }
         DisposableEffect(controller) { onDispose { controller.close() } }
         var discard by remember { mutableStateOf(false) }
 
         fun back() {
             when {
+                auxiliary -> auxiliary = false
                 state.busy && state.task != ProviderTask.Load -> controller.back()
                 state.page == ProviderPage.List -> onBack()
                 state.page == ProviderPage.Editor && state.dirty -> discard = true
@@ -85,11 +88,15 @@ fun ProviderSettings(
             }
         }
 
-        BackHandler(enabled = state.page != ProviderPage.List || state.busy, onBack = ::back)
+        BackHandler(enabled = auxiliary || state.page != ProviderPage.List || state.busy, onBack = ::back)
+        if (auxiliary) {
+            AuxiliaryModelSettings(carrier, strings, currentHost, ::back) { changed() }
+            return@key
+        }
         key(state.page, state.route) {
             when (state.page) {
                 ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null,
-                    pending, { pending = ProviderEntry.List }, onAccount, account, ::back)
+                    pending, { pending = ProviderEntry.List }, onAccount, account, ::back, { auxiliary = true })
                 ProviderPage.Detail -> ProviderDetails(state, controller, strings, ::back)
                 ProviderPage.Editor -> ProviderEditor(state, controller, strings, ::back)
                 ProviderPage.Candidates -> ProviderCandidates(state, controller, strings, ::back)
@@ -226,6 +233,7 @@ private fun ProviderDirectory(
     onAccount: (() -> Unit)?,
     accountLabel: String?,
     back: () -> Unit,
+    auxiliary: () -> Unit,
 ) {
     val snapshot = state.snapshot
     val deepSeek = snapshot?.deepSeek
@@ -287,6 +295,12 @@ private fun ProviderDirectory(
                     enabled = defaults?.writable == true && !snapshot.catalog.isNullOrEmpty() && !state.busy,
                     onClick = controller::defaults,
                 )
+            }
+        }
+        if (snapshot.hasAuxiliarySettings) item("provider-auxiliary") {
+            DshSettingsSection {
+                DshSettingsRow(s.auxiliaryModels, Modifier.testTag("provider-auxiliary"), enabled = !state.busy,
+                    onClick = auxiliary)
             }
         }
         item("provider-deepseek") {

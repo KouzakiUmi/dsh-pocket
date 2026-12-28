@@ -220,6 +220,7 @@ class ProviderSnapshot internal constructor(
     val catalog: List<ModelInfo>?,
     val subscriptions: List<ProviderSubscription> = emptyList(),
     val supportsGemini: Boolean = false,
+    val hasAuxiliarySettings: Boolean = false,
 ) {
     fun profile(id: String?) = profiles.singleOrNull { it.id == id }
 }

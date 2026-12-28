@@ -1,0 +1,9 @@
+{
+  "auxiliaryModels": "보조 모델",
+  "auxiliaryAutomatic": "자동",
+  "auxiliaryPrimary": "대화 모델 사용",
+  "auxiliaryShared": "기본 보조 모델 사용",
+  "auxiliaryHistory": "대화 기록이 다른 제공업체에 전송될 수 있어요.",
+  "auxiliaryAccess": "이 모델은 전체 접근 권한이 있는 도구 호출을 승인할 수 있어요.",
+  "auxiliarySessionLog": "제목 요청이 다른 제공업체로 전송될 수 있어요. 세션 로그 업로드가 켜져 있으면 세션 이벤트와 환경 정보가 DeepSeek에도 전송될 수 있어요."
+}

@@ -22,6 +22,10 @@
 | 自定义提供商 | ProviderEditor 仅在 `llm-pi-ai` 的 schema 声明 `google-generative-ai` 后展示 Gemini。保留 compat，移除 off 和 max，只写 minimal、low、medium、high、xhigh 的同名值。手机操作员没有对应的直连传输，排除该协议 | `9b279f5631`。ProviderApiTest、ProviderSettingsTest、PhoneOperatorModelsTest |
 | 团队模式 | PersonalModelFooter 和 HostModelExtras 原有开关明确仅作用于当前根会话及子代理。保留关闭确认、历史变化和登录失效检查。新增单独的新对话默认开关，复用 EngineSettingsApi 读写 `agent-team.defaultEnabled`。按版本核对，冲突后不重放 | `fef8cf7e57`。HostModelExtrasTest、PersonalModelFooterTest。与上游的区别在于切换当前会话不会顺带修改新对话默认值 |
 
+## 辅助模型
+
+上游 `4052c3ac0f` 的六语词表、`ModelCatalog.auxiliarySlots` 和任务设置已接到原生设置的模型页。仅主机提供 `auxiliary-model` 命名空间时展示入口，任务同时要求目录声明、精确匹配的 `auxiliary-model-$id` 和可读取的设置。展示默认目标、任务继承值、推理档位及历史、完全访问、日志提醒。只修改相应命名空间，切换路由时同步清理旧推理档位。保存前核对目录、登录和设置版本，冲突后用户须先刷新。SessionDirectoryTest 和 EngineSettingsLogicTest 验证命名空间过滤、档位和路由操作。这里只提供模型设置页的统一任务列表，未另建每个插件的独立过滤入口。
+
 ## 提问和验证边界
 
 `24ed4928d9` 是主线已有的提问截止时间实现。DshModels 读取 timeout.id，SessionRpc 绑定当前待答票据和同一个订阅，ChatRequestCard 和 ChatScreen 分别承接问题卡及输入框交互，SessionVoiceCall 使用同一套操作。阻塞提问通过 `userQuestions/watchTimeout` 观察，首次编辑或主动暂停调用 `userQuestions/holdTimeout`。主机拒绝时等下一次明确操作，倒计时结束不会本地拒答。工具等待独立使用 `userQuestions/attachWait`。补丁 `c4315ec6bb` 拒绝空白截止编号和等待混合帧误暂停。SessionInteractionTest、NativeChatSessionTest、ChatRequestCardTest 和 RelayCarrierTest 分别覆盖协议、生命周期、UI 和端点资格。

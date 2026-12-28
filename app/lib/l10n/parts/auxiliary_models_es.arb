@@ -1,0 +1,9 @@
+{
+  "auxiliaryModels": "Modelos auxiliares",
+  "auxiliaryAutomatic": "Automático",
+  "auxiliaryPrimary": "Usar modelo del chat",
+  "auxiliaryShared": "Usar modelo auxiliar predeterminado",
+  "auxiliaryHistory": "Otro proveedor podría recibir el historial del chat.",
+  "auxiliaryAccess": "Este modelo puede aprobar llamadas a herramientas con acceso total.",
+  "auxiliarySessionLog": "Otro proveedor podría recibir solicitudes de títulos. Si está activada la carga de registros, DeepSeek también podría recibir eventos de sesión y detalles del entorno."
+}

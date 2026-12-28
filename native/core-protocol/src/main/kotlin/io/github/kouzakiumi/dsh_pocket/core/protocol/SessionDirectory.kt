@@ -151,12 +151,20 @@ data class ProviderGroup(val id: String, val name: String, val models: List<Mode
 
 data class ModelProviderFailure(val provider: String, val name: String, val message: String)
 
+data class AuxiliaryModelTask(
+    val id: String, val settingsNs: String, val label: JsonElement?,
+    val defaultModel: String, val defaultEffort: String, val notice: String?, val rowId: String?,
+)
+
 /** `models/catalog` response. Re-read it after provider credentials change. */
 data class ModelCatalog(
     val defaultSelection: ModelSelection?,
     val routableProviders: List<String>,
     val groups: List<ProviderGroup>,
     val failures: List<ModelProviderFailure>,
+    val auxiliarySlots: List<AuxiliaryModelTask>? = null,
+    val auxiliaryAutomatic: ModelSelection? = null,
+    val auxiliaryUsesPrimary: Boolean = false,
 ) {
     val models: List<ModelInfo> get() = groups.flatMap { it.models }
 
@@ -193,6 +201,16 @@ data class ModelCatalog(
             } ?: emptyList()
             return ModelCatalog(
                 defaultSelection = modelSelectionFromJson(map["default"]),
+                auxiliaryAutomatic = modelSelectionFromJson(map["auxiliaryAutomatic"]),
+                auxiliaryUsesPrimary = map.stringValue("auxiliaryAutomatic") == "primary",
+                auxiliarySlots = map.arrayValue("auxiliarySlots")?.mapNotNull { value ->
+                    val task = value as? JsonObject ?: return@mapNotNull null
+                    val id = task.stringValue("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val ns = task.stringValue("settingsNs") ?: return@mapNotNull null
+                    if (ns != "auxiliary-model-$id") return@mapNotNull null
+                    AuxiliaryModelTask(id, ns, task["label"], task.stringValue("defaultModel") ?: "auxiliary",
+                        task.stringValue("defaultEffort") ?: "inherit", task.stringValue("notice"), task.stringValue("rowId"))
+                }?.distinctBy { it.id },
                 routableProviders = stringListOrEmpty(map["routableProviders"]),
                 groups = groups,
                 failures = map.arrayValue("failures")?.mapNotNull { failureElement ->

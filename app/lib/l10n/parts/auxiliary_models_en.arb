@@ -1,0 +1,9 @@
+{
+  "auxiliaryModels": "Auxiliary models",
+  "auxiliaryAutomatic": "Automatic",
+  "auxiliaryPrimary": "Use conversation model",
+  "auxiliaryShared": "Use default auxiliary model",
+  "auxiliaryHistory": "Another provider may receive conversation history.",
+  "auxiliaryAccess": "This model can approve tool calls with full access.",
+  "auxiliarySessionLog": "Another provider may receive title requests. If session log uploads are enabled, DeepSeek may also receive session events and environment details."
+}
