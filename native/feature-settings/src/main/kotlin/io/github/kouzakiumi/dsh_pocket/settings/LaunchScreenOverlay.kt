@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.FilledTonalButton
@@ -8,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -64,8 +67,13 @@ fun LaunchScreenOverlay(strings: L10n, reducedMotion: Boolean = false, lightweig
         dismiss()
     }
     Box(Modifier.fillMaxSize().testTag("launch-overlay").clickable(onClickLabel = strings.accessSkip) { dismiss() }) {
-        WallpaperSurface(media, reducedMotion, lightweight,
-            onReady = { ready = true }, onEnd = ::dismiss, onFailure = ::dismiss)
+        var appeared by remember { mutableStateOf(reducedMotion || lightweight) }
+        LaunchedEffect(media) { appeared = true }
+        val fade by animateFloatAsState(if (appeared) 1f else 0f, tween(durationMillis = 280), label = "launchOverlayFade")
+        Box(Modifier.fillMaxSize().alpha(if (reducedMotion || lightweight) 1f else fade)) {
+            WallpaperSurface(media, reducedMotion, lightweight,
+                onReady = { ready = true }, onEnd = ::dismiss, onFailure = ::dismiss)
+        }
         FilledTonalButton(onClick = ::dismiss, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp)) {
             Text(strings.accessSkip)
         }

@@ -240,26 +240,32 @@ internal fun ProviderModelDialog(
         title = { Text(if (model == null) s.engineProviderManualModel else s.engineModelTitle) },
         onDismissRequest = dismiss,
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(id, { id = it }, singleLine = true, readOnly = model != null,
-                    label = { Text(s.engineProviderModelId) }, modifier = Modifier.testTag("provider-model-id"))
-                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(s.commonName) },
-                    modifier = Modifier.testTag("provider-model-name"))
-                OutlinedTextField(context, { context = it }, singleLine = true, label = { Text(s.engineModelContextLength) },
-                    placeholder = { Text(s.engineModelDefaultSize((profile?.contextWindow ?: 1_000_000).toString())) },
-                    modifier = Modifier.testTag("provider-model-context"))
-                OutlinedTextField(output, { output = it }, singleLine = true, label = { Text(s.engineModelMaxOutput) },
-                    placeholder = { Text(s.engineModelDefaultSize((profile?.maxTokens ?: 128_000).toString())) },
-                    modifier = Modifier.testTag("provider-model-output"))
-                DshSettingsSwitchRow(s.engineModelVision, images, { images = it },
-                    modifier = Modifier.testTag("provider-model-images"))
-                DshSettingsSwitchRow(s.engineModelThinking, thinking, { thinking = it },
-                    modifier = Modifier.testTag("provider-model-thinking"))
-                if (thinking) for (level in providerEfforts) {
-                    DshSettingsRow(s.providerEffort(level),
-                        trailing = { Checkbox(level in levels, onCheckedChange = null) },
-                        onClick = { levels = if (level in levels) levels - level else levels + level },
-                        modifier = Modifier.testTag("provider-model-level-$level"))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FormGroupSection(title = s.engineProviderBasicInfo, tag = "provider-model-group-basic") {
+                    OutlinedTextField(id, { id = it }, singleLine = true, readOnly = model != null,
+                        label = { Text(s.engineProviderModelId) }, modifier = Modifier.testTag("provider-model-id"))
+                    OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(s.commonName) },
+                        modifier = Modifier.testTag("provider-model-name"))
+                }
+                FormGroupSection(title = s.engineModelTokenLimits, tag = "provider-model-group-limits") {
+                    OutlinedTextField(context, { context = it }, singleLine = true, label = { Text(s.engineModelContextLength) },
+                        placeholder = { Text(s.engineModelDefaultSize((profile?.contextWindow ?: 1_000_000).toString())) },
+                        modifier = Modifier.testTag("provider-model-context"))
+                    OutlinedTextField(output, { output = it }, singleLine = true, label = { Text(s.engineModelMaxOutput) },
+                        placeholder = { Text(s.engineModelDefaultSize((profile?.maxTokens ?: 128_000).toString())) },
+                        modifier = Modifier.testTag("provider-model-output"))
+                }
+                FormGroupSection(title = s.engineModelCapabilities, tag = "provider-model-group-capabilities") {
+                    DshSettingsSwitchRow(s.engineModelVision, images, { images = it },
+                        modifier = Modifier.testTag("provider-model-images"))
+                    DshSettingsSwitchRow(s.engineModelThinking, thinking, { thinking = it },
+                        modifier = Modifier.testTag("provider-model-thinking"))
+                    if (thinking) for (level in providerEfforts) {
+                        DshSettingsRow(s.providerEffort(level),
+                            trailing = { Checkbox(level in levels, onCheckedChange = null) },
+                            onClick = { levels = if (level in levels) levels - level else levels + level },
+                            modifier = Modifier.testTag("provider-model-level-$level"))
+                    }
                 }
             }
         },

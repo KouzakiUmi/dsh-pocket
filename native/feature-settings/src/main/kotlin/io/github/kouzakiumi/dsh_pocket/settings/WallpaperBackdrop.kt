@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.Uri
@@ -12,18 +13,22 @@ import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -122,10 +127,320 @@ internal fun WallpaperSurface(
             val dark = page.luminance() < .5f
             val tone = if (dark) item.dim else item.lighten
             val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay)
-            if (alpha > 0f) Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
+            // Only static guarded still wallpapers use the spatial veil; dynamic playback and unguarded paths are unchanged.
+            val spatial = item.guard && !livePlay && !item.video && !item.animated
+            if (spatial) {
+                val surfaces = DshThemeTokens.surfaces
+                val density = LocalDensity.current
+                val context = LocalContext.current
+                val insets = WindowInsets.safeDrawing
+                val topPx = insets.getTop(density)
+                val bottomPx = insets.getBottom(density)
+                val cellPx = with(density) { 8.dp.roundToPx() }.coerceAtLeast(4)
+                val secondaryLum = MaterialTheme.colorScheme.onSurfaceVariant.luminance().toDouble()
+                val topArgb = surfaces.backdropTop.toArgbInt()
+                val bottomArgb = surfaces.backdropBottom.toArgbInt()
+                val lift = if (dark) maxOf(
+                    surfaces.card.fill.alpha, surfaces.card.fallbackFill.alpha,
+                    surfaces.pill.fill.alpha, surfaces.pill.fallbackFill.alpha,
+                ) else 0f
+                val mask by produceState<ImageBitmap?>(
+                    null, context, item.file, cellPx, dark, topPx, bottomPx, secondaryLum, topArgb, bottomArgb, lift, tone,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        buildStaticWallpaperVeil(
+                            context, item.file, dark, tone, topPx, bottomPx, cellPx,
+                            topArgb, bottomArgb, secondaryLum, lift,
+                        )
+                    }
+                }
+                val ready = mask
+                if (ready != null) {
+                    Image(ready, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                } else if (alpha > 0f) {
+                    Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
+                }
+            } else if (alpha > 0f) {
+                Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
+            }
         }
     }
 }
+
+private fun Color.toArgbInt(): Int {
+    val a = (alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val r = (red * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val g = (green * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val b = (blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+internal const val WALLPAPER_CONTRAST: Double = 4.6
+private const val WALLPAPER_DEEPEN: Double = 0.55
+
+internal fun wallpaperVeilBound(secondaryLum: Double, dark: Boolean, contrast: Double = WALLPAPER_CONTRAST): Double =
+    (if (dark) (secondaryLum + 0.05) / contrast - 0.05 else contrast * (secondaryLum + 0.05) - 0.05).coerceIn(0.0, 1.0)
+
+internal fun wallpaperVeilColors(dark: Boolean, backdropTopArgb: Int, backdropBottomArgb: Int): Pair<Int, Int> {
+    if (!dark) return backdropTopArgb to backdropBottomArgb
+    fun deepen(argb: Int): Int {
+        val r = (((argb ushr 16) and 0xff) * (1 - WALLPAPER_DEEPEN) + 0.5).toInt()
+        val g = (((argb ushr 8) and 0xff) * (1 - WALLPAPER_DEEPEN) + 0.5).toInt()
+        val b = ((argb and 0xff) * (1 - WALLPAPER_DEEPEN) + 0.5).toInt()
+        return (0xff shl 24) or (r shl 16) or (g shl 8) or b
+    }
+    return deepen(backdropTopArgb) to deepen(backdropBottomArgb)
+}
+
+private fun wallpaperSrgbLinear(v: Double): Double =
+    if (v <= 0.04045) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+
+private fun wallpaperRelLuminance(r: Double, g: Double, b: Double): Double =
+    0.2126 * wallpaperSrgbLinear(r) + 0.7152 * wallpaperSrgbLinear(g) + 0.0722 * wallpaperSrgbLinear(b)
+
+private fun wallpaperLiftedLuminance(argb: Int, lift: Double): Double {
+    val r = ((argb ushr 16) and 0xff) / 255.0
+    val g = ((argb ushr 8) and 0xff) / 255.0
+    val b = (argb and 0xff) / 255.0
+    fun up(c: Double) = c + (1 - c) * lift
+    return wallpaperRelLuminance(up(r), up(g), up(b))
+}
+
+/**
+ * Faithful port of Flutter's `veilAlpha` (`app/lib/wallpaper/wallpaper_render.dart`):
+ * per-channel worst pixel per cell, least veil alpha bringing luminance within [bound] (or [edgeBound]
+ * in top/bottom bar rows), spread then smoothed with two box blurs, floored by [user].
+ */
+internal fun wallpaperVeilAlphaGrid(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    cellPx: Int,
+    dark: Boolean,
+    bound: Double,
+    edgeBound: Double,
+    topPx: Int,
+    bottomPx: Int,
+    veilTopArgb: Int,
+    veilBottomArgb: Int,
+    user: Double,
+    lift: Double = 0.0,
+    spread: Int = 6,
+): FloatArray {
+    val cols = (width + cellPx - 1) / cellPx
+    val rows = (height + cellPx - 1) / cellPx
+    val n = cols * rows
+    val start = if (dark) 0 else 255
+    val wr = IntArray(n) { start }
+    val wg = IntArray(n) { start }
+    val wb = IntArray(n) { start }
+    for (y in 0 until height) {
+        val base = (y / cellPx) * cols
+        var i = y * width
+        for (cx in 0 until cols) {
+            val c = base + cx
+            var mr = wr[c]
+            var mg = wg[c]
+            var mb = wb[c]
+            val endX = minOf(width, (cx + 1) * cellPx)
+            var x = cx * cellPx
+            while (x < endX) {
+                val p = pixels[i++]
+                val pr = (p ushr 16) and 0xff
+                val pg = (p ushr 8) and 0xff
+                val pb = p and 0xff
+                if (dark) {
+                    if (pr > mr) mr = pr
+                    if (pg > mg) mg = pg
+                    if (pb > mb) mb = pb
+                } else {
+                    if (pr < mr) mr = pr
+                    if (pg < mg) mg = pg
+                    if (pb < mb) mb = pb
+                }
+                x++
+            }
+            wr[c] = mr
+            wg[c] = mg
+            wb[c] = mb
+        }
+    }
+
+    val vrT = ((veilTopArgb ushr 16) and 0xff) / 255.0
+    val vgT = ((veilTopArgb ushr 8) and 0xff) / 255.0
+    val vbT = (veilTopArgb and 0xff) / 255.0
+    val vrB = ((veilBottomArgb ushr 16) and 0xff) / 255.0
+    val vgB = ((veilBottomArgb ushr 8) and 0xff) / 255.0
+    val vbB = (veilBottomArgb and 0xff) / 255.0
+
+    var need = DoubleArray(n)
+    for (row in 0 until rows) {
+        val y0 = row * cellPx
+        val y1 = minOf(height, (row + 1) * cellPx)
+        val edge = y0 < topPx || y1 > height - bottomPx
+        val limit = if (edge) edgeBound else bound
+        val frac0 = y0.toDouble() / height
+        val frac1 = y1.toDouble() / height
+        val vrA = vrT + (vrB - vrT) * frac0
+        val vrEnd = vrT + (vrB - vrT) * frac1
+        val vgA = vgT + (vgB - vgT) * frac0
+        val vgEnd = vgT + (vgB - vgT) * frac1
+        val vbA = vbT + (vbB - vbT) * frac0
+        val vbEnd = vbT + (vbB - vbT) * frac1
+        val vr = if (dark) maxOf(vrA, vrEnd) else minOf(vrA, vrEnd)
+        val vg = if (dark) maxOf(vgA, vgEnd) else minOf(vgA, vgEnd)
+        val vb = if (dark) maxOf(vbA, vbEnd) else minOf(vbA, vbEnd)
+        for (cx in 0 until cols) {
+            val c = row * cols + cx
+            need[c] = wallpaperCellNeed(wr[c] / 255.0, wg[c] / 255.0, wb[c] / 255.0, vr, vg, vb, limit, dark, lift)
+        }
+    }
+
+    need = wallpaperSpreadMax(need, cols, rows, spread + 1)
+    val first = spread / 2
+    need = wallpaperBoxBlur(need, cols, rows, first)
+    need = wallpaperBoxBlur(need, cols, rows, spread - first)
+    return FloatArray(n) { i -> maxOf(need[i], user.coerceIn(0.0, 1.0)).coerceIn(0.0, 1.0).toFloat() }
+}
+
+internal fun wallpaperVeilMaskArgb(topArgb: Int, bottomArgb: Int, alphas: FloatArray, cols: Int, rows: Int): IntArray {
+    val r0 = (topArgb ushr 16) and 0xff
+    val g0 = (topArgb ushr 8) and 0xff
+    val b0 = topArgb and 0xff
+    val r1 = (bottomArgb ushr 16) and 0xff
+    val g1 = (bottomArgb ushr 8) and 0xff
+    val b1 = bottomArgb and 0xff
+    val out = IntArray(cols * rows)
+    for (y in 0 until rows) {
+        val t = (y + 0.5f) / rows
+        val r = (r0 + (r1 - r0) * t + 0.5f).toInt()
+        val g = (g0 + (g1 - g0) * t + 0.5f).toInt()
+        val b = (b0 + (b1 - b0) * t + 0.5f).toInt()
+        for (x in 0 until cols) {
+            val i = y * cols + x
+            val a = (alphas[i].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            out[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+    return out
+}
+
+private fun wallpaperCellNeed(
+    r: Double, g: Double, b: Double, vr: Double, vg: Double, vb: Double,
+    limit: Double, dark: Boolean, lift: Double,
+): Double {
+    fun up(c: Double) = c + (1 - c) * lift
+    fun ok(a: Double): Boolean {
+        val l = wallpaperRelLuminance(up(r + (vr - r) * a), up(g + (vg - g) * a), up(b + (vb - b) * a))
+        return if (dark) l <= limit else l >= limit
+    }
+    if (ok(0.0)) return 0.0
+    if (!ok(1.0)) return 1.0
+    var lo = 0.0
+    var hi = 1.0
+    repeat(18) {
+        val mid = (lo + hi) / 2.0
+        if (ok(mid)) hi = mid else lo = mid
+    }
+    return hi
+}
+
+private fun wallpaperSpreadMax(v: DoubleArray, cols: Int, rows: Int, radius: Int): DoubleArray {
+    val across = DoubleArray(v.size)
+    for (y in 0 until rows) {
+        for (x in 0 until cols) {
+            var m = 0.0
+            for (dx in maxOf(0, x - radius)..minOf(cols - 1, x + radius)) m = maxOf(m, v[y * cols + dx])
+            across[y * cols + x] = m
+        }
+    }
+    val out = DoubleArray(v.size)
+    for (y in 0 until rows) {
+        for (x in 0 until cols) {
+            var m = 0.0
+            for (dy in maxOf(0, y - radius)..minOf(rows - 1, y + radius)) m = maxOf(m, across[dy * cols + x])
+            out[y * cols + x] = m
+        }
+    }
+    return out
+}
+
+private fun wallpaperBoxBlur(v: DoubleArray, cols: Int, rows: Int, radius: Int): DoubleArray {
+    if (radius <= 0) return v
+    val across = DoubleArray(v.size)
+    for (y in 0 until rows) {
+        for (x in 0 until cols) {
+            var sum = 0.0
+            val lo = maxOf(0, x - radius)
+            val hi = minOf(cols - 1, x + radius)
+            for (dx in lo..hi) sum += v[y * cols + dx]
+            across[y * cols + x] = sum / (hi - lo + 1)
+        }
+    }
+    val out = DoubleArray(v.size)
+    for (y in 0 until rows) {
+        for (x in 0 until cols) {
+            var sum = 0.0
+            val lo = maxOf(0, y - radius)
+            val hi = minOf(rows - 1, y + radius)
+            for (dy in lo..hi) sum += across[dy * cols + x]
+            out[y * cols + x] = sum / (hi - lo + 1)
+        }
+    }
+    return out
+}
+
+private fun buildStaticWallpaperVeil(
+    context: Context,
+    file: java.io.File,
+    dark: Boolean,
+    tone: Float,
+    topPx: Int,
+    bottomPx: Int,
+    cellPx: Int,
+    topArgb: Int,
+    bottomArgb: Int,
+    secondaryLum: Double,
+    lift: Float,
+): ImageBitmap? = runCatching {
+    val metrics = context.resources.displayMetrics
+    val viewW = metrics.widthPixels.coerceAtLeast(1)
+    val viewH = metrics.heightPixels.coerceAtLeast(1)
+    val cols = (viewW + cellPx - 1) / cellPx
+    val rows = (viewH + cellPx - 1) / cellPx
+    val w2 = (cols * 2).coerceAtLeast(2)
+    val h2 = (rows * 2).coerceAtLeast(2)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = maxOf(1, minOf(bounds.outWidth / (w2 * 2), bounds.outHeight / (h2 * 2)))
+    }
+    val src = BitmapFactory.decodeFile(file.path, opts) ?: return null
+    val scaled = Bitmap.createScaledBitmap(src, w2, h2, true)
+    try {
+        val px = IntArray(w2 * h2)
+        scaled.getPixels(px, 0, w2, 0, 0, w2, h2)
+        val bound = wallpaperVeilBound(secondaryLum, dark)
+        val topLum = wallpaperLiftedLuminance(topArgb, lift.toDouble())
+        val bottomLum = wallpaperLiftedLuminance(bottomArgb, lift.toDouble())
+        val pageLum = if (dark) maxOf(topLum, bottomLum) else minOf(topLum, bottomLum)
+        val edgeBound = (bound + pageLum) / 2.0
+        val veilColors = wallpaperVeilColors(dark, topArgb, bottomArgb)
+        // Flutter scales the tone slider by WallpaperBake.maxTone (0.8) before applying it as a floor.
+        val alphas = wallpaperVeilAlphaGrid(
+            px, w2, h2, 2, dark, bound, edgeBound,
+            (topPx.toFloat() * h2 / viewH).toInt(),
+            (bottomPx.toFloat() * h2 / viewH).toInt(),
+            veilColors.first, veilColors.second, (tone.coerceIn(0f, 1f) * 0.8f).toDouble(), lift.toDouble(),
+        )
+        val mask = wallpaperVeilMaskArgb(veilColors.first, veilColors.second, alphas, cols, rows)
+        Bitmap.createBitmap(mask, cols, rows, Bitmap.Config.ARGB_8888).asImageBitmap()
+    } finally {
+        if (scaled != src) scaled.recycle()
+        src.recycle()
+    }
+}.getOrNull()
 
 @Composable
 private fun WallpaperPicture(

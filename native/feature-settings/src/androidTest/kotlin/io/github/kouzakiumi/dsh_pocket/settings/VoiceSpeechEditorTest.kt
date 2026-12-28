@@ -80,4 +80,35 @@ class VoiceSpeechEditorTest {
         assertEquals("", routes.token(next))
         assertFalse(previous.contains("fixture"))
     }
+
+    @Test fun presetEditorSeparatesSourceCredentialsAndVoiceGroups() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                VoiceSpeechEditor(L10n.forTag("en"), routes, SpeechPreset.openai, { true }, {}, {})
+            }
+        }
+        await("voice-preset-name")
+        for (tag in listOf("voice-group-source", "voice-group-credentials", "voice-group-voice")) {
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("voice-preset-openai").assertExists()
+        compose.onNodeWithTag("voice-route-key").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("voice-preset-name").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("voice-group-request").assertDoesNotExist()
+    }
+
+    @Test fun customEditorSeparatesServiceCredentialsAndRequestGroups() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                VoiceSpeechEditor(L10n.forTag("en"), routes, null, { true }, {}, {})
+            }
+        }
+        await("voice-custom-url")
+        for (tag in listOf("voice-group-service", "voice-group-credentials", "voice-group-request")) {
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("voice-custom-body").assertExists()
+        compose.onNodeWithTag("voice-custom-field").assertExists()
+        compose.onNodeWithTag("voice-group-source").assertDoesNotExist()
+    }
 }

@@ -76,4 +76,57 @@ class AppearanceSettingsTest {
         choice("amber").assertIsSelected()
         compose.onNodeWithTag("accent-wallpaper").assertDoesNotExist()
     }
+
+    @Test fun fontChoiceUsesBottomSheetWithSampleTextAndNonFontChoiceKeepsDialog() {
+        val strings = L10n.forTag("en")
+        var chosenUi: UiFontPreference? = null
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ChoiceRow("ui", strings.hubSettingsUiFont, strings, UiFontPreference.SYSTEM,
+                        UiFontPreference.entries, false, { option -> option.name }) { chosenUi = it }
+                    ChoiceRow("language", strings.engineLanguageTitle, strings, AppLanguagePreference.EN,
+                        AppLanguagePreference.entries, false, { option -> option.name }) { }
+                }
+            }
+        }
+        compose.onNodeWithTag("choice-ui").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("font-sheet-ui").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(3, compose.onAllNodesWithText("Ag 永 01").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("option-ui-1").assertIsSelected()
+        compose.onNodeWithTag("option-ui-2").performClick()
+        assertEquals(UiFontPreference.SOURCE_HAN, chosenUi)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("font-sheet-ui").fetchSemanticsNodes().isEmpty()
+        }
+        // Non-font choices still use AlertDialog rows and never show the font sample string.
+        compose.onNodeWithTag("choice-language").performClick()
+        compose.onNodeWithTag("option-language-0").assertExists()
+        compose.onNodeWithTag("font-sheet-language").assertDoesNotExist()
+        assertEquals(0, compose.onAllNodesWithText("Ag 永 01").fetchSemanticsNodes().size)
+    }
+
+    @Test fun fontSampleDescriptorsCoverAllExplicitFontPreferences() {
+        for (p in UiFontPreference.entries) {
+            val d = fontSampleDescriptor("ui", p, null, emptyMap())
+            assertNotNull(d)
+            when (p) {
+                UiFontPreference.SYSTEM -> assertEquals(FontDescriptor.SystemSans, d)
+                UiFontPreference.SOURCE_HAN -> assertEquals(FontDescriptor.Named(FontResolver.FAMILY_NOTO_SANS_SC), d)
+                else -> assertEquals(FontResolver.previewPackUi(null, emptyMap()), d)
+            }
+        }
+        for (p in MonoFontPreference.entries) {
+            val d = fontSampleDescriptor("mono", p, null, emptyMap())
+            assertNotNull(d)
+            when (p) {
+                MonoFontPreference.SYSTEM -> assertEquals(FontDescriptor.SystemMono, d)
+                MonoFontPreference.JET_BRAINS -> assertEquals(FontDescriptor.Named(FontResolver.FAMILY_JETBRAINS_MONO), d)
+                MonoFontPreference.MAPLE -> assertEquals(FontDescriptor.Named(FontResolver.FAMILY_MAPLE_MONO_NF), d)
+                else -> assertEquals(FontResolver.previewPackMono(null, emptyMap()), d)
+            }
+        }
+    }
 }

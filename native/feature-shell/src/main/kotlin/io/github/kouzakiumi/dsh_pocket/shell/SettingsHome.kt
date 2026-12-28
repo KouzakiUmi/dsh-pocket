@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperInlineSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -122,11 +123,13 @@ internal fun SettingsHome(
         else -> null
     }
 
-    SettingsFrame(strings.commonSettings, strings, back, "settings-home") {
-        LazyColumn(
-            Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+    DshSettingsScaffold(
+        title = strings.commonSettings,
+        modifier = Modifier.testTag("settings-home"),
+        onNavigateBack = back,
+        backContentDescription = strings.commonBack,
+        contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+    ) {
             item(key = "search") {
                 Surface(
                     onClick = { navigate(ShellPage.Search) },
@@ -192,7 +195,6 @@ internal fun SettingsHome(
                     }
                 }
             }
-        }
     }
 }
 
@@ -278,13 +280,19 @@ internal fun SettingsAppearance(
         }
         if (model.launcherIcons != null) item(key = "launcher") { LauncherOptions(strings, model.launcherIcons) }
         item(key = "launch-screen") {
-            DshSettingsSection(title = strings.launchScreenTitle, footer = strings.launchFooter) {
-                DshSettingsRow(strings.launchScreenTitle, onClick = { navigate(ShellPage.LaunchScreen) })
+            DshSettingsSection(
+                title = strings.launchScreenTitle, footer = strings.launchFooter,
+                modifier = Modifier.testTag("appearance-launch-screen"),
+            ) {
+                WallpaperInlineSection(strings, "launch-screen", !config.options.animations, config.options.lightweight)
             }
         }
         item(key = "wallpaper") {
-            DshSettingsSection(title = strings.wallpaperTitle, footer = strings.wallpaperFooterMedia) {
-                DshSettingsRow(strings.wallpaperTitle, onClick = { navigate(ShellPage.Wallpaper) })
+            DshSettingsSection(
+                title = strings.wallpaperTitle, footer = strings.wallpaperFooterMedia,
+                modifier = Modifier.testTag("appearance-wallpaper"),
+            ) {
+                WallpaperInlineSection(strings, "wallpaper", !config.options.animations, config.options.lightweight)
             }
         }
         item(key = "theme-packs") {

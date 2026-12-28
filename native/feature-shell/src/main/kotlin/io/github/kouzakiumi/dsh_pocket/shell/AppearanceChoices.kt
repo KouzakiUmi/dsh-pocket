@@ -5,18 +5,30 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
@@ -74,14 +86,40 @@ internal fun rememberWallpaperSeed(active: Boolean): Int? {
     return remember(context, active) { wallpaperSeed(context, active) }
 }
 
+internal fun fontSampleDescriptor(tag: String, option: Any, pack: ThemePack?, loadedFonts: Map<String, String>): FontDescriptor? =
+    when (tag) {
+        "ui" -> when (option) {
+            UiFontPreference.FOLLOW_THEME -> FontResolver.previewPackUi(pack, loadedFonts)
+            UiFontPreference.SYSTEM -> FontDescriptor.SystemSans
+            UiFontPreference.SOURCE_HAN -> FontDescriptor.Named(FontResolver.FAMILY_NOTO_SANS_SC)
+            else -> null
+        }
+        "mono" -> when (option) {
+            MonoFontPreference.FOLLOW_THEME -> FontResolver.previewPackMono(pack, loadedFonts)
+            MonoFontPreference.JET_BRAINS -> FontDescriptor.Named(FontResolver.FAMILY_JETBRAINS_MONO)
+            MonoFontPreference.MAPLE -> FontDescriptor.Named(FontResolver.FAMILY_MAPLE_MONO_NF)
+            MonoFontPreference.SYSTEM -> FontDescriptor.SystemMono
+            else -> null
+        }
+        else -> null
+    }
+
+private const val FONT_SAMPLE_TEXT = "Ag 永 01"
+
 @Composable
 internal fun FontChoiceRows(model: ShellModel, snapshot: AppearanceSnapshot, strings: L10n, saving: Boolean) {
+    val style = DshThemeTokens.style
+    val context = LocalContext.current
+    val packFolder = style.pack?.folderPath
     ChoiceRow("ui", strings.hubSettingsUiFont, strings, snapshot.uiFont, UiFontPreference.entries, saving, {
         when (it) {
             UiFontPreference.FOLLOW_THEME -> strings.hubSettingsFontFollowTheme
             UiFontPreference.SYSTEM -> strings.commonFollowSystem
             UiFontPreference.SOURCE_HAN -> strings.hubSettingsFontSourceHan
         }
+    }, sampleFamily = { option ->
+        fontSampleDescriptor("ui", option, style.pack, style.loadedFonts)
+            ?.let { d -> DshBundledFontLoader.resolveComposeFamily(d, style.fontFamilies, context.assets, packFolder) }
     }) { model.save { setUiFont(it) } }
     ChoiceRow("mono", strings.hubSettingsMonoFont, strings, snapshot.monoFont, MonoFontPreference.entries, saving, {
         when (it) {
@@ -90,6 +128,9 @@ internal fun FontChoiceRows(model: ShellModel, snapshot: AppearanceSnapshot, str
             MonoFontPreference.MAPLE -> strings.hubSettingsFontMaple
             MonoFontPreference.JET_BRAINS -> strings.hubSettingsFontJetBrains
         }
+    }, sampleFamily = { option ->
+        fontSampleDescriptor("mono", option, style.pack, style.loadedFonts)
+            ?.let { d -> DshBundledFontLoader.resolveComposeFamily(d, style.fontFamilies, context.assets, packFolder) }
     }) { model.save { setMonoFont(it) } }
 }
 
@@ -117,7 +158,7 @@ internal fun AppearanceChoices(
 
 @Composable
 internal fun <T> ChoiceRow(tag: String, title: String, strings: L10n, current: T, values: List<T>,
-                          saving: Boolean, label: (T) -> String, choose: (T) -> Unit) {
+                          saving: Boolean, label: (T) -> String, sampleFamily: ((T) -> FontFamily)? = null, choose: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val focus = when (tag) {
         "ui" -> settingFocus("hubSettingsUiFont")
@@ -127,7 +168,38 @@ internal fun <T> ChoiceRow(tag: String, title: String, strings: L10n, current: T
     }
     DshSettingsValueRow(title, label(current), focus.testTag("choice-$tag"),
         enabled = !saving, onClick = { expanded = true })
-    if (expanded) AlertDialog(
+    if (expanded && sampleFamily != null) {
+        DshBottomSheet(onDismissRequest = { expanded = false }, title = title, modifier = Modifier.testTag("font-sheet-$tag")) {
+            DshSheetGroup {
+                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                    values.forEachIndexed { index, option ->
+                        val isSelected = option == current
+                        val family = sampleFamily(option)
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = !saving) { expanded = false; choose(option) }
+                                .semantics { selected = isSelected }
+                                .testTag("option-$tag-$index")
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label(option), fontFamily = family, style = MaterialTheme.typography.bodyLarge)
+                                Text(FONT_SAMPLE_TEXT, fontFamily = family, style = MaterialTheme.typography.bodySmall,
+                                    color = DshThemeTokens.colors.textTertiary)
+                            }
+                            DshGlyph(
+                                if (isSelected) 0xe053 else 0xe054,
+                                size = 20,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else DshThemeTokens.colors.textTertiary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (expanded) AlertDialog(
         onDismissRequest = { expanded = false },
         title = { Text(title) },
         text = {

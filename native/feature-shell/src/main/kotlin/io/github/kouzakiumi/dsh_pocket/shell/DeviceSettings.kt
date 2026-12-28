@@ -468,17 +468,89 @@ internal fun TableTintSection(s: L10n, selectedTint: ChatTableTint, enabled: Boo
     }
 }
 
+/**
+ * Coalesces rapid switch taps against ShellModel's async SharedPreferences write.
+ * The displayed value changes immediately; taps arriving while a write is in flight are queued
+ * (ShellModel.persist drops concurrent writes) and flushed once the current write settles.
+ * A failed write reverts to the persisted value once instead of retrying in a loop.
+ */
+internal class OptimisticSwitch(initial: Boolean) {
+    var displayed by mutableStateOf(initial)
+        private set
+    private var inFlight = false
+    private var inFlightTarget = initial
+    private var target by mutableStateOf(initial)
+    private var queued = false
+
+    fun userToggle(next: Boolean, saving: Boolean): Boolean? {
+        displayed = next
+        target = next
+        if (inFlight || saving) {
+            queued = true
+            return null
+        }
+        inFlight = true
+        inFlightTarget = next
+        queued = false
+        return next
+    }
+
+    fun settled(persisted: Boolean, saving: Boolean): Boolean? {
+        if (saving) return null
+        if (!inFlight) {
+            if (queued && target != persisted) {
+                inFlight = true
+                inFlightTarget = target
+                queued = false
+                return target
+            }
+            queued = false
+            if (target != persisted) {
+                target = persisted
+                displayed = persisted
+            }
+            return null
+        }
+        inFlight = false
+        when {
+            target == persisted -> {
+                displayed = persisted
+                queued = false
+            }
+            queued || target != inFlightTarget -> {
+                inFlight = true
+                inFlightTarget = target
+                queued = false
+                return target
+            }
+            else -> {
+                // The write for this exact target failed to persist; show the real stored value.
+                displayed = persisted
+                target = persisted
+                queued = false
+            }
+        }
+        return null
+    }
+}
+
 @Composable
 internal fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,
 ) {
     val busy by model.saving.collectAsState()
     val feedback = LocalDshFeedback.current
-    DshSettingsSwitchRow(title, value, { next ->
-        model.change { set(key, next) }
+    val state = remember(key) { OptimisticSwitch(value) }
+    LaunchedEffect(value, busy, model) {
+        val followUp = state.settled(value, busy)
+        if (followUp != null) model.change { set(key, followUp) }
+    }
+    DshSettingsSwitchRow(title, state.displayed, { next ->
+        val start = state.userToggle(next, model.saving.value)
+        if (start != null) model.change { set(key, start) }
         if (next && key == SwitchKey.Haptics) feedback.emit(DshBeat.On, haptic = true, sound = false)
         if (next && key == SwitchKey.Sounds) feedback.emit(DshBeat.On, haptic = false, sound = true)
-    }, settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+    }, settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled)
 }
 
 @Composable

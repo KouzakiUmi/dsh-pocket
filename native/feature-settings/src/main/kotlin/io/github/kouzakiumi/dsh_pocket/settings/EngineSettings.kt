@@ -211,7 +211,7 @@ fun EngineSettings(
             } else {
                 if (!data.writable) item { DshSettingsSection { DshSettingsRow(strings.engineSettingsReadOnly) } }
                 if (page == null) {
-                    engineDirectory(strings, data, state, onProviders, onMcp, onPlugins) { inventory = true }
+                    engineDirectory(strings, data, state) { inventory = true }
                 } else {
                     engineForm(strings, data, page, state, onProviders)
                     if (models != null && page == "subagent") {
@@ -312,8 +312,7 @@ internal fun EngineNotice(strings: L10n, state: EngineScreen) {
 }
 
 private fun LazyListScope.engineDirectory(
-    s: L10n, data: EngineSnapshot, state: EngineScreen,
-    providers: () -> Unit, mcp: () -> Unit, plugins: () -> Unit, inventory: () -> Unit,
+    s: L10n, data: EngineSnapshot, state: EngineScreen, inventory: () -> Unit,
 ) {
     fun select(page: String) {
         if (state.busy) return
@@ -341,10 +340,7 @@ private fun LazyListScope.engineDirectory(
     }
     item("managed") {
         DshSettingsSection(title = s.engineSettingsPlugins) {
-            DshSettingsRow(s.engineProvidersTitle, Modifier.testTag("engine.providers"), enabled = !state.busy, onClick = providers)
-            DshSettingsRow(s.agentInventoryMcp, Modifier.testTag("engine.mcp"), enabled = !state.busy, onClick = mcp)
             DshSettingsRow(s.engineSettingsPluginInventory, Modifier.testTag("engine.inventory"), enabled = !state.busy, onClick = inventory)
-            DshSettingsRow(s.pluginsTitle, Modifier.testTag("engine.plugins"), enabled = !state.busy, onClick = plugins)
         }
     }
     val generated = data.sections.values.filter { section ->

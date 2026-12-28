@@ -29,13 +29,13 @@ internal fun EngineFileSettings(
         DshSettingsRow(s.fileSharingWorkspaceTitle, settingFocus("fileSharingWorkspaceTitle").testTag("saf-workspace-share"),
             subtitle = if (files.shared) s.fileSharingWorkspaceActive else s.fileSharingWorkspaceHint,
             enabled = share, role = Role.Switch,
-            trailing = { Switch(files.shared, onCheckedChange = null, enabled = share) },
+            trailing = { DshSwitch(files.shared, onCheckedChange = null, enabled = share, mergeWithRowSemantics = true) },
             onClick = { run(EngineRecovery.Share) })
         val maintain = allow(EngineRecovery.Maintenance)
         DshSettingsRow(s.fileSharingRootMaintenanceTitle, settingFocus("fileSharingRootMaintenanceTitle").testTag("saf-root-maintenance"),
             subtitle = if (lock) s.fileSharingRootMaintenanceActive else s.fileSharingRootMaintenanceHint,
             enabled = maintain, role = Role.Switch,
-            trailing = { Switch(lock, onCheckedChange = null, enabled = maintain) },
+            trailing = { DshSwitch(lock, onCheckedChange = null, enabled = maintain, mergeWithRowSemantics = true) },
             onClick = {
                 if (lock) run(EngineRecovery.Maintenance)
                 else ask(EngineRecovery.Maintenance)

@@ -165,16 +165,24 @@ class EngineSettingsTest {
         assertTrue(first.writes.isEmpty())
     }
 
-    @Test fun retryAndDedicatedOwnersStayReachableWithoutWritingSettings() {
+    @Test fun directoryOmitsProvidersMcpAndPluginsEntriesWhileKeepingInventory() {
         first.offline = true
         show()
         visible("engine.error")
         first.offline = false
         rule.onNodeWithTag("engine.error").performClick()
-        tap("engine.providers")
-        tap("engine.mcp")
-        tap("engine.plugins")
-        assertEquals(listOf("providers", "mcp", "plugins"), routes)
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasTestTag("engine.inventory")).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("engine.providers").assertDoesNotExist()
+        rule.onNodeWithTag("engine.mcp").assertDoesNotExist()
+        rule.onNodeWithTag("engine.plugins").assertDoesNotExist()
+        rule.onNodeWithText(s.engineProvidersTitle).assertDoesNotExist()
+        assertTrue(routes.isEmpty())
+        assertTrue(first.writes.isEmpty())
+        tap("engine.inventory")
+        visible("plugin-inventory")
+        assertTrue(routes.isEmpty())
         assertTrue(first.writes.isEmpty())
     }
 }

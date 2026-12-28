@@ -5,18 +5,25 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +33,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.*
@@ -49,9 +59,56 @@ fun WallpaperSettings(
     key(slot) { strings.MediaSettings(slot, reducedMotion, lightweight, onBack) }
 }
 
+/** Inline controls embedded inside Appearance's launch-screen / wallpaper sections (no scaffold or nested cards). */
+@Composable
+fun WallpaperInlineSection(
+    strings: L10n,
+    initialPage: String,
+    reducedMotion: Boolean = false,
+    lightweight: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val slot = if (initialPage == "launch-screen") MediaSlot.Launch else MediaSlot.Wallpaper
+    key(slot) { strings.MediaSettings(slot, reducedMotion, lightweight, onBack = {}, embedded = true, modifier = modifier) }
+}
+
+private val LaunchMistTop = Color(0xFFEBF1FE)
+private val LaunchMistBottom = Color(0xFFF6F7FC)
+private val LaunchNightTop = Color(0xFF1D222C)
+private val LaunchNightBottom = Color(0xFF1B1C23)
+
+internal fun wallpaperPreviewStatus(strings: L10n, item: WallpaperMedia?, reducedMotion: Boolean, lightweight: Boolean): String =
+    when {
+        reducedMotion -> strings.wallpaperPreviewReducedMotion
+        lightweight -> strings.wallpaperPreviewLightweight
+        item != null && (item.video || item.animated) && !item.play -> strings.wallpaperPreviewPaused
+        else -> strings.wallpaperPreview
+    }
+
+@Composable
+private fun LaunchDefaultBrandScreen(modifier: Modifier = Modifier, markTag: String = "launch-preview-default") {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val top = if (dark) LaunchNightTop else LaunchMistTop
+    val bottom = if (dark) LaunchNightBottom else LaunchMistBottom
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(durationMillis = 450), label = "launchBrandAlpha")
+    Box(
+        modifier = modifier.background(Brush.verticalGradient(listOf(top, bottom))),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = "file:///android_asset/pocket/umi.png",
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth(0.44f).aspectRatio(1f).alpha(alpha).testTag(markTag),
+        )
+    }
+}
+
 @Composable
 private fun L10n.MediaSettings(
     slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
+    embedded: Boolean = false, modifier: Modifier = Modifier,
 ) {
     val strings = this
     val context = LocalContext.current
@@ -66,6 +123,7 @@ private fun L10n.MediaSettings(
     var busy by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
+    var previewDefault by remember { mutableStateOf(false) }
     var framing by remember { mutableStateOf(false) }
     LaunchedEffect(files) {
         try {
@@ -158,19 +216,190 @@ private fun L10n.MediaSettings(
         }
     }
     fun back() {
-        if (preview) preview = false else if (!saving) onBack()
+        when {
+            preview -> preview = false
+            previewDefault -> previewDefault = false
+            !saving -> onBack()
+        }
     }
-    BackHandler { back() }
+    BackHandler(enabled = if (embedded) preview || previewDefault else true) { back() }
     val current = draft
     if (current != null && preview) {
-        WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
-            onDone = { updated ->
-                preview = false
-                if (updated != original) applyChange(updated)
-            }, onFailure = { preview = false; error = unreadable })
+        val customPreview: @Composable () -> Unit = {
+            WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
+                onDone = { updated ->
+                    preview = false
+                    if (updated != original) applyChange(updated)
+                }, onFailure = { preview = false; error = unreadable })
+        }
+        if (embedded) {
+            Dialog(onDismissRequest = { preview = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                customPreview()
+            }
+        } else {
+            customPreview()
+        }
         return
     }
+    if (previewDefault) {
+        Dialog(onDismissRequest = { previewDefault = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("media-preview-full")) {
+                if (launch) {
+                    LaunchDefaultBrandScreen(Modifier.fillMaxSize())
+                } else {
+                    Box(Modifier.fillMaxSize().dshBackdrop())
+                    WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, null, reducedMotion, lightweight))
+                }
+                Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
+                    shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {
+                    TextButton(onClick = { previewDefault = false }, modifier = Modifier.testTag("media-preview-done")) {
+                        Text(commonDone)
+                    }
+                }
+            }
+        }
+    }
     val ratio = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.coerceAtLeast(1) }
+    val choiceRows: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.Top,
+        ) {
+            val usingCustom = current != null && current.on
+            MediaPhoneCard(
+                label = if (launch) launchDefault else wallpaperDefault,
+                selected = !usingCustom,
+                ratio = ratio,
+                enabled = !busy && !saving,
+                modifier = Modifier.weight(1f).testTag("media-choice-default"),
+                onClick = { if (current != null && current.on) applyChange(current.copy(on = false)) },
+            ) {
+                if (launch) {
+                    LaunchDefaultBrandScreen(Modifier.fillMaxSize())
+                } else {
+                    Box(Modifier.fillMaxSize().dshBackdrop()) {
+                        MediaChatSketch()
+                    }
+                }
+            }
+            MediaPhoneCard(
+                label = if (launch) launchCustom else wallpaperCustom,
+                selected = usingCustom,
+                ratio = ratio,
+                enabled = !busy && !saving,
+                modifier = Modifier.weight(1f).testTag("media-choice-custom"),
+                onClick = {
+                    when {
+                        current != null -> if (!current.on) applyChange(current.copy(on = true))
+                        else -> try {
+                            picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
+                        } catch (_: RuntimeException) {
+                            error = if (launch) launchUnavailable else wallpaperUnavailable
+                        }
+                    }
+                },
+            ) {
+                if (current != null) {
+                    WallpaperSurface(current, reducedMotion = true, lightweight = lightweight, muted = true,
+                        onFailure = { error = unreadable })
+                    MediaChatSketch()
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DshGlyph(
+                            0xe030,
+                            size = 26,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        DshSettingsRow(if (launch) launchPreview else wallpaperPreview,
+            modifier = Modifier.testTag("media-preview"), enabled = !busy,
+            onClick = {
+                if (current != null && current.on) { framing = false; preview = true } else previewDefault = true
+            })
+        if (current != null && current.on && !current.center) {
+            DshSettingsRow(if (launch) launchFrame else wallpaperFrame,
+                subtitle = wallpaperEditorHint, enabled = !busy, onClick = { framing = true; preview = true })
+        }
+        DshSettingsRow(if (launch) launchReplace else wallpaperReplaceMedia, Modifier.testTag("media-pick"),
+            enabled = !busy && !saving, onClick = {
+                try {
+                    picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
+                } catch (_: RuntimeException) {
+                    error = if (launch) launchUnavailable else wallpaperUnavailable
+                }
+            })
+    }
+    val fitRows: @Composable () -> Unit = {
+        val c = current
+        if (c != null && c.on) {
+            MediaOption(launchFitFill, !c.center, !busy && !saving) { applyChange(c.copy(center = false)) }
+            MediaOption(launchFitCenter, c.center, !busy && !saving) { applyChange(c.copy(center = true)) }
+            if (c.audio) DshSettingsSwitchRow(launchSound, c.sound,
+                { applyChange(c.copy(sound = it)) }, subtitle = launchSoundHint, enabled = !busy && !saving)
+        }
+    }
+    val backgroundRows: @Composable () -> Unit = {
+        val c = current
+        if (c != null && c.on) {
+            listOf("auto" to launchBackdropAuto, "edge" to launchBackdropEdge,
+                "white" to launchBackdropWhite, "black" to launchBackdropBlack).forEach { (id, label) ->
+                MediaOption(label, c.backdrop == id, !busy && !saving && (id != "edge" || c.edge != null)) {
+                    applyChange(c.copy(backdrop = id))
+                }
+            }
+        }
+    }
+    val wallpaperLookRows: @Composable () -> Unit = {
+        val c = current
+        if (c != null && c.on) {
+            if (Build.VERSION.SDK_INT >= 31) MediaSlider(wallpaperBlur, c.blur, !busy && !lightweight,
+                update = { draft = c.copy(blur = it) },
+                finish = { draft?.let(::applyChange) })
+            MediaSlider(wallpaperLighten, c.lighten, !busy,
+                update = { draft = c.copy(lighten = it) },
+                finish = { draft?.let(::applyChange) })
+            MediaSlider(wallpaperDim, c.dim, !busy,
+                update = { draft = c.copy(dim = it) },
+                finish = { draft?.let(::applyChange) })
+            DshSettingsSwitchRow(wallpaperGuard, c.guard, { applyChange(c.copy(guard = it)) },
+                subtitle = wallpaperGuardHint, enabled = !busy && !saving)
+            if (c.video || c.animated) {
+                DshSettingsSwitchRow(if (c.video) wallpaperPlayVideo else wallpaperPlay, c.play,
+                    { applyChange(c.copy(play = it)) }, enabled = !busy && !saving,
+                    subtitle = if (c.video) wallpaperPlayVideoHint else wallpaperPlayHint)
+            }
+            if (c.audio) MediaSlider(wallpaperVolume, c.volume, !busy && c.play,
+                update = { draft = c.copy(volume = it) },
+                finish = { draft?.let(::applyChange) })
+        }
+    }
+    if (embedded) {
+        Column(modifier.fillMaxWidth().testTag(if (launch) "appearance-launch-inline" else "appearance-wallpaper-inline")) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { message -> Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
+            choiceRows()
+            if (current != null && current.on) {
+                DshSettingsDivider()
+                if (launch) {
+                    fitRows()
+                    DshSettingsDivider()
+                    backgroundRows()
+                } else {
+                    wallpaperLookRows()
+                }
+            }
+        }
+        return
+    }
     DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,
         Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonBack,
         actions = {
@@ -187,114 +416,15 @@ private fun L10n.MediaSettings(
         }
         item("choice") {
             DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    val usingCustom = current != null && current.on
-                    MediaPhoneCard(
-                        label = if (launch) launchDefault else wallpaperDefault,
-                        selected = !usingCustom,
-                        ratio = ratio,
-                        enabled = !busy && !saving,
-                        modifier = Modifier.weight(1f).testTag("media-choice-default"),
-                        onClick = { if (current != null && current.on) applyChange(current.copy(on = false)) },
-                    ) {
-                        Box(Modifier.fillMaxSize().dshBackdrop()) {
-                            MediaChatSketch()
-                        }
-                    }
-                    MediaPhoneCard(
-                        label = if (launch) launchCustom else wallpaperCustom,
-                        selected = usingCustom,
-                        ratio = ratio,
-                        enabled = !busy && !saving,
-                        modifier = Modifier.weight(1f).testTag("media-choice-custom"),
-                        onClick = {
-                            when {
-                                current != null -> if (!current.on) applyChange(current.copy(on = true))
-                                else -> try {
-                                    picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
-                                } catch (_: RuntimeException) {
-                                    error = if (launch) launchUnavailable else wallpaperUnavailable
-                                }
-                            }
-                        },
-                    ) {
-                        if (current != null) {
-                            WallpaperSurface(current, reducedMotion = true, lightweight = lightweight, muted = true,
-                                onFailure = { error = unreadable })
-                            MediaChatSketch()
-                        } else {
-                            Box(
-                                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                DshGlyph(
-                                    0xe030,
-                                    size = 26,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (current != null && current.on) {
-                    DshSettingsRow(if (launch) launchPreview else wallpaperPreview,
-                        modifier = Modifier.testTag("media-preview"), enabled = !busy,
-                        onClick = { framing = false; preview = true })
-                    if (!current.center) DshSettingsRow(if (launch) launchFrame else wallpaperFrame,
-                        subtitle = wallpaperEditorHint, enabled = !busy, onClick = { framing = true; preview = true })
-                }
-                DshSettingsRow(if (launch) launchReplace else wallpaperReplaceMedia, Modifier.testTag("media-pick"),
-                    enabled = !busy && !saving, onClick = {
-                        try {
-                            picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
-                        } catch (_: RuntimeException) {
-                            error = if (launch) launchUnavailable else wallpaperUnavailable
-                        }
-                    })
+                choiceRows()
             }
         }
         if (current != null && current.on) item("look") {
             if (launch) {
-                DshSettingsSection(title = launchFit) {
-                    MediaOption(launchFitFill, !current.center, !busy && !saving) { applyChange(current.copy(center = false)) }
-                    MediaOption(launchFitCenter, current.center, !busy && !saving) { applyChange(current.copy(center = true)) }
-                    if (current.audio) DshSettingsSwitchRow(launchSound, current.sound,
-                        { applyChange(current.copy(sound = it)) }, subtitle = launchSoundHint, enabled = !busy && !saving)
-                }
-                DshSettingsSection(title = launchBackground) {
-                    listOf("auto" to launchBackdropAuto, "edge" to launchBackdropEdge,
-                        "white" to launchBackdropWhite, "black" to launchBackdropBlack).forEach { (id, label) ->
-                        MediaOption(label, current.backdrop == id, !busy && !saving && (id != "edge" || current.edge != null)) {
-                            applyChange(current.copy(backdrop = id))
-                        }
-                    }
-                }
+                DshSettingsSection(title = launchFit) { fitRows() }
+                DshSettingsSection(title = launchBackground) { backgroundRows() }
             } else {
-                DshSettingsSection {
-                    if (Build.VERSION.SDK_INT >= 31) MediaSlider(wallpaperBlur, current.blur, !busy && !lightweight,
-                        update = { draft = current.copy(blur = it) },
-                        finish = { draft?.let(::applyChange) })
-                    MediaSlider(wallpaperLighten, current.lighten, !busy,
-                        update = { draft = current.copy(lighten = it) },
-                        finish = { draft?.let(::applyChange) })
-                    MediaSlider(wallpaperDim, current.dim, !busy,
-                        update = { draft = current.copy(dim = it) },
-                        finish = { draft?.let(::applyChange) })
-                    DshSettingsSwitchRow(wallpaperGuard, current.guard, { applyChange(current.copy(guard = it)) },
-                        subtitle = wallpaperGuardHint, enabled = !busy && !saving)
-                    if (current.video || current.animated) {
-                        DshSettingsSwitchRow(if (current.video) wallpaperPlayVideo else wallpaperPlay, current.play,
-                            { applyChange(current.copy(play = it)) }, enabled = !busy && !saving,
-                            subtitle = if (current.video) wallpaperPlayVideoHint else wallpaperPlayHint)
-                    }
-                    if (current.audio) MediaSlider(wallpaperVolume, current.volume, !busy && current.play,
-                        update = { draft = current.copy(volume = it) },
-                        finish = { draft?.let(::applyChange) })
-                }
+                DshSettingsSection { wallpaperLookRows() }
             }
         }
     }
@@ -385,7 +515,78 @@ private fun MediaSlider(
     label: String, value: Float, enabled: Boolean, update: (Float) -> Unit, finish: () -> Unit,
 ) {
     DshSettingsRow(label, value = "${(value * 100).roundToInt()}%", enabled = enabled)
-    Slider(value, update, Modifier.padding(horizontal = 16.dp), enabled = enabled, onValueChangeFinished = finish)
+    val scheme = MaterialTheme.colorScheme
+    Slider(
+        value = value,
+        onValueChange = { v -> update(((v * 20f).roundToInt() / 20f).coerceIn(0f, 1f)) },
+        modifier = Modifier.padding(horizontal = 16.dp),
+        enabled = enabled,
+        valueRange = 0f..1f,
+        steps = 19,
+        onValueChangeFinished = finish,
+        colors = SliderDefaults.colors(
+            activeTrackColor = scheme.onSurfaceVariant,
+            inactiveTrackColor = scheme.onSurface.copy(alpha = 0.1f),
+            thumbColor = scheme.onSurfaceVariant,
+        ),
+    )
+}
+
+@Composable
+private fun WallpaperSampleChat(strings: L10n, status: String) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 86.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(strings.wallpaperSampleTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(status, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Surface(
+            Modifier.align(Alignment.End),
+            shape = style.bubbleShape(),
+            color = surfaces.userBubble,
+            contentColor = surfaces.onUserBubble,
+        ) {
+            Text(strings.wallpaperSampleQuestion, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
+        }
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = style.groupShape(),
+            color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DshGlyph(0xe0b4, size = 15, color = scheme.primary)
+                    Text(strings.wallpaperSampleTool, style = MaterialTheme.typography.labelMedium, color = scheme.primary)
+                }
+                Text(strings.wallpaperSampleAnswer, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                Text(strings.wallpaperSampleNote, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                Text(strings.wallpaperSampleStatus, style = MaterialTheme.typography.labelSmall, color = DshThemeTokens.colors.textTertiary)
+            }
+        }
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = surfaces.pill.effectiveFill(surfaces.blurEnabled),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.chatComposerHint, style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Box(Modifier.size(24.dp).background(scheme.primary, CircleShape))
+            }
+        }
+    }
 }
 
 @Composable
@@ -411,24 +612,7 @@ private fun WallpaperPreview(
             WallpaperSurface(item, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
         }
         if (!framing && !item.launch) {
-            val surfaces = DshThemeTokens.surfaces
-            val style = DshThemeTokens.style
-            val scheme = MaterialTheme.colorScheme
-            Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Surface(
-                    Modifier.align(Alignment.End),
-                    shape = style.bubbleShape(),
-                    color = surfaces.userBubble,
-                    contentColor = surfaces.onUserBubble,
-                ) {
-                    Text(wallpaperSampleQuestion, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
-                }
-                Text(
-                    wallpaperSampleAnswer,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = scheme.onSurface,
-                )
-            }
+            WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, item, reducedMotion, lightweight))
         }
         Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
             shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {

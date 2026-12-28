@@ -18,6 +18,12 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 
 class ProviderSettingsTest {
     @get:Rule val compose = createComposeRule()
@@ -326,5 +332,28 @@ class ProviderSettingsTest {
         } finally {
             gate.complete(Unit)
         }
+    }
+
+    @Test fun modelDialogSplitsIntoBasicInfoTokenLimitsAndCapabilitiesGroups() {
+        val strings = L10n.forTag("en")
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ProviderModelDialog(strings, null, null, emptyList(), {}, {})
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("provider-model-group-basic").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("provider-model-group-basic").assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-id").assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-name").assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-group-limits").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-context").assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-output").assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-group-capabilities").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("provider-model-thinking").performScrollTo().performClick()
+        compose.onNodeWithTag("provider-model-level-off").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(strings.engineModelTokenLimits).assertExists()
+        compose.onNodeWithText(strings.engineModelCapabilities).assertExists()
     }
 }

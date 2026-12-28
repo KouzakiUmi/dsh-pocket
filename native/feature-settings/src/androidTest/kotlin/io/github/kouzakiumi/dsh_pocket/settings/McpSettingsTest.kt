@@ -34,6 +34,8 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.onAllNodesWithTag
 
 class McpSettingsTest {
 
@@ -221,5 +223,53 @@ class McpSettingsTest {
         rule.onNodeWithTag(McpSettingsTags.RiskDialog).assertIsDisplayed()
         rule.onNodeWithTag(McpSettingsTags.RiskConfirm).performClick()
         assertEquals(1, saved)
+    }
+
+    @Test
+    fun editFormSeparatesBasicRemoteAuthLocalAccountEnvAdvancedAndProbeGroups() {
+        var state by mutableStateOf(
+            McpSettingsState(
+                capabilities = McpHostCapabilities(canListCustom = true, canSave = true, canRemove = true, canToggle = true),
+                available = true,
+                revision = "r1",
+                page = McpPageMode.Edit(),
+                draft = McpServerDraft(name = "svc", transport = McpTransport.StreamableHttp),
+            ),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                McpSettingsContent(
+                    state = state,
+                    strings = en,
+                    onBack = { state = state.copy(page = McpPageMode.List) },
+                    onRefresh = {},
+                    onStartAdd = {},
+                    onStartEdit = {},
+                    onToggle = { _, _ -> },
+                    onDelete = { },
+                    onUpdateDraft = { fn -> state = state.copy(draft = fn(state.draft)) },
+                    onValidate = { true },
+                    onSave = { },
+                    onDismissBanner = {},
+                )
+            }
+        }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("mcp-group-basic").fetchSemanticsNodes().isNotEmpty()
+        }
+        for (tag in listOf("mcp-group-basic", "mcp-group-remote", "mcp-group-auth", "mcp-group-headers", "mcp-group-account", "mcp-group-advanced", "mcp-group-probe")) {
+            rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        rule.onNodeWithTag(McpSettingsTags.UrlInput).assertExists()
+        rule.onNodeWithTag("mcp-group-local").assertDoesNotExist()
+
+        rule.onNodeWithTag(McpSettingsTags.TransportStdio).performScrollTo().performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("mcp-group-local").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("mcp-group-local").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("mcp-group-env").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("mcp-group-remote").assertDoesNotExist()
+        rule.onNodeWithTag("mcp-group-auth").assertDoesNotExist()
     }
 }
