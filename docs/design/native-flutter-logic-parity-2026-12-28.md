@@ -126,7 +126,7 @@
 | 翻译 404 UI | 已完成 | 初始 checkpoint 修生产逻辑，聊天线补 UI 回归。 |
 | 插件滚动、401、部分失败、ACK/代际隔离 | 已完成 | 插件线；冷启动 slots probe 由壳层接线。 |
 | Channel/MCP/Provider/Voice 表单分组 | 已完成 | 设置线；共享 `FormGroupSection`。 |
-| 工作区管理全页路由 | 待后续 | 仍为底部面板；返回栈与进程恢复承载不同。 |
+| 工作区管理全页路由 | 已接入，待回归 | `33b81d6b4` 注册 `composable<WorkspacesPage>`，保留宿主目录订阅。单目录操作仍使用底部面板。 |
 | Agent API Key 表单、插件详情操作分组 | 已完成 | 已拆分已保存 Key 与回退账号/新增分组，API Key 表单按 BasicInfo/Connection 分组；插件详情增加启用开关卡片并合并操作卡片。 |
 | 窄屏内嵌 Agent 菜单按钮 | 已完成 | `EmbeddedAgentSurface` 窄屏列表与聊天顶栏透传 `onOpenDrawer` 并提供 `open-session-list` 按钮。 |
 | G2 连续曲率超椭圆圆角（`SquircleShape`） | 已完成 | [Shapes.kt](../../native/core-design/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/design/Shapes.kt) 与 `DshSheets.kt` 实现基于 `SQUIRCLE_REACH_FACTOR`/`SQUIRCLE_CONTROL_RATIO` 与边长归一化的 `SquircleShape`，区分 `squircle` / `round` / `bevel`。 |
@@ -145,15 +145,27 @@
   - `956401960` + `42bda51b6`（AGY 登录视图与 CLI 账号状态对账、API Key 不遮蔽/冒充账号登录状态、登录后后台复核状态且不因过期 `signInMissing` 回退提示）→ `AgentLogin.kt`、`AgentSignInPage.kt`、`AgentLoginTest.kt`。
   - `b0ef1d2c1`（遵循宿主下发的 `installVersion` 能力，补齐直装 CLI 更新/非受管卸载提示与 `alwaysListedAgents` 在 `main` 分组保底展示）→ `AgentSettingsLogic.kt`、`AgentBackendSettings.kt`、`AgentSettings.kt`、`AgentSettingsLogicTest.kt`。
 
+### 2026-12-28 收工核对
+
+上文的初查差异保留作历史记录。当前以本节和[组件审计](native-component-audit-2026-12-28.md)为准。应用层参照 `147aa2cb0`，早期参考分支继续保留。以下证据是源码和测试接线核对，新增行为待 CI 验证。
+
+| Flutter 行为或历史修复 | Android 落点与验证入口 |
+| --- | --- |
+| `52e9acb27` → `167774a26`，`mention_syntax.dart` 中文标点和引号 | `ChatMentions.kt`、`ComposerReferences.kt`、`ChatTimelineItems.kt` 保留紧邻文件引用的正文，带逗号的文件名加引号。见 `ComposerReferencesTest` 与 `ChatTimelineModelTest`。 |
+| `ceddaaeb7`、`147945d07`、`46acdfb56` → `1812240f3`，自定义 Agent 模板和来源列表 | `AgentCustomPage.kt` 与 `AgentCustom.kt` 保留 15 个 ACP 模板，`NativeConversations.kt` 和 `AgentRoute.kt` 按来源主机与列表校验。`AgentCustomPageTest` 含删除、模板和切回同名主机。 |
+| `36abe67bd`、`a78afdfdc` → `6e54c13d8`，Git 账号复核 | `NativeMainActivity.kt`、`SettingsHome.kt`、`PocketGitBinding.kt` 前台按 15 分钟复核并允许重试。`PullRequestAccount.kt` 核对 ID 和会话，见 `PullRequestTest`。 |
+| `unknown_results.dart` 的 `durableCallsHostProvider` | `77b67c762` 已核对仅在 iOS 或鸿蒙的活动本机开放，Android 不显示对应入口。 |
+| 抽屉直切与登录后明确选择 | `c553cd7e8`、`c6ca62dbb`、`892e13989` 区分缓存直切、实时缺登录选择和一般设置登录。受当前主机约束的一次选择只触发一次标准打开，草稿不自动发送。见 `AgentScreenTest` 和 `NativeChatDeviceTest`。 |
+| 工作区入口和返回 | `33b81d6b4`、`0297b1f6f`、`a30d9e24e` 已在 `NativeConversations.kt` 接通 `WorkspacesPage`。`6f8f49ea5` 调整管理页、操作面板和重新打开抽屉的回归。 |
+| Agent 双侧面板、当前目录和快捷功能 | `ec4595167`、`c269f95192` 接入 `AgentDrawerBinding` 和 `AgentConversationPanel`。嵌入入口不再触发普通 DSH 右面板。`NativeChatDeviceTest`、`AgentTimelineTest`、`ChatHomeShellTest` 派发实际手势或校验判定与会话归属。 |
+
 ### 剩余问题清单
 
-1. **Agent 实时选择**　`147aa2cb0` 的 `agent_engine_bar.dart` 第 99–103 行直接选择，`agent_backend_section.dart` 第 238 行及 `native_agent_settings_page.dart` 第 220 行在实时缺登录时进入 `choose: true`。设置选择、一般登录与抽屉快速切换要分开处理。
-2. **工作区管理全页路由**：仍使用底部面板；`ShellPage.menuRoute()` 的 `Workspaces` 自映射也未注册 `composable<ShellPage>`，目前由兜底逻辑承接。
-3. **UnknownResults 的平台范围已核实**　`147aa2cb0:app/lib/state/unknown_results.dart` 的 `durableCallsHostProvider` 仅允许 iOS 或鸿蒙，读取还要求活动本机连接。Android 无此路径，不接入 `getLifecycleStatus` 或确认操作。`packages/dsh_client/lib/src/lifecycle_api.dart` 的共享模型仍由原平台使用。
-4. **API 31+ 实时局部毛玻璃与高刷手感**：代码已落地，因本机模拟器为 Android 11（API 30），实际毛玻璃观感与小米 15 120Hz 帧率需真机核验。
-5. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
+1. 对比 Flutter 的进度历史计划、变更所属回合及用量详情。当前展示目标与待办，变更列表复用文件差异组件，详细上下文和压缩仍跳到既有用量面板。宽屏常驻侧栏、Hive 和独立 Agent 路由逐项实测。
+2. 实测 Android 12 以上毛玻璃、高刷新率、动效关闭、浅深色和背景播放。`fb6618a70`、`5e3b7d8f2` 已改窗口与背景生命周期。默认主题的 MIUI 上滑缩小停顿仍需真机定位。
+3. 复核插件页首次加载回弹、设置摘要数据来源和不同后端的真实工具流。保留未识别样本的去敏事件顺序，不记录凭据。详见[当前交接](../../HANDOFF.md)。
 
-### 验证边界
+### 历史验证边界（结果仅适用于当时提交）
 
 - 主题与会话渲染修复轮（`fix/h25-theme-chat-rendering`）已在 Windows 本机完成离线 Gradle 与隔离 Android 11 模拟器（`DshParity26` / `emulator-5582`）验证：4 个受影响模块 JVM 单测 **753/753** 通过（`core-design` 20、`feature-chat` 272、`feature-agent` 117、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；模拟器 Compose 用例 **163/163** 通过（`DshThemeAndComponentsTest` 13/13、`ChatScreenTest`+`ChatComposerTest`+`ChatHomeShellTest`+`ChatMarkdownTest` 99/99、`AgentScreenTest`+`AgentActivityScreenTest` 43/43、`AppearanceSettingsTest`+`ThemeStudioSheetTest` 8/8）。
 - 本文件仍不代表真机验收通过；API 31+ 实时局部毛玻璃观感、完整 Linux CI、签名 Release APK、小米 15 高刷上滑手势与真机回归均待推送后 CI 与真机完成。

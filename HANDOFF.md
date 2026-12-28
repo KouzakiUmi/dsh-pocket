@@ -1,8 +1,39 @@
 # 2.3.29 · Android 原生版本
 
+## 2026-12-28 17:17（UTC+8）收工交接 · 原生迁移整合与推送
+
+当前进度以本节为准。用户要求下班收口，把本次代码、回归和交接整合到一个分支推送。手机只做轻量检查，重型验证交给 CI。
+
+### 从哪里接手
+
+- 仓库 `D:\Software Projects\dsh-pocket`，GitHub `KouzakiUmi/dsh-pocket`。本地 `main` 已整合到 `c269f95192`，其后为本次文档提交。远端交付目标为 [ci/pocket-2329-parity](https://github.com/KouzakiUmi/dsh-pocket/tree/ci/pocket-2329-parity)，代码和文档同一条线。用 `git rev-parse HEAD` 与 `git ls-remote origin refs/heads/ci/pocket-2329-parity` 核对最终哈希。新环境先从该分支接续，避免从旧正式版覆盖本次工作。
+- 正式发布记录见下方 15:27 一节。`origin/main` 和 `v2.3.29+12281449` 指向 `5110779645`。本轮未更新版本或发布说明，未再次发布或安装。向远端 main 推送将触发签名和发版。下一次发布需要授权并先更新根目录 `RELEASE_NOTES.md`。不要改动其他项目、用户手机数据或其他工作树。
+- 对齐目标为 `147aa2cb0` 的 Flutter 2.3.25，保留 `reference/flutter`、`reference/flutter-2.2.1`。读 [组件审计](docs/design/native-component-audit-2026-12-28.md) 和 [行为与补丁对账](docs/design/native-flutter-logic-parity-2026-12-28.md)。已按 39 个目录、914 个 Flutter 文件核对归属，深入检查设置、28 个 Android 固定入口、主题与壁纸。尚未逐屏验证全部 UI、业务和动画。
+
+### 交付对账
+
+| 反馈 | 已在本地 main 的实现与回归 |
+| --- | --- |
+| Agent 左滑菜单及方向 | `ec45951676` 合入 `93cd90f9a` 的左侧 Agent 历史。`c269f95192` 整合 `ecdda6a6ad`、`800231ab60` 并补齐右面板正文及真实宿主接线。向左拖动右侧会话面板，向右收回，关闭后向右拖出左侧抽屉。独立与嵌入入口读取快捷开关，按当前主机、引擎、访问和目录隔离。左侧历史与新建、右侧信息、目标和待办、子代理、改动、用量、快捷入口均有代码落点。见 `NativeChatDeviceTest`、`AgentTimelineTest`、`AgentScreenTest`、`ChatHomeShellTest`。 |
+| Agent UI、提示、工具和折叠 | `055c44de2`、`970e73cf9`、`024a3a137`、`d96017c1f`、`8a57cf511`、`42b267d98` 调整宿主提示与 dsh-tui 遗留提示、停滞行停止、欢迎块、真实回合、工具分组、跨后端识别、文件行号与代码。原始审批参数、用户消息和工具原文保留。`d51c598384` 接好 `85a0acbf71` 的按主机与后端保存权限模式，新会话继承，高权限二次确认，恢复与附加会话不套用。 |
+| 运行环境、日志和设置 | `0a4f66497` 去除重复操作、隔离长日志滚动余量与惯性，短日志允许页面滚动。`30ab0605b4` 整合 `f4f073b7d7` 的帮助、插件分组和可安全读取的摘要。见 `SetupPagesTest`、`EngineReportTest`、`AboutPageTest`、`PluginSettingsTest`。 |
+| 小米桌面上滑后缩小停住 | 用户截图为 Unified Router 设置页，其他应用按系统设置缩小淡出。`fb6618a70` 将两个入口的插件页放回 Activity 同一窗口并避免退后台写刷新率。`5e3b7d8f22` 合入 `dd18fecf8d`、`ab98c119bc`，静态壁纸、视频海报和静态 WebP 主题不再随暂停恢复重复加载。没有自制回桌面动画。默认主题下卡顿的根因、缩小淡出及帧率仍待小米真机确认。 |
+
+### 下次第一步与未完项
+
+1. 先读 `AGENTS.md`，用 `git branch -a -vv`、`git worktree list`、远端 heads、各树状态与 `git log --all` 核对实际进度，尤其是新分支、被拣选和回退的补丁。开工时刷新已核对 origin 69 与 upstream 2788 个分支。下次也在 100 轮或上下文用满之前刷新交接。
+2. 优先查看[整合分支的 Actions](https://github.com/KouzakiUmi/dsh-pocket/actions?query=branch%3Aci%2Fpocket-2329-parity)，按交付提交哈希辨认运行。`gh run list --repo KouzakiUmi/dsh-pocket --branch ci/pocket-2329-parity --limit 3`。本次仅完成源码、接线与 `git diff --check`，新提交待 CI 验证。旧 [52251616175](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52251616175) 只测到 `024a3a137`，verify、android-tests、platform、settings 通过，chat 五处与 smoke 一处失败。`6f8f49ea58` 整合 `8bbd39ee0` 调整重开抽屉的选中检查、账号行子树成功字幕与前层窗口返回。`e3fd98cf2b` 整合 `eb80f80be` 避开按压涟漪，保留吸顶像素精确断言。均需新 CI 确认。回归类见 `tooling/check_native_results.py`。
+3. 优先核对嵌入聊天左滑时不出现 DSH 面板，短拖、甩动、反向手势、滚动代码块、侧栏和系统关闭动画；检查主机切换及 A→B→A 的旧回调。Flutter 对照 `home_shell.dart`、`quick_panel.dart`、`agent_conversation_panel.dart`。进度历史计划、变更所属回合、用量详情跳转、宽屏与 Hive 的差异仍有待核验。再对照 Claude Code、Codex、ACP 的真实事件样本，检查折叠、diff、未知工具和用户要求的文案。
+4. 核对日志长短、翻页、滚动定位及惯性，插件首次载入回弹、主题与 API 31+ 毛玻璃。小米需区分默认主题与静态/动态背景，从设置和全部功能两处进入插件页，比较系统缩小淡出及回前台状态。未在手机做构建、安装或操作。
+
+### 工作树收尾
+
+- 四棵本次临时树的末提交 `85a0acbf71`、`5110779645`、`ab98c119bc`、`800231ab60` 已逐一通过主线祖先与独有文件核对。临时树与对应本地 `codex/2.3.29-*` 分支已清理，其他七棵树和原有改动保留。复核过 `git status`、`git branch -vv`、`git worktree list`。没有遗留待合并的本轮工作分支。
+- `.patch` 经 `git apply --reverse --check` 核实等价于 `f018859a4` 已有内容，随 3 份 TASK.txt 备份在 `%TEMP%\pocket-handoff-20261228-1713`，不作为源码推送。
+
 ## 2026-12-28 16:27（UTC+8）手势、运行环境、工具卡片与 CI 复查
 
-当前进度以本节为准。手机只做轻量检查，重型验证交给 CI。正式版仍为 `511077964`。以下功能均在本地 main，未再次发布或安装。
+手机只做轻量检查，重型验证交给 CI。正式版仍为 `511077964`。以下功能均在本地 main，未再次发布或安装。
 
 - `0a4f66497` 合入 `e0c9dd1d8`，精简运行环境、保留维护能力，长日志拦截滚动余量与惯性，短日志允许拖动整页。`d96017c1f` 合入 `80205e6f7`，文件路径、行号、代码高亮与复制。`8a57cf511` 合入 `00766c391`，子会话已存与实时回合分组边界。`fb6618a70` 合入 `f4287148b`，设置与功能入口的插件页改在 Activity 内显示，后台移除刷新率窗口写入，保留系统回桌面缩小淡出。尚未在小米设备确认实际卡顿根因或修复效果。
 - `42b267d98` 合入 `7fd6530cc`、`fbcad697d`，停滞行停止动作校验与紧凑欢迎界面。`32ef5b708` 合入 `092f8d246` 的组件审计，详见 docs/design/native-component-audit-2026-12-28.md。`ec4595167` 合入 `93cd90f9a` 的 Agent 左侧抽屉，保留两组测试导入。宿主接入、向左滑出的右侧 Agent 会话面板由我继续实现。
