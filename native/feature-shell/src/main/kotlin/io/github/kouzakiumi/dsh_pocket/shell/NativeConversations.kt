@@ -2156,7 +2156,7 @@ private fun ChatListContent(
                 if (switchingHost && model.owns(source)) {
                     switchingHost = false
                     if (route is SelectedBackend && !route.details) shell.dismissOverlay()
-                    else shell.rememberDrawerReturn(visit)
+                    else if (route is RoomsRoute) shell.rememberDrawerReturn(visit)
                     navigate(route)
                 }
             }
