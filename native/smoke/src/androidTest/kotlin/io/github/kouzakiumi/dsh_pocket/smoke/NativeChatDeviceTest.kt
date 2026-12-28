@@ -187,13 +187,17 @@ class NativeChatDeviceTest {
         exercise(port)
     }
 
-    private class AgentPickerHost {
-        val hostId = "pickerFixture"
+    private class AgentPickerHost(private val slashCommands: Boolean = false) {
+        val hostId = if (slashCommands) "slashFixture" else "pickerFixture"
         val key = "claude/fixture-session"
         val calls = LinkedBlockingQueue<JSONObject>()
         val status = LinkedBlockingQueue<JSONObject>()
         val opens = LinkedBlockingQueue<JSONObject>()
         val watches = LinkedBlockingQueue<String>()
+
+        private fun commands() = JSONArray().apply {
+            if (slashCommands) put(JSONObject().put("name", "review").put("argumentHint", "<PR>"))
+        }
 
         fun call(request: JSONObject): JSONObject {
             calls.add(request)
@@ -211,7 +215,8 @@ class NativeChatDeviceTest {
                 } else null
                 "settings" -> JSONObject().put("idleMinutes", 10).put("maxLive", 2)
                 "channels" -> JSONObject().put("channels", JSONArray()).put("targets", JSONArray())
-                "commands" -> JSONObject().put("commands", JSONArray())
+                "commands" -> JSONObject().put("commands", commands())
+                "inventory" -> JSONObject()
                 "sessions" -> JSONObject().put("sessions", JSONArray()
                     .put(JSONObject().put("id", "fixture-session").put("title", "Old title").put("cwd", "/root/workspace"))
                     .put(JSONObject().put("id", "fixture-saved").put("title", "Saved Claude chat").put("cwd", "/root/other")))
@@ -227,9 +232,13 @@ class NativeChatDeviceTest {
 
         fun watch(request: JSONObject): JSONObject {
             watches.add(request.getString("key"))
+            val capabilities = JSONObject()
+            if (slashCommands) capabilities.put("commands", commands())
+                .put("models", JSONObject().put("current", "fixture-a").put("options", JSONArray()
+                    .put(JSONObject().put("id", "fixture-a").put("label", "Fixture model"))))
             return JSONObject().put("key", key).put("backendId", "claude").put("sessionId", "fixture-session")
                 .put("cwd", "/root/workspace").put("status", "idle").put("title", "Controlled chat")
-                .put("capabilities", JSONObject()).put("events", JSONArray())
+                .put("capabilities", capabilities).put("events", JSONArray())
         }
     }
 
@@ -1276,13 +1285,43 @@ class NativeChatDeviceTest {
         }
     }
 
-    @Test fun liveEnginePickRequiresCurrentLoginConsentAndReturnsToTheUnsentDshDraft() {
-        val host = AgentPickerHost()
+    private fun withAgentPickerPrefs(host: AgentPickerHost, body: (android.content.SharedPreferences, String) -> Unit) {
         val prefs = compose.activity.application.getSharedPreferences("FlutterSharedPreferences", 0)
         val engine = "flutter.agent_backend.local.engine-" + host.hostId
         val known = "flutter.agent_known.local.engine-" + host.hostId
         val drafts = "flutter.chat_drafts_v2.local:engine-" + host.hostId
         val saved = listOf(engine, known, drafts).associateWith { prefs.getString(it, null) }
+        try {
+            check(prefs.edit().remove(engine).remove(drafts)
+                .putString(known, """[{"id":"claude","label":"Cached Claude"}]""").commit())
+            body(prefs, engine)
+        } finally {
+            val editor = prefs.edit()
+            saved.forEach { (key, value) -> editor.putString(key, value) }
+            check(editor.commit())
+        }
+    }
+
+    private fun pickMissingAgent(host: AgentPickerHost): SemanticsNodeInteraction {
+        val refreshes = host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") }
+        node("switcher-dsh").assertIsSelected()
+        enabledNode("switcher-agent-claude").assert(hasText("Fixture Claude")).assertIsNotSelected()
+            .performScrollTo().assertIsDisplayed().performClick()
+        node("agent-login-page").assertIsDisplayed()
+        assertEquals("claude", take(host.status).getString("backend"))
+        assertTrue(host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") } > refreshes)
+        val tag = "agent-sign-in-use-anyway"
+        compose.waitUntil(10_000) {
+            runCatching {
+                compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("agent-login-page")))
+                    .performScrollToNode(hasTestTag(tag))
+            }.isSuccess
+        }
+        return enabledNode(tag).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun liveEnginePickRequiresCurrentLoginConsentAndReturnsToTheUnsentDshDraft() {
+        val host = AgentPickerHost()
         val draft = "keep in DSH only"
         fun assertDraft(text: String) {
             node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text)))
@@ -1300,33 +1339,14 @@ class NativeChatDeviceTest {
             node("home-host").performClick()
             enabledNode("switcher-agents").performScrollTo().performClick()
         }
-        fun pickMissing(): SemanticsNodeInteraction {
-            val refreshes = host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") }
-            node("switcher-dsh").assertIsSelected()
-            enabledNode("switcher-agent-claude").assert(hasText("Fixture Claude")).assertIsNotSelected()
-                .performScrollTo().assertIsDisplayed().performClick()
-            node("agent-login-page").assertIsDisplayed()
-            assertEquals("claude", take(host.status).getString("backend"))
-            assertTrue(host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") } > refreshes)
-            val tag = "agent-sign-in-use-anyway"
-            compose.waitUntil(10_000) {
-                runCatching {
-                    compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("agent-login-page")))
-                        .performScrollToNode(hasTestTag(tag))
-                }.isSuccess
-            }
-            return enabledNode(tag).performScrollTo().assertIsDisplayed()
-        }
-        try {
-            check(prefs.edit().remove(engine).remove(drafts)
-                .putString(known, """[{"id":"claude","label":"Cached Claude"}]""").commit())
+        withAgentPickerPrefs(host) { prefs, engine ->
             withChatHost(0, agents = host) { port ->
                 signIn(port)
                 node("directory-ready").assertExists()
                 node("composer-field").performTextReplacement(draft)
                 enabledNode("new-chat-engine").performScrollTo().assertIsDisplayed().performClick()
                 node("chat-engine-sheet").assertIsDisplayed()
-                val stale = checkNotNull(pickMissing().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+                val stale = checkNotNull(pickMissingAgent(host).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 compose.waitUntil(10_000) { gone("agent-login-page") && gone("chat-engine-sheet") }
                 node("new-chat-engine").assertExists()
@@ -1335,7 +1355,7 @@ class NativeChatDeviceTest {
                 assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
 
                 openHostPicker()
-                val use = checkNotNull(pickMissing().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+                val use = checkNotNull(pickMissingAgent(host).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
                 compose.runOnIdle { stale() }
                 compose.waitForIdle()
                 node("agent-sign-in-use-anyway").assertIsEnabled()
@@ -1401,7 +1421,7 @@ class NativeChatDeviceTest {
                 // Re-enter through a new login choice. Back from the embedded Agent list must
                 // select DSH even with no intervening explicit engine switch, keeping this draft.
                 enabledNode("new-chat-engine").performScrollTo().performClick()
-                pickMissing().performClick()
+                pickMissingAgent(host).performClick()
                 assertEquals("claude", take(host.opens).getString("backend"))
                 assertEquals(host.key, take(host.watches))
                 node("agent-workspace").assertExists()
@@ -1416,10 +1436,58 @@ class NativeChatDeviceTest {
             assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
             assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") ||
                 (it.optString("op") == "auth" && it.optString("action") != "status") })
-        } finally {
-            val editor = prefs.edit()
-            saved.forEach { (key, value) -> editor.putString(key, value) }
-            check(editor.commit())
+        }
+    }
+
+    @Test fun embeddedAgentPickerOpensModelAndSettingsAndInsertsReviewWithoutSending() {
+        val host = AgentPickerHost(slashCommands = true)
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        fun enter(command: String) {
+            node("composer-field").performTextReplacement(command)
+            node("composer-candidates").assertIsDisplayed()
+            enabledNode("composer-primary").performClick()
+        }
+        withAgentPickerPrefs(host) { _, _ ->
+            withChatHost(0, agents = host) { port ->
+                signIn(port)
+                node("directory-ready").assertExists()
+                enabledNode("new-chat-engine").performScrollTo().performClick()
+                pickMissingAgent(host).performClick()
+                assertEquals("claude", take(host.opens).getString("backend"))
+                assertEquals(host.key, take(host.watches))
+                node("agent-workspace").assertExists()
+
+                enter("/model")
+                node("agent-controls-dialog").assertIsDisplayed()
+                node("agent-model-fixture-a").assertIsSelected()
+                device.pressBack()
+                compose.waitUntil(10_000) { gone("agent-controls-dialog") }
+
+                enter("/settings")
+                node("agent-inventory").assertIsDisplayed()
+                node("agent-inventory-settings").performScrollTo().assertIsDisplayed()
+                assertTrue(host.calls.any { it.optString("op") == "inventory" && it.optString("key") == host.key })
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { gone("agent-inventory") }
+
+                // Tap the AndroidView candidate itself. A command requiring an argument must
+                // restore editor focus and remain editable, never send the incomplete command.
+                node("composer-field").performTextReplacement("/rev")
+                node("composer-candidates").assertIsDisplayed()
+                checkNotNull(device.wait(Until.findObject(By.descStartsWith("/review")), 5_000L)).click()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("composer-field") and hasText("/review ")).fetchSemanticsNodes().isNotEmpty()
+                }
+                node("composer-field").assertIsFocused()
+                node("composer-candidates").assertIsDisplayed()
+                node("composer-field").performTextInput("17")
+                compose.waitUntil(10_000) { gone("composer-candidates") }
+                node("composer-field").assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("/review 17")))
+                node("composer-field").performTextClearance()
+            }
+            assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") })
+            assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
         }
     }
 
