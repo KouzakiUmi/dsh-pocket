@@ -707,7 +707,19 @@ class ChatTimelineModelTest {
         val command = tool("bash", """{"command":"git status"}""")
         assertEquals("git status", chatToolSummary(command).detail)
         val read = tool("read", """{"file_path":"src/Main.kt"}""")
-        assertEquals("src/Main.kt", chatToolSummary(read).detail)
+        assertEquals("Main.kt · src", chatToolSummary(read).detail)
+        assertEquals("Build.kt · C:/long/src", chatToolSummary(tool("read",
+            """{"path":"C:\\long\\src\\Build.kt"}""")).detail)
+        assertNull(chatToolSummary(tool("other", """{"raw":{"key":"private"}}""")).detail)
+        assertEquals("Sync files", chatToolSummary(tool("other", """{"title":"Sync files"}""")).detail)
+    }
+
+    @Test fun fortyThreeChangedFilesReachThePagerWithoutASecondTwentyFileCutoff() {
+        val paths = (1..43).map { "src/edit-$it.kt" }
+        val meta = mapOf("diffs" to paths.map { mapOf("path" to it, "oldText" to "a", "newText" to "b") })
+        val changes = chatFileChanges(tool("apply_patch", "{}", meta))
+        assertEquals(paths, changes.map { it.path })
+        assertEquals(paths, chatPatchPaths(paths.joinToString("\n") { "*** Update File: D:/Software Projects/pocket-2332-controls/$it" }))
     }
 
     @Test fun fileChangesComeFromResultMeta() {

@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -153,10 +152,11 @@ internal fun ChatFileDiff(
                                         strings.activityDiffFileSemantics(file.path, file.added.toLong(), file.removed.toLong())
                                     else file.path + " · " + strings.alpha4NoPatchHunks
                                     FilterChip(selected = pager.currentPage == index,
-                                        onClick = { scope.launch { pager.animateScrollToPage(index) } }, shape = CircleShape,
+                                        onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                                        shape = DshThemeTokens.style.pillShape(32f),
                                         modifier = Modifier.testTag("diff-file-$index").semantics { contentDescription = label },
                                         label = {
-                                            Text(file.path.substringAfterLast('/'), Modifier.widthIn(max = 184.dp),
+                                            Text(file.path.substringAfterLast('/').substringAfterLast('\\'), Modifier.widthIn(max = 184.dp),
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             if (file.added != null && file.removed != null) {
                                                 Text(" +${file.added}", color = colors.diffAddFg)
@@ -186,7 +186,8 @@ internal fun ChatFileDiff(
                                         color = colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            TextButton(onClick = { copy(change.path, strings.chatPathCopied) }) {
+                            TextButton(onClick = { copy(change.path, strings.chatPathCopied) },
+                                shape = DshThemeTokens.style.pillShape(40f)) {
                                 Text(strings.activityDiffCopyPath)
                             }
                         }
@@ -270,7 +271,7 @@ private fun DiffBody(change: ChatFileChange, strings: L10n, wrap: Boolean) {
                             val width = gutter.toString().length
                             for (number in listOf(line.old, line.new)) {
                                 Text(number?.toString().orEmpty().padStart(width), Modifier.padding(end = 8.dp),
-                                    color = colors.textTertiary, style = code, maxLines = 1, textAlign = TextAlign.End)
+                                    color = colors.lineNumberFg, style = code, maxLines = 1, textAlign = TextAlign.End)
                             }
                         }
                         SelectionContainer {

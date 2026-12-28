@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,10 +10,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -20,8 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -30,11 +39,22 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import org.json.JSONObject
+
+@Composable
+internal fun TimelineGlyph(icon: Int, ink: Color, fill: Color = ink.copy(alpha = .10f), description: String? = null) {
+    val style = DshThemeTokens.style
+    val shape = DshShapeTokens.cornerShape(style.scaleRadius(7f), style = style.shapes.cornerStyle)
+    Box(Modifier.size(24.dp).background(fill, shape), contentAlignment = Alignment.Center) {
+        ChatGlyph(icon, description, 15, ink)
+    }
+}
 
 internal data class ToolGroupLabel(val text: String, val failures: Int)
 
@@ -132,98 +152,176 @@ internal fun TimelineDisclosureRow(
     Column(modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).then(action),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChatGlyph(if (row is TimelineDisclosure.Process) 0xe053 else 0xe04d, size = 18, color = muted)
+            TimelineGlyph(if (row is TimelineDisclosure.Process) 0xe053 else 0xe04d, muted)
             Text(summary.text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (summary.failures > 0) Text(summary.failures.toString(), color = DshThemeTokens.colors.danger,
                 style = MaterialTheme.typography.labelMedium)
             if (!expanded) trailing()
-            Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (expanded) -90f else 90f), tint = muted)
+            Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = muted)
         }
         if (footer != null && s != null) TurnLabel(footer, s)
     }
 }
 
-/** The list recycles its first row while the rest of a process is still visible. Keep
- * just its collapse action in view. No extra list slots, background fill or scroll requests. */
+/** Process and tool groups can each span several lazy items. Pin the open ancestors of the
+ * visible row, shrinking each header against the end of its own range. */
 @Composable
 internal fun TimelineDisclosureList(
     modifier: Modifier, listModifier: Modifier, state: LazyListState, padding: PaddingValues,
     display: TimelineRows, labels: ChatTimelineLabels, gaps: Map<Int, Int>, collapse: (String, Int) -> Unit,
-    content: LazyListScope.(State<IntRange?>) -> Unit,
+    content: LazyListScope.(State<List<IntRange>>) -> Unit,
 ) {
+    val heights = remember { mutableStateMapOf<Int, Int>() }
     val pinned = remember(display, state, gaps) {
         derivedStateOf {
-            if (display.openBlocks.isEmpty()) return@derivedStateOf null
-            // Lazy item offsets are relative to the end of beforeContentPadding (below the chrome).
-            val top = state.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 }
-                ?: return@derivedStateOf null
-            if (display.keys.getOrNull(top.index) != top.key) return@derivedStateOf null
-            display.openBlocks.firstOrNull { block ->
-                top.index in block && (top.index != block.first || top.offset + gaps.getValue(block.first) < 0)
+            if (display.openBlocks.isEmpty()) return@derivedStateOf emptyList<IntRange>()
+            val visible = state.layoutInfo.visibleItemsInfo
+            val result = ArrayList<IntRange>(2)
+            var occupied = 0
+            for (block in display.openBlocks) {
+                val parent = result.lastOrNull()
+                if (parent != null && block.first > parent.last) break
+                val top = visible.firstOrNull { it.offset + it.size > occupied } ?: break
+                if (top.index < block.first || display.keys.getOrNull(top.index) != top.key) break
+                if (top.index > block.last ||
+                    top.index == block.first && top.offset + gaps.getValue(block.first) >= occupied) continue
+                occupied += heights[result.size] ?: 0
+                result.add(block)
             }
+            result
         }
     }
-    var height by remember { mutableIntStateOf(0) }
-    fun visibleHeight(block: IntRange): Int {
-        val last = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == display.keys[block.last] }
-        return if (last == null) height else (last.offset + last.size).coerceIn(0, height)
+    fun covered(depth: Int = pinned.value.size): Int {
+        var pixels = 0
+        val visible = state.layoutInfo.visibleItemsInfo
+        for (level in 0 until depth) {
+            val block = pinned.value.getOrNull(level) ?: break
+            val height = heights[level] ?: 0
+            val end = visible.firstOrNull { it.key == display.keys[block.last] }
+            pixels += if (end == null) height else (end.offset + end.size - pixels).coerceIn(0, height)
+        }
+        return pixels
+    }
+    val viewport = remember(state, pinned) {
+        TimelineViewport { state.layoutInfo.beforeContentPadding + covered() }
     }
     Box(modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = listModifier.drawWithContent {
-                val block = pinned.value
-                if (block == null) drawContent() else {
-                    val bottom = state.layoutInfo.beforeContentPadding + visibleHeight(block)
-                    clipRect(top = bottom.toFloat()) { this@drawWithContent.drawContent() }
+        CompositionLocalProvider(LocalTimelineViewport provides viewport) {
+            LazyColumn(
+                modifier = listModifier.onPlaced { viewport.coordinates = it }.drawWithContent {
+                    if (pinned.value.isEmpty()) drawContent() else {
+                        clipRect(top = viewport.top().toFloat()) { this@drawWithContent.drawContent() }
+                    }
+                },
+                state = state, contentPadding = padding, horizontalAlignment = Alignment.CenterHorizontally,
+                // The stretch effect moves painted messages even at a clamped scroll offset.
+                overscrollEffect = null,
+            ) { content(pinned) }
+        }
+        pinned.value.forEachIndexed { level, block ->
+            val row = display.rows[block.first]
+            Box(Modifier.fillMaxWidth().padding(padding)
+                .offset { IntOffset(0, covered(level)) }.clipToBounds(), contentAlignment = Alignment.TopCenter) {
+                TimelineDisclosureRow(checkNotNull(row.disclosure), row.key, true, labels, footer = null,
+                    modifier = Modifier.onSizeChanged { heights[level] = it.height }.offset {
+                        IntOffset(0, covered(level + 1) - covered(level) - (heights[level] ?: 0))
+                    }) {
+                    if (pinned.value.getOrNull(level) == block) {
+                        collapse(row.key, gaps.getValue(block.first) - covered(level))
+                    }
                 }
-            },
-            state = state, contentPadding = padding, horizontalAlignment = Alignment.CenterHorizontally,
-            // The stretch effect moves painted messages even at a clamped scroll offset.
-            overscrollEffect = null,
-        ) { content(pinned) }
-        val block = pinned.value ?: return@Box
-        val row = display.rows[block.first]
-        Box(Modifier.fillMaxWidth().padding(padding).clipToBounds(), contentAlignment = Alignment.TopCenter) {
-            TimelineDisclosureRow(checkNotNull(row.disclosure), row.key, true, labels, footer = null,
-                modifier = Modifier.onSizeChanged { height = it.height }
-                    .offset { IntOffset(0, visibleHeight(block) - height) }) {
-                if (pinned.value == block) collapse(row.key, gaps.getValue(block.first))
             }
         }
     }
 }
 
-/** A single tool stays in one lazy item. Place the real header (including its hit target)
- * inside the measured tool, and clip only the body sliding behind it, as in DisclosureColumn. */
+private class TimelineViewport(val top: () -> Int) {
+    var coordinates: LayoutCoordinates? = null
+}
+
+private class HeaderPlacement {
+    var shift by mutableIntStateOf(0)
+    var height by mutableIntStateOf(0)
+}
+
+private class TimelineAnchor(val state: ChatTimelineState, val key: String)
+private val LocalTimelineViewport = compositionLocalOf<TimelineViewport?> { null }
+private val LocalTimelineAnchor = compositionLocalOf<TimelineAnchor?> { null }
+private val LocalTimelineHeader = compositionLocalOf<HeaderPlacement?> { null }
+private val LocalAncestorHeight = compositionLocalOf<() -> Int> { { 0 } }
+
 @Composable
-internal fun TimelineToolBlock(
-    state: LazyListState, key: String, expanded: Boolean, inset: Int,
+internal fun TimelineRowAnchor(state: ChatTimelineState, key: String, content: @Composable () -> Unit) {
+    val anchor = remember(state, key) { TimelineAnchor(state, key) }
+    CompositionLocalProvider(LocalTimelineAnchor provides anchor, content = content)
+}
+
+/** Call inside the header's composition. Undo exactly this header's displacement on collapse.
+ * A code fence can start halfway through a message, below several other pinned controls. */
+@Composable
+internal fun rememberTimelineBlockToggle(): (Boolean) -> Unit {
+    val anchor = LocalTimelineAnchor.current
+    val header = LocalTimelineHeader.current
+    return remember(anchor, header) {
+        { expanded ->
+            if (anchor != null) {
+                val state = anchor.state
+                val shift = header?.shift ?: 0
+                if (!expanded) state.holdExpansion()
+                else if (shift > 0) {
+                    val list = state.listState
+                    list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchor.key }?.let { row ->
+                        state.onUserScroll()
+                        list.requestScrollToItem(row.index, -row.offset - shift)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Place the real header and its hit target within the block. Read scroll geometry during
+ * placement, keeping markdown composition and text measurement independent of every scroll tick. */
+@Composable
+internal fun TimelinePinnedBlock(
+    expanded: Boolean, modifier: Modifier = Modifier, spacing: Dp = 0.dp,
     header: @Composable () -> Unit, body: @Composable () -> Unit,
 ) {
-    val spacing = 6.dp
-    fun shift(): Int {
-        if (!expanded) return 0
-        val top = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset ?: return 0
-        return (-top - inset).coerceAtLeast(0)
+    val viewport = LocalTimelineViewport.current
+    val ancestorHeight = LocalAncestorHeight.current
+    val placement = remember { HeaderPlacement() }
+    val nestedHeight = remember(ancestorHeight, placement, expanded) {
+        { ancestorHeight() + if (expanded) placement.height else 0 }
     }
-    Layout(content = {
-        header()
-        Column(Modifier.drawWithContent {
-            val covered = shift() - spacing.roundToPx()
-            if (covered <= 0) drawContent() else if (covered < size.height) {
-                clipRect(top = covered.toFloat()) { this@drawWithContent.drawContent() }
-            }
-        }, verticalArrangement = Arrangement.spacedBy(spacing)) { body() }
+    Layout(modifier = modifier, content = {
+        CompositionLocalProvider(LocalTimelineHeader provides placement) { Box { header() } }
+        CompositionLocalProvider(LocalAncestorHeight provides nestedHeight) {
+            Column(Modifier.drawWithContent {
+                val covered = placement.shift - spacing.roundToPx()
+                if (covered <= 0) drawContent() else if (covered < size.height) {
+                    clipRect(top = covered.toFloat()) { this@drawWithContent.drawContent() }
+                }
+            }, verticalArrangement = Arrangement.spacedBy(spacing)) { body() }
+        }
     }) { children, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val title = children[0].measure(loose)
         val details = children[1].measure(loose)
         val gap = if (details.height > 0) spacing.roundToPx() else 0
         val travel = gap + details.height
-        layout(title.width, title.height + travel) {
+        layout(maxOf(constraints.minWidth, title.width, details.width), title.height + travel) {
+            val origin = viewport?.coordinates
+            val here = coordinates
+            val shift = if (expanded && viewport != null && origin?.isAttached == true && here?.isAttached == true &&
+                origin.findRootCoordinates() === here.findRootCoordinates()) {
+                val naturalTop = origin.localPositionOf(here, Offset.Zero).y.roundToInt()
+                (viewport.top() + ancestorHeight() - naturalTop).coerceIn(0, travel)
+            } else 0
+            placement.height = title.height
+            placement.shift = shift
             details.placeRelative(0, title.height + gap)
-            title.placeRelative(0, shift().coerceAtMost(travel), zIndex = 1f)
+            title.placeRelative(0, shift, zIndex = 1f)
         }
     }
 }

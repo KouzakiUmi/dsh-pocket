@@ -40,6 +40,32 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun longFencesPreviewOnFirstLoadAndLiveFencesStayOpenThroughClosure() {
+        val body = (1..48).joinToString("\n") { "val value$it = $it" }
+        val source = mutableStateOf("~~~kt\n$body\n~~~")
+        val live = mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = true, themePack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR) {
+                androidx.compose.runtime.key(live.value) {
+                    ChatMarkdown(source.value, labels = ChatMarkdownLabels.fromL10n(L10n.forTag("en")))
+                }
+            }
+        }
+        val toggle = rule.onNodeWithTag("markdown_code_toggle")
+        rule.onNodeWithText("val value5 =", substring = true).assertExists()
+        rule.onNodeWithText("val value48 =", substring = true).assertDoesNotExist()
+        toggle.performClick()
+        rule.onNodeWithText("val value48 =", substring = true).assertExists()
+        toggle.performClick()
+        rule.onNodeWithText("val value1 =", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("markdown_code_copy").assertIsDisplayed()
+        rule.runOnIdle { live.value = true; source.value = "~~~kt\nval value1 = 1" }
+        rule.runOnIdle { source.value = "~~~kt\n$body" }
+        rule.onNodeWithText("val value48 =", substring = true).assertExists()
+        rule.runOnIdle { source.value += "\n~~~" }
+        rule.onNodeWithText("val value48 =", substring = true).assertExists()
+    }
+
     @Test fun themedHeadingsBulletsAndCodeBlocksRenderAcrossBuiltInPacks() {
         val sample = "## Title\n\n- Alpha\n- Beta\n\n```kotlin\nval x = 1\n```"
         val pack = mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(

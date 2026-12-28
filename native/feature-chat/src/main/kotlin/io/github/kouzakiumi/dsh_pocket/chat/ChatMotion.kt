@@ -190,7 +190,7 @@ internal fun TimelineEntry(
 ) {
     val order = remember(key) { batch.entrance(key)?.takeIf { state.pinned && !state.touching } }
     if (order == null) {
-        body()
+        TimelineRowAnchor(state, key, body)
         return
     }
     val prefs = LocalChatPreferences.current
@@ -232,5 +232,5 @@ internal fun TimelineEntry(
     }
     // Keep the wrapper mounted when the animation settles. Replacing it would reset
     // an expanded tool result or a visual reply form inside this row.
-    Box(effect) { body() }
+    Box(effect) { TimelineRowAnchor(state, key, body) }
 }

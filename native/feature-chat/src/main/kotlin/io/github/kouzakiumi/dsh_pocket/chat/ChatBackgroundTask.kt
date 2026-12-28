@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackgroundTaskMessage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeBackgroundTask
 
@@ -27,13 +28,15 @@ internal fun ChatBackgroundTask(task: NativeBackgroundTask, labels: ChatTimeline
         var open by remember { mutableStateOf(false) }
         val color = MaterialTheme.colorScheme.onSurfaceVariant
         val title = if (task.form == "notice") labels.notice else labels.visualStrings?.chatBackgroundTaskMessage ?: labels.notice
-        Column {
+        TimelinePinnedBlock(open, header = {
+            val beforeToggle = rememberTimelineBlockToggle()
             TextButton(
                 enabled = task.text.isNotEmpty(),
                 onClick = {
-                    if (!open) onExpand()
+                    if (open) beforeToggle(true) else onExpand()
                     open = !open
                 },
+                shape = DshThemeTokens.style.pillShape(40f),
                 modifier = Modifier.fillMaxWidth().testTag("chat-background-task"),
             ) {
                 ChatGlyph(0xe0a7, size = 16, color = color)
@@ -41,6 +44,7 @@ internal fun ChatBackgroundTask(task: NativeBackgroundTask, labels: ChatTimeline
                 if (task.text.isNotEmpty()) ChatGlyph(if (open) 0xe008 else 0xe007,
                     if (open) labels.collapse else labels.expand, 16, color)
             }
+        }, body = {
             if (open) {
                 val masked = remember { chatMaskedText(task.text) }
                 Column(Modifier.padding(start = 32.dp, end = 8.dp, bottom = 4.dp)) {
@@ -49,6 +53,6 @@ internal fun ChatBackgroundTask(task: NativeBackgroundTask, labels: ChatTimeline
                     }
                 }
             }
-        }
+        })
     }
 }

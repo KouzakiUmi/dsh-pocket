@@ -354,7 +354,7 @@ fun ChatTimeline(
                         } else if (summary != null) {
                             val open = row.key in expanded
                             TimelineDisclosureRow(summary, row.key, open, labels, footers[position],
-                                pinnedElsewhere = open && pinned.value?.first == position,
+                                pinnedElsewhere = open && pinned.value.any { it.first == position },
                                 trailing = { ToolImageStrip(summary, labels, loadImage, onImageAttachment) },
                             ) { toggle(row.key) }
                         } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
@@ -362,7 +362,6 @@ fun ChatTimeline(
                                 item = item,
                                 peerQuestions = questions,
                                 itemKey = row.key,
-                                topGapPx = with(screenDensity) { topGap.dp.roundToPx() },
                                 hideReasoning = row.hideReasoning,
                                 groupedEdit = row.groupedEdit,
                                 pluginCard = if (item is ToolChatItem) cards[item] else null,
@@ -412,8 +411,10 @@ fun ChatTimeline(
                 }
             }
             itemsIndexed(backgroundTasks, key = { index, _ -> "job-notice-$index" },
-                contentType = { _, _ -> "job-notice" }) { _, task ->
-                ChatBackgroundTask(task, labels) { state.holdExpansion() }
+                contentType = { _, _ -> "job-notice" }) { index, task ->
+                TimelineRowAnchor(state, "job-notice-$index") {
+                    ChatBackgroundTask(task, labels) { state.holdExpansion() }
+                }
             }
             if (requestActions != null) {
                 itemsIndexed(

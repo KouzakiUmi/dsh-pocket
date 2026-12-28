@@ -512,6 +512,39 @@ class ChatTimelineTest {
         rule.onNodeWithText(output).assertDoesNotExist()
     }
 
+    @Test fun aReadKeepsBothToolAndCodeControlsReachableWhileScrolling() {
+        val text = (1..80).joinToString("\n") { "val value$it = $it" }
+        val read = ToolChatItem("long", "read", """{"file_path":"src/Long.kt"}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart(text)))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(read), buildChatTimelineLabels(L10n.forTag("en")), Modifier.height(300.dp),
+                    state = timeline, contentPadding = PaddingValues(top = 12.dp))
+            }
+        }
+        val tool = rule.onNodeWithTag("chat_item-tlong-tool")
+        val code = rule.onNodeWithTag("markdown_code_toggle")
+        tool.performClick()
+        code.performClick()
+        val viewport = rule.onNodeWithTag(TIMELINE_TAG).fetchSemanticsNode()
+        val density = viewport.layoutInfo.density
+        rule.runOnIdle {
+            timeline.onUserScroll()
+            timeline.listState.requestScrollToItem(0, with(density) { 360.dp.roundToPx() })
+        }
+        val toolBounds = tool.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val codeBounds = code.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(viewport.boundsInRoot.top + with(density) { 12.dp.toPx() }, toolBounds.top, 1f)
+        assertTrue(codeBounds.top >= toolBounds.bottom - 1f)
+        code.performTouchInput { click(center) }
+        rule.onNodeWithText("val value80 =", substring = true).assertDoesNotExist()
+        code.assertIsDisplayed()
+        tool.performTouchInput { click(center) }
+        code.assertDoesNotExist()
+    }
+
     @Test fun expandedCommandYieldsToTheFollowingToolAtTheEndOfItsOutput() {
         val output = (1..50).joinToString("\n") { "long command output line number " + it }
         val items = listOf(
@@ -1240,8 +1273,33 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun fortyThreeFilesFoldThenPageInlineAndKeepTheCollapseTargetPinned() {
+        val tool = ToolChatItem("many", "apply_patch", "{}", ToolStatus.SUCCEEDED,
+            meta = mapOf("diffs" to (1..43).map { mapOf("path" to "src/change-$it.kt", "oldText" to "a", "newText" to "b") }))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = true, themePack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(tool), buildChatTimelineLabels(L10n.forTag("en")), Modifier.height(310.dp),
+                    state = timeline)
+            }
+        }
+        val toggle = rule.onNodeWithTag("chat_item-tmany-changes-toggle")
+        val more = rule.onNodeWithTag("chat_item-tmany-more-files")
+        rule.onNodeWithText("change-1.kt").assertDoesNotExist()
+        toggle.performClick()
+        rule.onNodeWithText("change-3.kt").assertExists()
+        rule.onNodeWithText("change-4.kt").assertDoesNotExist()
+        repeat(4) { more.performScrollTo().performClick() }
+        more.assertDoesNotExist()
+        rule.onNodeWithText("change-43.kt").performScrollTo().assertIsDisplayed()
+        toggle.assertIsDisplayed().performTouchInput { click(center) }
+        rule.onNodeWithText("change-43.kt").assertDoesNotExist()
+        toggle.assertIsDisplayed()
+    }
+
     @Test fun changeCardKeepsEveryFileInThePagerAndUsesTheTappedStartIndex() {
-        val rows = (1..5).map { ChatFileChange("edit-$it.kt", 1, 2, false, false) }
+        val rows = (1..43).map { ChatFileChange("edit-$it.kt", 1, 2, false, false) }
         var selected: ChatDiffSelection? = null
         rule.setContent {
             DshTheme(darkTheme = false) {
@@ -1250,6 +1308,8 @@ class ChatTimelineTest {
                 }
             }
         }
+        rule.onNodeWithText("edit-1.kt").assertDoesNotExist()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-list-changes-toggle").performClick()
         rule.onNodeWithText("edit-4.kt").assertDoesNotExist()
         rule.onNodeWithText("edit-3.kt").performClick()
         rule.runOnIdle {
