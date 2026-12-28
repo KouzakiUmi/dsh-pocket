@@ -1,6 +1,6 @@
 {
   "mcpAddTitle": "Añadir servidor MCP",
-  "mcpImport": "Importar desde Codex / Claude Code",
+  "mcpImport": "Importar desde otras aplicaciones",
   "mcpOff": "Desactivado",
   "mcpUnrecognized": "Entrada no reconocida; edítala en el host",
   "mcpNotEditable": "Un conector proporciona este servidor; no se puede editar aquí",
@@ -57,6 +57,7 @@
   "mcpImportNote": "Solo se traen el nombre y la URL o comando; configura cabeceras, tokens, OAuth y variables de entorno en el servidor después",
   "mcpImportMissing": "No existe el archivo: {path}",
   "mcpImportUnreadable": "No se pudo leer este archivo: {path}",
+  "mcpImportHeld": "Ya se han añadido todos los servidores MCP de este archivo",
   "mcpImportEmpty": "No contiene servidores MCP",
   "mcpImportAction": "{count, plural, =0{Importar} one{Importar 1} other{Importar {count}}}",
   "mcpImportDone": "{count, plural, one{1 servidor importado} other{{count} servidores importados}}",

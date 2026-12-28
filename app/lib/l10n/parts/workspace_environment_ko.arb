@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "작업 공간 폴더",
+  "workspaceDirectoriesHint": "기본 폴더가 작업 디렉터리가 됩니다. 이 환경을 사용하는 대화에는 다음 턴부터 변경 사항이 적용됩니다. 폴더를 제거해도 파일은 유지됩니다.",
+  "workspaceMainDirectory": "기본 폴더",
+  "workspaceMakeMain": "기본 폴더로 설정",
+  "workspaceAddDirectory": "폴더 추가",
+  "workspaceDirectoriesInvalid": "폴더를 사용할 수 있는지, 중복된 폴더가 없는지 확인하세요.",
+  "workspaceDirectoriesChanged": "다른 곳에서 폴더 목록을 변경했습니다. 다시 열어 주세요.",
+  "workspaceExecHosts": "원격 실행 호스트",
+  "workspaceExecHostHint": "새 대화에서 이 호스트의 명령 실행 및 파일 읽기와 쓰기"
+}

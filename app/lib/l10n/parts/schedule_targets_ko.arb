@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "실행할 때마다 새 채팅 시작",
+  "scheduleSpacing": "새 채팅을 만들려면 최소 {seconds}초 간격이 필요해요",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "작업 일시 중지",
+  "scheduleResume": "작업 재개",
+  "scheduleClearEnded": "종료된 작업 삭제",
+  "scheduleClearEndedHint": "이 호스트에서 종료된 모든 작업과 실행 기록을 영구 삭제할까요? 일시 중지된 작업은 유지돼요.",
+  "scheduleCreating": "작업 생성 중"
+}

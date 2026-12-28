@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "実行ごとに新しいチャットを作成",
+  "scheduleSpacing": "新しいチャットの作成間隔は最低 {seconds} 秒です",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "タスクを一時停止",
+  "scheduleResume": "タスクを再開",
+  "scheduleClearEnded": "終了したタスクを削除",
+  "scheduleClearEndedHint": "このホストの終了したタスクと実行履歴をすべて完全に削除しますか？一時停止したタスクは残ります。",
+  "scheduleCreating": "タスクを作成中"
+}

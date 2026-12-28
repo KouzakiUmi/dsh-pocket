@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "Папки рабочего пространства",
+  "workspaceDirectoriesHint": "Основная папка служит рабочим каталогом по умолчанию. Изменения вступят в силу на следующем ходу чатов с этим окружением. При удалении папки из списка файлы сохранятся.",
+  "workspaceMainDirectory": "Основная папка",
+  "workspaceMakeMain": "Сделать основной",
+  "workspaceAddDirectory": "Добавить папку",
+  "workspaceDirectoriesInvalid": "Убедитесь, что папки доступны и не повторяются.",
+  "workspaceDirectoriesChanged": "Список папок изменён в другом месте. Откройте его заново.",
+  "workspaceExecHosts": "Удалённые хосты выполнения",
+  "workspaceExecHostHint": "В новых чатах команды и работа с файлами выполняются на этом хосте"
+}

@@ -1,0 +1,21 @@
+{
+  "worktreeBase": "기준 브랜치",
+  "worktreeName": "새 브랜치 이름 (비워두면 자동 생성)",
+  "worktreeUse": "워크트리에서 시작",
+  "worktreeCancel": "요청을 취소하고 원래 프로젝트에서 실행",
+  "worktreeLeave": "원래 프로젝트에서 계속",
+  "worktreeRestore": "워크트리 복원",
+  "worktreeStop": "생성 중지",
+  "worktreeMissing": "워크트리가 없습니다",
+  "worktreeCreating": "워크트리 준비 중",
+  "worktreePending": "다음 턴에 워크트리 사용",
+  "worktreeWaiting": "메시지가 워크트리를 기다리는 중입니다",
+  "worktreeUnavailable": "이 디렉터리에서 Git 워크트리를 사용할 수 없습니다",
+  "worktreeFailed": "워크트리 작업 실패",
+  "worktreeFetched": "가져온 브랜치 사용",
+  "worktreeBlocked": "현재 권한으로는 여기에 워크트리를 만들 수 없습니다",
+  "worktreeCleanupFailed": "대화를 보관했지만 워크트리 정리에 실패했습니다",
+  "worktreeNameTaken": "이미 존재하는 브랜치 이름입니다",
+  "worktreeInvalidName": "잘못된 브랜치 이름입니다",
+  "worktreeSearch": "브랜치 검색"
+}

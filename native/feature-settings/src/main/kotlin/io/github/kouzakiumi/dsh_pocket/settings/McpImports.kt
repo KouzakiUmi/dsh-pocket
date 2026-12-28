@@ -1,7 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -38,7 +40,14 @@ internal class McpImportItem(
     }
 }
 
-internal class McpImportSource(val kind: String, val state: String, val path: String, val servers: List<McpImportItem>)
+private val importClients = mapOf(
+    "codex" to "Codex", "claude-code" to "Claude Code", "kimi-code" to "Kimi Code",
+    "zcode" to "ZCode", "antigravity" to "Antigravity",
+)
+
+internal class McpImportSource(
+    val kind: String, val state: String, val path: String, val servers: List<McpImportItem>, val held: Int = 0,
+)
 
 internal class McpImportPlan private constructor(val sources: List<McpImportSource>) {
     val all = sources.flatMap { it.servers }
@@ -74,7 +83,7 @@ internal class McpImportPlan private constructor(val sources: List<McpImportSour
             val seen = mutableSetOf<String>()
             val sources = (raw as? JsonArray ?: invalidMcp()).map { entry ->
                 val src = entry as? JsonObject ?: invalidMcp()
-                val kind = src["kind"].textValue()?.takeIf { it == "codex" || it == "claude-code" } ?: invalidMcp()
+                val kind = src["kind"].textValue()?.takeIf { it in importClients } ?: invalidMcp()
                 val state = src["state"].textValue()?.takeIf { it in setOf("read", "missing", "unreadable") } ?: invalidMcp()
                 val path = src["path"].textValue() ?: invalidMcp()
                 val values = src["servers"]
@@ -90,7 +99,7 @@ internal class McpImportPlan private constructor(val sources: List<McpImportSour
                             blocked?.let { it["kind"].textValue().orEmpty() }, blocked?.get("detail").textValue().orEmpty())
                     }
                 if (state != "read" && servers.isNotEmpty()) invalidMcp()
-                McpImportSource(kind, state, path, servers)
+                McpImportSource(kind, state, path, servers, (src["held"] as? JsonPrimitive)?.intOrNull ?: 0)
             }
             if (sources.distinctBy { it.kind }.size != sources.size) invalidMcp()
             return McpImportPlan(sources)
@@ -154,18 +163,17 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
                     source == null -> item { Text(s.mcpImportEmpty) }
                     else -> {
                         item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 snapshot.sources.forEach { tab ->
                                     FilterChip(tab === source, { shown = tab },
-                                        { Text(if (tab.kind == "codex") "Codex" else "Claude Code") },
-                                        modifier = Modifier.weight(1f), enabled = !saving)
+                                        { Text(importClients.getValue(tab.kind)) }, enabled = !saving)
                                 }
                             }
                         }
                         when {
                             source.state == "missing" -> item { Text(s.mcpImportMissing(source.path)) }
                             source.state == "unreadable" -> item { Text(s.mcpImportUnreadable(source.path)) }
-                            source.servers.isEmpty() -> item { Text(s.mcpImportEmpty) }
+                            source.servers.isEmpty() -> item { Text(if (source.held > 0) s.mcpImportHeld else s.mcpImportEmpty) }
                             else -> items(source.servers) { row ->
                                 val enabled = !saving && row.block == null
                                 val checked = row.id in picked

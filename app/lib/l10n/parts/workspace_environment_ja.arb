@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "ワークスペースのフォルダー",
+  "workspaceDirectoriesHint": "メインフォルダーが既定の作業ディレクトリです。この環境を使用するチャットには次のターンから変更が反映されます。フォルダーを外してもファイルは残ります。",
+  "workspaceMainDirectory": "メインフォルダー",
+  "workspaceMakeMain": "メインフォルダーに設定",
+  "workspaceAddDirectory": "フォルダーを追加",
+  "workspaceDirectoriesInvalid": "各フォルダーが利用でき、重複していないことを確認してください。",
+  "workspaceDirectoriesChanged": "別の場所でフォルダー一覧が変更されました。開き直してください。",
+  "workspaceExecHosts": "リモート実行ホスト",
+  "workspaceExecHostHint": "新しいチャットでこのホスト上のコマンドを実行し、ファイルを読み書きします"
+}

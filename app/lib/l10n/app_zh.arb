@@ -9061,7 +9061,7 @@
   "marketReactionPolished": "细节精致",
   "marketReactionFun": "好玩有趣",
   "mcpAddTitle": "添加 MCP 服务器",
-  "mcpImport": "从 Codex / Claude Code 导入",
+  "mcpImport": "从其他应用导入",
   "mcpOff": "已关闭",
   "mcpUnrecognized": "无法识别的配置，只能在主机上改",
   "mcpNotEditable": "这个服务器由连接器提供，不能在这里改",
@@ -9146,6 +9146,7 @@
       }
     }
   },
+  "mcpImportHeld": "这个文件中的 MCP 服务器都已添加",
   "mcpImportEmpty": "里面没有 MCP 服务器",
   "mcpImportAction": "导入 {count} 个",
   "@mcpImportAction": {
@@ -14312,6 +14313,20 @@
   "phoneRuntimeUpgradeInterrupted": "运行时升级中途断了，数据和恢复现场都在。请重新安装试试；还不行就导出诊断联系维护者，别重置或删恢复目录。",
   "phoneRuntimeUpgradeSymlink": "检测到系统路径被自定义软链替换，已暂停更新以防出错，原环境完好。请先备份再联系维护者。",
   "phoneRuntimeUpgradeRunning": "旧引擎或后台进程还没完全停下，更新未开始。先停掉本机引擎等它清完再试，不用重置环境。",
+  "scheduleEachNew": "每次都新建对话",
+  "scheduleSpacing": "每次新建对话至少间隔 {seconds} 秒",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "暂停任务",
+  "scheduleResume": "继续任务",
+  "scheduleClearEnded": "清除已结束的任务",
+  "scheduleClearEndedHint": "将永久删除此主机上所有已结束的任务及其运行记录。暂停的任务会保留。",
+  "scheduleCreating": "正在创建任务",
   "schemaDocumentationTitle": "字段说明",
   "schemaDocumentationOverview": "概述",
   "schemaDocumentationEach": "每一项",
@@ -19475,6 +19490,15 @@
     }
   },
   "webTargetTabMissing": "没找到这个标签页，可能它的插件没开",
+  "workspaceDirectories": "工作区文件夹",
+  "workspaceDirectoriesHint": "主文件夹是默认工作目录。更改会在使用此环境的对话下一轮生效，移除文件夹不会删除文件。",
+  "workspaceMainDirectory": "主文件夹",
+  "workspaceMakeMain": "设为主文件夹",
+  "workspaceAddDirectory": "添加文件夹",
+  "workspaceDirectoriesInvalid": "请检查文件夹是否可用，且没有重复。",
+  "workspaceDirectoriesChanged": "文件夹列表已在其他地方更改，请重新打开。",
+  "workspaceExecHosts": "远程执行主机",
+  "workspaceExecHostHint": "在这台主机上运行新对话的命令并读写文件",
   "workspaceRecoveryTitle": "工作区索引救援",
   "workspaceRecoveryEnable": "启用工作区索引救援",
   "workspaceRecoveryDisable": "恢复使用原索引",
@@ -19488,5 +19512,24 @@
   "workspaceRecoveryUnavailable": "当前版本不支持索引救援，请检查引擎状态或更新 App。",
   "workspaceRecoveryRestartIncomplete": "模式已切，但还没确认旧引擎停稳，暂未重启。请等它停完再手动启动。",
   "workspaceRecoverySaveFailed": "保存索引模式失败，未重启引擎。请看引擎状态和日志。",
-  "workspaceRecoveryFailed": "操作未完成，请查看引擎状态和日志；当前模式以本页为准。"
+  "workspaceRecoveryFailed": "操作未完成，请查看引擎状态和日志；当前模式以本页为准。",
+  "worktreeBase": "起始分支",
+  "worktreeName": "新分支名（留空自动生成）",
+  "worktreeUse": "在工作树中开始",
+  "worktreeCancel": "取消工作树请求，继续在原项目中运行",
+  "worktreeLeave": "回到原项目继续",
+  "worktreeRestore": "恢复工作树",
+  "worktreeStop": "停止创建",
+  "worktreeMissing": "工作树已丢失",
+  "worktreeCreating": "正在准备工作树",
+  "worktreePending": "下一轮使用工作树",
+  "worktreeWaiting": "消息正在等待工作树",
+  "worktreeUnavailable": "当前目录没有可用的 Git 工作树",
+  "worktreeFailed": "工作树操作失败",
+  "worktreeFetched": "使用已获取的分支",
+  "worktreeBlocked": "当前权限不允许在这里创建工作树",
+  "worktreeCleanupFailed": "对话已归档，工作树清理失败",
+  "worktreeNameTaken": "分支名已存在",
+  "worktreeInvalidName": "分支名无效",
+  "worktreeSearch": "搜索分支"
 }

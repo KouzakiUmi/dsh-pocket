@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "New chat on every run",
+  "scheduleSpacing": "At least {seconds} seconds between new chats",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "Pause task",
+  "scheduleResume": "Resume task",
+  "scheduleClearEnded": "Clear ended tasks",
+  "scheduleClearEndedHint": "Permanently delete all ended tasks and their history on this host? Paused tasks will be kept.",
+  "scheduleCreating": "Creating task"
+}

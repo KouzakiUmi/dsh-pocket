@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "Carpetas del espacio de trabajo",
+  "workspaceDirectoriesHint": "La carpeta principal es el directorio de trabajo predeterminado. Los chats que usan este entorno aplicarán los cambios en el siguiente turno. Quitar una carpeta conserva sus archivos.",
+  "workspaceMainDirectory": "Carpeta principal",
+  "workspaceMakeMain": "Establecer como principal",
+  "workspaceAddDirectory": "Añadir carpeta",
+  "workspaceDirectoriesInvalid": "Comprueba que cada carpeta esté disponible y aparezca solo una vez.",
+  "workspaceDirectoriesChanged": "La lista cambió en otro lugar. Vuelve a abrirla para continuar.",
+  "workspaceExecHosts": "Equipos de ejecución remota",
+  "workspaceExecHostHint": "Usar este equipo para ejecutar comandos y acceder a archivos en nuevos chats"
+}

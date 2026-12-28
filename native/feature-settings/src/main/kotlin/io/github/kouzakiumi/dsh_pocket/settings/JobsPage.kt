@@ -103,7 +103,7 @@ fun SessionJobsOverview(state: SessionJobs, s: L10n, openList: () -> Unit) {
         SessionOverviewCard(s.featuresJobs, if (live > 0) s.botsRunningCount(live.toLong()) else null,
             openList, "overview-jobs") {
             for (job in jobs.take(3)) {
-                DshSettingsRow(job.label.ifBlank { s.featuresJobs }, Modifier.testTag("overview-job|" + job.id),
+                DshSettingsRow(job.displayName.ifBlank { s.featuresJobs }, Modifier.testTag("overview-job|" + job.id),
                     subtitle = job.summary(s), leading = {
                         io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph(0xe04d)
                     }, onClick = {
@@ -184,7 +184,7 @@ private fun JobGroup(title: String, jobs: List<BackgroundJob>, s: L10n, open: (B
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(job.label.ifBlank { s.featuresJobs }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(job.displayName.ifBlank { s.featuresJobs }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(job.summary(s), style = MaterialTheme.typography.bodySmall,
                             color = if (job.status == "failed") DshThemeTokens.colors.danger else muted,
                             maxLines = 3, overflow = TextOverflow.Ellipsis)

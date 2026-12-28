@@ -1,6 +1,6 @@
 {
   "mcpAddTitle": "添加 MCP 服务器",
-  "mcpImport": "从 Codex / Claude Code 导入",
+  "mcpImport": "从其他应用导入",
   "mcpOff": "已关闭",
   "mcpUnrecognized": "无法识别的配置，只能在主机上改",
   "mcpNotEditable": "这个服务器由连接器提供，不能在这里改",
@@ -85,6 +85,7 @@
       }
     }
   },
+  "mcpImportHeld": "这个文件中的 MCP 服务器都已添加",
   "mcpImportEmpty": "里面没有 MCP 服务器",
   "mcpImportAction": "导入 {count} 个",
   "@mcpImportAction": {

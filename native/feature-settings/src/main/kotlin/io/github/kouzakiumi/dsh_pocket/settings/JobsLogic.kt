@@ -29,7 +29,10 @@ internal data class BackgroundJob(
     val exitCode: Long? = null,
     val progress: String? = null,
     val detail: String? = null,
+    val description: String? = null,
+    val attached: Boolean = false,
 ) {
+    val displayName get() = description?.takeIf { it.isNotBlank() } ?: label
     val live get() = status == "running" || status == "stopping"
 
     fun matches(other: BackgroundJob) =
@@ -66,6 +69,7 @@ internal data class BackgroundJob(
                 id, row["label"].presetString() ?: id, row["status"].presetString() ?: "running",
                 row["kind"].presetString() ?: "bash", row["startedAt"].jobNumber(), row["finishedAt"].jobNumber(),
                 row["exitCode"].jobNumber(), row["progress"].presetString(), row["detail"].presetString(),
+                row["description"].presetString(), row["attached"] == JsonPrimitive(true),
             )
         }
     }
@@ -185,7 +189,7 @@ internal class JobsClient(private val host: PresetHost, val sessionId: String) {
     suspend fun watch(update: (List<BackgroundJob>) -> Unit) {
         stream("job/list", null, update) { frame ->
             val rows = frame["jobs"] as? JsonArray ?: throw DshProtocolException("Invalid job list")
-            rows.mapNotNull { BackgroundJob.parse(it) }
+            rows.mapNotNull { BackgroundJob.parse(it)?.takeUnless { job -> job.attached } }
                 .sortedWith(compareByDescending<BackgroundJob> { it.live }.thenByDescending { it.started })
         }
     }

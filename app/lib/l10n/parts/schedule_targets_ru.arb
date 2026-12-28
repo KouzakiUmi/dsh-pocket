@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "Новый чат при каждом запуске",
+  "scheduleSpacing": "Между созданием чатов должно пройти не менее {seconds} с",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "Приостановить задачу",
+  "scheduleResume": "Возобновить задачу",
+  "scheduleClearEnded": "Удалить завершённые задачи",
+  "scheduleClearEndedHint": "Удалить все завершённые задачи на этом хосте вместе с историей запусков без возможности восстановления? Приостановленные задачи останутся.",
+  "scheduleCreating": "Создание задачи"
+}

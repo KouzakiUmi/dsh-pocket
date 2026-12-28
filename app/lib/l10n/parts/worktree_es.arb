@@ -1,0 +1,21 @@
+{
+  "worktreeBase": "Rama base",
+  "worktreeName": "Nombre de rama nueva (vacío para generar)",
+  "worktreeUse": "Iniciar en un árbol de trabajo",
+  "worktreeCancel": "Cancelar la solicitud y ejecutar en el proyecto original",
+  "worktreeLeave": "Continuar en el proyecto original",
+  "worktreeRestore": "Restaurar árbol de trabajo",
+  "worktreeStop": "Detener creación",
+  "worktreeMissing": "Falta el árbol de trabajo",
+  "worktreeCreating": "Preparando árbol de trabajo",
+  "worktreePending": "Usar un árbol de trabajo en el siguiente turno",
+  "worktreeWaiting": "Un mensaje espera al árbol de trabajo",
+  "worktreeUnavailable": "No hay un árbol de trabajo de Git disponible aquí",
+  "worktreeFailed": "Falló la operación del árbol de trabajo",
+  "worktreeFetched": "Usar la rama ya descargada",
+  "worktreeBlocked": "Los permisos no permiten crear un árbol de trabajo aquí",
+  "worktreeCleanupFailed": "Chat archivado, pero falló la limpieza del árbol de trabajo",
+  "worktreeNameTaken": "El nombre de rama ya existe",
+  "worktreeInvalidName": "Nombre de rama no válido",
+  "worktreeSearch": "Buscar ramas"
+}

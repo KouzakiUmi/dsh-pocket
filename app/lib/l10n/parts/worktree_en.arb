@@ -1,0 +1,21 @@
+{
+  "worktreeBase": "Base branch",
+  "worktreeName": "New branch name (blank for automatic)",
+  "worktreeUse": "Start in a worktree",
+  "worktreeCancel": "Cancel the request and run in the original project",
+  "worktreeLeave": "Continue in the original project",
+  "worktreeRestore": "Restore worktree",
+  "worktreeStop": "Stop creation",
+  "worktreeMissing": "Worktree missing",
+  "worktreeCreating": "Preparing worktree",
+  "worktreePending": "Use a worktree on the next turn",
+  "worktreeWaiting": "A message is waiting for the worktree",
+  "worktreeUnavailable": "No Git worktree available in this directory",
+  "worktreeFailed": "Worktree action failed",
+  "worktreeFetched": "Use fetched branch",
+  "worktreeBlocked": "Current permissions prevent worktree creation here",
+  "worktreeCleanupFailed": "Chat archived, but worktree cleanup failed",
+  "worktreeNameTaken": "Branch name already exists",
+  "worktreeInvalidName": "Invalid branch name",
+  "worktreeSearch": "Search branches"
+}
