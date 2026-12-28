@@ -1359,7 +1359,7 @@ class AgentController(
                 // A reset replaces the attachment ticket above. Bind the new read to
                 // that ticket, never replay unfiltered command names from the log.
                 if (reset) syncCommands(owner, publish = false)
-                if (push.events.commandInventoryChanged()) mutable.value.chat?.let { refreshCommands(owner, it) }
+                if (reset || push.events.commandInventoryChanged()) mutable.value.chat?.let { refreshCommands(owner, it) }
             }
             is AgentPush.Closed -> {
                 if (push.key != chat.key) return

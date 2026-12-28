@@ -382,6 +382,24 @@ class AgentControllerTest {
         assertEquals("safe", chat.capabilities.commands.single().name)
     }
 
+    @Test fun standaloneResetReissuesThePendingCommandReadAndKeepsAnExplicitWithdrawal() {
+        open()
+        val changed = """{"type":"commands.changed"}"""
+        replies["commands"] = { """{"commands":[{"name":"rev"}]}""" }
+        pushes.tryEmit(events(changed))
+        assertEquals("rev", chat.capabilities.commands.single().name)
+        val pending = CompletableDeferred<String>()
+        replies["commands"] = { pending.await() }
+        pushes.tryEmit(events(changed))
+        replies["commands"] = { """{"commands":[]}""" }
+        pushes.tryEmit(events("""{"type":"session.reset"}""", """{"type":"session.ready"}"""))
+        assertEquals(3, ops("commands"))
+        assertTrue(chat.capabilities.commandsDeclared)
+        assertTrue(chat.capabilities.commands.isEmpty())
+        pending.complete("""{"commands":[{"name":"retired"}]}""")
+        assertTrue(chat.capabilities.commands.isEmpty())
+    }
+
     @Test fun onlyTheLatestCommandInventoryOnTheSameAttachmentIsApplied() {
         open()
         val changed = """{"type":"commands.changed"}"""
