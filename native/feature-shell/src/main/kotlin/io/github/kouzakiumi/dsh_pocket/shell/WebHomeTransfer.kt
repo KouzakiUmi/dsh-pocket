@@ -50,11 +50,19 @@ internal class WebHomeTransfer {
 
     fun pause() { active = false }
 
-    fun newConversation() {
-        check(web && active)
-        pending = null
-        visit = WebVisit(null, newChat = true)
+    var workspaceInNative by mutableStateOf(false)
+        private set
+
+    /** No Web or relay bridge can target a workspace. Retire its visit before opening the
+     * native composer and forget the previous selection, including a pending Web report. */
+    fun workspaceDraft(state: ChatViewState) {
+        if (!web) return
+        workspaceInNative = true
+        start(false, null, {}, {})
+        state.select(null)
     }
+
+    fun resumeWebChoice() { workspaceInNative = false }
 
     fun navigate(id: String) {
         check(web && active)

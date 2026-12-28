@@ -110,6 +110,39 @@ class ChatHostModelTest {
         assertFalse(ComposerReplyPrompts().locked("first", 7))
     }
 
+    @Test fun engineChoiceRejectsDisabledAndRetiredClicksWithoutOverwritingTheCurrentLogin() {
+        var disabled = setOf("a")
+        val writes = mutableListOf<String?>()
+        val choice = ChatEngineChoice("a", { disabled }) { writes += it }
+        assertNull(choice.selected)
+        assertNull(ChatEngineChoice("acp:gemini").selected)
+        assertFalse(choice.select("acp:gemini"))
+        assertFalse(choice.select("a"))
+        assertFalse(choice.select("b") { false })
+        assertTrue(writes.isEmpty())
+        assertTrue(choice.select("b"))
+        assertTrue(choice.select("b"))
+        assertFalse(choice.select(null) { false })
+        choice.reconcile(setOf("b")) // old refresh, this backend is enabled again
+        assertEquals("b", choice.selected)
+        disabled = setOf("b")
+        choice.reconcile(disabled)
+        assertNull(choice.selected)
+        assertEquals(listOf("b", null), writes)
+    }
+
+    @Test fun independentEngineChoicesDoNotShareAManualLoginOrTrustCachedSignInHints() {
+        val first = ChatEngineChoice()
+        val next = ChatEngineChoice()
+        val stale = AgentBackendInfo("acp:a", "A", true, true, auth = "missing")
+        assertTrue(first.select(stale.id))
+        assertEquals(stale.id, first.selected)
+        assertNull(next.selected)
+        assertTrue(next.select("other"))
+        assertTrue(first.select(null))
+        assertEquals("other", next.selected)
+    }
+
     @Test fun reviewCacheHonorsHostKindAndStoresLabelsWithoutLongLivedAuthenticationState() {
         assertEquals("agent_known.local.local", knownAgentKey("local:local"))
         assertEquals("agent_known.ssh.box:2022", knownAgentKey("ssh:box:2022"))

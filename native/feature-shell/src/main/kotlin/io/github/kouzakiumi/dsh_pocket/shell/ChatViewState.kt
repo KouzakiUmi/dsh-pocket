@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderLayout
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeSeen
+import io.github.kouzakiumi.dsh_pocket.chat.chatEnginePreferenceKey
+import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -120,6 +122,36 @@ internal fun parentFolder(path: String): String? {
 // accepted sign-out, even if the previous Navigation entry has since been destroyed.
 internal val viewPrefsLock = Mutex()
 
+/** Shared by the drawer, live chooser and settings in one authenticated login.
+ * Unknown loopback identities keep only an in-memory choice. */
+internal class ChatEngineChoice(
+    initial: String? = null,
+    private val disabled: () -> Set<String> = { emptySet() },
+    private val persist: (String?) -> Unit = {},
+) {
+    private fun eligible(id: String): Boolean = id.isNotBlank() && id.none(Char::isISOControl) &&
+        id != "acp:gemini" && id !in disabled()
+
+    var selected by mutableStateOf(initial?.takeIf(::eligible))
+        private set
+
+    fun select(id: String?, current: () -> Boolean = { true }): Boolean {
+        if (id != null && !eligible(id)) return false
+        if (!current()) return false
+        if (selected != id) {
+            selected = id
+            persist(id)
+        }
+        return true
+    }
+
+    fun reconcile(unavailable: Set<String>) {
+        val id = selected ?: return
+        // A delayed directory read must not undo a later re-enable and selection.
+        if (id in unavailable && id in disabled()) select(null)
+    }
+}
+
 internal class ChatViewPersistence private constructor(
     private val owner: ChatViewPrefs?,
     private val scope: CoroutineScope,
@@ -132,9 +164,13 @@ internal class ChatViewPersistence private constructor(
     times: Map<String, Instant> = emptyMap(),
     seenJson: String? = null,
     val pendingSetup: PendingChatSetups = PendingChatSetups(),
+    engineId: String? = null,
+    disabledAgents: () -> Set<String> = { emptySet() },
+    writeEngine: (String?) -> Boolean = { true },
     writeDrawer: (String, String) -> Boolean = { _, _ -> true },
     writeReplies: (ReplyIndex) -> Boolean = { true },
 ) {
+    val engine = ChatEngineChoice(engineId, disabledAgents) { id -> save { writeEngine(id) } }
     val seen = ChatHomeSeen(seenJson) { value -> save { writeDrawer("seen", value) } }
     private var writeTimes: Job? = null
     val folders = ChatFolderStore(layout, times,
@@ -216,9 +252,16 @@ internal class ChatViewPersistence private constructor(
                             if (time > 0) put(id, Instant.ofEpochMilli(time))
                         }
                     }
+                    val engineKey = chatEnginePreferenceKey(kind, profile)
+                    val availability = AgentAvailability(store, kind, profile)
                     ChatViewPersistence(target, scope, target.loadWorkspace(), target.loadSelection(),
                         "$kind:$profile", target.loadDrafts(), replies,
                         ChatFolderLayout.decode(readDrawer("view")), times, readDrawer("seen"),
+                        engineId = runCatching { store.string(engineKey) }.getOrNull(),
+                        disabledAgents = availability::disabledBackends,
+                        writeEngine = { id -> runCatching {
+                            if (id == null) store.remove(engineKey) else store.putString(engineKey, id)
+                        }.getOrDefault(false) },
                         pendingSetup = PendingChatSetups.load(store, kind, profile), writeDrawer = { key, value ->
                             runCatching { store.putString("drawer.$key.$kind.$profile", value) }.getOrDefault(false)
                         }) { index ->

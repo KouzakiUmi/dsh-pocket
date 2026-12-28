@@ -464,6 +464,11 @@ private fun HostDestinations(
             dismissButton = { TextButton(onClick = { model.finishEntry(delivery) }) { Text(strings.commonCancel) } },
         )
     }
+    // A targeted workspace draft belongs to this login. The user's Web preference survives it.
+    val useWeb = options.webHome && !model.workspaceInNative
+    LaunchedEffect(carrier, options.webHome) {
+        if (!options.webHome) model.resumeWebChoice(carrier)
+    }
     val firstPage = remember(menu?.page) { menu?.page?.menuRoute() ?: ChatListRoute() }
     val motion = LocalPageMotion.current
     val destinations: NavGraphBuilder.() -> Unit = {
@@ -478,7 +483,7 @@ private fun HostDestinations(
             val memberBack: (() -> Unit)? = if (member == null) null else ({
                 if (nav.currentBackStackEntry === pageEntry) back()
             })
-            val webHome = options.webHome && member == null
+            val webHome = useWeb && member == null
             var routeLeaving by remember { mutableStateOf(false) }
             fun openDestination(route: Any) {
                 if (model.carrier !== carrier || nav.currentDestination?.hasRoute<ChatListRoute>() != true) return
@@ -612,8 +617,13 @@ private fun HostDestinations(
                     ChatListContent(
                         visits = shell.visits, updates = shell.updates, botAlerts = botAlerts, memberBack = memberBack,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
-                        webHome = options.webHome,
-                        onSwitchWeb = { shell.change { interfaceMode(!options.webHome) } },
+                        webHome = useWeb,
+                        onSwitchWeb = {
+                            if (model.owns(carrier)) {
+                                if (options.webHome && model.workspaceInNative) model.resumeWebChoice(carrier)
+                                else shell.change { interfaceMode(!options.webHome) }
+                            }
+                        },
                         reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
                         onSettings = {
@@ -1136,7 +1146,7 @@ private fun HostDestinations(
         }
         composable<WorkspacesPage> { entry ->
             fun current() = nav.currentBackStackEntry === entry && model.owns(carrier)
-            val web = options.webHome && nav.previousBackStackEntry?.let { previous ->
+            val web = useWeb && nav.previousBackStackEntry?.let { previous ->
                 previous.destination.hasRoute<ChatListRoute>() && previous.toRoute<ChatListRoute>().hiveSession != null
             } != true
             if (!model.agentOnly) LifecycleStartEffect(model, web) {
@@ -1248,7 +1258,7 @@ private fun HostDestinations(
                 onDeleteArchived = archiveDeletion(model, carrier, strings))
         }
     }
-    WithWebHomeLaunch(model, carrier, options.webHome, ::returnToChat) {
+    WithWebHomeLaunch(model, carrier, useWeb, ::returnToChat) {
         NavHost(nav, startDestination = firstPage,
             enterTransition = { motion.enter(pop = false) },
             exitTransition = { motion.exit(pop = false) },
@@ -1607,26 +1617,16 @@ private fun ChatListContent(
             covered = editing != null || managing || chooseWorkspace || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
         val catalogueOpen = features && details == null && !managing
-        // In-place external agent engine selection (agent_backend_state.dart key format). No inner
-        // route is pushed; Back with the drawer open closes the drawer, Back to root chat stays put.
-        val engineAppContext = LocalContext.current.applicationContext
+        // A drawer tap is an explicit in-place switch. Cached sign-in hints may be stale.
         val carrier = model.carrier
-        val enginePrefs = remember { FlutterSharedPrefsStore(engineAppContext) }
-        val hostKey = model.chatView?.hostId
-        val enginePrefKey = remember(hostKey, model.hostKind) {
-            if (hostKey != null && ':' in hostKey) chatEnginePreferenceKey(hostKey.substringBefore(':'), hostKey.substringAfter(':'))
-            else chatEnginePreferenceKey(model.hostKind, "default")
-        }
-        var engineChoice by remember(carrier, enginePrefKey) {
-            mutableStateOf(enginePrefs.string(enginePrefKey)?.takeIf { it.isNotBlank() })
-        }
-        fun selectEngine(id: String?) {
-            if (engineChoice == id) return
-            engineChoice = id
-            if (id == null) enginePrefs.remove(enginePrefKey) else enginePrefs.putString(enginePrefKey, id)
-            closePanels()
-        }
         val agentSocket = model.agentCarrier
+        val engineChoice = view.engine.selected.takeIf { agentSocket != null }
+        fun selectEngine(id: String?) {
+            if (carrier == null || (id != null && agentSocket == null)) return
+            if (view.engine.select(id) {
+                    model.owns(carrier) && model.chatView === view && model.agentCarrier === agentSocket
+                }) closePanels()
+        }
         val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
         var liveAgentSessions by remember(carrier) {
             mutableStateOf(emptyList<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>())
@@ -1903,7 +1903,8 @@ private fun ChatListContent(
                                     EmbeddedAgentSurface(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
                                         backendId = chosenEngine, strings = strings,
-                                        current = { model.owns(selectedHost) && engineChoice == chosenEngine },
+                                        current = { model.owns(selectedHost) && model.chatView === view &&
+                                            model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine },
                                         onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
                                         openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
                                     )

@@ -231,6 +231,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (host === source && owns(carrier)) {
             if (source.detected == null) source.detected = stored
             source.disabled = disabled
+            source.view.engine.reconcile(disabled)
         }
     }
 
@@ -590,6 +591,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     val webVisit get() = host?.home?.visit
+    val workspaceInNative get() = host?.home?.workspaceInNative == true
+    fun resumeWebChoice(carrier: DshCarrier) {
+        host?.takeIf { owns(carrier) }?.home?.resumeWebChoice()
+    }
 
     fun webSession(source: DshCarrier, page: WebVisit, id: String?) {
         val owner = directoryHost ?: return
@@ -792,11 +797,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (actions !== workspaceActions || status != ChatHomeStatus.Ready || workspaceFailed ||
             source.newChat.busy || row !in workspace?.workspaces.orEmpty()) return false
         filterWorkspace(actions, row.workspaceId)
-        if (source.home.web) {
-            source.home.newConversation()
-            source.view.state.select(null)
-            syncViewedNotificationTarget()
-        } else showNewChat(selection)
+        // The Web newSession message has no workspace field, and relay cannot consume it.
+        // Use the actual DSH draft without changing the interface preference or starting a reader.
+        source.view.engine.select(null)
+        source.home.workspaceDraft(source.view.state)
+        showNewChat(selection)
+        syncViewedNotificationTarget()
         return true
     }
 

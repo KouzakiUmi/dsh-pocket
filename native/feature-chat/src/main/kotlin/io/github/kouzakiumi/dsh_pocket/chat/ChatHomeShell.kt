@@ -353,7 +353,7 @@ fun ChatHomeShell(
                 onOpenSession(it)
             },
             onSessionLongPress = onSessionLongPress,
-            onManageWorkspaces = onManageWorkspaces,
+            onManageWorkspaces = leave(onManageWorkspaces),
             onNewSession = {
                 closeDrawer()
                 onNewSession(state.workspaceId)
@@ -376,7 +376,12 @@ fun ChatHomeShell(
             onSettingsSearch = leave(onSettingsSearch),
             onOpenFeatures = leave(onOpenFeatures),
             onAddWorkspace = onAddWorkspace,
-            onWorkspaceLongPress = onWorkspaceLongPress,
+            onWorkspaceLongPress = onWorkspaceLongPress?.let { open ->
+                { row ->
+                    closeDrawer()
+                    open(row)
+                }
+            },
             engineOptions = engineOptions,
             engineChosenId = engineChosenId,
             engineTones = engineTones,

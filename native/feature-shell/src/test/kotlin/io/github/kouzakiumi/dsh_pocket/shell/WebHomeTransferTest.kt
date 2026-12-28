@@ -52,22 +52,41 @@ class WebHomeTransferTest {
         assertEquals(listOf("other"), writes)
     }
 
-    @Test fun workspaceNewConversationCreatesOneFreshVisitAndRetiresThePreviousPage() {
+    @Test fun workspaceDraftRetiresWebAndKeepsItsFilterUntilTheUserReturnsToWeb() {
         val home = WebHomeTransfer()
         home.start(true, null, {}, {})
         home.resolve(state, rows, registry)
         val previous = requireNotNull(home.visit)
-        home.newConversation()
-        state.select(null)
-        val draft = requireNotNull(home.visit)
-        assertNotSame(previous, draft)
-        assertTrue(draft.newChat)
-        assertNull(draft.session)
+        home.report(previous, "other", state, rows, null)
+        state.filter("target")
+        home.workspaceDraft(state)
+        assertTrue(home.workspaceInNative)
+        assertFalse(home.web)
+        assertNull(home.visit)
         assertFalse(home.report(previous, "other", state, rows, registry))
-        home.resolve(state, rows, registry)
-        assertSame(draft, home.visit)
-        assertNull(draft.session)
+        home.start(false, null, { fail() }, { fail() })
+        assertNull(state.takeRestore(rows, registry))
+        assertEquals("target", state.prefs.selected)
         assertEquals(listOf<String?>(null), writes)
+        home.resumeWebChoice()
+        assertFalse(home.workspaceInNative)
+        home.start(true, "created-in-target", {}, { fail() })
+        assertEquals("created-in-target", home.visit?.session)
+        assertFalse(home.report(previous, "main", state, rows, registry))
+    }
+
+    @Test fun workspaceDraftDoesNotDependOnAnExistingPageOrChangeNativeOnlyNavigation() {
+        val native = WebHomeTransfer()
+        native.start(false, null, {}, {})
+        native.workspaceDraft(state)
+        assertFalse(native.workspaceInNative)
+        val home = WebHomeTransfer()
+        home.start(true, null, {}, {})
+        assertNull(home.visit)
+        home.workspaceDraft(state)
+        assertTrue(home.workspaceInNative)
+        assertNull(home.visit)
+        assertFalse(home.web)
     }
 
     @Test fun coldWebLaunchWaitsForTheHostAndDoesNotClickNewChat() {
