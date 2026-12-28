@@ -1,5 +1,12 @@
 # 2.3.31 · Android 原生版本
 
+## 2026-12-29 · 发布后的 Agent 与设置核查
+
+- 已发布的 [2.3.31](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.31%2B12290041) 对应远端 `63c1c064cc`。后续 Agent、文件、图标、主题与设置修改只在本地 main。代码合入点 `9519afd36e`，审计合入点 `1ea32c69d5`。没有将本批推到远端或安装到用户手机。
+- [执行方案和分批验收](docs/design/agent-and-settings-ux.md) 记录提交、设备和未覆盖场景。详细入口见 [聊天渲染和控制](docs/design/code-syntax-audit.md)、[账号渠道和清单](docs/design/agent-credentials-and-inventory-audit.md)、[图标与页面](docs/design/icon-audit.md)。主题工作室调色板可调整六类语法颜色。Flutter 对照版本使用主题包保存预设。
+- Windows 六模块单测通过 1,733 项，跳过一项符号链接用例。最后代码版本在隔离 Android 11 与 Android 17 模拟器分别通过 7 项账号及终端回归、3 项跨页回归，覆盖旧按钮、渠道、预填、文件导航、两侧滑动和 Agent 返回保留草稿。三组临时工作树与分支已核对清理，原有工作树未动。Android 17 已恢复密度并关闭，临时 Android 11 已删除。
+- 远端 CI 和真实账号、Kiro 冷启动、图片源、小米快捷方式手势仍待核查。手机只做轻量检查，重型验证交给 CI。下次发布前更新根目录发布说明。
+
 ## 2026-12-29 · 基础交互对账
 
 - 本次发布包含下方 2.3.30 发布后已集成的启动、历史恢复和工作区修复。已复查全部分支、工作树和两端远端引用，保留其他工作树的原有修改。手机只做轻量检查，重型验证交给 CI。
