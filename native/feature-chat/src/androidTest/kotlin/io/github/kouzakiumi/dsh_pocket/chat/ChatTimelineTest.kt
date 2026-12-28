@@ -478,6 +478,40 @@ class ChatTimelineTest {
         rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
     }
 
+    @Test fun expandedReadShowsNumberedLiteralCodeAndRetainsTheOriginalToolText() {
+        val text = "42: # literal\n43:   print(42)"
+        val read = ToolChatItem("src", "read", """{"file_path":"file.py"}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart(text)))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(read), buildChatTimelineLabels(L10n.of(L10nLocale.Zh)))
+            }
+        }
+        rule.onNodeWithTag("chat_item-tsrc-tool").performClick()
+        rule.onNodeWithText("python").assertExists()
+        rule.onNodeWithText("42  # literal\n43    print(42)").assertExists()
+        rule.onNodeWithTag("markdown_code_copy").assertExists()
+        rule.onNodeWithText(text).assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-tsrc-code-wire").performScrollTo().performClick()
+        rule.onNodeWithText(text).assertExists()
+    }
+
+    @Test fun commandOutputShowsDiffRowsAndLiteralAnsiTextInsteadOfMarkdown() {
+        val patch = "@@ -4 +4 @@\n-old\n+new"
+        val output = "\u001b[31m# heading\u001b[0m"
+        val items = listOf(
+            ToolChatItem("patch", "bash", "{}", ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(patch))),
+            ToolChatItem("log", "bash", "{}", ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(output))),
+        )
+        rule.setContent { DshTheme(darkTheme = false) { ChatTimeline(items, labels()) } }
+        rule.onNodeWithTag("chat_item-tpatch-tool").performClick()
+        rule.onNodeWithTag("markdown_code_diff").assertExists()
+        rule.onNodeWithText(patch).assertExists()
+        rule.onNodeWithTag("chat_item-tlog-tool").performScrollTo().performClick()
+        rule.onNodeWithText("# heading").assertExists()
+        rule.onNodeWithText(output).assertDoesNotExist()
+    }
+
     @Test fun expandedCommandYieldsToTheFollowingToolAtTheEndOfItsOutput() {
         val output = (1..50).joinToString("\n") { "long command output line number " + it }
         val items = listOf(

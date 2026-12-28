@@ -606,6 +606,7 @@ private fun AnnotatedString.Builder.appendInlines(
 internal fun MarkdownCodeBlock(
     block: MarkdownBlock.CodeBlock,
     labels: ChatMarkdownLabels,
+    firstLine: Int? = null,
 ) {
     val colors = DshThemeTokens.colors
     val style = DshThemeTokens.style
@@ -749,13 +750,33 @@ internal fun MarkdownCodeBlock(
                     .horizontalScroll(rememberScrollState())
                     .padding(DshSpace.md)
             }
-            if (diff) ChatCodeDiff(block.code, wrap, codeTextStyle) else Text(
-                text = highlighted,
-                style = codeTextStyle,
-                softWrap = wrap,
-                modifier = codeModifier,
-            )
+            if (diff) ChatCodeDiff(block.code, wrap, codeTextStyle) else {
+                // Add the source positions after highlighting. Copy still gets block.code,
+                // and a wrapped continuation never acquires an extra line number.
+                val lines = remember(highlighted, firstLine, colors.lineNumberFg) {
+                    if (firstLine == null) highlighted
+                    else numberedCode(highlighted, firstLine, colors.lineNumberFg)
+                }
+                Text(
+                    text = lines, style = codeTextStyle, softWrap = wrap,
+                    modifier = if (firstLine == null) codeModifier else codeModifier.testTag("markdown_numbered_code"),
+                )
+            }
         }
+    }
+}
+
+internal fun numberedCode(code: AnnotatedString, first: Int, ink: Color): AnnotatedString = buildAnnotatedString {
+    val width = (first + code.text.count { it == '\n' }).toString().length
+    val number = SpanStyle(color = ink)
+    var start = 0
+    var line = first
+    for (end in 0..code.length) {
+        if (end < code.length && code[end] != '\n') continue
+        if (start != 0) append('\n')
+        withStyle(number) { append((line++).toString().padStart(width) + "  ") }
+        append(code, start, end)
+        start = end + 1
     }
 }
 

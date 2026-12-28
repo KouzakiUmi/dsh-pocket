@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -607,8 +608,12 @@ private fun ToolMessage(
                 if (brokenCard && language != null) {
                     Text(language.plugViewInvalid, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                val arguments = plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: item.arguments
-                if (arguments.isNotBlank()) {
+                val preview = remember(item, plan, pluginCard, changes) {
+                    if (plan == null && pluginCard == null) item.codePreview(output.text, changes) else null
+                }
+                val path = preview?.path?.takeIf { labels.visualStrings != null && item.name != "apply_patch" }
+                val arguments = plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: path ?: item.arguments
+                if (arguments.isNotBlank() && arguments != "{}") {
                     BoundedMessage(arguments, labels) {
                         Text(
                             text = arguments,
@@ -629,9 +634,18 @@ private fun ToolMessage(
                     BoundedMessage(plan.result, labels) {
                         SelectionContainer { Text(plan.result, style = MaterialTheme.typography.bodySmall) }
                     }
-                } else if (output.text.isNotBlank()) {
+                } else if (output.text.isNotBlank() && preview?.replacesResult != true) {
                     BoundedMessage(output.text, labels) {
-                        ChatMarkdown(
+                        if (output.code || item.name == "apply_patch" || item.status == ToolStatus.FAILED) {
+                            val colors = DshThemeTokens.colors
+                            val ink = if (item.status == ToolStatus.FAILED) colors.danger else colors.codeWellFg
+                            val literal = remember(output.text, ink, colors.ansi) {
+                                SessionOutputText.parseAnsi(output.text, ink.toArgb(), colors.ansi.map { it.toArgb() }.toIntArray())
+                            }
+                            SelectionContainer {
+                                Text(literal, color = ink, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
+                            }
+                        } else ChatMarkdown(
                             labels = labels.markdown,
                             text = output.text,
                             modifier = Modifier.fillMaxWidth(),
@@ -641,18 +655,25 @@ private fun ToolMessage(
                         )
                     }
                 }
-                if (plan != null && labels.visualStrings != null &&
-                    (plan.arguments.isNotBlank() || plan.result.isNotBlank() || plan.receipt != null)) {
+                if (preview != null) {
+                    BoundedMessage(preview.block.code, labels) {
+                        SelectionContainer { MarkdownCodeBlock(preview.block, labels.markdown, preview.firstLine) }
+                    }
+                }
+                val originalArgs = path != null || plan?.arguments?.isNotBlank() == true
+                val originalResult = plan?.result?.isNotBlank() == true ||
+                    (preview?.replacesResult == true && output.text.isNotBlank() && preview.block.code != output.text)
+                if (labels.visualStrings != null && (originalArgs || originalResult || plan?.receipt != null)) {
                     val strings = labels.visualStrings
                     var original by rememberSaveable(itemKey) { mutableStateOf(false) }
                     TextButton(onClick = { timeline.holdExpansion(); original = !original },
-                        modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-plan-wire")) {
+                        modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-" + if (plan != null) "plan-wire" else "code-wire")) {
                         Text(if (original) labels.collapse else strings.chatViewOriginal)
                     }
                     if (original) for ((name, raw) in listOf(
-                        strings.chatParameters to item.arguments.takeIf { plan.arguments.isNotBlank() },
-                        strings.chatResult to item.resultText.takeIf { plan.result.isNotBlank() },
-                        strings.timelineTaskReceipt to plan.receipt,
+                        strings.chatParameters to item.arguments.takeIf { originalArgs },
+                        strings.chatResult to item.resultText.takeIf { originalResult },
+                        strings.timelineTaskReceipt to plan?.receipt,
                     )) {
                         if (raw.isNullOrBlank()) continue
                         Text(name, style = MaterialTheme.typography.labelMedium)

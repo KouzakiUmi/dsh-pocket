@@ -14,6 +14,16 @@ import org.junit.Test
 
 class ChatMarkdownHighlightTest {
 
+    @Test fun numberingStartsAtTheReadOffsetAndKeepsBlankLinesAndSyntaxColours() {
+        val source = highlightCode("val x = 1\n\nval y = 2", "kotlin", null, false)
+        val shown = numberedCode(source, 9, Color.Gray)
+        assertEquals(" 9  val x = 1\n10  \n11  val y = 2", shown.text)
+        assertEquals(Color.Gray, colorAt(shown, 1))
+        assertEquals(colorAt(source, 0), colorAt(shown, 4))
+        assertEquals(colorAt(source, 0), colorAt(shown, shown.text.lastIndexOf("val")))
+        assertEquals("val x = 1\n\nval y = 2", source.text)
+    }
+
     private fun colorAt(span: AnnotatedString, index: Int): Color? =
         span.spanStyles.lastOrNull { it.start <= index && index < it.end }?.item?.color
 

@@ -404,6 +404,74 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
     return grouped.values.toList()
 }
 
+/** A presentation of the loaded payload only. A read path is never opened or resolved here. */
+internal class ToolCodePreview(
+    val block: MarkdownBlock.CodeBlock,
+    val path: String? = null,
+    val firstLine: Int? = null,
+    val replacesResult: Boolean = false,
+)
+
+private fun String.looksLikeUnifiedDiff(): Boolean {
+    var file = false
+    var change = false
+    for (line in lineSequence()) {
+        if (line.startsWith("@@ -") && line.getOrNull(4)?.isDigit() == true) return true
+        if (line.startsWith("--- ") || line.startsWith("+++ ")) file = true
+        if ((line.startsWith('+') && !line.startsWith("+++")) ||
+            (line.startsWith('-') && !line.startsWith("---"))) change = true
+        if (file && change) return true
+    }
+    return false
+}
+
+internal fun ToolChatItem.codePreview(text: String, changes: List<ChatFileChange>): ToolCodePreview? {
+    if (status != ToolStatus.SUCCEEDED) return null
+    if (!needsMessageReader(text) && text.looksLikeUnifiedDiff()) {
+        return ToolCodePreview(MarkdownBlock.CodeBlock("diff", text), replacesResult = true)
+    }
+    if (name != "read" && name !in FILE_TOOLS) return null
+    val args = arguments.toJsonObjectOrNull()
+    fun metadata(key: String) = when (val source = meta) {
+        is JSONObject -> source.nonBlankString(key)
+        is Map<*, *> -> (source[key] as? String)?.takeIf { it.isNotBlank() }
+        else -> null
+    }
+    val path = (args?.nonBlankString("file_path") ?: args?.nonBlankString("path") ?: metadata("path"))
+        ?.takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
+    val hint = metadata("lang")?.takeIf { it.length <= 64 }
+    val language = path?.let(::languageForCodePath) ?: normalizeCodeLanguage(hint)
+    val content = when {
+        name == "write" -> args?.string("content")
+        name == "str_replace_editor" && args?.string("command") == "create" -> args.string("file_text")
+        else -> null
+    }
+    // Use only computed, complete hunks. A patch request alone is not proof of an applied edit.
+    // Unlike an exported patch these rows do not invent a starting line for unplaced snippets.
+    if (changes.isNotEmpty() && (content == null || meta.diffEntries().isNotEmpty()) &&
+        changes.all { file -> file.hunks.isNotEmpty() && file.hunks.all { !it.limited && it.rows.isNotEmpty() } }) {
+        val diff = buildString {
+            for (file in changes) {
+                appendLine(if (file.created) "--- /dev/null" else "--- " + file.path)
+                appendLine(if (file.deleted) "+++ /dev/null" else "+++ " + file.path)
+                file.hunks.forEachIndexed { index, hunk ->
+                    if (index > 0) appendLine("@@")
+                    hunk.rows.forEach { appendLine(it) }
+                }
+            }
+        }
+        return ToolCodePreview(MarkdownBlock.CodeBlock("diff", diff), path)
+    }
+    if (name == "read" && !needsMessageReader(text)) {
+        val window = sessionReadWindow()
+        val code = window?.lines?.joinToString("\n") ?: text.takeIf { it.isNotBlank() } ?: return null
+        return ToolCodePreview(MarkdownBlock.CodeBlock(language.orEmpty(), code), path, window?.first, true)
+    }
+    return content?.takeIf { it.isNotEmpty() }?.let {
+        ToolCodePreview(MarkdownBlock.CodeBlock(language.orEmpty(), it), path)
+    }
+}
+
 /** Use verified offsets. The original patch format defaults unplaced snippets to line one. */
 internal fun ChatFileChange.unifiedPatch(): String? {
     if (added == null || removed == null || hunks.any { it.limited || it.preview != null } ||
