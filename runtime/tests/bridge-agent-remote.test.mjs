@@ -218,6 +218,20 @@ test('a retained event above the reassembly budget fails before publishing a par
   assert.equal(hub.liveSessions().length, 1);
 });
 
+test('a close before the first read cannot hide a replay error or expose leftover frames', async () => {
+  const { hub, remote } = await fixture(), { key } = await opened(remote);
+  hub.emit(key, [{ type: 'notice', text: 'x'.repeat(16 * 1024 * 1024) }]);
+  const stream = remote.watch({ key, replayChunks: true });
+  await tick();
+  assert.equal(hub.observers(key), 1);
+  hub.end(key);
+  await assert.rejects(stream.next(), { code: 'too-large' });
+  await assert.rejects(stream.next(), { code: 'too-large' });
+  assert.equal(hub.detaches, hub.attaches);
+  await stream.return();
+  assert.equal((await stream.next()).done, true);
+});
+
 test('an already aborted call is not dispatched; an abort after dispatch does not retry', async () => {
   const { hub, remote } = await fixture(), view = await opened(remote), abort = new AbortController();
   abort.abort();

@@ -68,7 +68,9 @@ export function watchAgent(hub, key, signals = [], replayChunks = false) {
   let queuedBytes = 0, detach, replay, ended = false, failure;
   const wake = () => { for (const resolve of readers) resolve(); readers.clear(); };
   const finish = (error, drain = false) => {
-    if (ended) return;
+    // A close can arrive before the first pull validates the retained history.
+    // If that replay fails, discard the queued close and preserve the original error.
+    if (ended && !(error && replay)) return;
     ended = true;
     failure = error && remoteAgentError(error);
     if (!drain) { replay = undefined; queue.length = 0; queuedBytes = 0; }
