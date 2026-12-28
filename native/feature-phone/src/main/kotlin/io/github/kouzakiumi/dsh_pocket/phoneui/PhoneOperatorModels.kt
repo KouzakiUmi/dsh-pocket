@@ -57,6 +57,8 @@ internal class OperatorTarget(
         fun custom(profile: JsonObject, key: String?, binding: JsonObject?): OperatorTarget? {
             if (key == null || !safeKey(key) || binding == null) return null
             val protocol = ProviderProtocol.entries.singleOrNull { it.id == profile.opText("api") } ?: return null
+            // pi-ai handles Gemini sessions. The phone operator has no generateContent transport.
+            if (protocol == ProviderProtocol.Gemini) return null
             val ref = profile.opText("apiKeyEnv")?.takeIf { it.isNotBlank() } ?: return null
             val base = profile.opText("baseURL")?.trimEnd('/') ?: return null
             val uri = runCatching { URI(base) }.getOrNull() ?: return null

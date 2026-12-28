@@ -91,6 +91,11 @@ class PhoneOperatorModelsTest {
         fun target(source: String, key: String = "fixture-key") =
             OperatorTarget.custom(Json.parseToJsonElement(source).jsonObject, key, binding)
         assertEquals("https://example.test/v1/messages", target(profile)?.endpoint)
+        val gemini = profile.replace("anthropic-messages", "google-generative-ai")
+        val geminiBinding = binding.toString().replace("anthropic-messages", "google-generative-ai")
+            .replace("/v1/messages", "/v1/models")
+        assertNull(OperatorTarget.custom(Json.parseToJsonElement(gemini).jsonObject, "fixture-key",
+            Json.parseToJsonElement(geminiBinding).jsonObject))
         assertNull(target(profile.replace("example.test", "elsewhere.test")))
         assertNull(target(profile.replace("Beta", "Changed")))
         assertNull(target(profile.replace("CUSTOM_TEAM_API_KEY", "OTHER_API_KEY")))

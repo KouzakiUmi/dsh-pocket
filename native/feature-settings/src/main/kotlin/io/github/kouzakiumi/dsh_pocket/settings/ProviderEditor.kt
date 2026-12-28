@@ -55,8 +55,11 @@ internal fun ProviderEditor(
                         modifier = Modifier.fillMaxWidth().testTag("provider-url"),
                         singleLine = true, enabled = enabled, label = { Text("Base URL") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        placeholder = { Text(if (draft.protocol == ProviderProtocol.Anthropic)
-                            "https://api.example.com" else "https://api.example.com/v1") },
+                        placeholder = { Text(when (draft.protocol) {
+                            ProviderProtocol.Anthropic -> "https://api.example.com"
+                            ProviderProtocol.Gemini -> "https://generativelanguage.googleapis.com/v1beta"
+                            else -> "https://api.example.com/v1"
+                        }) },
                     )
                 }
                 DshSettingsRow(
@@ -78,11 +81,14 @@ internal fun ProviderEditor(
         item("protocol") {
             DshSettingsSection(title = s.engineProviderCompatibleProtocol) {
                 for (protocol in ProviderProtocol.entries) {
+                    if (protocol == ProviderProtocol.Gemini && state.snapshot?.supportsGemini != true) continue
                     DshSettingsRow(
                         s.providerProtocol(protocol), enabled = enabled,
                         modifier = Modifier.testTag("provider-protocol-${protocol.id}"),
                         trailing = { RadioButton(draft.protocol == protocol, null) },
-                        onClick = { controller.update(draft.copy(protocol = protocol)) },
+                        onClick = {
+                            controller.update(draft.copy(protocol = protocol, models = draft.models.map { it.forProtocol(protocol) }))
+                        },
                     )
                 }
             }
@@ -154,6 +160,7 @@ internal fun ProviderEditor(
     modelIndex?.let { index ->
         ProviderModelDialog(
             s, previous, draft.models.getOrNull(index), draft.models, { modelIndex = null },
+            protocol = draft.protocol,
         ) { model ->
             val next = draft.models.toMutableList().apply { if (index == -1) add(model) else set(index, model) }
             controller.update(draft.copy(models = next))
@@ -204,6 +211,7 @@ internal fun ProviderModelDialog(
     model: ProviderModel?,
     models: List<ProviderModel>,
     dismiss: () -> Unit,
+    protocol: ProviderProtocol = profile?.protocol ?: ProviderProtocol.Completions,
     onApply: (ProviderModel) -> Unit,
 ) {
     var id by remember { mutableStateOf(model?.id.orEmpty()) }
@@ -212,8 +220,12 @@ internal fun ProviderModelDialog(
     var output by remember { mutableStateOf(model?.maxTokens?.toString().orEmpty()) }
     val originalImages = if (model?.input.isNullOrEmpty()) profile?.acceptsImages == true else "image" in model?.input.orEmpty()
     var images by remember { mutableStateOf(originalImages) }
-    var thinking by remember { mutableStateOf(!model?.efforts.isNullOrEmpty()) }
-    var levels by remember { mutableStateOf(model?.efforts.orEmpty().ifEmpty { setOf("off", "low", "medium", "high") }) }
+    val allowed = protocol.levels
+    val configured = model?.efforts.orEmpty().intersect(allowed)
+    var thinking by remember(protocol) { mutableStateOf(configured.isNotEmpty()) }
+    var levels by remember(protocol) {
+        mutableStateOf(configured.ifEmpty { setOf("off", "low", "medium", "high").intersect(allowed) })
+    }
     var issue by remember { mutableStateOf<String?>(null) }
     fun apply() {
         val clean = id.trim()
@@ -260,7 +272,7 @@ internal fun ProviderModelDialog(
                         modifier = Modifier.testTag("provider-model-images"))
                     DshSettingsSwitchRow(s.engineModelThinking, thinking, { thinking = it },
                         modifier = Modifier.testTag("provider-model-thinking"))
-                    if (thinking) for (level in providerEfforts) {
+                    if (thinking) for (level in allowed) {
                         DshSettingsRow(s.providerEffort(level),
                             trailing = { Checkbox(level in levels, onCheckedChange = null) },
                             onClick = { levels = if (level in levels) levels - level else levels + level },

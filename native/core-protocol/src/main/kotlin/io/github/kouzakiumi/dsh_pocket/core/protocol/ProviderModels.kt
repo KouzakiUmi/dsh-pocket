@@ -8,7 +8,11 @@ import kotlinx.serialization.json.*
 enum class ProviderProtocol(val id: String, val suffix: String) {
     Completions("openai-completions", "/chat/completions"),
     Responses("openai-responses", "/responses"),
-    Anthropic("anthropic-messages", "/v1/messages");
+    Anthropic("anthropic-messages", "/v1/messages"),
+    Gemini("google-generative-ai", "/models");
+
+    val levels: List<String>
+        get() = if (this == Gemini) listOf("minimal", "low", "medium", "high", "xhigh") else providerEfforts
 
     fun normalize(raw: String): String {
         val url = raw.trim().trimEnd('/')
@@ -120,8 +124,12 @@ data class ProviderModel(
         if (efforts.any { it !in providerEfforts } || efforts == setOf("off")) failProvider(ProviderIssue.LevelRequired)
     }
 
-    /** Preserve compat, unknown fields and custom effort spellings on a models-list replacement. */
-    internal fun encode(previous: JsonObject?): JsonObject = buildJsonObject {
+    fun forProtocol(protocol: ProviderProtocol) = if (protocol == ProviderProtocol.Gemini) {
+        copy(efforts = efforts.intersect(protocol.levels))
+    } else this
+
+    /** Gemini has fixed effort names. Other adapters can preserve custom wire spellings. */
+    internal fun encode(previous: JsonObject?, protocol: ProviderProtocol? = null): JsonObject = buildJsonObject {
         previous?.forEach { (key, value) ->
             if (key !in setOf("id", "name", "contextWindow", "maxTokens", "input", "reasoningEfforts")) put(key, value)
         }
@@ -134,7 +142,7 @@ data class ProviderModel(
         if (efforts.isNotEmpty()) {
             putJsonObject("reasoningEfforts") {
                 for (level in providerEfforts) if (level in efforts) {
-                    val custom = (old as? JsonObject)?.text(level)
+                    val custom = if (protocol == ProviderProtocol.Gemini) null else (old as? JsonObject)?.text(level)
                     put(level, custom?.let(::JsonPrimitive) ?: if (level == "off") JsonNull else JsonPrimitive(level))
                 }
             }
@@ -211,6 +219,7 @@ class ProviderSnapshot internal constructor(
     val defaults: ProviderDefaults?,
     val catalog: List<ModelInfo>?,
     val subscriptions: List<ProviderSubscription> = emptyList(),
+    val supportsGemini: Boolean = false,
 ) {
     fun profile(id: String?) = profiles.singleOrNull { it.id == id }
 }

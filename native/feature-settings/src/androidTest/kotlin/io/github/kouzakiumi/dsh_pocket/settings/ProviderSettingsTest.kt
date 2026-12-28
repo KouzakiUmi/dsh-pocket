@@ -334,11 +334,25 @@ class ProviderSettingsTest {
         }
     }
 
+    @Test fun geminiModelDialogShowsOnlyGeminiEfforts() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ProviderModelDialog(L10n.forTag("en"), null, null, emptyList(), {}, ProviderProtocol.Gemini) {}
+            }
+        }
+        compose.onNodeWithTag("provider-model-thinking").performScrollTo().performClick()
+        for (level in listOf("minimal", "low", "medium", "high", "xhigh")) {
+            compose.onNodeWithTag("provider-model-level-$level").performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("provider-model-level-off").assertDoesNotExist()
+        compose.onNodeWithTag("provider-model-level-max").assertDoesNotExist()
+    }
+
     @Test fun modelDialogSplitsIntoBasicInfoTokenLimitsAndCapabilitiesGroups() {
         val strings = L10n.forTag("en")
         compose.setContent {
             DshTheme(darkTheme = false) {
-                ProviderModelDialog(strings, null, null, emptyList(), {}, {})
+                ProviderModelDialog(strings, null, null, emptyList(), {}) {}
             }
         }
         compose.waitUntil(5_000) {

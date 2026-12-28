@@ -151,6 +151,7 @@ internal fun L10n.providerProtocol(protocol: ProviderProtocol) = when (protocol)
     ProviderProtocol.Completions -> stateProviderOpenAi
     ProviderProtocol.Responses -> "Responses"
     ProviderProtocol.Anthropic -> stateProviderAnthropic
+    ProviderProtocol.Gemini -> "Gemini API"
 }
 
 internal fun L10n.providerEffort(id: String) = when (id) {
