@@ -688,17 +688,37 @@ class AgentController(
     fun stop() {
         val chat = mutable.value.chat ?: return
         val key = chat.key ?: return
-        if (chat.stopping || chat.connection != AgentConnection.Connected) return
+        if (chat.stopping || !chat.timeline.running || chat.connection != AgentConnection.Connected) return
         val owner = generation
         val target = turn
+        val warning = chat.timeline.stall
+        fun ownsTurn(live: AgentChat) = owner == generation && live.key == key && live.instanceId == chat.instanceId &&
+            live.activity.attachment === chat.activity.attachment && live.activity.inputTurn === chat.activity.inputTurn
+        fun current(): Boolean {
+            val live = mutable.value.chat ?: return false
+            return ownsTurn(live) && live.connection == AgentConnection.Connected && live.timeline.running &&
+                (warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
+        }
         updateChat(owner) { it.copy(stopping = true) }
         scope.launch {
-            write(owner) {
-                // Without a pushed target, the Host's live list still names the running turn.
-                val current = target ?: operations.list(lang).live.firstOrNull { it.key == key }?.turn
-                if (owner == generation) operations.cancel(key, current)
+            try {
+                if (!current()) return@launch
+                // A list reply can arrive after progress, a new turn, or even a new process at the same key.
+                val resolved = target ?: operations.list(lang).live.singleOrNull { it.key == key }?.turn
+                if (!current()) return@launch
+                if ((resolved == null && warning != null) ||
+                    (resolved != null && chat.instanceId != null && resolved.instanceId != chat.instanceId)) {
+                    notice(AgentNotice.SessionChanged)
+                    return@launch
+                }
+                operations.cancel(key, resolved)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (current()) notice(AgentNotice.Failed(error.message.orEmpty()))
+            } finally {
+                updateChat(owner) { if (ownsTurn(it)) it.copy(stopping = false) else it }
             }
-            updateChat(owner) { it.copy(stopping = false) }
         }
     }
 
@@ -1127,14 +1147,14 @@ class AgentController(
                 if (push.key != chat.key || chat.connection != AgentConnection.Connected) return
                 val instance = push.turn?.text("instanceId")
                 if (chat.instanceId != null && instance != null && instance != chat.instanceId) return
+                val target = turnTarget(push.turn)
                 if (push.reset) timeline.reset()
+                else if (turn != null && target != null && target != turn) timeline.retireStall()
+                val priorTurn = timeline.turnRevision
                 timeline.apply(push.events)
                 timeline.cost(AgentSessionCost.fromJson(push.cost))
                 val reset = push.reset || push.events.any { it.text("parentCallId") == null && it.text("type") == "session.reset" }
-                val target = turnTarget(push.turn)
-                val boundary = push.events.any {
-                    it.text("parentCallId") == null && (it.text("type") == "turn.start" || it.text("type") == "turn.end")
-                }
+                val boundary = timeline.turnRevision != priorTurn
                 val changedTurn = boundary || (target != null && target != turn)
                 if (target != null) {
                     turn = target
@@ -1158,6 +1178,7 @@ class AgentController(
                 updateChat(owner) {
                     it.copy(
                         timeline = snapshot,
+                        stopping = it.stopping && !reset && !changedTurn && snapshot.running == it.timeline.running,
                         title = snapshot.title ?: it.title,
                         answering = if (reset) emptySet() else it.answering intersect open,
                         activity = when {

@@ -137,6 +137,8 @@ data class AgentTimelineSnapshot(
     val goal: AgentGoal? = null,
     val todos: List<NativeProgressTodo> = emptyList(),
     val turns: List<AgentTurnBoundary> = emptyList(),
+    /** The exact warning still owned by this transcript, never just its reusable row id. */
+    internal val stall: NoticeChatItem? = null,
 ) {
     val composerQuestion: AgentQuestionRequest?
         get() = questions.singleOrNull()?.takeIf {
@@ -172,6 +174,9 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private var title: String? = null
     private var status = "idle"
     private var cursor = 0
+    /** Count only accepted root boundaries. A late end for another turn is ignored above the fold. */
+    internal var turnRevision = 0L
+        private set
 
     fun reset() {
         newerCodexRelease = false
@@ -206,8 +211,15 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         activity?.cost(report)
     }
 
+    private val stall get() = (rows[STALL_ROW] as? NoticeChatItem)?.takeIf { it.kind == STALL }
+
+    internal fun retireStall() {
+        if (stall != null) rows.remove(STALL_ROW)
+    }
+
     fun snapshot() = AgentTimelineSnapshot(
         items = rows.values.toList(),
+        stall = stall.takeUnless { lane },
         turns = turnView ?: turns.toList().also { turnView = it },
         permissions = permissions.values.toList(),
         questions = questions.values.toList(),
@@ -235,11 +247,13 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             if (current != null && number != null && number != current.turn) return
         }
         activity?.apply(type, event)
-        if ((rows[STALL_ROW] as? NoticeChatItem)?.kind == STALL) {
-            when (type) {
-                "turn.start", "turn.end", "assistant.delta", "assistant.message", "tool.call" -> rows.remove(STALL_ROW)
-                "session.status" -> if (event.text("status") in listOf("idle", "disposed")) rows.remove(STALL_ROW)
+        when (type) {
+            "turn.start", "turn.end" -> {
+                turnRevision++
+                retireStall()
             }
+            "assistant.delta", "assistant.message", "tool.call" -> retireStall()
+            "session.status" -> if (event.text("status") in listOf("idle", "disposed")) retireStall()
         }
         when (type) {
             "session.ready" -> {

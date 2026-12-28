@@ -966,6 +966,98 @@ class AgentControllerTest {
         assertEquals(0, ops("mode"))
     }
 
+    private val stalled = """{"type":"notice","key":"codex-model-stalled","level":"warning","text":"Waiting"}"""
+
+    @Test fun stallRequiresTheLiveWarningAndVisitEvenWhenTheRowKeyIsReused() {
+        open("codex")
+        val start = """{"type":"turn.start","turn":1}"""
+        val key = "codex/s1"
+        pushes.tryEmit(events(start, stalled, key = key, turn = """{"instanceId":"i","turnToken":1}"""))
+        val shown = chat
+        assertTrue(controller.activity.ownsStall(shown))
+        pushes.tryEmit(events("""{"type":"turn.end","turn":0}""", key = key))
+        assertTrue(controller.activity.ownsStall(shown))
+        controller.activity.foreground(false)
+        assertFalse(controller.activity.ownsStall(shown))
+        controller.activity.foreground(true)
+        pushes.tryEmit(events(stalled, key = key))
+        assertEquals(shown.timeline.stall?.key, chat.timeline.stall?.key)
+        assertFalse(controller.activity.ownsStall(shown))
+        assertTrue(controller.activity.ownsStall(chat))
+        val updated = chat
+        // A Host can advance its target before sending a matching turn.start frame.
+        pushes.tryEmit(events(key = key, turn = """{"instanceId":"i","turnToken":2}"""))
+        assertFalse(controller.activity.ownsStall(updated))
+        assertNull(chat.timeline.stall)
+        pushes.tryEmit(events(stalled, key = key))
+        val attached = chat
+        open("codex")
+        pushes.tryEmit(events(start, stalled, key = key))
+        assertFalse(controller.activity.ownsStall(attached))
+        assertTrue(controller.activity.ownsStall(chat))
+    }
+
+    @Test fun stallStopDiscardsLateLookupsAndNeverCancelsAnUnidentifiedOrDifferentProcess() {
+        open("codex")
+        val key = "codex/s1"
+        val start = """{"type":"turn.start"}"""
+        val live = """{"live":[{"key":"codex/s1","instanceId":"i","activeTurn":{"turnToken":5}}]}"""
+        val first = CompletableDeferred<String>()
+        replies["list"] = { first.await() }
+        pushes.tryEmit(events(start, stalled, key = key))
+        val shown = chat
+        controller.stop()
+        assertTrue(chat.stopping)
+        assertFalse(controller.activity.ownsStall(shown))
+        controller.stop()
+        assertEquals(1, ops("list"))
+        pushes.tryEmit(events("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"ok"}}""", key = key))
+        first.complete(live)
+        assertFalse(chat.stopping)
+        assertEquals(0, ops("cancel"))
+        val next = CompletableDeferred<String>()
+        replies["list"] = { next.await() }
+        pushes.tryEmit(events(stalled, key = key))
+        controller.stop()
+        pushes.tryEmit(events(start, stalled, key = key))
+        next.complete(live)
+        assertEquals(0, ops("cancel"))
+        assertFalse(chat.stopping)
+        replies["list"] = { live.replace("\"i\"", "\"other\"") }
+        controller.stop()
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("cancel"))
+        controller.dismissNotice()
+        replies["list"] = { "{}" }
+        controller.stop()
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("cancel"))
+        assertFalse(chat.stopping)
+    }
+
+    @Test fun lateCancelFailureCannotDisarmOrReportOnTheNextTurn() {
+        open("codex")
+        val key = "codex/s1"
+        val start = """{"type":"turn.start"}"""
+        val first = CompletableDeferred<String>()
+        val second = CompletableDeferred<String>()
+        pushes.tryEmit(events(start, stalled, key = key, turn = """{"instanceId":"i","turnToken":11}"""))
+        replies["cancel"] = { first.await() }
+        controller.stop()
+        pushes.tryEmit(events(start, stalled, key = key, turn = """{"instanceId":"i","turnToken":12}"""))
+        replies["cancel"] = { second.await() }
+        controller.stop()
+        assertEquals(listOf("11", "12"), sent.filter { it.first == "cancel" }.map {
+            it.second.getValue("target").jsonObject["turnToken"].toString()
+        })
+        first.completeExceptionally(IllegalStateException("old error"))
+        assertTrue(chat.stopping)
+        assertNull(controller.state.value.notice)
+        second.completeExceptionally(IllegalStateException("current error"))
+        assertFalse(chat.stopping)
+        assertEquals(AgentNotice.Failed("current error"), controller.state.value.notice)
+    }
+
     @Test fun stopNamesTheTurnThatWasSeen() {
         open()
         replies["cancel"] = { """{"outcome":"confirmed"}""" }

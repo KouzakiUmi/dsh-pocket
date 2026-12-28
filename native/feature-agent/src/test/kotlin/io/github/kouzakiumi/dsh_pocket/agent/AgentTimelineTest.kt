@@ -150,8 +150,14 @@ class AgentTimelineTest {
         val second = timeline.snapshot().items.single() as NoticeChatItem
         assertEquals(first.seq, second.seq)
         assertEquals("Waiting", second.text)
+        assertTrue(timeline.snapshot().stall === second)
+        assertTrue(timeline.snapshot().stall !== first)
+        val lane = AgentTimeline(lane = true)
+        lane.apply(listOf(Json.parseToJsonElement(stall).jsonObject))
+        assertTrue(lane.snapshot().stall == null)
         apply("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"ok"}}""")
         assertTrue(timeline.snapshot().items.none { it is NoticeChatItem })
+        assertTrue(timeline.snapshot().stall == null)
         timeline.reset()
         apply(stall, """{"type":"turn.end","reason":{"kind":"completed"}}""", stall,
             """{"type":"session.status","status":"idle"}""")

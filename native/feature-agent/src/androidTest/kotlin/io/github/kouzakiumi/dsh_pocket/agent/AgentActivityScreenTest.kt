@@ -71,8 +71,8 @@ internal class AgentTestHost : AgentChannel {
         controller.startNew("claude")
     }
 
-    fun emit(event: String) {
-        check(pushes.tryEmit(AgentPush.Events("claude/s", listOf(Json.parseToJsonElement(event).jsonObject))))
+    fun emit(event: String, key: String = "claude/s") {
+        check(pushes.tryEmit(AgentPush.Events(key, listOf(Json.parseToJsonElement(event).jsonObject))))
     }
 
     fun close() = scope.cancel()
@@ -236,6 +236,52 @@ class AgentActivityScreenTest {
         node("subagent-tree").assertDoesNotExist()
         node("subagent-delegations").assertExists()
         compose.onNodeWithText(strings.hubSessionDelegations).assertDoesNotExist()
+    }
+
+    @Test fun stallStopIsInlineAndExpiresOnProgressAndWhileCancelling() {
+        val controller = host.controller
+        val warning = """{"type":"notice","key":"codex-model-stalled","level":"warning","text":"Waiting"}"""
+        val pending = CompletableDeferred<String>()
+        host.replies["open"] = {
+            """{"key":"codex/s","backendId":"codex","sessionId":"s","instanceId":"p","activeTurn":{"turnToken":7},
+                "capabilities":{},"events":[{"type":"turn.start","turn":1},$warning]}"""
+        }
+        host.replies["cancel"] = { pending.await() }
+        var current = true
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions(current = { current }) {})
+            }
+        }
+        compose.runOnIdle { controller.startNew("codex") }
+        fun stopButton() = node("chat_item-" + checkNotNull(controller.state.value.chat?.timeline?.stall).key + "-recover")
+        val stop = stopButton().assertExists()
+        val stale = checkNotNull(stop.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            current = false
+            stale()
+            current = true
+            host.emit("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"ok"}}""", "codex/s")
+        }
+        stop.assertDoesNotExist()
+        compose.runOnIdle { host.emit(warning, "codex/s") }
+        compose.runOnIdle { stale() }
+        assertEquals(0, calls("cancel").size)
+        val renewed = stopButton()
+        val callback = checkNotNull(renewed.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        renewed.performClick()
+        renewed.assertDoesNotExist()
+        compose.runOnIdle { callback() }
+        val target = calls("cancel").single().getValue("target").jsonObject
+        assertEquals("7", target["turnToken"].toString())
+        compose.runOnIdle {
+            host.emit("""{"type":"turn.end","turn":1,"reason":{"kind":"completed"}}""", "codex/s")
+            pending.complete("{}")
+        }
+        renewed.assertDoesNotExist()
+        compose.runOnIdle { callback() }
+        assertEquals(1, calls("cancel").size)
     }
 
     @Test fun welcomeOpensTheEnginePickerOrOrdinaryLoginWithoutReplacingTheDraft() {
