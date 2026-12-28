@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsProbe
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsProbeOk
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsRestart
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -209,19 +211,30 @@ class McpSettingsTest {
         // Custom server deletion requires explicit confirmation dialog.
         rule.onNodeWithTag(McpSettingsTags.serverDelete("c1")).performClick()
         rule.onNodeWithTag(McpSettingsTags.DeleteDialog).assertIsDisplayed()
+        rule.runOnIdle { assertTrue(deleted.isEmpty()) }
         rule.onNodeWithTag(McpSettingsTags.DeleteConfirm).performClick()
-        assertEquals(listOf("c1"), deleted)
 
         // Stdio local-command save requires explicit risk confirmation dialog.
-        state = state.copy(
-            page = McpPageMode.Edit(),
-            draft = McpServerDraft(name = "local-cmd", transport = McpTransport.Stdio, command = "node"),
-        )
-        rule.waitForIdle()
-        rule.onNodeWithTag(McpSettingsTags.Save).performClick()
-        rule.onNodeWithTag(McpSettingsTags.RiskDialog).assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(listOf("c1"), deleted)
+            state = state.copy(
+                page = McpPageMode.Edit(),
+                draft = McpServerDraft(name = "local-cmd", transport = McpTransport.Stdio, command = "node"),
+            )
+        }
+        fun requestSave() {
+            rule.onNodeWithTag(McpSettingsTags.Save)
+                .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            rule.onNodeWithTag(McpSettingsTags.RiskDialog).assertIsDisplayed()
+            rule.runOnIdle { assertEquals(0, saved) }
+        }
+        requestSave()
+        rule.onNodeWithText(en.commonCancel).performClick()
+        rule.onNodeWithTag(McpSettingsTags.RiskDialog).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(0, saved) }
+        requestSave()
         rule.onNodeWithTag(McpSettingsTags.RiskConfirm).performClick()
-        assertEquals(1, saved)
+        rule.runOnIdle { assertEquals(1, saved) }
     }
 
     @Test
