@@ -14,7 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -213,6 +214,14 @@ internal fun engineDetailText(report: EngineReport, strings: L10n, liveProgress:
         "error" -> EngineFailureKind.entries.firstOrNull { it.key == report.failureKind }?.title(strings) ?: strings.phoneEngineErrorSeeLogs
         else -> report.statusLabel(strings)
     }
+}
+
+private val runtimeBuild = Regex("""^(r\d+)-.*-([0-9a-f]{8,})$""")
+
+internal fun shortRuntimeVersion(version: String?): String {
+    if (version.isNullOrBlank()) return "—"
+    val build = runtimeBuild.matchEntire(version) ?: return version
+    return build.groupValues[1] + " · " + build.groupValues[2].take(8)
 }
 
 private val heroNumberUnitRegex = Regex("""^([0-9][0-9.,:]*)(\s*)([^0-9\s.,:+\-].*)$""")
@@ -467,6 +476,13 @@ internal fun EngineStatus(
         busy = true
         revision++
     }
+    fun startOrRecheck(action: EngineAction) {
+        if (!busy && !dirty && (!failed || action == EngineAction.RECHECK) && sessionOwner?.connecting != true &&
+            report?.actions()?.contains(action) == true) {
+            command = action
+            refresh()
+        }
+    }
     fun recover(request: EngineRecovery) {
         if (!busy && !failed && !dirty && sessionOwner?.connecting != true &&
             sessionOwner?.loginIdentity == identity && report?.allows(request) == true) {
@@ -546,7 +562,8 @@ internal fun EngineStatus(
             destructive = pending == EngineAction.STOP,
             onDismiss = { confirm = null },
             onConfirm = {
-                if (!busy && confirm == pending) {
+                if (!busy && !failed && !dirty && sessionOwner?.connecting != true && confirm == pending &&
+                    pending in snapshot.actions()) {
                     confirm = null
                     command = pending
                     refresh()
@@ -554,23 +571,31 @@ internal fun EngineStatus(
             },
         )
     }
+    val needsRetry = failed || inspectionFailed
     DshSettingsScaffold(
         title = strings.phoneEngineTitle,
+        actions = {
+            if (busy) {
+                CircularProgressIndicator(Modifier.padding(horizontal = 16.dp).size(18.dp), strokeWidth = 2.dp)
+            } else if (!needsRetry) {
+                IconButton(onClick = ::refresh, modifier = Modifier.testTag("engine-refresh")) {
+                    ChatGlyph(0xe024, strings.webRefresh)
+                }
+            }
+        },
         onNavigateBack = back,
         backContentDescription = strings.commonBack,
         showLargeTitle = false,
     ) {
         val current = report
         item(key = "engine-hero") {
-            if (current == null) {
-                Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
-                    if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
-            } else {
+            if (current != null) {
                 val tone = engineRingTone(current)
                 val subtitle = engineDetailText(current, strings, liveProgress)
                 val heroTitle = strings.phoneEngineLocal
-                val heroSubColor = if (tone == EngineRingTone.Error) DshThemeTokens.colors.danger else DshThemeTokens.colors.textTertiary
+                val danger = tone == EngineRingTone.Error || current.rootProgress == RootProgress.Review ||
+                    current.rootProgress == RootProgress.Timeout
+                val heroSubColor = if (danger) DshThemeTokens.colors.danger else DshThemeTokens.colors.textTertiary
                 Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 4.dp, end = 24.dp, bottom = 20.dp).testTag("engine-hero")) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         EngineRing(tone = tone, modifier = Modifier.testTag("engine-hero-ring"))
@@ -581,7 +606,8 @@ internal fun EngineStatus(
                                 modifier = Modifier.semantics { heading() }.testTag("engine-hero-title"))
                             Spacer(Modifier.height(2.dp))
                             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = heroSubColor,
-                                maxLines = if (current.rootProgress == null) 1 else 4, overflow = TextOverflow.Ellipsis,
+                                maxLines = if (current.rootProgress != null || current.maintenance) 4 else 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("engine-hero-subtitle"))
                         }
                     }
@@ -597,110 +623,82 @@ internal fun EngineStatus(
                 }
             }
         }
+        val actions = current?.actions().orEmpty()
         if (current != null && !current.maintenance) item(key = "engine-capsules") {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (current.phase == "notInstalled" && current.rootProgress == null) {
-                    val canInstall = EngineAction.INSTALL in current.actions() && !busy && !failed && sessionOwner?.connecting != true
-                    EngineActionCapsule(
-                        iconCode = 0xe02d, label = EngineAction.INSTALL.label(strings, current), enabled = canInstall,
-                        primary = true, busy = busy && current.phase == "installing", onClick = { confirm = EngineAction.INSTALL },
+                // A stopped, outdated installation needs the same update action as a missing runtime.
+                val install = EngineAction.INSTALL in actions ||
+                    (current.phase == "notInstalled" && current.rootProgress == null)
+                val review = current.rootProgress == RootProgress.Review
+                val cancelRestart = current.allows(EngineRecovery.CancelRestart)
+                when {
+                    install -> EngineActionCapsule(
+                        iconCode = 0xe02d, label = EngineAction.INSTALL.label(strings, current),
+                        enabled = canRecover && !dirty && EngineAction.INSTALL in actions,
+                        primary = true, busy = false, onClick = { confirm = EngineAction.INSTALL },
                         modifier = Modifier.weight(1f), tag = "engine-capsule-install",
                     )
-                } else {
-                    val review = current.rootProgress == RootProgress.Review
-                    val down = (current.phase == "installed" || current.phase == "error") && !review && current.rootProgress != RootProgress.Timeout
-                    val startEnabled = !busy && !current.maintenance && sessionOwner?.connecting != true &&
-                        (!failed || review) && when {
-                            review -> EngineAction.RECHECK in current.actions()
-                            else -> EngineAction.START in current.actions()
-                        }
-                    val startLabel = when {
-                        review -> strings.rootRestartCheck
-                        current.phase == "error" -> strings.phoneEngineStartAgain
-                        else -> strings.phoneEngineStart
+                    review -> EngineActionCapsule(
+                        iconCode = 0xe024, label = strings.rootRestartCheck,
+                        enabled = !busy && !dirty && sessionOwner?.connecting != true && EngineAction.RECHECK in actions,
+                        primary = false, busy = false, onClick = { startOrRecheck(EngineAction.RECHECK) },
+                        modifier = Modifier.weight(1f), tag = "engine-recheck",
+                    )
+                    cancelRestart -> EngineActionCapsule(
+                        iconCode = 0xe0e7, label = strings.rootRestartCancel,
+                        enabled = canRecover && !dirty && host is EngineRecoveryHost,
+                        primary = false, busy = false, onClick = { recover(EngineRecovery.CancelRestart) },
+                        modifier = Modifier.weight(1f), tag = "engine-cancel-restart",
+                    )
+                    else -> {
+                        EngineActionCapsule(
+                            iconCode = 0xe0e5,
+                            label = if (current.phase == "error") strings.phoneEngineStartAgain else strings.phoneEngineStart,
+                            enabled = canRecover && !dirty && EngineAction.START in actions,
+                            primary = EngineAction.START in actions,
+                            busy = current.phase == "starting" || current.phase == "installing",
+                            onClick = { startOrRecheck(EngineAction.START) },
+                            modifier = Modifier.weight(1f), tag = "engine-capsule-start",
+                        )
+                        EngineActionCapsule(
+                            iconCode = 0xe0e7, label = strings.commonStop,
+                            enabled = canRecover && !dirty && EngineAction.STOP in actions,
+                            primary = false, busy = current.phase == "stopping", onClick = { confirm = EngineAction.STOP },
+                            modifier = Modifier.weight(1f), tag = "engine-capsule-stop",
+                        )
+                        EngineActionCapsule(
+                            iconCode = 0xe039, label = strings.phoneEngineRestart,
+                            enabled = canRecover && !dirty && host is EngineRecoveryHost && current.allows(EngineRecovery.Restart),
+                            primary = false, busy = false, onClick = { recover(EngineRecovery.Restart) },
+                            modifier = Modifier.weight(1f), tag = "engine-capsule-restart",
+                        )
                     }
-                    EngineActionCapsule(
-                        iconCode = 0xe0e5, label = startLabel, enabled = startEnabled, primary = down && !current.maintenance,
-                        busy = false, onClick = {
-                            if (review) { command = EngineAction.RECHECK; refresh() }
-                            else { command = EngineAction.START; refresh() }
-                        },
-                        modifier = Modifier.weight(1f), tag = "engine-capsule-start",
-                    )
-                    val cancelRestart = current.phase == "stopping" && current.rootProgress == RootProgress.Waiting
-                    val stopEnabled = !busy && !failed && when {
-                        cancelRestart && host is EngineRecoveryHost -> current.allows(EngineRecovery.CancelRestart)
-                        cancelRestart -> false
-                        else -> current.phase == "running" && EngineAction.STOP in current.actions()
-                    }
-                    EngineActionCapsule(
-                        iconCode = 0xe0e7, label = if (cancelRestart) strings.rootRestartCancel else strings.commonStop,
-                        enabled = stopEnabled, primary = false, busy = false,
-                        onClick = {
-                            when {
-                                cancelRestart -> recover(EngineRecovery.CancelRestart)
-                                current.phase == "running" -> confirm = EngineAction.STOP
-                            }
-                        },
-                        modifier = Modifier.weight(1f), tag = "engine-capsule-stop",
-                    )
-                    val restartEnabled = canRecover && !dirty && host is EngineRecoveryHost && current.allows(EngineRecovery.Restart)
-                    EngineActionCapsule(
-                        iconCode = 0xe039, label = strings.phoneEngineRestart, enabled = restartEnabled,
-                        primary = false, busy = false, onClick = { recover(EngineRecovery.Restart) },
-                        modifier = Modifier.weight(1f), tag = "engine-capsule-restart",
-                    )
                 }
             }
         }
-        item {
+        if (needsRetry) item(key = "engine-retry") {
             DshSettingsSection {
-                if (busy) LinearProgressIndicator()
-                if (onDiagnostics != null) DshSettingsRow(
-                    strings.phoneEngineDiagnostics, subtitle = strings.phoneEngineDiagnosticsHint, onClick = onDiagnostics,
-                )
-                if (onRemote != null) DshSettingsRow(
-                    title = strings.remoteManageHosts,
-                    subtitle = strings.catalogRemoteSummary,
-                    enabled = !busy && login?.connecting != true,
-                    modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
-                )
-                DshSettingsRow(if (failed) strings.commonRetry else strings.webRefresh,
-                    subtitle = repairError ?: if (failed || inspectionFailed) strings.phoneEngineError else null,
-                    enabled = !busy,
-                    showChevron = false, onClick = ::refresh)
+                DshSettingsRow(strings.commonRetry, subtitle = repairError ?: strings.phoneEngineError,
+                    enabled = !busy, showChevron = false, onClick = ::refresh)
             }
         }
-        if (current == null) return@DshSettingsScaffold
-        val capRows = (capabilities ?: current.capabilities)?.rows(strings).orEmpty()
-        if (capRows.isNotEmpty()) item(key = "engine-capabilities") {
-            DshSettingsSection(modifier = Modifier.testTag("engine-capabilities")) {
-                capRows.forEach { (label, value) -> DshSettingsValueRow(label, value) }
-            }
-        }
-        item {
-            DshSettingsSection(title = strings.phoneEngineRuntime) {
-                DshSettingsValueRow(strings.webEngineStatus, current.statusLabel(strings), Modifier.testTag("engine-phase"))
-                current.rootProgress?.let {
-                    DshSettingsRow(it.hint(strings), Modifier.testTag("engine-root-progress"),
-                        danger = it == RootProgress.Review || it == RootProgress.Timeout)
-                }
-                current.abi?.let { DshSettingsValueRow(strings.phoneEngineArchitecture, it) }
-                current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
-                current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }
-                if (current.maintenance && host is RootMaintenanceHost) {
-                    RootMaintenanceBanner(host, strings, busy || login?.connecting == true, failed) { restart ->
-                        if (!busy && login?.connecting != true) {
-                            leaveMaintenance = restart
-                            refresh()
-                        }
+        if (current?.maintenance == true && host is RootMaintenanceHost) item(key = "engine-maintenance") {
+            DshSettingsSection {
+                RootMaintenanceBanner(host, strings, busy || login?.connecting == true, failed) { restart ->
+                    if (!busy && login?.connecting != true) {
+                        leaveMaintenance = restart
+                        refresh()
                     }
-                } else if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
-                if (login != null && current.phase == "running" && !current.maintenance && current.rootProgress == null) {
+                }
+            }
+        }
+        if (login != null && current?.phase == "running" && !current.maintenance && current.rootProgress == null) {
+            item(key = "engine-chat") {
+                DshSettingsSection {
                     DshSettingsRow(
                         title = when {
                             login.connecting -> strings.chatConnecting
@@ -715,37 +713,10 @@ internal fun EngineStatus(
                     if (setup == LaunchPage.Key) DshSettingsRow(strings.commonLater,
                         enabled = !busy && !login.connecting, onClick = skipKey)
                 }
-                current.actions().forEach { action ->
-                    val preflight = action == EngineAction.SAFE && host is EngineRepairHost
-                    DshSettingsRow(
-                        title = action.label(strings, current),
-                        modifier = Modifier.testTag("engine-" + action.name.lowercase()),
-                        enabled = !busy && (!failed || action == EngineAction.RECHECK) && sessionOwner?.connecting != true &&
-                            (!preflight || repairs != null),
-                        onClick = {
-                            if (!busy && (!failed || action == EngineAction.RECHECK)) {
-                                if (preflight && !repairs?.hazards.isNullOrEmpty()) {
-                                    pendingRepair = SafeRepair.Move(checkNotNull(repairs).hazards)
-                                } else if (action == EngineAction.START || action == EngineAction.RECHECK) {
-                                    command = action
-                                    refresh()
-                                } else confirm = action
-                            }
-                        },
-                    )
-                }
-                if (host is EngineRecoveryHost) {
-                    if (current.allows(EngineRecovery.Restart)) DshSettingsRow(
-                        strings.phoneEngineRestart, Modifier.testTag("engine-restart"),
-                        enabled = canRecover, onClick = { recover(EngineRecovery.Restart) })
-                    if (current.allows(EngineRecovery.CancelRestart)) DshSettingsRow(
-                        strings.rootRestartCancel, Modifier.testTag("engine-cancel-restart"),
-                        enabled = canRecover, onClick = { recover(EngineRecovery.CancelRestart) })
-                }
             }
         }
-        item {
-            DshSettingsSection {
+        if (current != null) item(key = "engine-startup") {
+            DshSettingsSection(title = strings.hubEngineStartup) {
                 DshSettingsRow(
                     strings.phoneSafeAutoSettings, modifier = settingFocus("phoneSafeAutoSettings").testTag("engine-auto-safe"),
                     subtitle = strings.phoneSafeAutoSettingsHint,
@@ -758,22 +729,68 @@ internal fun EngineStatus(
                         }
                     },
                 )
+                // START / STOP / INSTALL / RECHECK are exclusively handled by the hero controls.
+                actions.firstOrNull { it == EngineAction.SAFE || it == EngineAction.NORMAL }?.let { action ->
+                    val preflight = action == EngineAction.SAFE && host is EngineRepairHost
+                    DshSettingsRow(
+                        title = action.label(strings, current),
+                        modifier = settingFocus("phoneSafeStartSettings").testTag("engine-" + action.name.lowercase()),
+                        subtitle = if (action == EngineAction.SAFE) strings.phoneSafeStartSettingsHint else strings.phoneSafeNormalSettingsHint,
+                        enabled = canRecover && !dirty && (!preflight || repairs != null),
+                        onClick = {
+                            if (preflight && !repairs?.hazards.isNullOrEmpty()) {
+                                pendingRepair = SafeRepair.Move(checkNotNull(repairs).hazards)
+                            } else confirm = action
+                        },
+                    )
+                }
             }
         }
-        val available = repairs
-        if (host is EngineRepairHost && available != null) item {
-            EngineSafeMode(host, strings, current, available, canRecover,
-                ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover,
-                draft = if (onRepairDraft != null && identity != null && sessionOwner?.managedLocal == true &&
-                    sessionOwner.safeMode) ({
-                    if (!busy && !dirty && identity == sessionOwner.loginIdentity && sessionOwner.managedLocal &&
-                        sessionOwner.safeMode) onRepairDraft(ShellEntry.Repair(identity, available.draft(strings)))
-                }) else null)
+        if (current != null) {
+            val available = repairs
+            if (host is EngineRepairHost && available != null) item(key = "engine-recovery") {
+                EngineSafeMode(host, strings, current, available, canRecover,
+                    ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover,
+                    draft = if (onRepairDraft != null && identity != null && sessionOwner?.managedLocal == true &&
+                        sessionOwner.safeMode) ({
+                        if (!busy && !dirty && identity == sessionOwner.loginIdentity && sessionOwner.managedLocal &&
+                            sessionOwner.safeMode) onRepairDraft(ShellEntry.Repair(identity, available.draft(strings)))
+                    }) else null)
+            }
+            if (host is EngineRepairHost && current.hasRuntime) item(key = "engine-logs") {
+                Box(Modifier.padding(horizontal = DshSettingsMetrics.inset)) { EngineLogCard(host, strings) }
+            }
         }
-        if (host is EngineRepairHost && current.hasRuntime) item {
-            EngineLogCard(host, strings)
+        if (onDiagnostics != null || onRemote != null) item(key = "engine-more") {
+            DshSettingsSection(title = strings.commonMore) {
+                if (onDiagnostics != null) DshSettingsRow(
+                    strings.phoneEngineDiagnostics, subtitle = strings.phoneEngineDiagnosticsHint, onClick = onDiagnostics,
+                )
+                if (onRemote != null) DshSettingsRow(
+                    title = strings.remoteManageHosts, subtitle = strings.catalogRemoteSummary,
+                    enabled = !busy && login?.connecting != true,
+                    modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
+                )
+            }
         }
-        if (host is EngineRecoveryHost) item {
+        if (current == null) return@DshSettingsScaffold
+        item(key = "engine-runtime") {
+            DshSettingsSection(title = strings.phoneEngineRuntime) {
+                val installed = current.installed?.takeIf { it.isNotBlank() }
+                val bundled = current.bundled?.takeIf { it.isNotBlank() }
+                if (installed != null && bundled != null && installed != bundled) {
+                    DshSettingsValueRow(strings.hubPluginInstalledVersion, shortRuntimeVersion(installed))
+                    DshSettingsValueRow(strings.pluginsBundledVersion, shortRuntimeVersion(bundled))
+                } else {
+                    DshSettingsValueRow(strings.commonVersion, shortRuntimeVersion(installed ?: bundled))
+                }
+                DshSettingsValueRow(strings.phoneEngineArchitecture, current.abi ?: "—")
+                (capabilities ?: current.capabilities)?.rows(strings)?.forEach { (label, value) ->
+                    DshSettingsValueRow(label, value)
+                }
+            }
+        }
+        if (host is EngineRecoveryHost) item(key = "engine-files") {
             EngineFileSettings(host, strings, current, canRecover,
                 ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover)
         }

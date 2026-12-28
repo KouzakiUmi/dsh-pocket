@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -12,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
@@ -183,6 +189,86 @@ class SetupPagesTest {
         compose.onNodeWithText("ready").assertExists()
     }
 
+    @Test fun longLogSwipesAndEdgeFlingsStayInsideTheLogButTheRestOfThePageScrolls() {
+        val stream = kotlinx.coroutines.flow.MutableStateFlow(List(120) { "line-$it" })
+        lateinit var page: LazyListState
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                page = rememberLazyListState(initialFirstVisibleItemIndex = 1)
+                DshSettingsScaffold(title = "Engine", listState = page, showLargeTitle = false) {
+                    item { Spacer(Modifier.fillMaxWidth().height(300.dp)) }
+                    item { EngineLogCard(stream, strings) }
+                    item { Spacer(Modifier.fillMaxWidth().height(1400.dp)) }
+                }
+            }
+        }
+        compose.waitUntil(5_000L) { compose.onAllNodesWithText("line-119").fetchSemanticsNodes().isNotEmpty() }
+        fun position() = compose.runOnIdle { page.firstVisibleItemIndex to page.firstVisibleItemScrollOffset }
+        val initial = position()
+        val log = compose.onNodeWithTag("engine-log-lines")
+        // The newest line is at the bottom. Swiping further up must not scroll the outer page.
+        log.performTouchInput { swipeUp(durationMillis = 110) }
+        assertEquals(initial, position())
+        compose.onNodeWithText("line-119").assertIsDisplayed()
+        log.performTouchInput { swipeDown() }
+        compose.onNodeWithText("line-119").assertIsNotDisplayed()
+        assertEquals(initial, position())
+        log.performScrollToIndex(119)
+        compose.onNodeWithText("line-0").assertIsDisplayed()
+        log.performTouchInput { swipeDown(durationMillis = 110) }
+        assertEquals(initial, position())
+        compose.onNodeWithText("line-0").assertIsDisplayed()
+        // Start on the card header, outside the scrolling list. The page can move freely.
+        compose.onNodeWithTag("engine-log-card").performTouchInput { swipeDown(startY = 12f) }
+        assertNotEquals(initial, position())
+    }
+
+    @Test fun aShortLogStillLetsThePageScrollAndCopyAllUsesTheLatestSnapshot() {
+        val stream = kotlinx.coroutines.flow.MutableStateFlow(listOf("ready"))
+        lateinit var page: LazyListState
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                page = rememberLazyListState()
+                DshSettingsScaffold(title = "Engine", listState = page, showLargeTitle = false) {
+                    item { EngineLogCard(stream, strings) }
+                    item { Spacer(Modifier.fillMaxWidth().height(1400.dp)) }
+                }
+            }
+        }
+        stream.value = stream.value + "[redacted]"
+        compose.waitUntil(5_000L) { compose.onAllNodesWithText("[redacted]").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("engine-log-copy").performClick()
+        compose.runOnIdle {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val clipboard = checkNotNull(context.getSystemService(android.content.ClipboardManager::class.java))
+            assertEquals("ready\n[redacted]", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+        compose.onNodeWithTag("engine-log-lines").performTouchInput { swipeUp() }
+        compose.runOnIdle { assertTrue(page.firstVisibleItemIndex > 0 || page.firstVisibleItemScrollOffset > 0) }
+    }
+
+    @Test fun liveTailFollowsAtTheBottomButLeavesHistoryInPlaceWhenTheRingRotates() {
+        val stream = kotlinx.coroutines.flow.MutableStateFlow(List(120) { "record-$it" })
+        compose.setContent { DshTheme(darkTheme = true) { EngineLogCard(stream, strings) } }
+        compose.waitUntil(5_000L) { compose.onAllNodesWithText("record-119").fetchSemanticsNodes().isNotEmpty() }
+        stream.value = stream.value + "record-120"
+        compose.waitUntil(5_000L) { compose.onAllNodesWithText("record-120").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("record-120").assertIsDisplayed()
+        val log = compose.onNodeWithTag("engine-log-lines")
+        log.performScrollToIndex(40)
+        val anchor = compose.onNodeWithText("record-80").assertIsDisplayed()
+        val before = anchor.fetchSemanticsNode().boundsInRoot
+        stream.value = stream.value.drop(15) + List(23) { "repeat" }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText(strings.phoneLogLineCount(129L)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        log.performScrollToIndex(0)
+        stream.value = stream.value + "latest"
+        compose.waitUntil(5_000L) { compose.onAllNodesWithText("latest").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("latest").assertIsDisplayed()
+    }
+
     @Test fun changingTheChosenAppRequiresConfirmingAgainAndDoesNotSend() {
         val targets = listOf(RouteTarget("First", "test.one"), RouteTarget("Second", "test.two"))
         var selected: String? = null
@@ -343,7 +429,7 @@ class SetupPagesTest {
         assertEquals(listOf(LaunchMethod.Root to false, LaunchMethod.Direct to false), engine.writes.toList())
     }
 
-    private class MaintenanceEngine : RootMaintenanceHost {
+    private class MaintenanceEngine : RootMaintenanceHost, EngineRecoveryHost {
         @Volatile var snapshot = EngineReport("installed", "arm64", "2", "2", true, true, true)
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
         override fun read() = snapshot
@@ -351,6 +437,12 @@ class SetupPagesTest {
         override fun currentRun(): ManagedEngineRun? = null
         override fun automaticSafeMode(enabled: Boolean) = error("Never change automatic recovery")
         override fun openMaintenanceFiles(activity: android.app.Activity): Boolean = false
+        override fun openEngineFiles(activity: android.app.Activity, expected: EngineReport) = false
+        override suspend fun recover(expected: EngineReport, request: EngineRecovery) {
+            check(expected == snapshot && expected.allows(request) && request == EngineRecovery.CancelRestart)
+            calls.add("cancel")
+            snapshot = expected.copy(phase = "installed", rootProgress = null)
+        }
         override suspend fun disableMaintenance(expected: EngineReport) {
             check(expected == snapshot && expected.maintenance)
             calls.add("disable")
@@ -371,11 +463,12 @@ class SetupPagesTest {
         compose.waitUntil(5_000L) {
             compose.onAllNodesWithTag("engine-recheck").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        compose.onNodeWithTag("engine-capsule-start").assertDoesNotExist()
         click("engine-recheck")
         compose.waitUntil(5_000L) { engine.calls.isNotEmpty() && engine.snapshot.rootProgress == null }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine-start"))
-        compose.onNodeWithTag("engine-start").assertIsEnabled()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine-capsule-start"))
+        compose.onNodeWithTag("engine-capsule-start").assertIsEnabled()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine-normal"))
         compose.onNodeWithTag("engine-normal").assertIsEnabled()
         assertEquals(listOf("RECHECK"), engine.calls.toList())
     }
@@ -386,7 +479,7 @@ class SetupPagesTest {
         compose.waitUntil(5_000L) {
             compose.onAllNodesWithTag("root-maintenance-banner").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        compose.onNodeWithTag("engine-capsule-start").assertDoesNotExist()
         assertTrue(engine.calls.isEmpty())
         return engine
     }
@@ -395,9 +488,10 @@ class SetupPagesTest {
         val engine = showMaintenance()
         click("root-maintenance-banner-exit-only")
         compose.waitUntil(5_000L) {
-            compose.onAllNodesWithTag("engine-start").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("engine-capsule-start").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("engine-start").assertIsEnabled()
+        compose.onNodeWithTag("engine-capsule-start").assertIsEnabled()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine-normal"))
         compose.onNodeWithTag("engine-normal").assertIsEnabled()
         compose.onNodeWithTag("root-maintenance-banner").assertDoesNotExist()
         assertEquals(listOf("disable"), engine.calls.toList())
@@ -547,7 +641,40 @@ class SetupPagesTest {
         compose.onNodeWithText(strings.iconShortcutRow).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun engineHeroShowsVersionsStatsAndRunningCapsulesWithoutCollidingWithActionRows() {
+    @Test fun waitingForRootRestartOffersOneCancelActionAndNeverStartsAgain() {
+        val engine = MaintenanceEngine()
+        engine.snapshot = engine.snapshot.copy(phase = "stopping", rootProgress = RootProgress.Waiting, maintenance = false)
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(engine, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-cancel-restart").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText(strings.rootRestartCancel).assertCountEquals(1)
+        compose.onAllNodesWithText(strings.rootRestartWaiting).assertCountEquals(1)
+        compose.onNodeWithTag("engine-capsule-stop").assertDoesNotExist()
+        click("engine-cancel-restart")
+        compose.waitUntil(5_000L) { engine.calls.isNotEmpty() && engine.snapshot.rootProgress == null }
+        assertEquals(listOf("cancel"), engine.calls.toList())
+    }
+
+    @Test fun outdatedRuntimeKeepsItsUpdateConfirmationAndReportsBothVersions() {
+        val engine = MaintenanceEngine()
+        engine.snapshot = engine.snapshot.copy(installed = "1", maintenance = false)
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(engine, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-capsule-install").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText(strings.commonUpdate).assertCountEquals(1)
+        compose.onNodeWithTag("engine-capsule-start").assertDoesNotExist()
+        click("engine-capsule-install")
+        compose.onNodeWithTag("engine-action-confirm").assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertTrue(engine.calls.isEmpty())
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(strings.pluginsBundledVersion))
+        compose.onNodeWithText(strings.pluginsBundledVersion).assertExists()
+        compose.onNodeWithText(strings.hubPluginInstalledVersion).assertExists()
+    }
+
+    @Test fun engineHeroShowsVersionsAndOneSetOfConfirmedRunningControls() {
         val host = object : EngineSettingsHost {
             override fun read() = EngineReport(
                 "running", "arm64-v8a", "1.2.3", "1.2.3", false, true, false,
@@ -570,9 +697,17 @@ class SetupPagesTest {
         compose.onNodeWithTag("engine-capsule-start").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("engine-capsule-stop").performScrollTo().assertIsEnabled()
         compose.onNodeWithTag("engine-capsule-restart").performScrollTo().assertIsNotEnabled()
-        // Existing action row still keeps its own distinct testTag (running exposes STOP row).
-        compose.onNodeWithTag("engine-stop").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(strings.commonStop).assertCountEquals(1)
+        compose.onNodeWithTag("engine-stop").assertDoesNotExist()
         compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        compose.onNodeWithTag("engine-phase").assertDoesNotExist()
+        compose.onNodeWithTag("engine-refresh").assertIsEnabled()
+        click("engine-capsule-stop")
+        compose.onNodeWithTag("engine-action-confirm").assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(strings.commonVersion))
+        compose.onAllNodesWithText("1.2.3").assertCountEquals(1)
+        compose.onNodeWithText(strings.pluginsBundledVersion).assertDoesNotExist()
     }
 
     @Test fun engineHeroRingStaysStillWhenTheAnimationPreferenceIsOff() {
@@ -603,7 +738,7 @@ class SetupPagesTest {
         })
     }
 
-    @Test fun engineDownStartCapsuleRunsStartCommandBesideExistingStartRow() {
+    @Test fun engineDownStartIsUniqueAndKeepsTheSeparateSafeModeChoice() {
         val performed = java.util.concurrent.CopyOnWriteArrayList<String>()
         val host = object : EngineSettingsHost {
             override fun read() = EngineReport(
@@ -622,7 +757,9 @@ class SetupPagesTest {
         }
         compose.onNodeWithText("v0.2.1-rc.2").assertExists()
         compose.onNodeWithText("—").assertExists()
-        compose.onNodeWithTag("engine-start").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        compose.onAllNodesWithText(strings.phoneEngineStart).assertCountEquals(1)
+        compose.onNodeWithTag("engine-safe").assertIsEnabled()
         compose.onNodeWithTag("engine-capsule-start").performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5_000L) { performed.contains("START") }
         assertEquals(listOf("START"), performed.toList())
