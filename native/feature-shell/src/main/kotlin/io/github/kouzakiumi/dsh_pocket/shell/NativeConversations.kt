@@ -84,6 +84,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
 import io.github.kouzakiumi.dsh_pocket.settings.WithGeneratedMedia
 import io.github.kouzakiumi.dsh_pocket.settings.rememberWorkspaceReplyImages
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
+import io.github.kouzakiumi.dsh_pocket.agent.AgentModeDefaults
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
@@ -700,6 +701,9 @@ private fun HostDestinations(
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
+                    modeDefaults = remember(agentHost, profile, overHive) {
+                        profile?.takeUnless { overHive }?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.')) }
+                    },
                     initialRoomSession = member?.takeIf { overHive }?.let {
                         io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
                             it.key.substringAfter('/'), it.title.orEmpty(), it.cwd)
@@ -2395,6 +2399,9 @@ private fun EmbeddedAgentSurface(
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
+            modeDefaults = remember(agentHost, model.chatView?.hostId) {
+                model.chatView?.hostId?.let { AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.')) }
+            },
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },

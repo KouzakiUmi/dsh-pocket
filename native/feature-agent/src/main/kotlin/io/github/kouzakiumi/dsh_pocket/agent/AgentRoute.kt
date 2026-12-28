@@ -204,6 +204,7 @@ fun AgentRoute(
     onPickEngine: (() -> Unit)? = null,
     takeLoginChoice: (String) -> Boolean = { false },
     agentDrawer: AgentDrawerBinding? = null,
+    modeDefaults: AgentModeDefaults? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -215,6 +216,10 @@ fun AgentRoute(
         val active by rememberUpdatedState(current)
         val providers by rememberUpdatedState(onProviders)
         val directory by rememberUpdatedState(newChatCwd)
+        DisposableEffect(controller, modeDefaults) {
+            controller.modeDefaults = modeDefaults
+            onDispose { if (controller.modeDefaults === modeDefaults) controller.modeDefaults = null }
+        }
         DisposableEffect(controller) {
             controller.newChatCwd = { directory() }
             onDispose { controller.newChatCwd = { null } }
@@ -383,7 +388,7 @@ internal fun AgentController.actions(
     onBack: () -> Unit,
 ) = AgentScreenActions(
     loadImage = loadImage,
-    controls = this.controlActions(current),
+    controls = this.controlActions { current() && state.value.chat?.backendId?.let(enabled) == true },
     activity = this.activity,
     onBack = onBack,
     onRefresh = this::refresh,

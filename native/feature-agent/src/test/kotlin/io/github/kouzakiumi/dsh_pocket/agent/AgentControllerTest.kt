@@ -817,6 +817,134 @@ class AgentControllerTest {
         return chat.timeline.permissions.single()
     }
 
+    @Test fun savingTheCurrentModePreservesTheHostCatalogAndOnlyNewSessionsInheritIt() {
+        val key = "agent_defaults.ssh.example.org.claude"
+        val other = "agent_defaults.local.local.claude"
+        val catalog = """{"learned":true,"model":"a","effort":"high","commands":[{"name":"tool"}],"extra":1}"""
+        val saved = mutableMapOf(key to catalog, other to """{"mode":"default"}""")
+        var writes = 0
+        controller.modeDefaults = AgentModeDefaults("ssh.example.org", saved::get, { k, v ->
+            writes++
+            saved[k] = v
+            true
+        }, Dispatchers.Unconfined)
+        open()
+        replies["capabilities"] = { """{"mode":"plan"}""" }
+        controller.controlActions().onRefresh()
+        assertEquals(AgentModeDefault(), chat.modeDefault)
+        val action = controller.controlActions().onDefaultMode
+        action("default", false)
+        assertEquals(0, writes)
+        action("plan", false)
+        action("plan", false)
+        assertEquals(1, writes)
+        val record = Json.parseToJsonElement(saved.getValue(key)).jsonObject
+        assertEquals("plan", record.getValue("mode").jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement(catalog).jsonObject.toMap(), record - "mode")
+        assertEquals("""{"mode":"default"}""", saved[other])
+        assertEquals(AgentModeDefault("plan"), chat.modeDefault)
+        assertEquals(0, ops("mode"))
+        controller.resume(AgentSessionSummary("s1", "restored", "/work"), "claude")
+        assertNull(sent.last { it.first == "open" }.second["mode"])
+        open("codex")
+        assertNull(sent.last { it.first == "open" }.second["mode"])
+        replies["open"] = { attachment().replace("\"capabilities\":{}",
+            """"capabilities":{"modes":{"current":"default","options":[{"id":"plan","label":"Plan"}]}}""") }
+        controller.newChatCwd = { "/mine" }
+        controller.startNew("claude")
+        val args = sent.last { it.first == "open" }.second
+        assertEquals("plan", args.getValue("mode").jsonPrimitive.content)
+        assertEquals("/mine", args.getValue("target").jsonObject.getValue("cwd").jsonPrimitive.content)
+        assertEquals(1, ops("mode")) // Legacy open ignored the mode, then advertised support for it.
+        assertEquals("plan", chat.capabilities.mode)
+        assertEquals(0, ops("send"))
+    }
+
+    @Test fun defaultBypassRequiresFreshConfirmationAndTheExactActiveHostAndAttachment() {
+        var writes = 0
+        var value: String? = null
+        val preferences = AgentModeDefaults("local.local", { value }, { _, next ->
+            writes++
+            value = next
+            true
+        }, Dispatchers.Unconfined)
+        controller.modeDefaults = preferences
+        replies["capabilities"] = { """{"mode":"bypassPermissions","syntheticBypass":true}""" }
+        fun show() {
+            open()
+            controller.controlActions().onRefresh()
+        }
+        show()
+        val mode = "bypassPermissions"
+        val first = controller.controlActions().onDefaultMode
+        first(mode, false)
+        controller.controlActions { false }.onDefaultMode(mode, true)
+        pushes.tryEmit(events("""{"type":"mode.changed","mode":"default"}"""))
+        first(mode, true)
+        show()
+        first(mode, true)
+        val retired = controller.controlActions().onDefaultMode
+        controller.modeDefaults = AgentModeDefaults("ssh.pc", { null }, { _, _ -> error("retired host") }, Dispatchers.Unconfined)
+        retired(mode, true)
+        controller.modeDefaults = preferences
+        show()
+        assertEquals(0, writes)
+        controller.controlActions().onDefaultMode(mode, true)
+        assertEquals(1, writes)
+        assertEquals(mode, chat.modeDefault?.mode)
+        assertEquals(0, ops("mode"))
+        replies["open"] = { attachment().replace("\"capabilities\":{}", """"capabilities":{"mode":"bypassPermissions"}""") }
+        controller.startNew("claude")
+        assertEquals(mode, sent.last { it.first == "open" }.second.getValue("mode").jsonPrimitive.content)
+        assertEquals(0, ops("mode"))
+    }
+
+    @Test fun changingTheTargetDuringAReadCannotSaveOrOpenOnThePreviousHost() {
+        var current = true
+        var retireOnRead = false
+        var writes = 0
+        controller.modeDefaults = AgentModeDefaults("ssh.office", {
+            if (retireOnRead) current = false
+            null
+        }, { _, _ -> writes++; true }, Dispatchers.Unconfined)
+        open()
+        replies["capabilities"] = { """{"mode":"plan"}""" }
+        controller.controlActions().onRefresh()
+        retireOnRead = true
+        controller.controlActions { current }.onDefaultMode("plan", false)
+        assertEquals(0, writes)
+        assertNull(chat.modeDefault)
+        controller.modeDefaults = AgentModeDefaults("ssh.office", {
+            controller.modeDefaults = null
+            """{"mode":"bypassPermissions"}"""
+        }, { _, _ -> false }, Dispatchers.Unconfined)
+        controller.startNew("claude")
+        assertEquals(1, ops("open"))
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+    }
+
+    @Test fun brokenChangedAndUncommittedDefaultsDoNotOverwriteStoredDataOrClaimSuccess() {
+        var value: String? = "broken"
+        var writes = 0
+        controller.modeDefaults = AgentModeDefaults("local.local", { value }, { _, _ -> writes++; false }, Dispatchers.Unconfined)
+        open()
+        replies["capabilities"] = { """{"mode":"plan"}""" }
+        controller.controlActions().onRefresh()
+        assertTrue(chat.modeDefault!!.unreadable)
+        controller.controlActions().onDefaultMode("plan", false)
+        value = null
+        controller.controlActions().onRefresh()
+        value = """{"mode":"auto"}"""
+        controller.controlActions().onDefaultMode("plan", false)
+        assertEquals(0, writes)
+        assertTrue(chat.modeDefault!!.saveFailed)
+        controller.controlActions().onRefresh()
+        controller.controlActions().onDefaultMode("plan", false)
+        assertEquals(1, writes)
+        assertEquals(AgentModeDefault("auto", saveFailed = true), chat.modeDefault)
+        assertEquals("plan", chat.capabilities.mode)
+    }
+
     @Test fun onlyConfirmedSessionGrantsSwitchTheLiveConversationAndSettledCardsNeedNoAnswer() {
         open()
         val request = askPermission()

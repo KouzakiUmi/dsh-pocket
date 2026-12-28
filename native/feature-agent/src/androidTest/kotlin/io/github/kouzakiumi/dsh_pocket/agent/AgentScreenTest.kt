@@ -65,6 +65,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveLookAskFocus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nearbyNewChatDefault
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaveFailedRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
@@ -596,6 +598,40 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-route-claude").performScrollTo().performClick()
         compose.onNodeWithTag("agent-model-settings").performScrollTo().performClick()
         assertEquals(listOf("channel", "settings"), recorded())
+    }
+
+    @Test fun aNewChatDefaultShowsTheSavedChoiceAndRequiresItsOwnBypassConfirmation() {
+        val caps = AgentSessionCapabilities(mode = "bypassPermissions", modes = listOf(
+            AgentOption("default", "Ask"), AgentOption("bypassPermissions", "Skip"), AgentOption("plan", "Plan")))
+        var live by mutableStateOf(chat().copy(capabilities = caps, modeDefault = AgentModeDefault("default")))
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ControlsDialog(live, strings, AgentControlActions(
+                    onDefaultMode = { mode, accepted -> events += "save:$mode:$accepted" },
+                    onMode = { _, _ -> error("saving a default must not switch the live conversation") },
+                )) {}
+            }
+        }
+        val button = compose.onNodeWithTag(AgentControlTags.SetDefault)
+        compose.onNodeWithText(strings.nearbyNewChatDefault("Ask")).assertExists()
+        button.performScrollTo().performClick()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        button.performScrollTo().performClick()
+        compose.onNodeWithText(strings.riskFullAccessAction).assertExists()
+        compose.runOnIdle { live = live.copy(capabilities = caps.copy(mode = "plan")) }
+        compose.onNodeWithText(strings.riskFullAccessAction).assertDoesNotExist()
+        assertEquals(emptyList<String>(), recorded())
+        button.performScrollTo().performClick()
+        assertEquals(listOf("save:plan:false"), recorded())
+        compose.runOnIdle { live = live.copy(capabilities = caps, modeDefault = AgentModeDefault("default", saveFailed = true)) }
+        compose.onNodeWithText(strings.commonSaveFailedRetry).assertExists()
+        button.performScrollTo().performClick()
+        compose.onNodeWithText(strings.riskFullAccessAction).performClick()
+        assertEquals(listOf("save:plan:false", "save:bypassPermissions:true"), recorded())
+        compose.runOnIdle { live = live.copy(modeDefault = AgentModeDefault("bypassPermissions")) }
+        compose.onNodeWithText(strings.nearbyNewChatDefault("Skip")).assertExists()
+        button.assertDoesNotExist()
+        compose.onNodeWithTag(AgentControlTags.Dialog).assertExists()
     }
 
     @Test fun aBypassModeNeedsConfirmation() {

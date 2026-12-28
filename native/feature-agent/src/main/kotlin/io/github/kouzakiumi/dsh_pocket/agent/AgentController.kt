@@ -107,6 +107,7 @@ data class AgentChat(
     val initialDraft: String = "",
     /** Captured before create/resume resolves, even when the reply beats the first composition. */
     val draftOrigin: String = agentDraftKey(backendId, key, sessionId),
+    val modeDefault: AgentModeDefault? = null,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -168,6 +169,10 @@ internal val AgentChat.safeDefaultMode: String
             ?: preferred
     }
 
+internal val AgentChat.currentMode: String?
+    get() = capabilities.mode?.takeIf { it.isNotBlank() }
+        ?: safeDefaultMode.takeIf { id -> capabilities.modes.any { it.id == id } }
+
 internal data class AgentSessionGrant(val mode: String, val onceId: String?)
 
 /** Use protocol ids, never labels, to distinguish the mode from the backend's persistent rules. */
@@ -203,6 +208,12 @@ class AgentController(
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
+    internal var modeDefaults: AgentModeDefaults? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            mutable.update { it.copy(chat = it.chat?.copy(modeDefault = null)) }
+        }
     /** The route may correlate its own text with a subsequent authoritative user.message. */
     internal var onAcceptedText: ((key: String, requestId: String, text: String) -> Unit)? = null
     val activity = AgentActivityController(operations, scope, mutable) { item ->
@@ -419,8 +430,8 @@ class AgentController(
     /** Capture the destination once per create, including retries after a failed open. */
     private fun createChat(chat: AgentChat, entry: AgentEntryTarget? = null, directory: String? = newChatCwd()) {
         val cwd = directory?.takeUnless { it.isBlank() }
-        openChat(chat.copy(cwd = cwd.orEmpty()), entry = entry) {
-            operations.create(chat.backendId, cwd = cwd, lang = lang)
+        openChat(chat.copy(cwd = cwd.orEmpty()), entry = entry) { mode ->
+            operations.create(chat.backendId, cwd = cwd, lang = lang, mode = mode)
         }
     }
 
@@ -824,9 +835,55 @@ class AgentController(
 
     fun controlActions(current: () -> Boolean = { true }): AgentControlActions {
         val shown = mutable.value.chat
-        return AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort) { mode, accepted ->
-            if (shown != null && current() && activity.ownsComposer(shown) &&
-                shown.capabilities == mutable.value.chat?.capabilities) setMode(mode, accepted)
+        val defaults = modeDefaults?.takeIf { shown != null && it.supports(shown.backendId) }
+        fun owns() = shown != null && current() && activity.ownsComposer(shown) && activity.canRunCommand(shown)
+        return AgentControlActions(
+            onRefresh = {
+                if (shown != null && owns() && shown.modeDefault?.saving != true) {
+                    if (defaults != null && defaults === modeDefaults) refreshModeDefault(shown, defaults, current)
+                    refreshCapabilities()
+                }
+            },
+            onModel = ::setModel,
+            onEffort = ::setEffort,
+            onMode = { mode, accepted -> if (owns()) setMode(mode, accepted) },
+            onDefaultMode = { mode, accepted ->
+                if (shown != null && defaults != null && defaults === modeDefaults && owns()) {
+                    saveModeDefault(shown, defaults, mode, accepted) { defaults === modeDefaults && owns() }
+                }
+            },
+        )
+    }
+
+    private fun refreshModeDefault(shown: AgentChat, defaults: AgentModeDefaults, current: () -> Boolean) {
+        val owner = generation
+        updateChat(owner) { it.copy(modeDefault = null) }
+        scope.launch {
+            val choice = defaults.load(shown.backendId)
+            if (defaults === modeDefaults && current() && activity.ownsComposer(shown)) {
+                updateChat(owner) { if (it.modeDefault == null) it.copy(modeDefault = choice) else it }
+            }
+        }
+    }
+
+    private fun saveModeDefault(
+        shown: AgentChat, defaults: AgentModeDefaults, mode: String, accepted: Boolean, current: () -> Boolean,
+    ) {
+        val previous = shown.modeDefault ?: return
+        if (previous.saving || previous.unreadable || previous.mode == mode || mode != shown.currentMode ||
+            isBypassMode(mode) && !accepted || mutable.value.chat?.modeDefault !== previous) return
+        val owner = generation
+        val pending = previous.copy(saving = true, saveFailed = false)
+        updateChat(owner) { it.copy(modeDefault = pending) }
+        scope.launch {
+            fun owns() = current() && mutable.value.chat?.modeDefault === pending
+            val saved = defaults.save(shown.backendId, mode, previous.mode, ::owns)
+            val next = when {
+                !owns() -> null
+                saved -> AgentModeDefault(mode)
+                else -> previous.copy(saveFailed = true)
+            }
+            updateChat(owner) { if (it.modeDefault === pending) it.copy(modeDefault = next) else it }
         }
     }
 
@@ -968,8 +1025,10 @@ class AgentController(
 
     private fun openChat(
         chat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
-        request: suspend () -> AgentAttachment,
+        request: suspend (String?) -> AgentAttachment,
     ) {
+        // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
+        val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
         val owner = ++generation
         retryOpen = null
@@ -982,7 +1041,14 @@ class AgentController(
         if (previous != null && previous != chat.key) detach(previous)
         scope.launch {
             try {
-                val attachment = request()
+                val mode = defaults?.load(chat.backendId)?.mode
+                if (!isActive || owner != generation) return@launch
+                if (defaults != null && (defaults !== modeDefaults || entry?.current?.invoke() == false)) {
+                    buffered = null
+                    mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
+                    return@launch
+                }
+                val attachment = request(mode)
                 when {
                     !isActive || owner != generation -> discard(expected?.key ?: attachment.session.key)
                     expected != null && !matches(expected, attachment.session) -> {
@@ -993,6 +1059,12 @@ class AgentController(
                     else -> {
                         adopt(owner, attachment)
                         val created = attachment.session
+                        if (mode != null && defaults === modeDefaults && owner == generation &&
+                            created.backendId == chat.backendId && created.sessionId.isNotBlank() &&
+                            created.key == created.backendId + "/" + created.sessionId && created.status != "disposed" &&
+                            entry?.current?.invoke() != false) {
+                            applyNewChatMode(mode, created, entry)
+                        }
                         if (entry?.created != null && owner == generation && entry.current() &&
                             created.backendId == entry.backend && created.sessionId.isNotBlank() &&
                             created.key == created.backendId + "/" + created.sessionId && created.status != "disposed") {
@@ -1010,6 +1082,22 @@ class AgentController(
                 notice(AgentNotice.Failed(error.message.orEmpty()))
             }
         }
+    }
+
+    /** Some older Hosts ignore mode at open. Apply it once to the new attachment before the first send. */
+    private fun applyNewChatMode(mode: String, created: AgentLiveSession, entry: AgentEntryTarget?) {
+        val shown = mutable.value.chat ?: return
+        if (shown.key != created.key || shown.instanceId != created.instanceId ||
+            shown.connection != AgentConnection.Connected || shown.capabilities.mode == mode) return
+        if (!isBypassMode(mode) && shown.capabilities.modes.none { it.id == mode }) {
+            notice(AgentNotice.ConfigUnconfirmed(shown.backendId, AgentSetting.MODE))
+            return
+        }
+        val defaults = modeDefaults
+        configure(AgentSetting.MODE, beforeRequest = {
+            defaults === modeDefaults && entry?.current?.invoke() != false && it.capabilities == shown.capabilities &&
+                it.key == shown.key && it.instanceId == shown.instanceId
+        }) { key, target -> changeMode(key, target.backendId, mode) }
     }
 
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
@@ -1054,6 +1142,7 @@ class AgentController(
                 title = snapshot.title ?: session.title ?: it.title,
                 connection = AgentConnection.Connected,
                 capabilities = attachment.capabilities,
+                modeDefault = null,
                 answering = emptySet(),
                 stopping = false,
                 configuring = false,
