@@ -21,6 +21,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
@@ -235,6 +236,64 @@ class AgentActivityScreenTest {
         node("subagent-tree").assertDoesNotExist()
         node("subagent-delegations").assertExists()
         compose.onNodeWithText(strings.hubSessionDelegations).assertDoesNotExist()
+    }
+
+    @Test fun welcomeOpensTheEnginePickerOrOrdinaryLoginWithoutReplacingTheDraft() {
+        val controller = host.controller
+        var current = true
+        val opened = mutableListOf<String>()
+        host.replies["list"] = {
+            """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"missing"}]}"""
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions(current = { current }) {}.copy(
+                    onPickEngine = { opened += "picker" }, onSignIn = { opened += it.id }))
+            }
+        }
+        compose.runOnIdle { host.open("", ""); controller.refresh() }
+        node(ChatComposerTags.Field).performTextInput("keep draft")
+        val engine = node(AgentTags.PickEngine).performScrollTo().performClick()
+        val login = node(AgentTags.WelcomeSignIn).performScrollTo().performClick()
+        compose.onNodeWithText("keep draft").assertExists()
+        val oldLogin = checkNotNull(login.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val oldEngine = checkNotNull(engine.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            current = false
+            oldEngine()
+            oldLogin()
+            current = true
+            host.replies["list"] = {
+                """{"backends":[{"id":"claude","installed":true,"auth":"missing","apiKey":{"name":"Work"}}]}"""
+            }
+            controller.refresh()
+        }
+        login.assertDoesNotExist()
+        engine.assertExists()
+        compose.runOnIdle { oldLogin(); oldEngine() }
+        val beforeQuestion = checkNotNull(engine.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { host.emit(question) }
+        engine.assertDoesNotExist()
+        compose.runOnIdle { beforeQuestion() }
+        assertEquals(listOf("picker", "claude"), opened)
+        assertEquals(1, calls("open").size)
+        assertEquals(0, calls("submit").size)
+    }
+
+    @Test fun aRestoredEmptySessionCannotOfferChangingTheNewChatEngine() {
+        val controller = host.controller
+        val saved = AgentChat("claude", key = "claude/restored", sessionId = "restored", connection = AgentConnection.Connected)
+        val info = AgentBackendInfo("claude", "Claude", false, true, auth = "missing")
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentScreen(AgentUiState(chat = saved, backends = listOf(info)), strings, controller.actions {}.copy(
+                    onPickEngine = { error("resumed session") }, onSignIn = { error("resumed session") }))
+            }
+        }
+        node("chat-welcome").assertExists()
+        node(AgentTags.PickEngine).assertDoesNotExist()
+        node(AgentTags.WelcomeSignIn).assertDoesNotExist()
     }
 
     @Test fun workspaceChipReopensTheEmptyChatAndKeepsTheDraftWithoutSending() {
