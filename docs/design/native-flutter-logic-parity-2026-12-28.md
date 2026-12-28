@@ -47,7 +47,7 @@
 | 审批/提问卡位置不同 | 请求集中堆叠在 composer 上方 280dp 滚动区 | `ApprovalRow`/`QuestionRow` 内联在 transcript | 审批与发起它的工具调用上下文割裂。 |
 | 审批 busy 与风险确认不同 | 长按 1200ms `DshHoldToConfirmDialog`，按钮无本地 busy 互斥 | medium 风险底部 sheet、48dp 单击确认、“不再提示”，并有 busy swap | 交互逻辑不一致，存在重复点击风险。 |
 | 设置开关非即时乐观交互 | `Toggle` 只在异步写盘并重新发布配置后更新，且 busy 时禁用 | 旧原生 `NativeSettingsRow` 对普通 toggle 先复制 model 立即重绘，再发 action | 点击反馈滞后，快速操作可能被锁。 |
-| 聊天辅助横幅缺失或位置不同 | 仅接 `LowBalanceBanner`；error/notice 在顶栏下 | SafeMode、RootMaintenance、UnknownResults 在 composer 堆栈；错误/notice 也在输入区上方 | 安全模式、根维护、未知结果和会话错误入口缺失或视线位置不同。 |
+| 聊天辅助横幅缺失或位置不同 | 仅接 `LowBalanceBanner`；error/notice 在顶栏下 | SafeMode、RootMaintenance 在 composer 堆栈，UnknownResults 仅适用 iOS 和鸿蒙本机引擎；错误/notice 也在输入区上方 | 安全模式、根维护和会话错误入口缺失或视线位置不同。 |
 | 新会话欢迎块垂直位置不同 | 剩余空间居中 | `Alignment(0, -0.25)` 偏上 | 问候语和建议卡整体偏下。 |
 | 抽屉空状态对齐不同 | 所有空状态垂直居中 | 通用空状态 `Alignment(0, -0.4)`；筛选无结果从列表顶部 56dp 开始 | 空抽屉和筛选无结果视觉位置不同。 |
 | 子代理顶栏多模型胶囊 | `compactModel = onNewChat == null`，子代理因此显示模型 | 窄屏已有会话模型只在 composer footer | 顶栏拥挤，且与稳定版显示条件不同。 |
@@ -110,7 +110,7 @@
 | 主题 UI/等宽字体角色与 `rule` 回退 | 已完成 | 初始 checkpoint；未改正常主题默认值。 |
 | 设置开关样式、语义与乐观状态机 | 已完成 | 设置线；快速点击 latest-wins，失败只回弹一次。 |
 | 静态壁纸空间遮罩 | 已完成 | 设置线；动态播放与未保护路径保留原均匀 veil。 |
-| AgentEngineBar | 已完成（待缺失登录直达） | 胶囊、状态点、管理齿轮、原地切换、持久化、引擎图标与渠道 chip 已完成；`signInMissing → AgentSignInPage(choose: true)` 仍可按需再对齐。 |
+| AgentEngineBar | 抽屉切换已核实 | 胶囊、状态点、管理齿轮、原地切换、持久化、引擎图标与渠道 chip 已完成；`c553cd7e8` 明确禁止按抽屉缓存跳转登录。实时选择和设置「使用」另行核对。 |
 | 抽屉内联搜索 | 已核实非缺陷 | Flutter 稳定版同样用胶囊跳独立搜索页，原生保持该行为。 |
 | 排队提示内联用户气泡 | 已完成 | 聊天线；保留批量管理 sheet。 |
 | 审批/提问内联、busy、Medium 风险确认 | 已完成 | 聊天线；附着卡片不重复，孤立请求进时间线尾部。 |
@@ -147,9 +147,9 @@
 
 ### 剩余问题清单
 
-1. **AgentEngineBar 缺失登录直达**：引擎图标与渠道 chip 已补齐；`signInMissing → AgentSignInPage(choose: true)` 直达仍待后续对齐。
+1. **Agent 实时选择**　`147aa2cb0` 的 `agent_engine_bar.dart` 第 99–103 行直接选择，`agent_backend_section.dart` 第 238 行及 `native_agent_settings_page.dart` 第 220 行在实时缺登录时进入 `choose: true`。设置选择、一般登录与抽屉快速切换要分开处理。
 2. **工作区管理全页路由**：仍使用底部面板；`ShellPage.menuRoute()` 的 `Workspaces` 自映射也未注册 `composable<ShellPage>`，目前由兜底逻辑承接。
-3. **UnknownResults**：当前协议/状态没有对应未送达结果模型，未虚构 UI。
+3. **UnknownResults 的平台范围已核实**　`147aa2cb0:app/lib/state/unknown_results.dart` 的 `durableCallsHostProvider` 仅允许 iOS 或鸿蒙，读取还要求活动本机连接。Android 无此路径，不接入 `getLifecycleStatus` 或确认操作。`packages/dsh_client/lib/src/lifecycle_api.dart` 的共享模型仍由原平台使用。
 4. **API 31+ 实时局部毛玻璃与高刷手感**：代码已落地，因本机模拟器为 Android 11（API 30），实际毛玻璃观感与小米 15 120Hz 帧率需真机核验。
 5. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
 
