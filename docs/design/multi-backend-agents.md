@@ -16,7 +16,7 @@ agent-host 进程持有一个 `AgentHub`，HTTP/WS 路由借用它；App 目前�
 
 先订阅并缓冲事件，再读取 history，补上等待历史期间的接缝。历史最大 seq 作为水位 H；完整历史就绪后，接纳缓冲中 seq 大于 H 的事件，过滤历史重叠。无 seq 的事件保留，批次沿后端的到达顺序处理。
 
-open/attach 的新观察者先暂存增量，通道发送含快照的成功回执后再释放增量。这样客户端先建立保留视图，再应用此订阅的后续事件。这个屏障属于快照操作；submit 的 `input.delivery` 可以早于自己的最终请求回执到达。
+open/attach 的新观察者先暂存增量，通道发送完整快照后再释放增量。这样客户端先建立保留视图，再应用此订阅的后续事件。这个顺序只约束快照操作。submit 的 `input.delivery` 可以早于自己的最终请求回执到达。
 
 同一通道、同一 key 的新 attach、detach 或 close 会替换尚未完成的 attach 意图。等待 capabilities 完成和发送快照前都复核该意图；回调还核对当前 attachment，避免旧附件向新附件送帧。不同观察者各有自己的附件。
 
@@ -58,7 +58,11 @@ Pi 暂不支持 ask_dsh：pi-acp 0.0.36 不转发 mcpServers。
 
 ## Remote / Relay
 
-暂停，之后再做。已有远程接缝保留，后续继续核对 Host 部署、watch 首快照大小和打开成功后订阅失败的处理。
+Android 打开或恢复会话时用 `open` 的 `feed:true` 取得会话身份，避免在普通回执里重复传输历史。主机确认打开后若订阅失败，重试只重新附着，核对后端、会话和已知的 `instanceId`，避免再次创建或恢复。
+
+Remote 的 `agentBackends/watch` 和配对电脑的 WebSocket `attach` 都可以携带 `{key, replayChunks:true}`。短历史仍用单帧。长历史的首帧保留会话元数据，`replayMore:true` 表示后面还有历史。续帧用 `op:"events"`，必须匹配 `key` 和 `instanceId`。收到 `replayMore:false` 后才将整份历史交给界面，随后按实时消息处理。历史审批和模式变动不会作为新事件再次生效。Hive 节点的 `{node}` 订阅保持原协议。
+
+历史按约 512 KiB 分帧。单条超出帧容量时，`replayFragment` 以 UTF-16 码元为 `offset` 连续传输事件的 JSON 文本 `text`，`done:true` 表示该事件已完整。主机限制单条 16 MiB、整份历史 64 MiB，客户端最多接收 2 万条。实时观察者保留独立的 4 MiB 队列。旧客户端仍接收原格式，旧主机没有分帧能力，连接这类主机时大历史仍可能超限。外部主机部署和 Relay 端到端验证待跟进。
 
 ## Agent 互通
 
@@ -68,4 +72,5 @@ Pi 暂不支持 ask_dsh：pi-acp 0.0.36 不转发 mcpServers。
 
 - [hub.js](../../runtime/agent-host/lib/agents/hub.js)：所有权、历史接缝、输入登记与取消；回归集中在 `runtime/tests/agent-host-{history,submission,cancel,stale-events}.test.mjs`。
 - [routes.js](../../runtime/agent-host/lib/agents/routes.js)：通道附件和快照屏障；回归见 `runtime/tests/agent-host-{snapshot,channel-lifecycle}.test.mjs`。
+- [watch.js](../../runtime/bridge/dsh-go-bridge/lib/agents/watch.js) 和 [AgentReplay.kt](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/protocol/AgentReplay.kt) 分别发送和重组历史。回归见 `runtime/tests/bridge-agent-remote.test.mjs`、`AgentSocketChannelTest`、`ComputerAgentCarrierTest` 和 `AgentControllerTest`。
 - [dsh-ask.js](../../runtime/bridge/dsh-go-bridge/lib/agents/dsh-ask.js)：调用预算、续等和撤回；回归见 `runtime/tests/agent-host-dsh-ask.test.mjs`。字段与结果约定维护在[桥契约](bridge-contract.md)。
