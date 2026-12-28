@@ -584,24 +584,43 @@ class ChatHomeShellTest {
         assertEquals(listOf("new:w"), recorded())
     }
 
-    @Test fun firstWorkspaceCanBeAddedFromTheDrawerWithoutOpeningAnotherChat() {
+    @Test fun emptyWorkspaceManagementClosesTheCompactDrawerWithoutOpeningAnotherChat() {
         compose.setContent { Shell(folders = emptyList(), manage = { events += "manage" }) }
         openDrawer()
+        row("a").assertIsDisplayed().assertIsSelected()
         tag(ChatHomeTags.Workspace).performClick()
         tag(ChatHomeTags.ManageWorkspaces).performClick()
+        tag(ChatHomeTags.Sidebar).assertDoesNotExist()
+        compose.runOnIdle { assertNull(state.workspaceId) }
+        openDrawer()
+        row("a").assertIsDisplayed().assertIsSelected()
         assertEquals(listOf("manage"), recorded())
+    }
+
+    @Test fun firstWorkspaceCanBeAddedFromTheDrawerWithoutOpeningAnotherChat() {
+        compose.setContent { Shell(folders = emptyList(), add = { events += "add" }, manage = { events += "manage" }) }
+        openDrawer()
+        row("a").assertIsDisplayed().assertIsSelected()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag(ChatHomeTags.ManageWorkspaces).assertDoesNotExist()
+        tag(ChatHomeTags.AddWorkspace).performClick()
+        tag("home-workspace-options").assertDoesNotExist()
         row("a").assertIsDisplayed().assertIsSelected()
         compose.runOnIdle { assertNull(state.workspaceId) }
+        assertEquals(listOf("add"), recorded())
     }
 
     @Test fun longPressOpensTheWorkspaceItselfWithoutSelectingItOrSwitchingChats() {
         compose.setContent { Shell(onWorkspaceLongPress = { events += "menu:${it.path}" }) }
         openDrawer()
+        row("a").assertIsDisplayed().assertIsSelected()
         tag(ChatHomeTags.Workspace).performClick()
         tag("home-workspace-w").performSemanticsAction(SemanticsActions.OnLongClick)
         tag("home-workspace-options").assertDoesNotExist()
-        row("a").assertIsSelected()
+        tag(ChatHomeTags.Sidebar).assertDoesNotExist()
         compose.runOnIdle { assertNull(state.workspaceId) }
+        openDrawer()
+        row("a").assertIsDisplayed().assertIsSelected()
         assertEquals(listOf("menu:/tmp/w"), recorded())
     }
 

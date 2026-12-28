@@ -10,14 +10,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -241,11 +244,19 @@ class AgentScreenTest {
         assertEquals(listOf("status"), calls)
     }
 
+    private fun assertSignedInAccount() {
+        // Success removes the account row's login action. The subtitle is a separate
+        // semantics node once the row no longer merges children through clickable.
+        compose.onNode(hasText(strings.agentLoginSignedIn("Claude")) and
+            hasAnyAncestor(hasTestTag("agent-login-account")), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("agent-login-account").assertHasNoClickAction()
+    }
+
     @Test fun completedLoginSelectsOnceAfterShowingSuccessDespiteStaleAccountRecheck() {
         val calls = showChoosingLogin()
         loginRow("agent-login-account").performClick()
         compose.waitUntil(5_000) { calls.count { it == "status" } == 2 }
-        compose.onNodeWithTag("agent-login-account").assertTextContains(strings.agentLoginSignedIn("Claude"))
+        assertSignedInAccount()
         compose.mainClock.advanceTimeBy(1_200)
         compose.waitUntil(5_000) { events.isNotEmpty() }
         assertEquals(listOf("claude"), recorded())
@@ -257,7 +268,7 @@ class AgentScreenTest {
         calls = showChoosingLogin { calls.count { it == "status" } < 2 }
         loginRow("agent-login-account").performClick()
         compose.waitUntil(5_000) { calls.count { it == "status" } == 2 }
-        compose.onNodeWithTag("agent-login-account").assertTextContains(strings.agentLoginSignedIn("Claude"))
+        assertSignedInAccount()
         compose.mainClock.advanceTimeBy(1_200)
         assertEquals(emptyList<String>(), recorded())
     }
