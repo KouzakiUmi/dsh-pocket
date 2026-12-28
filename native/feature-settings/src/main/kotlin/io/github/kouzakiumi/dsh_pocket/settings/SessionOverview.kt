@@ -34,6 +34,7 @@ fun SessionOverviewSetting(
         leading = { ChatGlyph(icon, size = 20) }, enabled = enabled, onClick = open)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionOverviewPreset(
     s: L10n, fallback: String?, under: Boolean,
