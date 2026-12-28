@@ -47,6 +47,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
 import io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule
 import io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions
 import io.github.kouzakiumi.dsh_pocket.settings.PullRequestRow
+import io.github.kouzakiumi.dsh_pocket.settings.SessionWorktreeRow
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobsOverview
@@ -260,6 +261,12 @@ internal fun ConversationQuickPanel(
                                             mounted() && (chat.session.state.value.cwd ?:
                                                 model.sessions.firstOrNull { it.sessionId == chat.id }?.cwd) == workspace
                                         }
+                                    }
+                                }
+                                if (!readOnly && !model.safeMode) {
+                                    SessionWorktreeRow(carrier, chat.id, s, under) {
+                                        mounted() && model.owns(carrier) && !model.safeMode &&
+                                            model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
                                     }
                                 }
                                 SessionOverviewSetting(s.shellPanelModel, selectedModel?.model ?: s.activityModel, under,

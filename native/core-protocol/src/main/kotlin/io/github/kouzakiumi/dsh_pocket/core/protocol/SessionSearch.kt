@@ -7,6 +7,12 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.serialization.json.*
 
+/** Only the active chat can opt in to Forge. No generic public stream or automatic replay. */
+fun DshCarrier.worktreeFrames(sessionId: String): Flow<JsonObject> {
+    require(sessionId.isNotBlank())
+    return observeSession("worktreeUi/follow", buildJsonObject { put("sessionId", sessionId) })
+}
+
 /** Finite read, tied to the observer. A reconnect never replays the previous stream. */
 internal fun DshCarrier.observeSession(endpoint: String, args: JsonObject): Flow<JsonObject> = flow {
     if (!allowsEndpoint(endpoint)) throw DshCarrierRefusedException("unavailable", endpoint)

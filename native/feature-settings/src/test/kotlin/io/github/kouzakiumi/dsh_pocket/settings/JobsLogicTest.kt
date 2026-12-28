@@ -41,6 +41,19 @@ class JobsLogicTest {
         assertTrue(buffer.trimmed)
     }
 
+    @Test fun worktreeFollowIsScopedToTheCurrentChatAndNeverUsesTheJobEnvelope() = runBlocking {
+        val carrier = JobsFixture()
+        carrier.frames = listOf("""{"checkout":{"state":"ready"},"worktree":{
+            "editable":true,"failure":{"phase":"fetch"},"waiting":"creation"}}""")
+        val snapshots = mutableListOf<WorktreeReading>()
+        WorktreeClient(PresetHost(carrier) { true }, "s").follow { snapshots.add(it) }
+        assertEquals("worktreeUi/follow", carrier.endpoint)
+        assertEquals(Json.parseToJsonElement("""{"args":{"sessionId":"s"}}"""), carrier.payload)
+        assertTrue(WorktreeAction.Fetched in snapshots.single().actions)
+        assertEquals(0, carrier.writes)
+        assertTrue(carrier.cancelled && carrier.closed && !carrier.hostClosed)
+    }
+
     @Test fun listsWholeSnapshotsWithLiveFirstThenLatestStart() = runBlocking {
         val carrier = JobsFixture()
         carrier.frames = listOf(
