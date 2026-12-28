@@ -76,15 +76,22 @@ class ModelRoutesTest {
                 return buildJsonObject {}
             }
         })
-        for (code in listOf("unknown-op", "unsupported")) {
-            assertSame(AgentChannels.Unsupported, result(DshRemoteException("agent-backends/" + code, "private")))
+        suspend fun checkRead(failure: Exception?, expected: AgentChannels, attempts: Int = 1) {
+            val before = reads
+            assertSame(expected, result(failure))
+            assertEquals(attempts, reads - before)
         }
-        assertSame(AgentChannels.Failed, result(DshRemoteException("agent-backends/channel-error", "private")))
-        assertSame(AgentChannels.Failed, result(DshTransportException("disconnected")))
-        assertSame(AgentChannels.Failed, result(null))
+        for (code in listOf("unknown-op", "unsupported")) {
+            checkRead(DshRemoteException("agent-backends/" + code, "private"), AgentChannels.Unsupported)
+        }
+        checkRead(DshRemoteException("agent-backends/channel-error", "private"), AgentChannels.Failed)
+        checkRead(DshRemoteException("forbidden", "private"), AgentChannels.Failed)
+        checkRead(DshTransportException("disconnected"), AgentChannels.Failed, attempts = 3)
+        checkRead(null, AgentChannels.Failed)
         val cancelled = CancellationException("changed host")
+        val beforeCancellation = reads
         assertSame(cancelled, runCatching { result(cancelled) }.exceptionOrNull())
-        assertEquals(6, reads)
+        assertEquals(1, reads - beforeCancellation)
     }
 
     @Test fun quickSwitchRequiresTheSameBackendRoutesAndAnActiveOwnerBeforeDispatch(): Unit = runBlocking {
