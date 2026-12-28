@@ -362,6 +362,7 @@ class WorkspaceBrowserTest {
         val host = Host { endpoint, args ->
             when (endpoint) {
                 "workspaceFiles/list" -> """{"entries":[]}"""
+                "workspaceFiles/search" -> throw DshHttpException(404, "older host")
                 "fileReferences/list" -> {
                     assertEquals(JsonPrimitive("s"), args["agentId"])
                     assertEquals(JsonPrimitive("guide"), args["query"])

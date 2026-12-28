@@ -8,7 +8,7 @@ import okhttp3.Response
 private const val METADATA_BYTES = 64 * 1024L
 private val binaryEndpoints = setOf("workspaceFiles/readBytes", "officeKit/render", "officeToPdf/render")
 private val fileEndpoints = binaryEndpoints + setOf(
-    "workspaceFiles/list", "workspaceFiles/stat", "workspaceFiles/read", "fileReferences/list",
+    "workspaceFiles/list", "workspaceFiles/stat", "workspaceFiles/read", "workspaceFiles/search", "fileReferences/list",
 )
 private val formName = Regex("""(?:^|;)\s*name="([^"\r\n]{1,128})"(?:;|$)""", RegexOption.IGNORE_CASE)
 

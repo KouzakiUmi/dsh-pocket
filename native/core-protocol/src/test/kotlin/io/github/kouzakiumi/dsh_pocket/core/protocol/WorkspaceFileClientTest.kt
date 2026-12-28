@@ -13,6 +13,7 @@ import org.junit.Test
 class WorkspaceFileClientTest {
     private class Host(
         val blocked: Set<String> = emptySet(),
+        override val hostVersion: String? = null,
         val answer: (String, JsonObject) -> String,
     ) : DshCarrier {
         val calls = mutableListOf<Pair<String, JsonObject>>()
@@ -28,7 +29,7 @@ class WorkspaceFileClientTest {
     private val stat = """{"version":"v","bytes":4,"absolutePath":"/w/a"}"""
 
     @Test fun scopedListingAndReferencesRejectEscapeAndUnexpectedRows(): Unit = runBlocking {
-        val host = Host { endpoint, args ->
+        val host = Host(setOf("workspaceFiles/search")) { endpoint, args ->
             when (endpoint) {
                 "workspaceFiles/list" -> {
                     assertEquals(JsonPrimitive("chat"), args["workspaceFileScopeId"])
@@ -53,6 +54,78 @@ class WorkspaceFileClientTest {
             assertTrue(runCatching { client.stat(path) }.exceptionOrNull() is IllegalArgumentException)
         }
         assertEquals(2, host.calls.size)
+    }
+
+    @Test fun rc1DownloadsPinOneExecutionHostAcrossAllBytesAndVerifyTheSameLocation(): Unit = runBlocking {
+        val host = Host(hostVersion = "0.4.0-rc.1") { endpoint, args ->
+            if (endpoint == "session/projections") {
+                assertEquals(JsonPrimitive("chat"), args.getValue("request").jsonObject["sessionId"])
+                """{"values":{"workingDirectory":"/stand-in","workingDirectoryHost":{"id":"pc","cwd":"D:\\work"}}}"""
+            } else {
+                assertEquals(JsonPrimitive("chat"), args["workspaceFileScopeId"])
+                assertFalse("path" in args)
+                assertEquals(Json.parseToJsonElement("""{"hostId":"pc","path":"D:\\work\\src\\a"}"""), args["location"])
+                when (endpoint) {
+                    "workspaceFiles/stat" -> """{"version":"v","bytes":4}"""
+                    "workspaceFiles/readBytes" -> {
+                        val range = args.getValue("options").jsonObject.getValue("range").jsonObject
+                        if (range["offset"] == JsonPrimitive(0)) """{"data":[1,2],"eof":false}"""
+                        else """{"data":[3,4],"eof":true}"""
+                    }
+                    else -> error(endpoint)
+                }
+            }
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), host.client().preview("src/a").data)
+        assertEquals(listOf("session/projections", "workspaceFiles/stat", "workspaceFiles/readBytes",
+            "workspaceFiles/readBytes", "workspaceFiles/stat"), host.calls.map { it.first })
+    }
+
+    @Test fun onlyAnExactDescriptorMismatchSwitchesToLocationAndNewOperationsResolveAgain(): Unit = runBlocking {
+        var root = "/one"
+        val host = Host { endpoint, args ->
+            when (endpoint) {
+                "session/projections" -> """{"values":{"workingDirectory":"$root"}}"""
+                "workspaceFiles/list" -> {
+                    if ("path" in args) throw DshRemoteException("gateway/arguments-invalid",
+                        "unexpected \"path\", missing \"location\"", buildJsonObject { put("endpoint", endpoint) })
+                    assertEquals(JsonPrimitive(root), args.getValue("location").jsonObject["path"])
+                    """{"entries":[]}"""
+                }
+                "workspaceFiles/search" -> {
+                    assertEquals(JsonPrimitive(root), args.getValue("location").jsonObject["path"])
+                    assertEquals(JsonPrimitive("abc"), args.getValue("request").jsonObject["query"])
+                    """{"matches":[{"type":"file","path":"abc.txt"},{"type":"file","path":"../escape"}],"incomplete":true}"""
+                }
+                else -> error(endpoint)
+            }
+        }
+        val client = host.client()
+        client.list("")
+        root = "/two"
+        val hits = client.search("abc")
+        assertEquals(listOf("abc.txt"), hits.children.map { it.path })
+        assertTrue(hits.truncated)
+        assertEquals(JsonPrimitive("/two/docs"), client.watchArguments("docs").getValue("location").jsonObject["path"])
+        assertEquals(3, host.calls.count { it.first == "session/projections" })
+        assertEquals(2, host.calls.count { it.first == "workspaceFiles/list" })
+        val malformed = Host(hostVersion = "0.4.0") { endpoint, _ ->
+            assertEquals("session/projections", endpoint)
+            """{"values":{"workingDirectory":"/stand-in","workingDirectoryHost":{"cwd":"/remote"}}}"""
+        }
+        val error = runCatching { malformed.client().stat("a") }.exceptionOrNull()
+        assertEquals("workspace-file/host-unavailable", (error as DshRemoteException).code)
+        assertEquals(1, malformed.calls.size)
+    }
+
+    @Test fun descriptorAndSearchRefusalsCannotProbeAnotherHostOrFallback(): Unit = runBlocking {
+        for ((code, source) in listOf("gateway/arguments-invalid" to "other", "forbidden" to "workspaceFiles/search")) {
+            val host = Host { _, _ -> throw DshRemoteException(code, "missing \"location\"",
+                buildJsonObject { put("endpoint", source) }) }
+            val failure = runCatching { host.client().search("x") }.exceptionOrNull()
+            assertEquals(code, (failure as DshRemoteException).code)
+            assertEquals(listOf("workspaceFiles/search"), host.calls.map { it.first })
+        }
     }
 
     @Test fun readUsesActualLineCountAndChecksVersionPathAndRange(): Unit = runBlocking {
@@ -147,7 +220,7 @@ class WorkspaceFileClientTest {
     }
 
     @Test fun capabilityAndConsumerRefusalsNeverRetryOrSwitchTransport(): Unit = runBlocking {
-        val blocked = Host(setOf("fileReferences/list", "workspaceFiles/readBytes")) { _, _ -> stat }
+        val blocked = Host(setOf("workspaceFiles/search", "fileReferences/list", "workspaceFiles/readBytes")) { _, _ -> stat }
         assertFalse(blocked.client().canDownload)
         assertFalse(blocked.client().canSearch)
         assertTrue(runCatching { blocked.client().search("a") }.exceptionOrNull() is DshRemoteException)
