@@ -120,7 +120,7 @@
  		const wakingAfterAbort = wakeup && this.phase.kind !== "idle" && this.phase.abort.signal.aborted;
  		const resolvedTarget = wakingAfterAbort ? "next-turn" : target;
  		this.inbox.splice(resolvedTarget, Infinity, 0, [message]);
-@@ -622,6 +635,8 @@
+@@ -626,6 +639,8 @@
  		}
  	}
  	runMaintenance(job) {
@@ -129,7 +129,7 @@
  		if (this.phase.kind !== "idle") throw new Error(`agent "${this.id}" already has active work`);
  		const done = Promise.withResolvers();
  		const maintenance = {
-@@ -654,6 +669,8 @@
+@@ -658,6 +673,8 @@
  	*   the inbox insertion so a reentrant cancel cannot reclassify it.
  	*/
  	wakeDriver(wakeAfterAbort = false) {
@@ -138,7 +138,7 @@
  		if (this.lifetimeSignal.aborted) return;
  		if (this.phase.kind !== "idle") {
  			if (abortedCancelCause(this.phase.abort.signal)?.kind !== "disposed" && (this.phase.kind === "maintenance" || wakeAfterAbort)) this.phase.wakeRequested = true;
-@@ -707,6 +724,7 @@
+@@ -711,6 +728,7 @@
  		if (this.phase.kind !== "running") throw new Error(`agent "${this.id}": pre-step outside running phase`);
  		const signal = this.phase.abort.signal;
  		const claimed = this.inbox.claim(target, position.turn);
@@ -146,7 +146,7 @@
  		const selection = this.model.current();
  		if (selection === void 0) throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`);
  		const toolStep = ToolStep.capture(this.loopCtx.tools, this);
-@@ -730,6 +748,8 @@
+@@ -734,6 +752,8 @@
  			});
  		});
  		signal.throwIfAborted();
@@ -155,20 +155,20 @@
  		if (decision.kind === "reject") return decision;
  		return {
  			...decision,
-@@ -1220,7 +1240,11 @@
+@@ -1244,7 +1264,11 @@
+ }
+ /** Await `operation`, or throw the signal's reason as soon as it aborts. */
  async function raceAbort(operation, signal, id) {
- 	const toAbortError = () => signal.reason instanceof Error ? signal.reason : new Error(`agent "${id}" creation aborted`, { cause: signal.reason });
--	if (signal.aborted) throw toAbortError();
+-	if (signal.aborted) throw creationAborted(id, signal.reason);
 +	if (signal.aborted) {
 +		// setup can abort synchronously before returning its asynchronous result.
 +		Promise.resolve(operation).catch(() => void 0);
-+		throw toAbortError();
++		throw creationAborted(id, signal.reason);
 +	}
  	const aborted = Promise.withResolvers();
  	const listener = () => {
- 		aborted.reject(toAbortError());
- 	};
-@@ -1299,6 +1323,22 @@
+ 		aborted.reject(creationAborted(id, signal.reason));
+@@ -1322,6 +1346,22 @@
  	* @param options - acquired Session and its data, loop options, start source, setup, and cancellation.
  	* @returns the initialized Agent and its shared disposer.
  	*/
@@ -191,7 +191,7 @@
  	async initializeAgent(ownerCtx, options) {
  		const { session, agentOptions, source, data, setup, signal: callerSignal } = options;
  		const id = session.id;
-@@ -1369,6 +1409,8 @@
+@@ -1392,6 +1432,8 @@
  		};
  		const untrack = this.ownership.track(dispose);
  		try {
@@ -199,8 +199,8 @@
 +			ownerCtx.get("sessionPersistence")?.dshGoDeletion?.assertParent(session.header);
  			assertAgentOptions(agentOptions);
  			ownerCtx.fiber.assertActive();
- 			/* v8 ignore next -- unreachable backstop for factory ownership */
-@@ -1412,6 +1454,7 @@
+ 			if (!this.ownership.isActive()) throw new Error("agent loop is not active");
+@@ -1434,6 +1476,7 @@
  			/* v8 ignore next -- a synchronous effect exhausts the generator before returning */
  			if (machine === void 0) throw new Error(`agent "${id}" lifecycle did not construct its driver`);
  			const agent = machine;
@@ -208,7 +208,7 @@
  			assertLive();
  			return await agent.runMaintenance(async () => {
  				publication = Promise.withResolvers();
-@@ -1422,7 +1465,7 @@
+@@ -1444,7 +1487,7 @@
  					detachSession = agent.ctx.sessions.enter(session);
  					agent.ctx.sessions.announce(session);
  					assertLive();

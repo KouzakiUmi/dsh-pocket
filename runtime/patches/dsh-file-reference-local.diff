@@ -8,20 +8,20 @@
 # Filter hidden paths while ranking instead of copying the full index; file-reference-filter-allocation.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-file-reference-local/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-file-reference-local/lib/index.js
-@@ -82,7 +82,8 @@
+@@ -202,7 +202,8 @@
  			const fragment = slash < 0 ? "" : query.slice(slash + 1);
  			return this.listDirectory(directory, fragment, signal);
  		}
 -		return rankCandidates((await this.indexFor(signal)).filter((candidate) => visibleForGlobalQuery(candidate.path, query)), query, this.config.maxResults);
 +		const indexed = await this.indexFor(signal);
-+		return rankCandidates(indexed, query, this.config.maxResults, !query.startsWith("."));
++		return rankCandidates(indexed, query, this.config.maxResults, !query.startsWith(".") && !query.includes("/."));
  	}
  	/**
  	* Mark the index stale so a later bare query observes a fresh tree.
-@@ -239,32 +240,41 @@
- 		return [];
+@@ -274,32 +275,41 @@
+ 		}, AbortSignal.any([signal, this.lifetime.signal])), fragment, this.config.maxResults);
  	}
- }
+ };
 -function visibleForGlobalQuery(path, query) {
 -	if (query.startsWith(".") || query.includes("/.")) return true;
 -	return !path.split("/").some((segment) => segment.startsWith("."));
@@ -41,8 +41,6 @@
 -			candidate,
 -			score
 -		});
--	}
--	ranked.sort((left, right) => right.score - left.score || kindRank(left.candidate.kind) - kindRank(right.candidate.kind) || (query === "" ? 0 : left.candidate.path.length - right.candidate.path.length) || compareText(left.candidate.path, right.candidate.path));
 +		if (hideHidden && (candidate.path.startsWith(".") || candidate.path.includes("/."))) continue;
 +		const score = scoreCandidate(candidate, needle, cutoff?.score);
 +		if (score === void 0 || (cutoff && score < cutoff.score)) continue;
@@ -55,7 +53,8 @@
 +			ranked.length = limit;
 +			cutoff = ranked[limit - 1];
 +		}
-+	}
+ 	}
+-	ranked.sort((left, right) => right.score - left.score || kindRank(left.candidate.kind) - kindRank(right.candidate.kind) || (query === "" ? 0 : left.candidate.path.length - right.candidate.path.length) || compareText(left.candidate.path, right.candidate.path));
 +	ranked.sort(compare);
  	return ranked.slice(0, limit).map((entry) => entry.candidate);
  }
@@ -79,15 +78,7 @@
  	const subsequence = subsequenceScore(path, needle);
  	return subsequence === void 0 ? void 0 : 300 + subsequence + directoryBonus;
  }
-@@ -323,6 +333,7 @@
- 		excludedDirectories: z.array(z.string()).default([...DEFAULT_FILE_SEARCH_EXCLUDED_DIRECTORIES])
- 	});
- 	config;
-+	disposed = false;
- 	searches = /* @__PURE__ */ new Map();
- 	promptFibers = /* @__PURE__ */ new Map();
- 	promptDisposals = /* @__PURE__ */ new Set();
-@@ -352,7 +363,7 @@
+@@ -398,7 +408,7 @@
  			const fiber = this.promptFibers.get(agent);
  			if (fiber === void 0) return;
  			this.promptFibers.delete(agent);
@@ -96,22 +87,19 @@
  				ctx.logger.warn(`file-reference-local: prompt cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
  			});
  			this.promptDisposals.add(task);
-@@ -375,6 +386,7 @@
- 			if (agent !== void 0) this.searches.get(agent)?.search.invalidate();
- 		});
- 		ctx.effect(() => async () => {
-+			this.disposed = true;
- 			for (const { search } of this.searches.values()) search.dispose();
- 			this.searches.clear();
- 			const promptFibers = [...this.promptFibers.values()];
-@@ -384,6 +396,10 @@
- 	}
+@@ -462,6 +472,7 @@
+ 	*   the agent's directory or execution host changed, the agent was disposed, or the plugin unloaded.
+ 	*/
  	async list(agent, query, signal) {
- 		const cwd = await this.ctx.workingDirectory.ensure(agent, signal);
-+		// The provider can retire while working-directory inspection is pending.
-+		if (this.disposed) return [];
-+		// Access listeners may finish after this Agent scope has retired.
++		if (this.unloaded) return [];
+ 		let host = this.ctx.workingDirectory.host(agent.session);
+ 		if (host === void 0) {
+ 			await this.ctx.workingDirectory.ensure(agent, signal);
+@@ -469,6 +480,7 @@
+ 			host = this.ctx.workingDirectory.host(agent.session);
+ 		}
+ 		signal.throwIfAborted();
 +		agent.ctx.fiber.assertActive();
+ 		const cwd = host === void 0 ? this.ctx.workingDirectory.get(agent.session) : host.cwd;
  		let cached = this.searches.get(agent);
- 		if (cached?.cwd !== cwd) {
- 			cached?.search.dispose();
+ 		if (cached?.cwd !== cwd || cached.host !== host?.id) {

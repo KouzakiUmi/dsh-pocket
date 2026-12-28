@@ -409,13 +409,13 @@
  			}
  			const original = agent.session.header.cwd ?? this.defaultDirectory;
  			const restored = await this.directory(original, original, control, () => new WorkingDirectoryError(`working-directory: directory does not exist: ${JSON.stringify(original)}; the current working directory ${JSON.stringify(current)} is also unavailable`, "WORKING_DIRECTORY_UNAVAILABLE"));
- 			this.commit(agent, restored, true, control);
+ 			this.commit(agent, restored, true, control, this.host(agent.session) ?? null);
  			return restored;
-@@ -179,13 +181,16 @@
+@@ -219,13 +221,16 @@
  		if (info?.type !== "directory") throw missing();
  		return this.ctx.fs.processPath(target);
  	}
- 	commit(agent, directory, recovered, signal) {
+ 	commit(agent, directory, recovered, signal, host, move = true) {
  		signal.throwIfAborted();
  		agent.ctx.fiber.assertActive();
 -		const previous = this.get(agent.session);
@@ -423,12 +423,12 @@
 +		directory = direct?.toGuest(directory) ?? directory;
 +		const current = this.get(agent.session);
 +		const previous = direct?.toGuest(current) ?? current;
- 		if (previous === directory) return;
- 		agent.session.append("workspace-root/change", { cwd: directory });
- 		const notice = createUserMessage({
- 			content: [{
- 				type: "text",
- 				text: recovered ? `The working directory ${JSON.stringify(previous)} is unavailable. The working directory is now ${JSON.stringify(directory)}.` : `The working directory changed from ${JSON.stringify(previous)} to ${JSON.stringify(directory)}.`
+ 		if (!move && (host === void 0 || sameHost(this.host(agent.session), host))) return;
+ 		const cwd = move ? directory : previous;
+ 		agent.session.append("workspace-root/change", host === void 0 || host === null ? { cwd } : {
+ 			cwd,
+ 			host: {
+ 				id: host.id,
 --- a/node_modules/@deepseek-ai/dsh-working-directory-context/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-working-directory-context/lib/index.js
 @@ -27,8 +27,9 @@
@@ -436,7 +436,7 @@
 -		let directory = ctx.workingDirectory.get(agent.session);
 +		const local = ctx.workingDirectory.get(agent.session);
 +		let directory = globalThis[Symbol.for("dsh.go.direct")]?.toGuest(local) ?? local;
- 		if (ctx.get("toolExecHosts")?.allowHostSwitch === false) directory = ctx.workingDirectory.host(agent.session)?.cwd ?? directory;
+ 		if (ctx.get("execHostPolicy")?.canSwitchHosts(agent.session) === false) directory = ctx.workingDirectory.host(agent.session)?.cwd ?? directory;
  		return `Current working directory: ${JSON.stringify(directory)}.`;
  	};
  	ctx.systemPrompt.context({

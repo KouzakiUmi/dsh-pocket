@@ -19,7 +19,7 @@
  import { mkdir, readFile } from "node:fs/promises";
  import { dirname, join } from "node:path";
  import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
-@@ -717,6 +717,22 @@
+@@ -735,6 +735,22 @@
  		].filter((field) => typeof field === "string").join(" ")
  	};
  }
@@ -42,7 +42,7 @@
  /** Direct Files client retaining the configured URL root and refusing redirects before credentials can leave its origin. */
  var DeepSeekFilesClient = class {
  	baseURL;
-@@ -730,13 +746,15 @@
+@@ -748,13 +764,15 @@
  		this.fetchImpl = options.fetch ?? globalThis.fetch;
  		this.baseURL = messagesApiRoot(options.baseURL);
  	}
@@ -59,7 +59,7 @@
  			response = await this.fetchImpl(`${this.baseURL}${path}`, {
  				...init,
  				redirect: "error",
-@@ -762,16 +780,14 @@
+@@ -780,16 +798,14 @@
  	*   its deadline uses upload creation plus the requested lifetime.
  	*/
  	async upload(input) {
@@ -80,7 +80,16 @@
  		return {
  			...file,
  			expiresAt: file.createdAt + input.expiresAfterSeconds
-@@ -1734,7 +1750,7 @@
+@@ -1648,7 +1664,7 @@
+ 		let image = 0;
+ 		for (const ref of imageRefs(message.content)) {
+ 			const version = versions.get(ref.attachmentId);
+-			files.record(version, ids.get(ref.attachmentId), {
++			files.record({ ...version, attachment: ref }, ids.get(ref.attachmentId), {
+ 				message: index + 1,
+ 				image: ++image
+ 			});
+@@ -1752,7 +1768,7 @@
  			case "tool-call": return {
  				type: "tool_use",
  				id: block.id,
@@ -89,7 +98,7 @@
  				input: toolInput(block.arguments)
  			};
  			default: return unsupported(`assistant content ${block.type}`);
-@@ -1920,6 +1936,7 @@
+@@ -1938,6 +1954,7 @@
  			throw new LlmError("DeepSeek Messages SSE contains invalid JSON", "MALFORMED_RESPONSE");
  		}
  		const event = object(raw);
@@ -97,7 +106,7 @@
  		if (typeof event.type !== "string" || frame.event !== void 0 && frame.event !== event.type) throw new LlmError("DeepSeek Messages SSE event type mismatch", "MALFORMED_RESPONSE");
  		if (event.type === "error") throw providerError(event, void 0);
  		yield event;
-@@ -1943,7 +1960,7 @@
+@@ -1961,7 +1978,7 @@
  	if (!Number.isSafeInteger(event.index) || event.index < 0) return malformed("invalid block index");
  	return event.index;
  }
@@ -106,7 +115,7 @@
  	const fields = object(raw);
  	for (const [wire, local] of Object.entries({
  		input_tokens: "inputTokens",
-@@ -1955,6 +1972,8 @@
+@@ -1973,6 +1990,8 @@
  		if (value === void 0) continue;
  		if (!Number.isSafeInteger(value) || value < 0) return malformed(`invalid ${wire}`);
  		usage[local] = value;
@@ -115,7 +124,7 @@
  	}
  }
  function startBlock(event, index) {
-@@ -2076,13 +2095,19 @@
+@@ -2095,13 +2114,19 @@
  		inputTokens: 0,
  		outputTokens: 0
  	};
@@ -136,7 +145,7 @@
  			started = true;
  			continue;
  		}
-@@ -2136,14 +2161,14 @@
+@@ -2155,14 +2180,14 @@
  			const delta = object(event.delta);
  			if (delta.stop_reason === "refusal") refused = refusal(delta.stop_details);
  			else if (delta.stop_reason != null) reason = stopReason(delta.stop_reason);
@@ -156,7 +165,7 @@
  				throw refused;
  			}
  			if (reason === void 0 || [...blocks.values()].some((block) => !block.closed)) return malformed("message_stop without settled blocks and stop reason");
-@@ -2151,10 +2176,7 @@
+@@ -2170,10 +2195,7 @@
  			if (reason.kind !== "max-tokens") {
  				for (const { content } of blocks.values()) if (content.type === "tool-call") checkToolArguments(content);
  			}
@@ -168,23 +177,11 @@
  			yield {
  				type: "finish",
  				reason,
-@@ -2303,6 +2325,7 @@
- 				if (timeoutOf(watchdog.signal, "MESSAGES_IDLE") !== void 0) throw new LlmError("DeepSeek Messages stream idle timeout", "TIMEOUT", { cause: error });
- 				if (options.signal?.aborted) throw new LlmError("DeepSeek Messages request aborted", "ABORTED", { cause: error });
- 				if (error instanceof LlmError) throw error;
-+				if (isAttachmentError(error)) throw new LlmError(error.message, error.code, { cause: error });
- 				throw new LlmError("DeepSeek Messages transport failed", "TRANSPORT", { cause: error });
- 			} finally {
- 				consumer.abort();
-
---- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
-@@ -1646,7 +1646,7 @@
- 		let image = 0;
- 		for (const ref of imageRefs(message.content)) {
- 			const version = versions.get(ref.attachmentId);
--			files.record(version, ids.get(ref.attachmentId), {
-+			files.record({ ...version, attachment: ref }, ids.get(ref.attachmentId), {
- 				message: index + 1,
- 				image: ++image
- 			});
+@@ -2328,6 +2350,7 @@
+ 				};
+ 				if (timeoutOf(watchdog.signal, "MESSAGES_IDLE") !== void 0) throw new LlmError("DeepSeek Messages stream idle timeout", "TIMEOUT", facts);
+ 				if (options.signal?.aborted) throw new LlmError("DeepSeek Messages request aborted", "ABORTED", facts);
++				if (!(error instanceof LlmError) && isAttachmentError(error)) throw new LlmError(error.message, error.code, facts);
+ 				if (!(error instanceof LlmError)) throw new LlmError("DeepSeek Messages transport failed", "TRANSPORT", facts);
+ 				const failure = {
+ 					...identity,

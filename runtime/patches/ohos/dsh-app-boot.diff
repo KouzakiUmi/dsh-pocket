@@ -91,7 +91,7 @@
  	const dir = resolveProfileDir(name, home);
 +	if (process.platform === "openharmony") globalThis[Symbol.for("dsh.go.ohos.plugins")]?.recoverProfile(dir);
  	if (!existsSync(join(dir, "package.json"))) {
- 		const template = PROFILE_TEMPLATES[name];
+ 		const template = Object.hasOwn(PROFILE_TEMPLATES, name) ? PROFILE_TEMPLATES[name] : void 0;
 @@ -9772,5 +9786,5 @@
  		manifest,
  		dependencies: Object.entries(manifest.dependencies ?? {}).map(([name, spec]) => {

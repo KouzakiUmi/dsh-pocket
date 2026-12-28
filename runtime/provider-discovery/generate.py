@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate provider discovery package diffs from the published 0.3 release."""
+"""Generate provider discovery package diffs from the published 0.4 release."""
 import argparse
 import difflib
 import hashlib
@@ -10,7 +10,7 @@ import re
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-DSH_VERSION = '0.3.0-rc.1'
+DSH_VERSION = '0.4.0-rc.1'
 FILES = {
     'llm-index.js': 'dsh-llm/lib/index.js',
     'llm-types-index.js': 'dsh-llm/lib/types/index.js',
@@ -26,9 +26,9 @@ FILES = {
     'remotes-client.js': 'dsh-api-remotes/lib/client.js',
 }
 PURPOSES = {
-    'dsh-llm': 'Carry per-request discovery headers and a separate Remote capability; 0.3 drops the field. Tested by provider-discovery-headers.test.mjs.',
-    'dsh-llm-pi-ai': 'Let draft headers replace or clear stored headers for one discovery; 0.3 reads only stored headers. Tested by provider-discovery-headers.test.mjs.',
-    'dsh-api-remotes': 'Carry the same header-aware capability in the browser Remote assembly; 0.3 omits it. Tested by provider-discovery-headers.test.mjs.',
+    'dsh-llm': 'Carry per-request discovery headers and a separate Remote capability; 0.4 drops the field. Tested by provider-discovery-headers.test.mjs.',
+    'dsh-llm-pi-ai': 'Let draft headers replace or clear stored headers for one discovery; 0.4 reads only stored headers. Tested by provider-discovery-headers.test.mjs.',
+    'dsh-api-remotes': 'Carry the same header-aware capability in the browser Remote assembly; 0.4 omits it. Tested by provider-discovery-headers.test.mjs.',
 }
 HEADER_DESCRIPTION = 'Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it.'
 KEY_DESCRIPTION = 'Credential for this interrogation alone; the harness never stores it.'

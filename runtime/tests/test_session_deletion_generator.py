@@ -1,4 +1,4 @@
-"""Verify deletion package artifacts against the untouched, read-only 0.3 source.
+"""Verify deletion package artifacts against the untouched, read-only 0.4 source.
 
 DSH_DELETION_SOURCE=<npm prefix> python runtime/tests/test_session_deletion_generator.py
 """
@@ -55,7 +55,7 @@ class GeneratorContract(unittest.TestCase):
         output = self.root / 'generated'
         with mock.patch.object(generator, 'transforms', return_value={REL: [('original', 'generated')]}):
             self.package.write_text('{"version":"0.2.2-rc.1"}', encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'untouched 0.3.0-rc.1'):
+            with self.assertRaisesRegex(ValueError, 'untouched 0.4.0-rc.1'):
                 generator.generate(self.source, output)
             self.package.write_text(json.dumps({'version': generator.DSH_VERSION}), encoding='utf-8')
             for content in ['changed\n', 'original\noriginal\n']:
@@ -87,7 +87,7 @@ class EngineArtifacts(unittest.TestCase):
         source = Path(os.environ.get('DSH_DELETION_SOURCE',
                       RUNTIME.parent / '.engine' / ('dsh-' + generator.DSH_VERSION)))
         if not (source / REL).is_file():
-            self.skipTest('Set DSH_DELETION_SOURCE to the untouched 0.3 npm prefix')
+            self.skipTest('Set DSH_DELETION_SOURCE to the untouched 0.4 npm prefix')
         source = source.resolve()
         before = {rel: (source / rel).read_bytes() for rel in generator.transforms()}
         with tempfile.TemporaryDirectory(prefix='deletion-package-artifacts-') as temporary:

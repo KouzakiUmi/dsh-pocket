@@ -221,9 +221,9 @@
 @@ -1,3 +1,4 @@
 +import { PhoneRuns } from "../phone-runs.js";
  /**
-  * Connection supervisor: owns the MCP client/transport generations for one
-  * plugin instance, keeps the harness tool registry in sync with the live
-@@ -111,6 +112,8 @@
+  * Keeps tools synchronized with the active MCP connection. Brief reconnects share the outage budget until
+  * the stability window passes. Exhaustion withdraws tools until credentials change or the plugin restarts.
+@@ -100,6 +101,8 @@
      let checkingCredentials;
      let credentialsDirty = false;
      const isCurrent = (record) => !disposed && current === record && !record.wire.lifetime.signal.aborted;
@@ -232,7 +232,7 @@
      async function resolveBinding(signal) {
          const resolved = await binding.resolve(signal);
          const grant = oauth !== undefined && resolved.transport === 'streamable-http'
-@@ -174,6 +177,7 @@
+@@ -163,6 +166,7 @@
                  disposers = await syncTools(record.wire.client, ctx, {
                      serverName: config.serverName,
                      toolCallTimeoutMs: config.toolCallTimeoutMs,
@@ -240,7 +240,7 @@
                      signal,
                      recovery: { refusal: error => refusal(record, error), publish: (next) => { sends = next; } },
                      ...binding.redacting ? { redact: (text) => binding.redact(text) } : {},
-@@ -423,6 +427,7 @@
+@@ -412,6 +416,7 @@
              record.wire.assertOpen();
              serverInstructions = instructions;
              record.connectedAt = Date.now();
@@ -248,7 +248,7 @@
              status.update({ state: 'connected', toolCount: loader?.size ?? disposers.size, connectedAt: record.connectedAt });
              readiness.resolve({});
              if (failedAttempts > 0)
-@@ -492,6 +497,7 @@
+@@ -481,6 +486,7 @@
          },
          async dispose() {
              disposed = true;

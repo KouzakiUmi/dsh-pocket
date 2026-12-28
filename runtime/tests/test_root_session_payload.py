@@ -38,6 +38,7 @@ class RootSessionPayload(unittest.TestCase):
         bridge = RUNTIME / 'bridge/dsh-go-bridge'
         files = {builder.BRIDGE + path.relative_to(bridge).as_posix(): path.read_bytes()
                  for path in (bridge / 'lib').rglob('*') if path.is_file()}
+        files["opt/dsh-go/direct/proot-pid.mjs"] = (RUNTIME / "direct/proot-pid.mjs").read_bytes()
         for name in ('terminal', 'agent', 'retention', 'shells', 'stream', 'screen'):
             files[builder.DSH + 'node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/' + name + '.js'] = b'export {};'
         return files
@@ -66,6 +67,12 @@ class RootSessionPayload(unittest.TestCase):
         for name in ('lib/hive/node.js', 'lib/agents/gateway-translate.js'):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'missing engine components'):
                 builder.check_session_payload(self.pack({k: v for k, v in files.items() if k != builder.BRIDGE + name}))
+
+    def test_rejects_missing_proot_helper(self):
+        files = {**self.engine_files(), builder.DSH + MODULE: self.data}
+        del files["opt/dsh-go/direct/proot-pid.mjs"]
+        with self.assertRaisesRegex(ValueError, "missing engine components.*proot-pid"):
+            builder.check_session_payload(self.pack(files))
 
     def test_android_manifest_does_not_advertise_removed_bundles(self):
         deps = {"@deepseek-ai/dsh-cua-bundle": "0.3", "@deepseek-ai/dsh-cua-mcp": "0.3",

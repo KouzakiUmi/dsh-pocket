@@ -11,11 +11,11 @@
  							token: exec.token,
 --- a/node_modules/@deepseek-ai/dsh-tool-registry-ptc/lib/types/ptc.js
 +++ b/node_modules/@deepseek-ai/dsh-tool-registry-ptc/lib/types/ptc.js
-@@ -462,6 +462,7 @@
+@@ -500,6 +500,7 @@
                          schema,
                          arguments: normalized.dispatched,
                          ...exec.agent ? { agent: exec.agent } : {},
 +                        ...exec.phoneCaller !== undefined ? { phoneCaller: exec.phoneCaller } : {},
                          ...exec.toolStep !== undefined ? { toolStep: exec.toolStep } : {},
-                         // The token keeps correlation; the target travels with it so the child inherits the parent's host and directory.
-                         parent: { token: exec.token, host: exec.host },
+                         // The token correlates nested calls and carries any approved execution-scoped sandbox escalation;
+                         // the target travels with it so the child inherits the parent's host and directory.

@@ -22,7 +22,7 @@ ABI = 'arm64-v8a'
 JNI = {'libandroid-shmem.so', 'libproot-loader.so', 'libproot.so', 'libtalloc.so'}
 MANIFEST = 'assets/runtime/manifest.json'
 # Signing runs from a sparse checkout with this script alone.
-CORE_LOCK = '101460aa08fbd567c7c7712bfee672d0b7a589e37f7d40fe0021df2656d8a0ae'
+CORE_LOCK = 'ceae59a4d08639b67b2513c52ac079a18b00880dda9236e9df853a1475ebdbe2'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
 AGENT_HOST = 'assets/agent-host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
@@ -50,7 +50,7 @@ def require_native_archive(apk):
 
 def runtime(apk, *, donor=False):
     manifest = json.loads(apk.read(MANIFEST))
-    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r29', '0.3.0-rc.4')
+    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r30', '0.4.0-rc.1')
     if (manifest['abi'] != ABI or set(manifest['jniLibs']) != JNI
             or manifest.get('dshVersion') != version
             or not manifest['runtimeVersion'].startswith(f'{revision}-dsh{version}-node26.15.0-')):

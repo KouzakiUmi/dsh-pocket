@@ -10,7 +10,7 @@ export async function createFileSearch(root, config) {
   ]);
   const ctx = new Context();
   ctx.provide('agents', { list: () => [] });
-  ctx.provide('workingDirectory', { ensure: async () => root });
+  ctx.provide('workingDirectory', { ensure: async () => root, host: () => undefined, get: () => root });
   try {
     await ctx.plugin(LocalFileReferenceService, config).await();
     const provider = ctx.fileReferences;
