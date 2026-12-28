@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -152,8 +153,12 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
 
     /** A compact list can cover the chat while it is still receiving events. */
     internal var closeRequested by mutableStateOf(false)
+    // NavHost may dispose this entire layout while search is open. Only the current
+    // login owns the return intent. It must not be saved or shared with a new Host.
+    internal var returnToLibraryDrawer = false
     internal var pickingWorkspace by mutableStateOf(false)
     fun dismissOverlay() {
+        returnToLibraryDrawer = false
         pickingWorkspace = false
         if (overlayVisible) closeRequested = true
     }
@@ -293,6 +298,7 @@ fun ChatHomeShell(
         }
     }
     val closeDrawer: () -> Unit = {
+        state.returnToLibraryDrawer = false
         if (!state.sidebarPersistent) {
             focus.clearFocus()
             drawer.close()
@@ -388,7 +394,10 @@ fun ChatHomeShell(
             // Picking the current host or dismissing its sheet leaves the drawer in place.
             onSwitchHost = onSwitchHost,
             // Search is a picker. Only a confirmed result dismisses the drawer.
-            onOpenLibrary = onOpenLibrary,
+            onOpenLibrary = onOpenLibrary?.let { open -> ({
+                state.returnToLibraryDrawer = !state.sidebarPersistent && drawer.visible
+                open()
+            }) },
             webMode = webMode,
             onSwitchWeb = leave(onSwitchWeb),
             onCalendar = onCalendar, todayPending = todayPending,
@@ -414,6 +423,13 @@ fun ChatHomeShell(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value, detailOpen)
         val density = LocalDensity.current
+        LifecycleResumeEffect(state, drawer) {
+            if (state.returnToLibraryDrawer) {
+                state.returnToLibraryDrawer = false
+                if (!persistent && !state.closeRequested && !drawer.visible) drawer.open()
+            }
+            onPauseOrDispose {}
+        }
         val drawerVisible = drawer.visible
         SideEffect {
             state.sidebarPersistent = persistent
