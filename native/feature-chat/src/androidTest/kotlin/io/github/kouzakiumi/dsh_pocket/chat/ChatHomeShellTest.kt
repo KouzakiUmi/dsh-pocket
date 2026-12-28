@@ -118,12 +118,13 @@ class ChatHomeShellTest {
         leading: (@Composable (() -> Unit) -> Unit)? = null,
         actions: ChatDrawerActions? = null,
         agent: ChatAgentDrawerSource? = null,
+        retained: ChatHomeShellState? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)),
         ) {
             DshTheme(darkTheme = false) {
-                state = rememberChatHomeShellState()
+                state = retained ?: rememberChatHomeShellState()
                 ChatHomeShell(
                     sessions = rows,
                     labels = labels,
@@ -486,6 +487,24 @@ class ChatHomeShellTest {
     private fun back() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
+    }
+
+    @Test fun cancellingSearchRestoresTheLoginDrawerAfterDisposalButChoosingASessionClearsIt() {
+        val login = ChatHomeShellState()
+        var mounted by mutableStateOf(true)
+        compose.setContent { if (mounted) Shell(host = true, retained = login) }
+        openDrawer()
+        tag(ChatHomeTags.Library).performClick()
+        compose.runOnIdle { mounted = false }
+        compose.waitForIdle()
+        compose.runOnIdle { mounted = true }
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed()
+        tag(ChatHomeTags.Library).performClick()
+        compose.runOnIdle { mounted = false }
+        compose.waitForIdle()
+        compose.runOnIdle { login.dismissOverlay(); mounted = true }
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        compose.runOnIdle { assertEquals(false, login.overlayVisible) }
     }
 
     @Test fun compactOpensASessionAndClosesTheDrawer() {
