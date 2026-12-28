@@ -94,6 +94,55 @@ class AgentControlsTest {
         assertFalse(chat.configuring)
     }
 
+    @Test fun openingUsesAttachmentAndOnlyAnExplicitRefreshReportsReadFailure() {
+        open()
+        replies["capabilities"] = { throw DshRemoteException("unauthorized", "expired") }
+        val controls = controller.controlActions()
+        controls.onOpen()
+        assertEquals(0, ops("capabilities"))
+        controls.onRefresh()
+        assertEquals(1, ops("capabilities"))
+        assertEquals(AgentNotice.ConfigReadFailed, notice)
+        assertEquals("m1", chat.capabilities.model)
+        assertFalse(chat.configuring)
+        controller.leaveChat()
+        open()
+        controls.onRefresh()
+        controls.onModel("m2")
+        assertEquals(1, ops("capabilities"))
+        assertEquals(0, ops("model"))
+    }
+
+    @Test fun acceptedWriteWithFailedReadbackReportsTheRightSettingWithoutRepeatingWrites() {
+        open("acp:test")
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["capabilities"] = { throw DshRemoteException("unauthorized", "expired") }
+        controller.setModel("m2")
+        assertEquals(AgentNotice.ConfigUnconfirmed("acp:test", AgentSetting.MODEL), notice)
+        controller.setEffort("high")
+        assertEquals(AgentNotice.ConfigUnconfirmed("acp:test", AgentSetting.EFFORT), notice)
+        replies["mode"] = { """{"mode":"default"}""" }
+        controller.setMode("plan")
+        assertEquals(AgentNotice.ConfigUnconfirmed("acp:test", AgentSetting.MODE), notice)
+        assertEquals(1, ops("model"))
+        assertEquals(1, ops("effort"))
+        assertEquals(1, ops("mode"))
+        assertEquals(2, ops("capabilities"))
+    }
+
+    @Test fun aLivePushConfirmsAnAcceptedSwitchEvenWhenTheReadbackIsStale() {
+        open("codex")
+        val reply = CompletableDeferred<String>()
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["capabilities"] = { reply.await() }
+        controller.setModel("m2")
+        push("""{"type":"model.changed","model":"m2"}""", "codex")
+        reply.complete(capabilities("m1"))
+        assertNull(notice)
+        assertEquals("m2", chat.capabilities.model)
+        assertFalse(chat.configuring)
+    }
+
     @Test fun aSecondChoiceAndAMessageWaitForTheSwitch() {
         open()
         val reply = CompletableDeferred<String>()

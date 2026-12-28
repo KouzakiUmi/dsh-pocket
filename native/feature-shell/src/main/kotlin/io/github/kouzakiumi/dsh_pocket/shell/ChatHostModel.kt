@@ -156,6 +156,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val replyPrompts = ComposerReplyPrompts()
         val recoveries = ComposerPromptLedger<RecoveryTarget>()
         var detected by mutableStateOf<List<AgentBackendInfo>?>(null)
+        private fun newAgentDirectory() = AgentBackendDirectory(viewModelScope, current = {
+            host === this && current() && !connecting && status != ChatHomeStatus.SignInRequired &&
+                connection.agentCarrier.allowsEndpoint("agentBackends/call")
+        }) { language, refresh ->
+            val channel = AgentSocketChannel(connection.agentCarrier)
+            try {
+                AgentOperations(channel).list(language, refresh)
+            } finally {
+                channel.close()
+            }
+        }
+        var agentDirectory by mutableStateOf(newAgentDirectory())
+            private set
+        fun renewAgentDirectory() {
+            agentDirectory.retire()
+            agentDirectory = newAgentDirectory()
+        }
         var disabled by mutableStateOf<Set<String>?>(null)
         var detectionRevision = 0L
         var commandList: Pair<String, List<ComposerCommand>>? = null
@@ -203,6 +220,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val voiceModel get() = host?.voiceModel
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
+    val agentDirectory get() = host?.agentDirectory
     private val knownAgentIo = Mutex()
     val disabledAgents get() = host?.disabled
     val knownAgents: List<AgentBackendInfo> get() {
@@ -239,6 +257,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun rememberAgents(carrier: DshCarrier, agentHost: DshCarrier, rows: List<AgentBackendInfo>) {
         val source = host?.takeIf { owns(carrier) && agentCarrier === agentHost } ?: return
         val agents = detectedAgents(rows)
+        if (source.detected == agents) return
         source.detected = agents
         val revision = ++source.detectionRevision
         val profile = source.view.hostId ?: return
@@ -293,6 +312,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun credentialsChanged(source: DshCarrier) {
         if (owns(source) && managedLocal) {
             host?.replaceCatalog()
+            host?.renewAgentDirectory()
             modelRevision++
             selection?.chosenModel = null
             refresh()
@@ -708,6 +728,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         shortcutStrings = null
         host?.childDrafts?.close()
+        host?.agentDirectory?.retire()
         host?.agentDrafts?.close()
         host?.gist?.clear()
         if (signOut) host?.view?.state?.signOut()
@@ -850,6 +871,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun requireDirectorySignIn() {
         if (selection != null) return
         status = ChatHomeStatus.SignInRequired
+        host?.agentDirectory?.retire()
         host?.catalog?.retire()
         host?.voiceModel?.close()
         stopDirectory()

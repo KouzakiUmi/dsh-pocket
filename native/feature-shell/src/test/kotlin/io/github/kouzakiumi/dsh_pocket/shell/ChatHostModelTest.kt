@@ -16,6 +16,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuesti
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
@@ -36,6 +38,10 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -56,6 +62,76 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test(timeout = 5_000) fun drawerAndPickerJoinOneLoginProbeAndCacheOnlyBriefly(): Unit = runBlocking {
+        var now = 1L
+        val calls = mutableListOf<Pair<String, Boolean>>()
+        val first = CompletableDeferred<AgentBackendsSnapshot>()
+        val directory = AgentBackendDirectory(this, { true }, { now }) { lang, refresh ->
+            calls += lang to refresh
+            if (calls.size == 1) first.await() else AgentBackendsSnapshot(emptyList(), emptyList())
+        }
+        val drawer = async(start = CoroutineStart.UNDISPATCHED) { directory.list("zh") }
+        val sheet = async(start = CoroutineStart.UNDISPATCHED) { directory.list("zh") }
+        drawer.cancel()
+        val result = AgentBackendsSnapshot(listOf(AgentBackendInfo("codex", "Codex", false, true)), emptyList())
+        first.complete(result)
+        assertSame(result, sheet.await())
+        now += 2_999
+        assertSame(result, directory.list("zh"))
+        now++
+        directory.list("zh")
+        directory.list("zh", refresh = true)
+        directory.list("en")
+        assertNull(directory.snapshot("zh"))
+        assertEquals(listOf("zh" to false, "zh" to false, "zh" to true, "en" to false), calls)
+        directory.retire()
+        assertNull(directory.snapshot("en"))
+        assertTrue(runCatching { directory.list("en") }.exceptionOrNull() is DshClosedException)
+    }
+
+    @Test(timeout = 5_000) fun lastPickerLeavingCancelsTheProbeBeforeAStartupRetry(): Unit = runBlocking {
+        var calls = 0
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val directory = AgentBackendDirectory(this, { true }) { _, _ ->
+            calls++
+            started.complete(Unit)
+            try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+        }
+        val sheet = async { directory.list("zh") }
+        started.await()
+        sheet.cancel()
+        stopped.await()
+        assertEquals(1, calls)
+        assertNull(directory.snapshot("zh"))
+    }
+
+    @Test(timeout = 5_000) fun aLateProbeCannotAuthenticateAReplacementLoginOrReviveADeniedSnapshot(): Unit = runBlocking {
+        supervisorScope {
+            val response = CompletableDeferred<AgentBackendsSnapshot>()
+            val started = CompletableDeferred<Unit>()
+            var current = true
+            var calls = 0
+            val directory = AgentBackendDirectory(this, { current }) { _, _ ->
+                when (++calls) {
+                    1 -> AgentBackendsSnapshot(emptyList(), emptyList())
+                    2 -> throw DshRemoteException("unauthorized", "expired")
+                    else -> { started.complete(Unit); response.await() }
+                }
+            }
+            assertSame(directory.list("en"), directory.snapshot("en"))
+            assertTrue(runCatching { directory.list("en", true) }.exceptionOrNull() is DshRemoteException)
+            assertEquals(2, calls)
+            assertNull(directory.snapshot("en"))
+            val waiting = async { runCatching { directory.list("en") }.exceptionOrNull() }
+            started.await()
+            current = false
+            response.complete(AgentBackendsSnapshot(emptyList(), emptyList()))
+            assertTrue(waiting.await() is DshClosedException)
+            assertNull(directory.snapshot("en"))
+        }
+    }
+
     @Test fun explicitRecoveryReusesOneRequestAndReleasesOnARealNewRunOrAChangedEnding(): Unit = runBlocking {
         val ledger = ComposerPromptLedger<RecoveryTarget>()
         val target = RecoveryTarget(9, "error", 2, 100, 200)

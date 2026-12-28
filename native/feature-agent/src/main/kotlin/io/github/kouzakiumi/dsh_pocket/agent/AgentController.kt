@@ -913,6 +913,15 @@ class AgentController(
         }) { operations.capabilities(key) }
     }
 
+    // A switch was accepted. A later read failure cannot turn that acknowledgement into
+    // a refusal. The final verdict also includes configuration pushes received while waiting.
+    private suspend fun readBack(key: String, chat: AgentChat, setting: AgentSetting): ConfigReply = try {
+        val read = readCapabilities(key, chat)
+        ({ _: AgentSessionCapabilities -> read }) to null
+    } catch (_: DshRemoteException) {
+        unchanged to AgentNotice.ConfigUnconfirmed(chat.backendId, setting)
+    }
+
     fun setModel(model: String) {
         val chat = mutable.value.chat ?: return
         if (model == chat.capabilities.model || chat.capabilities.models.none { it.id == model }) return
@@ -920,9 +929,7 @@ class AgentController(
             if (!operations.setModel(key, model)) return@configure unchanged to AgentNotice.ModelRefused
             // As Dart does: these backends accept a switch before it is certain to hold.
             if (current.backendId == "codex" || current.backendId.startsWith("acp:")) {
-                val read = readCapabilities(key, current)
-                val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
-                ({ _: AgentSessionCapabilities -> read }) to notice.takeIf { read.model != model }
+                readBack(key, current, AgentSetting.MODEL)
             } else {
                 ({ old: AgentSessionCapabilities -> old.copy(model = model) }) to null
             }
@@ -939,11 +946,7 @@ class AgentController(
         }) { key, current ->
             operations.setEffort(key, effort)
             if (current.backendId.startsWith("acp:")) {
-                val model = current.capabilities.model
-                val read = readCapabilities(key, current)
-                val confirmed = read.effort == effort && (model == null || read.model == model)
-                val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.EFFORT)
-                ({ _: AgentSessionCapabilities -> read }) to notice.takeUnless { confirmed }
+                readBack(key, current, AgentSetting.EFFORT)
             } else {
                 ({ old: AgentSessionCapabilities -> old.copy(effort = effort) }) to null
             }

@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
-import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
-import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import androidx.compose.material3.*
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -424,49 +422,52 @@ internal class HostSwitcher(
     val selectAgent: (SelectedBackend) -> Unit,
 )
 
-/** The host switcher and empty-composer sheet use a fresh, visit-owned directory.
- * No cached red dot can force sign-in or authorize an action for a later login. */
+/** The picker shares only the current login's read. A stored directory is never actionable. */
 @Composable
 private fun LiveAgentPicker(
     s: L10n, model: ChatHostModel, carrier: DshCarrier, agent: DshCarrier,
     select: (SelectedBackend) -> Unit, manage: () -> Unit, modifier: Modifier = Modifier,
-) = key(model.loginIdentity, agent) {
+) = key(model.loginIdentity, model.agentDirectory, agent, s.locale.tag, model.connecting) {
     var attempt by remember { mutableIntStateOf(0) }
     key(attempt) {
         val scope = rememberCoroutineScope()
-        var rows by remember { mutableStateOf(emptyList<AgentBackendInfo>()) }
+        val directory = model.agentDirectory
+        val language = s.locale.tag
         var detecting by remember { mutableStateOf(true) }
         var failed by remember { mutableStateOf(false) }
         fun owns() = scope.isActive && model.owns(carrier) && model.agentCarrier === agent &&
-            agent.allowsEndpoint("agentBackends/call")
-        fun current() = owns() && !model.connecting
+            directory != null && directory === model.agentDirectory && agent.allowsEndpoint("agentBackends/call")
+        fun current() = owns() && directory?.active() == true
         LaunchedEffect(Unit) {
-            val channel = AgentSocketChannel(agent)
+            if (directory == null || !current()) return@LaunchedEffect
             try {
-                val snapshot = AgentOperations(channel).list(s.locale.tag, refresh = attempt != 0)
-                if (owns()) {
-                    rows = snapshot.backends
-                    model.rememberAgents(carrier, agent, rows)
-                }
+                model.refreshKnownAgents(carrier)
+                if (!current()) return@LaunchedEffect
+                val snapshot = directory.list(language, refresh = attempt != 0)
+                if (current()) model.rememberAgents(carrier, agent, snapshot.backends)
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { failed = true }
-            finally { detecting = false; channel.close() }
+            catch (_: Exception) { if (current()) failed = true }
+            finally { detecting = false }
         }
+        val snapshot = directory?.snapshot(language)
+        val unavailable = failed || !detecting && snapshot == null
         fun pick(row: AgentBackendInfo?, details: Boolean) {
             if (!current()) return
             if (row != null) {
                 val disabled = model.disabledAgents ?: return
-                if (detecting || failed || row.id in disabled || rows.singleOrNull { it.id == row.id } !== row) return
+                if (detecting || unavailable || row.id in disabled || snapshot == null ||
+                    directory?.snapshot(language) !== snapshot || snapshot.backends.singleOrNull { it.id == row.id } !== row) return
             }
             select(SelectedBackend(row, details))
         }
         val disabled = model.disabledAgents
-        AgentEnginePickerRows(s, rows.takeIf { disabled != null }.orEmpty(), disabled.orEmpty(),
+        val rows = if (disabled == null) emptyList() else snapshot?.backends ?: model.knownAgents
+        AgentEnginePickerRows(s, rows, disabled.orEmpty(),
             selected = model.chatView?.engine?.selected, hasNativeDsh = !model.agentOnly,
             onPick = { pick(it, false) }, onSettings = { pick(it, true) },
             onManage = { if (current()) manage() }, modifier = modifier,
-            loading = detecting || (!failed && disabled == null), failed = failed,
-            onRetry = { if (current() && failed && !detecting) attempt++ }, enabled = current())
+            loading = detecting || (!unavailable && disabled == null), failed = unavailable,
+            onRetry = { if (current() && unavailable && !detecting) attempt++ }, enabled = current())
     }
 }
 

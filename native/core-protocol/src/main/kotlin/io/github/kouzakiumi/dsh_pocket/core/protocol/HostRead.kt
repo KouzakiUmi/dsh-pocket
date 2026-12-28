@@ -21,7 +21,8 @@ suspend fun <T> readWhenReady(current: () -> Boolean, read: suspend () -> T): T 
                 is DshTransportException -> true
                 is DshHttpException -> error.statusCode in setOf(502, 503, 504)
                 is DshRemoteException -> error.code in setOf("gateway/invocation-unavailable",
-                    "gateway/service-unavailable", "gateway/not-ready", "unavailable", "not-ready")
+                    "gateway/service-unavailable", "gateway/not-ready", "unavailable", "not-ready",
+                    "agent-backends/unavailable", "agent-backends/not-ready")
                 else -> false
             }
             if (!transient || retries == pauses.size) throw error

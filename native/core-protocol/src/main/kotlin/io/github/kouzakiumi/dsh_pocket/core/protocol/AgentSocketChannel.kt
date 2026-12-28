@@ -305,7 +305,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             CALL_ENDPOINT,
             buildJsonObject { put("request", request) },
             timeout,
-        ).unwrap().let(::parseReply)
+        ).unwrap(startupRead = op == "list" || op == "capabilities").let(::parseReply)
     }
 
     private fun parseReply(value: JsonElement?): JsonElement? {
@@ -751,10 +751,11 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         }
     }
 
-    private fun DshRpcResult.unwrap(): JsonElement? = when (this) {
+    private fun DshRpcResult.unwrap(startupRead: Boolean = false): JsonElement? = when (this) {
         is DshRpcResult.Ok -> value
         is DshRpcResult.Error -> {
-            if (error.code == "METHOD_NOT_ALLOWED" || error.code == "gateway/invocation-unavailable") {
+            // Preserve the gateway's startup signal for callers that explicitly opt into bounded reads.
+            if (error.code == "METHOD_NOT_ALLOWED" || !startupRead && error.code == "gateway/invocation-unavailable") {
                 throw unsupported(error.message)
             }
             throw error
