@@ -87,7 +87,7 @@ internal fun AgentUsagePanel(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        DshSheetGroup(title = strings.activityUsageContext) {
+        if (chat.hasContextInfo) DshSheetGroup(title = strings.activityUsageContext) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val live = agentContextFraction(usage.used, usage.max)
                 if (live != null) UsageMeter(live, "${usage.used} / ${usage.max}")
@@ -105,8 +105,8 @@ internal fun AgentUsagePanel(
                             TextButton(refresh) { Text(strings.activityQuotaRefresh) }
                         }
                     }
-                } else if (live == null) {
-                    Text(usage.used?.let { strings.agentLaneTokens(it) } ?: strings.activityUsageWaiting)
+                } else if (live == null && usage.used != null) {
+                    Text(strings.agentLaneTokens(usage.used))
                 }
                 usage.compactionError?.let {
                     Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)

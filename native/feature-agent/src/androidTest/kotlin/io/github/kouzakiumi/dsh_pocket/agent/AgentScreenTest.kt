@@ -923,8 +923,16 @@ class AgentScreenTest {
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("explain more")
     }
 
+    @Test fun acpWithoutUsageStillOffersFilesButDoesNotOpenAnEmptyContextSheet() {
+        show(AgentUiState(chat = chat().copy(backendId = "acp:probe",
+            timeline = AgentTimelineSnapshot(usage = AgentUsage(max = 200_000)))))
+        compose.onNodeWithTag(ChatComposerTags.Plus).performClick()
+        compose.onNodeWithTag("chat-pick-files").assertExists()
+        compose.onNodeWithTag("agent-attachment-usage").assertDoesNotExist()
+    }
+
     @Test fun aBackendWithoutImageSupportStillOffersFilesAndContext() {
-        show(AgentUiState(chat = chat()))
+        show(AgentUiState(chat = chat().copy(capabilities = AgentSessionCapabilities(context = true))))
         compose.onNodeWithTag(ChatComposerTags.Plus).performClick()
         compose.onNodeWithTag("chat-pick-files").assertExists()
         compose.onNodeWithTag("agent-attachment-usage").assertExists()

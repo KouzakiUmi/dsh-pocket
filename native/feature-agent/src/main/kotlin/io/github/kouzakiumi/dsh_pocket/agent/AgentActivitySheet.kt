@@ -73,11 +73,13 @@ internal fun AgentActivityButtons(chat: AgentChat, strings: L10n, onOpen: (Agent
 }
 
 /** A capacity alone supplies neither a reading nor an action. Some CLIs offer details on demand. */
-internal val AgentChat.hasUsageInfo: Boolean
+val AgentChat.hasContextInfo: Boolean
     get() = capabilities.context || capabilities.compact || activity.compacting || timeline.usage.run {
-        agentContextFraction(used, max) != null || cost != null || limits.isNotEmpty() ||
-            last != null || compacting || compactionError != null
+        agentContextFraction(used, max) != null || compacting || compactionError != null
     }
+
+val AgentChat.hasUsageInfo: Boolean
+    get() = hasContextInfo || timeline.usage.run { cost != null || limits.isNotEmpty() || last != null }
 
 @Composable
 private fun ActivityActions(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {

@@ -88,14 +88,12 @@ private fun AgentPanelContent(
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
     val tools = remember(log.items) { log.items.filterIsInstance<ToolChatItem>().filter { it.status == ToolStatus.SUCCEEDED } }
     val changed = remember(tools) { sessionChangedPaths(tools).isNotEmpty() }
-    val usage = log.usage
     val panes = buildList {
         add(AgentPane.Info to strings.shellPanelOverview)
         if (log.goal != null || log.todos.isNotEmpty() || log.plans.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
         if (log.lanes.isNotEmpty() || log.relays.isNotEmpty()) add(AgentPane.Lanes to strings.hubTabSubagents)
         if (changed) add(AgentPane.Changes to strings.hubTabChanges)
-        if (usage.max != null || usage.used != null || usage.last != null || usage.cost != null ||
-            usage.limits.isNotEmpty() || (started && (chat.capabilities.context || chat.capabilities.compact))) {
+        if (chat.hasUsageInfo) {
             add(AgentPane.Usage to strings.activityUsage)
         }
     }
