@@ -19,6 +19,13 @@ enum class ChatHomeSection { Pinned, Folders, Today, Yesterday, ThisWeek, Earlie
 
 enum class ChatHomeFilter { All, Running, Pending, Unread }
 
+/** Placement of an empty drawer slot: Flutter `_Centered` (Alignment(0, -0.4)) vs `_FilterEmpty` (top 56dp). */
+internal data class DrawerEmptySpec(val centerBiasY: Float, val topPaddingDp: Float?)
+
+internal fun drawerEmptySpec(filter: ChatHomeFilter): DrawerEmptySpec =
+    if (filter != ChatHomeFilter.All) DrawerEmptySpec(centerBiasY = 0f, topPaddingDp = 56f)
+    else DrawerEmptySpec(centerBiasY = -0.4f, topPaddingDp = null)
+
 /**
  * One login owns the baseline, not the composable drawer (which unmounts when closed).
  * The first directory snapshot counts as read, including chats in other workspaces.

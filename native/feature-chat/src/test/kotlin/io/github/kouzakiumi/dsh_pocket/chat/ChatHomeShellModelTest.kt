@@ -272,4 +272,12 @@ class ChatHomeShellModelTest {
         assertTrue(!chatHomeSidebarFits(1280f, 800f, detailOpen = true))
         assertTrue(chatHomeSidebarFits(1340f, 800f, detailOpen = true))
     }
+
+    @Test fun drawerEmptySpecsSeparateGeneralBiasFromFilterTop56dp() {
+        assertEquals(DrawerEmptySpec(centerBiasY = -0.4f, topPaddingDp = null), drawerEmptySpec(ChatHomeFilter.All))
+        for (filter in listOf(ChatHomeFilter.Running, ChatHomeFilter.Pending, ChatHomeFilter.Unread)) {
+            val spec = drawerEmptySpec(filter)
+            assertEquals(56f, spec.topPaddingDp!!)
+        }
+    }
 }

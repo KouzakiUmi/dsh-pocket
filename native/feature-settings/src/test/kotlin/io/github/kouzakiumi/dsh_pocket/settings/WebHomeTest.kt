@@ -119,9 +119,10 @@ class WebHomeTest {
         assertEquals(WebChrome.Drawer, webChrome(1280f, 479f, true, false))
         assertEquals(WebChrome.Compact, webChrome(916f, 299f, true, true))
         for (chrome in WebChrome.entries) {
-            assertTrue(chrome.layout().contains("#root{position:fixed!important;inset:0!important"))
-            assertTrue(chrome.layout().contains("min-height:0!important"))
-            assertTrue(chrome.layout().contains("top:0!important;bottom:0!important;left:0!important;right:0!important"))
+            val flat = chrome.layout().replace(Regex("\\s+"), " ")
+            assertTrue(flat.contains("#root{position:fixed!important;top:"))
+            assertTrue(flat.contains("min-height:0!important;margin:0!important}"))
+            assertTrue(flat.contains("left:0px!important;right:0px!important;height:auto!important"))
             assertTrue(chrome.layout().contains("data-dsh-app-modal"))
             assertTrue(chrome.layout(86).contains(":root #root,:root body>"))
             assertTrue(chrome.layout(86).contains("]{bottom:86px!important}"))
@@ -135,15 +136,48 @@ class WebHomeTest {
     }
 
     @Test fun keyboardOnlyMovesTheDocumentAndDoesNotTurnATabletIntoAPhone() {
-        assertEquals(WebViewport(WebChrome.Desktop, 278), webViewport(1100f, 450f, true, 18f, 12f, 290f))
-        assertEquals(WebViewport(WebChrome.Compact, 182), webViewport(1100f, 449f, true, 18f, 12f, 194f))
-        assertEquals(WebViewport(WebChrome.Drawer), webViewport(1100f, 449f, true, 18f, 12f, 0f))
-        assertEquals(WebViewport(WebChrome.Drawer, 240), webViewport(411f, 540f, true, 26f, 24f, 264f))
-        assertEquals(WebViewport(WebChrome.Compact, 241), webViewport(411f, 540f, true, 26f, 24f, 265f))
-        assertEquals(WebViewport(WebChrome.Seat, 241), webViewport(411f, 540f, false, 26f, 24f, 265f))
-        assertEquals(WebViewport(WebChrome.Bar, 241), webViewport(830f, 540f, false, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Desktop, 280, 20f, 24f), webViewport(1100f, 600f, true, 20f, 24f, 280f))
+        assertEquals(WebViewport(WebChrome.Compact, 281, 20f, 24f), webViewport(1100f, 600f, true, 20f, 24f, 281f))
+        assertEquals(WebViewport(WebChrome.Drawer, 0, 18f, 12f), webViewport(1100f, 449f, true, 18f, 12f, 0f))
+        assertEquals(WebViewport(WebChrome.Drawer, 264, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 264f))
+        assertEquals(WebViewport(WebChrome.Compact, 265, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Seat, 265, 26f, 24f), webViewport(411f, 540f, false, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Bar, 265, 26f, 24f), webViewport(830f, 540f, false, 26f, 24f, 265f))
         assertTrue(WebChrome.Seat.layout().contains("--dsh-app-inset-top:45px"))
         assertTrue(WebChrome.Seat.layout().contains("--dsh-app-lead-h:39px"))
+    }
+
+    @Test fun portraitWebHomeUsesFullBleedRootAndSafeLayerInsetsWithoutDoubleShrinking() {
+        val portrait = webViewport(411f, 890f, true, 26f, 24f, 0f)
+        assertEquals(WebChrome.Drawer, portrait.chrome)
+        val css = portrait.layout().replace(Regex("\\s+"), " ")
+        assertTrue(css.contains("--dsh-app-inset-top:82px")) // status 26 + inline layer offset 56
+        assertTrue(css.contains("--dsh-app-inset-bottom:24px"))
+        assertTrue(css.contains("top:26px!important;bottom:24px!important;left:0px!important;right:0px!important"))
+        assertTrue(css.contains("--dsh-app-lead:108px;--dsh-app-lead-h:50px"))
+
+        // With no system bottom inset the 12px gesture floor still applies.
+        val floor = WebViewport(WebChrome.Drawer, bottom = 4f).layout().replace(Regex("\\s+"), " ")
+        assertTrue(floor.contains("--dsh-app-inset-bottom:12px"))
+        assertTrue(floor.contains("top:0px!important;bottom:12px!important"))
+
+        // Typing lifts #root by the raw keyboard height from the full-bleed bottom (not minus gesture).
+        val typing = webViewport(411f, 890f, true, 26f, 24f, 312f)
+        assertEquals(312, typing.keyboard)
+        assertTrue(typing.layout().contains(":root #root,:root body>[class*=\"_overlay\"]{bottom:312px!important}"))
+
+        // Desktop mode keeps #root full bleed vertically and gives the frame its status/band/bottom vars.
+        val desktop = WebViewport(WebChrome.Desktop, 0, status = 20f, bottom = 24f).layout().replace(Regex("\\s+"), " ")
+        assertTrue(desktop.contains("top:0px!important;bottom:0px!important"))
+        assertTrue(desktop.contains("--dsh-app-status:20px;--dsh-app-band:52px;--dsh-app-frame-bottom:24px"))
+
+        // Mirrored side insets are applied to both sides of #root and to breakpoint width.
+        val mirrored = webViewport(840f, 400f, false, 20f, 24f, 0f, left = 48f, right = 48f)
+        assertEquals(WebChrome.Seat, mirrored.chrome) // 840 - 96 = 744 < 768 drawer breakpoint
+        val sideCss = mirrored.layout().replace(Regex("\\s+"), " ")
+        assertTrue(sideCss.contains("left:48px!important;right:48px!important"))
+        assertTrue(sideCss.contains("--dsh-app-inset-left:48px; --dsh-app-inset-right:48px")
+            || sideCss.contains("--dsh-app-inset-left:48px;--dsh-app-inset-right:48px"))
     }
 
     @Test fun explicitDestinationsUseTheSameQuotedTargetsAtHomeAndInAStandaloneDocument() {

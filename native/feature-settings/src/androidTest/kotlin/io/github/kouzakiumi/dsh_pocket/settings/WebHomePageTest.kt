@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.core.view.doOnLayout
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +40,24 @@ class WebHomePageTest {
         compose.onNodeWithText("Android System WebView", substring = true).assertIsDisplayed()
         compose.onNodeWithText(s.commonRetry).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test fun dshWebPageContentKeepsFullBleedWindowBoundsUnderSystemBars() {
+        val bridge = WebHomeBridge(true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                Box(Modifier.fillMaxSize()) {
+                    WebPage(bridge, s, local = true, onBack = {}, relay = false) {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.fillMaxSize().testTag("web-bleed-body"),
+                        )
+                    }
+                }
+            }
+        }
+        val pageBounds = compose.onRoot().getUnclippedBoundsInRoot()
+        val bodyBounds = compose.onNodeWithTag("web-bleed-body").getUnclippedBoundsInRoot()
+        assertEquals(pageBounds, bodyBounds)
     }
 
     @Test fun rendererLossOffersAnExplicitReopen() {

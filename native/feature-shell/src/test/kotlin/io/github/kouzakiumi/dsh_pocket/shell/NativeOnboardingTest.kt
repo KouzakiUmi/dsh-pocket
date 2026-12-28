@@ -6,6 +6,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 
 class NativeOnboardingTest {
+    @Test fun switchDirectionAndDriftMatchFlutterOnboardingSwitcher() {
+        org.junit.Assert.assertTrue(onboardingSwitchForward(LaunchPage.Welcome, LaunchPage.Key))
+        org.junit.Assert.assertFalse(onboardingSwitchForward(LaunchPage.Finishing, LaunchPage.Runtime))
+        org.junit.Assert.assertTrue(onboardingSwitchForward(LaunchPage.Slim, LaunchPage.Slim))
+        // Unlisted pages (Remote / Home) follow the forward default.
+        org.junit.Assert.assertTrue(onboardingSwitchForward(LaunchPage.Remote, LaunchPage.Runtime))
+        assertEquals(24f, onboardingDriftDp(forward = true, incoming = true))
+        assertEquals(-24f, onboardingDriftDp(forward = true, incoming = false))
+        assertEquals(-24f, onboardingDriftDp(forward = false, incoming = true))
+        assertEquals(24f, onboardingDriftDp(forward = false, incoming = false))
+    }
+
     @Test fun webConsoleOpensTheOriginalSecureSiteWithoutElevatingLinks() {
         org.junit.Assert.assertTrue(consoleUrl(REMOTE_CONSOLE))
         org.junit.Assert.assertTrue(consoleUrl("https://dsh.r2049.cn:443/app#/connect"))

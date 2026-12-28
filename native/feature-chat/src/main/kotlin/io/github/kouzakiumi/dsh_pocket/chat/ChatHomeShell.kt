@@ -167,6 +167,7 @@ object ChatHomeTags {
     const val HostDetails = "home-host-details"
     const val Features = "home-features"
     const val AddWorkspace = "home-add-workspace"
+    const val EmptyContent = "home-empty-content"
     fun filter(filter: ChatHomeFilter) = "home-filter-${filter.name}"
     fun session(id: String) = "home-session-$id"
 }
@@ -608,7 +609,20 @@ private fun Sidebar(
                 }
                 if (groups.isEmpty() && leading == null) item(key = "home-empty") {
                     val area = if (compact) Modifier.fillMaxWidth() else Modifier.fillParentMaxSize()
-                    Box(area, contentAlignment = Alignment.Center) {
+                    val spec = drawerEmptySpec(state.filter)
+                    val generalAlignment = Alignment(0f, spec.centerBiasY)
+                    Box(
+                        area,
+                        contentAlignment = when {
+                            status != ChatHomeStatus.Ready -> Alignment.Center
+                            spec.topPaddingDp != null -> Alignment.TopCenter
+                            else -> generalAlignment
+                        },
+                    ) {
+                        val placement = Modifier.let { base ->
+                            val top = spec.topPaddingDp
+                            if (status == ChatHomeStatus.Ready && top != null) base.padding(top = top.dp) else base
+                        }.testTag(ChatHomeTags.EmptyContent)
                         when (status) {
                             ChatHomeStatus.Loading -> Column(
                                 Modifier.padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -618,13 +632,14 @@ private fun Sidebar(
                                 Text(labels.loading, style = MaterialTheme.typography.bodySmall)
                             }
                             ChatHomeStatus.Ready -> when {
-                                onOpenLibrary == null && state.search.text.isNotBlank() ->
-                                    EmptyList(labels.noMatches, labels.noMatchesHint, 0xe06f)
-                                state.filter == ChatHomeFilter.Running -> EmptyList(labels.noRunning, null, 0xe06b)
-                                state.filter == ChatHomeFilter.Pending -> EmptyList(labels.noPending, null, 0xe042)
-                                state.filter == ChatHomeFilter.Unread -> EmptyList(labels.noUnread, null, 0xe050)
-                                state.workspaceId != null -> EmptyList(labels.workspaceEmpty, labels.workspaceEmptyHint, 0xe089)
-                                else -> EmptyList(labels.noChats, s?.shellNewChatsHint, 0xe0ca)
+                                state.search.text.isNotBlank() ->
+                                    EmptyList(labels.noMatches, labels.noMatchesHint, 0xe06f, placement)
+                                state.filter == ChatHomeFilter.Running -> EmptyList(labels.noRunning, null, 0xe06b, placement)
+                                state.filter == ChatHomeFilter.Pending -> EmptyList(labels.noPending, null, 0xe042, placement)
+                                state.filter == ChatHomeFilter.Unread -> EmptyList(labels.noUnread, null, 0xe050, placement)
+                                state.workspaceId != null ->
+                                    EmptyList(labels.workspaceEmpty, labels.workspaceEmptyHint, 0xe089, placement)
+                                else -> EmptyList(labels.noChats, s?.shellNewChatsHint, 0xe0ca, placement)
                             }
                             else -> Unit
                         }
@@ -880,8 +895,8 @@ fun ChatHomeWorkspaceSheet(
     fun finish(action: () -> Unit = {}) {
         if (dismissed || !scope.isActive) return
         dismissed = true
-        onDismiss()
         action()
+        onDismiss()
     }
     val list = rememberLazyListState()
     LaunchedEffect(list, query) { list.scrollToItem(0) }
@@ -1067,9 +1082,9 @@ fun ChatStatusDot(busy: Boolean, color: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun EmptyList(title: String, hint: String?, glyph: Int) {
+private fun EmptyList(title: String, hint: String?, glyph: Int, modifier: Modifier = Modifier) {
     Column(
-        Modifier.fillMaxWidth().padding(24.dp),
+        modifier.fillMaxWidth().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

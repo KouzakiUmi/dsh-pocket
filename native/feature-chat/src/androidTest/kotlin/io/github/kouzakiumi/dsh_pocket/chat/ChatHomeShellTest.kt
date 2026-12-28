@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,11 +14,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -146,6 +149,41 @@ class ChatHomeShellTest {
     }
 
     private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    @Test fun drawerEmptyPlacementMatchesGeneralBiasAndFilterTopInset() {
+        var filter by mutableStateOf(ChatHomeFilter.All)
+        var filterTopPx by mutableStateOf(0f)
+        lateinit var home: ChatHomeShellState
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1100.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    home = rememberChatHomeShellState()
+                    val px56 = with(LocalDensity.current) { 56.dp.toPx() }
+                    SideEffect {
+                        home.filter = filter
+                        filterTopPx = px56
+                    }
+                    ChatHomeShell(
+                        sessions = emptyList(), labels = labels, onOpenSession = {}, onNewSession = {},
+                        onOpenSettings = {}, state = home, workspaces = emptyList(), currentSessionId = null,
+                        status = ChatHomeStatus.Ready, onManageWorkspaces = {},
+                    ) { }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val slot = tag(ChatHomeTags.SessionList).fetchSemanticsNode().boundsInRoot
+        val general = tag(ChatHomeTags.EmptyContent).fetchSemanticsNode().boundsInRoot
+        // Alignment(0, -0.4) places child top at 30% of the free vertical space.
+        val expectedTop = slot.top + (slot.height - general.height) * 0.3f
+        org.junit.Assert.assertEquals(expectedTop.toDouble(), general.top.toDouble(), 2.0)
+        compose.runOnIdle { filter = ChatHomeFilter.Running }
+        compose.waitForIdle()
+        val slotAfter = tag(ChatHomeTags.SessionList).fetchSemanticsNode().boundsInRoot
+        val filtered = tag(ChatHomeTags.EmptyContent).fetchSemanticsNode().boundsInRoot
+        val expectedFilterTop = slotAfter.top + filterTopPx
+        org.junit.Assert.assertEquals(expectedFilterTop.toDouble(), filtered.top.toDouble(), 2.0)
+    }
 
     private fun drawerActions() = object : ChatDrawerActions {
         override val strings = L10n.of(L10nLocale.Zh)
