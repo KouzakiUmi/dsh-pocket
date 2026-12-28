@@ -699,15 +699,7 @@ private fun HostDestinations(
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
             val visit = remember(entry) { AgentVisit.of(entry) }.takeIf { it.ownedBy(agentHost) }
             val terminal = rememberAgentTerminal(model, carrier, ::current)
-            val palette = remember(entry, agentHost, strings) {
-                AgentCommandPalette(model, strings, active = ::current) { chat, name, valid ->
-                    when (name) {
-                        "terminal" -> terminal.open(chat.cwd, valid)
-                        "channels" -> nav.navigate(AgentChannelsPage(chat.backendId))
-                        "settings" -> nav.navigate(AgentSettingsPage)
-                    }
-                }
-            }
+            val palette = rememberAgentCommandPalette(model, strings, terminal, ::current)
             val agentExtras = remember(model, carrier, strings) { shellAgentCallbacks(model, carrier, strings) }
             val disabled by produceState<Set<String>?>(null, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
@@ -2522,6 +2514,7 @@ private fun EmbeddedAgentSurface(
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
+            palette = rememberAgentCommandPalette(model, strings, terminal, current),
             onBack = onLeaveAgents,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
