@@ -33,6 +33,7 @@ internal class EngineSettingsApi(
     private val locale: String,
     val local: Boolean = false,
     private val mediaOnly: Boolean = false,
+    private val scoped: Set<String>? = null,
     private val current: () -> Boolean = { true },
 ) {
     private val owner = Any()
@@ -59,10 +60,11 @@ internal class EngineSettingsApi(
 
     private suspend fun describe(readCredentials: Boolean = true): EngineSnapshot {
         val response = call("settings/describe") as? JsonObject ?: engineFailure(EngineIssue.Malformed)
-        val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale, mediaOnly) }
+        val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale, mediaOnly, scoped) }
         checkLive()
         val refs = sections.values.flatMap { section -> section.fields.mapNotNull { it.credential } }.distinct()
-        val statuses = if (!readCredentials || refs.isEmpty() || !carrier.allowsEndpoint("credentials/describe")) emptyMap() else {
+        val statuses = if (scoped != null || !readCredentials || refs.isEmpty() ||
+            !carrier.allowsEndpoint("credentials/describe")) emptyMap() else {
             try {
                 val rows = call("credentials/describe", buildJsonObject {
                     put("refs", JsonArray(refs.map(::JsonPrimitive)))
@@ -155,6 +157,7 @@ internal class EngineSettingsApi(
             }
             val fields = edits.map { target(snapshot, fresh, ns, it, secret) }
             val section = fresh.sections.getValue(ns)
+            if (scoped != null && section.revision != before.revision) engineFailure(EngineIssue.Conflict)
             if (ns == SUBAGENT_MODELS && before.fields.any { old ->
                     section.find(old.path)?.matches(old) != true
                 }) engineFailure(EngineIssue.Conflict)
@@ -189,7 +192,7 @@ internal class EngineSettingsApi(
                 }
             } catch (error: DshRemoteException) {
                 when {
-                    error.code == "settings/conflict" && !secret && !mediaOnly && attempt == 0 -> return@repeat
+                    error.code == "settings/conflict" && scoped == null && !secret && !mediaOnly && attempt == 0 -> return@repeat
                     error.code == "settings/conflict" -> engineFailure(EngineIssue.Conflict)
                     error.message.contains("overridden by a home patch", true) -> engineFailure(EngineIssue.Locked)
                     else -> engineFailure(EngineIssue.Rejected)

@@ -57,6 +57,7 @@ internal fun PersonalModelFooter(
         val scope = rememberCoroutineScope()
         val window = remember { FooterRequest<PersonalWindow>(scope) }
         val team = remember { FooterRequest<ModelTeamMode>(scope) }
+        val defaults = remember { FooterRequest<TeamDefault>(scope) }
         val active by rememberUpdatedState(enabled)
         var confirmation by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
         fun readWindow() {
@@ -77,6 +78,10 @@ internal fun PersonalModelFooter(
         LaunchedEffect(Unit) { readTeam() }
         val shown = window.value
         val mode = team.value
+        fun readDefaults() {
+            if (sessionId != null && mode != null) defaults.submit { extras.readTeamDefault(sessionId) }
+        }
+        LaunchedEffect(mode != null) { readDefaults() }
         val waiting = model != null && shown == null && !window.failed
         val minHeight = with(LocalDensity.current) { if (waiting) previousHeight.toDp() else 0.dp }
         Column(Modifier.fillMaxWidth().heightIn(min = minHeight).onSizeChanged {
@@ -121,15 +126,35 @@ internal fun PersonalModelFooter(
                     },
                 )
             }
-            if (team.failed || window.failed) TextButton(
+            val preference = defaults.value
+            if (mode != null && sessionId != null && preference != null) {
+                DshSettingsSwitchRow(
+                    title = strings.pickerTeamTitle + " · " + strings.featuresNewChatDefault,
+                    checked = preference.enabled,
+                    modifier = Modifier.testTag(ChatModelSheetTags.TeamDefault).semantics {
+                        toggleableState = ToggleableState(preference.enabled)
+                    },
+                    enabled = enabled && preference.writable && !defaults.busy && !defaults.failed && !team.failed,
+                    onCheckedChange = { wanted ->
+                        if (active && preference.writable && !defaults.failed && !team.failed &&
+                            defaults.value === preference && team.value === mode && wanted != preference.enabled) {
+                            defaults.submit {
+                                extras.setTeamDefault(sessionId, preference, wanted).also { check(it.enabled == wanted) }
+                            }
+                        }
+                    },
+                )
+            }
+            if (team.failed || window.failed || defaults.failed) TextButton(
                 onClick = {
-                    if (active && !window.busy && !team.busy) {
+                    if (active && !window.busy && !team.busy && !defaults.busy) {
                         if (window.failed) readWindow()
                         if (team.failed) readTeam()
+                        if (defaults.failed) readDefaults()
                     }
                 },
                 modifier = Modifier.testTag(ChatModelSheetTags.VerifyAgain),
-                enabled = enabled && !window.busy && !team.busy,
+                enabled = enabled && !window.busy && !team.busy && !defaults.busy,
             ) { Text(strings.pickerVerifyAgain) }
         }
         confirmation?.let { answer ->

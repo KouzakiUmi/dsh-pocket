@@ -28,6 +28,17 @@ class PersonalModelFooterTest {
         val teamReads = mutableListOf<String>()
         val windowWrites = mutableListOf<String>()
         val teamWrites = mutableListOf<Boolean>()
+        var default: TeamDefault? = null
+        val defaultWrites = mutableListOf<Boolean>()
+
+        override suspend fun readTeamDefault(sessionId: String) = default
+
+        override suspend fun setTeamDefault(sessionId: String, shown: TeamDefault, enabled: Boolean): TeamDefault {
+            assertEquals("root", sessionId)
+            assertEquals(default, shown)
+            defaultWrites += enabled
+            return shown.copy(enabled = enabled, revision = shown.revision + 1).also { default = it }
+        }
         var holdWrite: CompletableDeferred<Unit>? = null
         var holdTeam: CompletableDeferred<Unit>? = null
         var failWindow = false
@@ -185,6 +196,24 @@ class PersonalModelFooterTest {
         team().assertIsOff().performClick()
         team().assertIsOn()
         assertEquals(listOf(false, true), host.teamWrites)
+    }
+
+    @Test fun changingNewChatTeamDefaultIsIndependentOfTheCurrentRootMode() {
+        host.default = TeamDefault(false, 1, true)
+        open()
+        team().assertIsOn()
+        val next = rule.onNodeWithTag(ChatModelSheetTags.TeamDefault)
+        next.assertIsOff().performClick()
+        next.assertIsOn()
+        team().assertIsOn().performClick()
+        team().assertIsOff()
+        next.assertIsOn()
+        rule.runOnIdle {
+            assertEquals(listOf(true), host.defaultWrites)
+            assertEquals(listOf(false), host.teamWrites)
+            session = null
+        }
+        next.assertDoesNotExist()
     }
 
     @Test fun ignoredTeamWriteLeavesTheOriginalValueAndRequiresManualRead() {

@@ -36,6 +36,7 @@ object ChatModelSheetTags {
     const val ChannelMenu = "model-channel-menu"
     const val EffortBar = "chat-model-effort-bar"
     const val Team = "chat-model-team"
+    const val TeamDefault = "chat-model-team-default"
     const val VerifyAgain = "chat-model-verify-again"
     fun window(id: String) = "chat-model-window:$id"
     fun channelItem(provider: String) = "chat-model-channel:$provider"
