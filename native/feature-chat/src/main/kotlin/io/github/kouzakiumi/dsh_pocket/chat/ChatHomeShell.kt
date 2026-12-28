@@ -1,9 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.graphicsLayer
@@ -13,6 +17,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -78,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
@@ -100,10 +110,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellFolders
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNewChatsHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -111,7 +123,10 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -768,40 +783,42 @@ internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = 
     }
 }
 
-/** agent_engine_bar.dart: horizontal engine capsules plus a manage gear; selecting never leaves the drawer. */
+private val DrawerStandardEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
+
+/** agent_engine_bar.dart: the cached signInMissing flag must never redirect a drawer tap to login. */
 @Composable
 private fun AgentEngineBar(
     options: List<ChatEngineOption>, chosenId: String?, tones: Map<String, ChatEngineTone>, labels: ChatHomeLabels,
     channelChip: (@Composable () -> Unit)?, onSelect: (String?) -> Unit, onManage: (() -> Unit)?,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp)
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp)
             .testTag(ChatHomeTags.EngineBar),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (option in options) {
+                for (option in options) key(option.backendId) {
                     val id = option.backendId
                     val selected = chosenId == id
                     EngineCapsule(
                         option = option, selected = selected,
                         tone = if (id != null) tones[id] else null,
-                        onClick = { if (!selected) onSelect(id) },
+                        onClick = { onSelect(id) },
                     )
                 }
             }
             if (onManage != null) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onManage)
+                    Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onManage)
                         .testTag(ChatHomeTags.EngineManage)
                         .semantics { contentDescription = labels.manageAgents },
                     contentAlignment = Alignment.Center,
                 ) {
-                    ChatGlyph(0xe03c, labels.manageAgents, size = 18, color = DshThemeTokens.colors.textTertiary)
+                    ChatGlyph(0xe03b, size = 18, color = DshThemeTokens.colors.textTertiary)
                 }
             }
         }
@@ -816,19 +833,35 @@ private fun EngineCapsule(
     option: ChatEngineOption, selected: Boolean, tone: ChatEngineTone?, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val style = DshThemeTokens.style
-    val shape = CircleShape
-    val idleFill = if (style.pack != null) DshThemeTokens.surfaces.pill.fallbackFill
-        else colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    val prefs = LocalChatPreferences.current
+    val animate = prefs.animations && systemMotionAllowed()
+    val feedback = LocalDshFeedback.current
+    val interactions = remember { MutableInteractionSource() }
+    val fill = when {
+        selected -> colors.onSurface
+        DshThemeTokens.isDark -> Color.White.copy(alpha = .07f)
+        else -> colors.onSurface.copy(alpha = .05f)
+    }
+    val background = if (animate) animateColorAsState(
+        fill, tween(160, easing = DrawerStandardEasing), label = "engine-capsule",
+    ) else null
     val ink = if (selected) colors.surface else colors.onSurfaceVariant
+    val press = if (animate) enginePressScale(interactions, prefs.motion.fluid) else null
     Row(
-        Modifier.height(32.dp).clip(shape).background(if (selected) colors.onSurface else idleFill)
-            .then(if (selected) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
-            .semantics { this.selected = selected }.testTag(ChatHomeTags.engine(option.backendId))
+        Modifier.height(32.dp).graphicsLayer {
+            scaleX = press?.value ?: 1f
+            scaleY = scaleX
+        }.clip(CircleShape).drawBehind { drawRect(background?.value ?: fill) }
+            .selectable(selected, interactionSource = interactions, indication = null, role = Role.Button) {
+                if (!selected) {
+                    feedback.emit(DshBeat.Tick)
+                    onClick()
+                }
+            }.testTag(ChatHomeTags.engine(option.backendId))
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatAgentMark(option.backendId ?: "dsh", option.label, size = 15, tint = ink)
+        ChatAgentMark(option.iconId, option.label, size = 15, tint = ink)
         Spacer(Modifier.width(6.dp))
         Text(
             option.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
@@ -836,13 +869,49 @@ private fun EngineCapsule(
             overflow = TextOverflow.Ellipsis,
         )
         if (tone != null && option.backendId != null) {
-            val dot = if (tone == ChatEngineTone.Warn) Color(0xFFD9822B) else Color(0xFF2E9E5B)
-            Box(
-                Modifier.padding(start = 6.dp).size(6.dp).background(dot, CircleShape)
-                    .testTag(ChatHomeTags.engineTone(option.backendId)),
+            val busy = tone == ChatEngineTone.Busy
+            val dot = if (busy) colors.primary else DshThemeTokens.colors.warning
+            val tint = if (animate) animateColorAsState(
+                dot, tween(240, easing = DrawerStandardEasing), label = "engine-dot",
+            ) else null
+            ChatStatusDot(
+                busy, tint?.value ?: dot,
+                Modifier.padding(start = 6.dp).size(6.dp).testTag(ChatHomeTags.engineTone(option.backendId)),
             )
         }
     }
+}
+
+@Composable
+private fun enginePressScale(interactions: MutableInteractionSource, fluid: Boolean): State<Float> {
+    var pressed by remember(interactions) { mutableStateOf(false) }
+    // Scrollable selectable delays the press until scrolling loses. A quick tap can emit
+    // Press and Release together, so keep the visible feedback for Flutter's 90 ms minimum.
+    LaunchedEffect(interactions) {
+        var shownAt = 0L
+        interactions.interactions.filterIsInstance<PressInteraction>().collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> {
+                    shownAt = android.os.SystemClock.uptimeMillis()
+                    pressed = true
+                }
+                is PressInteraction.Release -> {
+                    delay((shownAt + 90L - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+                    pressed = false
+                }
+                is PressInteraction.Cancel -> pressed = false
+                else -> Unit
+            }
+        }
+    }
+    // Stiffness is (2π / duration)², with Flutter's 150 ms press and 320 ms fluid release.
+    return animateFloatAsState(
+        targetValue = if (pressed) .97f else 1f,
+        animationSpec = if (fluid && !pressed) spring(dampingRatio = .55f, stiffness = 386f)
+            else spring(dampingRatio = 1f, stiffness = 1755f),
+        visibilityThreshold = .0001f,
+        label = "engine-press",
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1180,10 +1249,11 @@ private fun SessionRow(
 
 @Composable
 fun ChatStatusDot(busy: Boolean, color: Color, modifier: Modifier) {
-    val pulse = if (busy && LocalChatPreferences.current.animations) {
+    val pulse = if (busy && LocalChatPreferences.current.animations && systemMotionAllowed()) {
         rememberInfiniteTransition(label = "running").animateFloat(
             initialValue = 1f, targetValue = .35f,
-            animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "running-dot",
+            animationSpec = infiniteRepeatable(tween(1200, easing = DrawerStandardEasing), RepeatMode.Reverse),
+            label = "running-dot",
         )
     } else null
     Box(modifier.graphicsLayer { alpha = pulse?.value ?: 1f }.background(color, CircleShape))

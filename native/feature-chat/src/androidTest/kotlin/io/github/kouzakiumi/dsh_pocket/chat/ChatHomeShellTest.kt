@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,11 +20,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -40,7 +43,10 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
+import io.github.kouzakiumi.dsh_pocket.core.design.DshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatArchived
@@ -205,6 +211,52 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.EngineManage).performClick()
         compose.waitForIdle()
         org.junit.Assert.assertEquals(listOf("manage"), eventsList)
+    }
+
+    @Test fun cachedSignInMissingStillSwitchesInTheCompactDrawer() {
+        var chosen by mutableStateOf<String?>(null)
+        val selected = mutableListOf<String?>()
+        val beats = mutableListOf<DshBeat>()
+        val feedback = object : DshFeedback {
+            override fun emit(beat: DshBeat, haptic: Boolean, sound: Boolean) { beats += beat }
+        }
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    CompositionLocalProvider(
+                        LocalChatPreferences provides ChatPreferences(animations = false),
+                        LocalDshFeedback provides feedback,
+                    ) {
+                        ChatHomeShell(
+                            sessions = sessions, labels = labels, onOpenSession = {}, onNewSession = {},
+                            onOpenSettings = {},
+                            engineOptions = listOf(
+                                ChatEngineOption(null, "dsh", "DSH"),
+                                ChatEngineOption("codex", "codex", "Codex", signInMissing = true),
+                            ),
+                            engineChosenId = chosen, engineTones = mapOf("codex" to ChatEngineTone.Busy),
+                            onManageEngines = { events += "manage" },
+                            onSelectEngine = { selected += it; chosen = it },
+                        ) { open -> Button(open, Modifier.testTag("menu")) { Text("menu") } }
+                    }
+                }
+            }
+        }
+        tag("menu").performClick()
+        val option = tag(ChatHomeTags.engine("codex"))
+        option.assertHeightIsEqualTo(32.dp)
+        tag(ChatHomeTags.EngineManage).assertWidthIsEqualTo(40.dp)
+        compose.onNodeWithTag(ChatHomeTags.engineTone("codex"), useUnmergedTree = true)
+            .assertWidthIsEqualTo(6.dp).assertHeightIsEqualTo(6.dp)
+        option.performClick()
+        option.assertIsSelected()
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed()
+        option.performClick() // Already selected: no repeated select or haptic.
+        compose.runOnIdle {
+            assertEquals(listOf<String?>("codex"), selected)
+            assertEquals(listOf(DshBeat.Tick), beats)
+            assertEquals(emptyList<String>(), events)
+        }
     }
 
     @Test fun drawerEmptyPlacementMatchesGeneralBiasAndFilterTopInset() {
