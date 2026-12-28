@@ -93,7 +93,7 @@ private class LoginDrawerActions(
                 put("maxMessages", 1)
             }
         }
-        val result = carrier.call("session/page", args) as? DshRpcResult.Ok ?: return null
+        val result = carrier.sessionEvents(args) { current() } as? DshRpcResult.Ok ?: return null
         if (!current()) return null
         val records = (result.value as? JsonObject)?.get("records") as? JsonArray ?: return null
         for (record in records) {

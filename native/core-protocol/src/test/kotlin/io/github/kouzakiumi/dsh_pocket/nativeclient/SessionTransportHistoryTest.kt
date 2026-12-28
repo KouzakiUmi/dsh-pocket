@@ -65,12 +65,12 @@ class SessionTransportHistoryTest {
                 }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("POST", page.method)
-                assertEquals("/api/session/page", page.path)
+                assertEquals("/api/session/events", page.path)
                 assertEquals(expectedHost, page.getHeader("Host"))
                 assertEquals(cookie, page.getHeader("Cookie"))
                 val body = JSONObject(page.body.readUtf8())
                 assertEquals("client-request", body.getString("type"))
-                assertEquals("session/page", body.getString("method"))
+                assertEquals("session/events", body.getString("method"))
                 val request = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                 assertEquals("main", request.getJSONObject("address").getString("sessionId"))
                 assertEquals(7, request.getInt("throughSeq"))
@@ -104,7 +104,7 @@ class SessionTransportHistoryTest {
             val pageCalls = LinkedBlockingQueue<PageCall>()
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.path != "/api/session/page") return upgrades.dispatch(request)
+                    if (request.path != "/api/session/events") return upgrades.dispatch(request)
                     val call = PageCall()
                     pageCalls.add(call)
                     return call.reply.get(5, TimeUnit.SECONDS)
@@ -149,7 +149,7 @@ class SessionTransportHistoryTest {
                     .put("records", JSONArray().put(record(7))))
 
                 val firstCall = checkNotNull(pageCalls.poll(5, TimeUnit.SECONDS))
-                val firstPage = request("/api/session/page")
+                val firstPage = request("/api/session/events")
                 assertEquals("POST", firstPage.method)
                 assertEquals(expectedHost, firstPage.getHeader("Host"))
                 assertEquals(cookie, firstPage.getHeader("Cookie"))
@@ -179,7 +179,7 @@ class SessionTransportHistoryTest {
                 resumed.item(resumedMain, JSONObject().put("type", "snapshot").put("cursor", 8)
                     .put("records", JSONArray().put(record(8))))
                 val secondCall = checkNotNull(pageCalls.poll(5, TimeUnit.SECONDS))
-                val secondPage = request("/api/session/page")
+                val secondPage = request("/api/session/events")
                 assertEquals("POST", secondPage.method)
                 assertEquals(expectedHost, secondPage.getHeader("Host"))
                 assertEquals(cookie, secondPage.getHeader("Cookie"))
@@ -258,7 +258,7 @@ class SessionTransportHistoryTest {
                 }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("POST", page.method)
-                assertEquals("/api/session/page", page.path)
+                assertEquals("/api/session/events", page.path)
                 assertEquals("remote.example:8443", page.getHeader("Host"))
                 assertEquals(cookie, page.getHeader("Cookie"))
                 val body = JSONObject(page.body.readUtf8())
@@ -285,7 +285,7 @@ class SessionTransportHistoryTest {
                     .put("records", JSONArray().put(record(7))))
                 val secondPage = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("POST", secondPage.method)
-                assertEquals("/api/session/page", secondPage.path)
+                assertEquals("/api/session/events", secondPage.path)
                 assertEquals("remote.example:8443", secondPage.getHeader("Host"))
                 val secondBody = JSONObject(secondPage.body.readUtf8())
                 val value = JSONObject().put("records", JSONArray().put(record(5)).put(record(6)))
@@ -334,7 +334,7 @@ class SessionTransportHistoryTest {
                     .put("records", JSONArray().put(record(7))))
                 repeat(2) { assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path) }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals("/api/session/page", page.path)
+                assertEquals("/api/session/events", page.path)
                 val body = JSONObject(page.body.readUtf8())
 
                 Thread.sleep(300)
@@ -419,7 +419,7 @@ class SessionTransportHistoryTest {
                     assertEquals("/api/remote.mux", ws.path)
                 }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals("/api/session/page", page.path)
+                assertEquals("/api/session/events", page.path)
                 val rpcId = JSONObject(page.body.readUtf8()).getString("rpcId")
 
                 transport.cancel(watch)

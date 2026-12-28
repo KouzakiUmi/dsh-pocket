@@ -364,7 +364,7 @@ class SessionInteractionTest {
             val fork = async(start = CoroutineStart.UNDISPATCHED) { host.owner.forkFrom(actions, 5) }
             val earlier = JSONArray().put(record(3, "session/title", JSONObject().put("title", "Old")))
                 .put(record(4, "turn/start", JSONObject().put("turn", 2)))
-            val page = host.reply(host.take("session/page"), JSONObject().put("records", earlier).put("hasMore", true))
+            val page = host.reply(host.take("session/events"), JSONObject().put("records", earlier).put("hasMore", true))
             assertEquals(4, page.getJSONObject("request").getInt("throughSeq"))
             val cut = host.reply(host.take("session/fork"), JSONObject().put("sessionId", "child"))
             assertEquals(3, cut.getJSONObject("request").getInt("atSeq"))

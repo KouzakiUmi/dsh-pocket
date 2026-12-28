@@ -154,7 +154,7 @@ class NativeChatSessionTest {
                 assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path)
                 val page = async(start = CoroutineStart.UNDISPATCHED) { chat.loadEarlier(actions, 2) }
                 val request = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
-                assertEquals("/api/session/page", request.path)
+                assertEquals("/api/session/events", request.path)
                 val id = JSONObject(request.body.readUtf8()).getString("rpcId")
                 val value = JSONObject().put("records", JSONArray().put(message(1, "earlier"))).put("hasMore", false)
                 server.enqueue(MockResponse().setBody(JSONObject().put("type", "server-response").put("rpcId", id)

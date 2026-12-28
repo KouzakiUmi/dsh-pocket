@@ -124,7 +124,7 @@ class SessionOwnerTest {
             JSONObject().put("type", "event").put("event", JSONObject().put("type", "test").put("seq", 4)),
         )))
         repeat(2) { assertEquals("/api/remote.mux", server.request().path) }
-        assertEquals("/api/session/page", server.request().path)
+        assertEquals("/api/session/events", server.request().path)
         assertEquals(1, stats()["pages"])
         return a to b
     }
@@ -304,7 +304,7 @@ class SessionOwnerTest {
                 val neighbor = resumed.follow("b")
                 resumed.snapshot(restored, 4)
                 assertEquals("/api/remote.mux", server.request().path)
-                assertEquals("/api/session/page", server.request().path)
+                assertEquals("/api/session/events", server.request().path)
                 owner.close("a")
                 resumed.cancel(restored)
                 assertEquals(2, owner.stats()["pages"])

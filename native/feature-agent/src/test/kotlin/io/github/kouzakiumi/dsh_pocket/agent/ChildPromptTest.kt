@@ -52,7 +52,7 @@ class ChildPromptTest {
         lateinit var emit: (String) -> Unit
         var closed = false
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
-            if (endpoint == "session/page") {
+            if (endpoint == "session/events") {
                 pages += args.getValue("request").jsonObject
                 return DshRpcResult.Ok(Json.parseToJsonElement(page))
             }

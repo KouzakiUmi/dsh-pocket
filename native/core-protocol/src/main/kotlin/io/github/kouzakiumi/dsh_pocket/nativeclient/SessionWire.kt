@@ -9,7 +9,7 @@ enum class HistoryMode { SCROLLBACK, FORK, RECEIPTS }
 object SessionWire {
     private const val EVENTS_ENDPOINT = "\$events"
     private const val FOLLOW_ENDPOINT = "session/follow"
-    private const val PAGE_ENDPOINT = "session/page"
+    private const val PAGE_ENDPOINT = io.github.kouzakiumi.dsh_pocket.core.protocol.SESSION_EVENTS
     private const val DEFAULT_MAX_MESSAGES = 500
     private const val DEFAULT_MIN_MESSAGES = 50
     private const val DEFAULT_MIN_TURNS = 2

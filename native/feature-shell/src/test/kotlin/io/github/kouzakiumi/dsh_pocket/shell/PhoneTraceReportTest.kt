@@ -66,7 +66,7 @@ class PhoneTraceReportTest {
                 if (loseLogin) live = false
                 return DshRpcResult.Ok(buildJsonObject { put("asOfSeq", 5) })
             }
-            assertEquals("session/page", endpoint)
+            assertEquals("session/events", endpoint)
             val request = args.getValue("request").jsonObject
             assertEquals(JsonPrimitive(5), request["throughSeq"])
             val first = request["beforeSeq"] == null

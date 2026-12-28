@@ -33,7 +33,7 @@ class ShareStoredSessionTest {
                     assertEquals("other", request?.str("sessionId"))
                     """{"asOfSeq":1,"values":{"title":"Other chat"}}"""
                 }
-                "session/page" -> {
+                "session/events" -> {
                     assertEquals(Json.parseToJsonElement("""{"kind":"session","sessionId":"other"}"""), request?.get("address"))
                     assertEquals(JsonPrimitive(1), request?.get("throughSeq"))
                     if (request?.get("beforeSeq") == null) {
@@ -64,16 +64,16 @@ class ShareStoredSessionTest {
         assertEquals("Other chat", chat.title)
         assertTrue(runCatching { source.image(ImageAttachment("foreign", "image/png")) }.isFailure)
         assertArrayEquals(byteArrayOf(1, 2), source.image(chat.entries.last().references.single()))
-        assertEquals(listOf("session/list", "session/projections", "session/page", "session/page", "session/attachment"),
+        assertEquals(listOf("session/list", "session/projections", "session/events", "session/events", "session/attachment"),
             host.requests)
     }
 
     @Test fun rejectsChildMissingPrefixDeniedEndpointAndHostReplacement() = runBlocking {
         for (host in listOf(Host().apply { child = true }, Host().apply { gap = true },
-            Host().apply { retiredAt = "session/list" }, Host().apply { forbidden = "session/page" })) {
+            Host().apply { retiredAt = "session/list" }, Host().apply { forbidden = "session/events" })) {
             val source = ShareStoredSession(host, "other") { host.current }
             assertTrue(runCatching { source.read(strings) }.isFailure)
-            if (!host.gap) assertFalse("session/page" in host.requests)
+            if (!host.gap) assertFalse("session/events" in host.requests)
         }
     }
 }

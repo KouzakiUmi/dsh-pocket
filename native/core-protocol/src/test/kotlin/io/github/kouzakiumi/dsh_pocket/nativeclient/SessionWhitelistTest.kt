@@ -25,7 +25,7 @@ import org.junit.Test
  *
  * Allowed contract (native-session-production-switch.md §3.3, §8 S1):
  * - WebSocket frames: `open` (`$events` with empty args, or `session/follow` without `activate`), `cancel`
- * - HTTP paths: `GET <mount>/api/remote.mux`, `POST <mount>/api/session/page` (RPC method `session/page`, no `activate`)
+ * - HTTP paths: `GET <mount>/api/remote.mux`, `POST <mount>/api/session/events` (RPC method `session/events`, no `activate`)
  *
  * Current status note: no runtime whitelist validator API exists on SessionWire/SessionTransport yet;
  * enforcement is currently structural (hardcoded constants only). These tests cover:
@@ -44,8 +44,8 @@ class SessionWhitelistTest {
         val ALLOWED_PAGE_REQUEST_KEYS = UNWINDOWED_PAGE_KEYS + "turnWindow"
 
         const val WS_PATH = "/api/remote.mux"
-        const val PAGE_PATH = "/api/session/page"
-        const val PAGE_METHOD = "session/page"
+        const val PAGE_PATH = "/api/session/events"
+        const val PAGE_METHOD = "session/events"
 
         private fun JSONObject.keySet(): Set<String> {
             val out = mutableSetOf<String>()
@@ -118,16 +118,16 @@ class SessionWhitelistTest {
                     if (!body.isNullOrEmpty()) return "WS upgrade must have empty body"
                     null
                 }
-                expectedPagePath -> {
-                    if (method != "POST") return "session/page must use POST, got $method"
-                    if (body.isNullOrBlank()) return "session/page body must not be empty"
-                    validatePageBody(body)
+                expectedPagePath, "$mountPrefix/api/session/page" -> {
+                    if (method != "POST") return "session/events must use POST, got $method"
+                    if (body.isNullOrBlank()) return "session/events body must not be empty"
+                    validatePageBody(body, if (path == expectedPagePath) PAGE_METHOD else "session/page")
                 }
                 else -> "disallowed HTTP path: $path"
             }
         }
 
-        private fun validatePageBody(body: String): String? {
+        private fun validatePageBody(body: String, expected: String): String? {
             val obj = try {
                 JSONObject(body)
             } catch (e: JSONException) {
@@ -138,12 +138,12 @@ class SessionWhitelistTest {
             if (nonBlankString(obj, "type") != "client-request") return "page type must be client-request"
             if (nonBlankString(obj, "rpcId") == null) return "missing or blank rpcId"
             val rpcMethod = nonBlankString(obj, "method") ?: return "missing or blank RPC method"
-            if (rpcMethod != PAGE_METHOD) return "disallowed HTTP RPC method: $rpcMethod"
+            if (rpcMethod != expected) return "disallowed HTTP RPC method: $rpcMethod"
             val payload = obj.opt("payload") as? JSONObject ?: return "missing payload object"
             val args = payload.opt("args") as? JSONObject ?: return "missing payload.args object"
             if (args.keySet() != setOf("request")) return "unexpected page args keys: ${args.keySet()}"
             val request = args.opt("request") as? JSONObject ?: return "missing request object"
-            if (request.has("activate")) return "activate is forbidden on native session/page"
+            if (request.has("activate")) return "activate is forbidden on native session/events"
             if (request.has("turnWindow")) {
                 val window = request.optJSONObject("turnWindow") ?: return "invalid page turn window"
                 val minimum = when (request.keySet()) {
@@ -243,16 +243,20 @@ class SessionWhitelistTest {
         )
 
         val lookup = SessionWire.older("rpc-3", address(), before = 1, through = 1, mode = HistoryMode.FORK)
-        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", lookup.toString()))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        val legacy = JSONObject(lookup.toString()).put("method", "session/page")
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", legacy.toString()))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", legacy.toString()))
         val request = lookup.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
         assertEquals(0, request.getInt("throughSeq"))
         request.put("beforeSeq", 1)
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", lookup.toString()))
         request.put("maxMessages", 500)
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", lookup.toString()))
 
         val receipts = SessionWire.older("rpc-4", address(), before = 13, through = 12, mode = HistoryMode.RECEIPTS)
-        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", receipts.toString()))
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", receipts.toString()))
         val scan = receipts.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
         assertEquals(13, scan.getInt("beforeSeq"))
         assertEquals(12, scan.getInt("throughSeq"))
@@ -260,20 +264,20 @@ class SessionWhitelistTest {
         assertTrue(!scan.has("turnWindow"))
         for (key in WireAllowlist.UNWINDOWED_PAGE_KEYS) {
             val removed = scan.remove(key)
-            assertNotNull("missing $key", WireAllowlist.validateHttpRequest("POST", "/api/session/page", receipts.toString()))
+            assertNotNull("missing $key", WireAllowlist.validateHttpRequest("POST", "/api/session/events", receipts.toString()))
             scan.put(key, removed)
         }
 
         val older = SessionWire.older("rpc-2", address(), before = 10, through = 12)
-        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", older.toString()))
         older.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
             .getJSONObject("turnWindow").put("activate", true)
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", older.toString()))
         assertNull(WireAllowlist.validateWsFrame(events))
         assertNull(WireAllowlist.validateWsFrame(follow))
         assertNull(WireAllowlist.validateWsFrame(quietFollow))
         assertNull(WireAllowlist.validateWsFrame(cancel))
-        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", page.toString()))
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", page.toString()))
     }
 
     @Test
@@ -284,7 +288,7 @@ class SessionWhitelistTest {
             SessionFollow.HistoryRequest(from = 0, before = 5L, through = 5),
         )
         assertNull(WireAllowlist.validateHttpRequest("GET", "/engine/api/remote.mux", "", mountPrefix = "/engine"))
-        assertNull(WireAllowlist.validateHttpRequest("POST", "/engine/api/session/page", page.toString(), mountPrefix = "/engine"))
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/engine/api/session/events", page.toString(), mountPrefix = "/engine"))
     }
 
     @Test
@@ -337,11 +341,11 @@ class SessionWhitelistTest {
             )
         }
         assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/remote.mux", validPageBody))
-        assertNotNull(WireAllowlist.validateHttpRequest("GET", "/api/session/page", ""))
-        assertNotNull(WireAllowlist.validateHttpRequest("DELETE", "/api/session/page", ""))
+        assertNotNull(WireAllowlist.validateHttpRequest("GET", "/api/session/events", ""))
+        assertNotNull(WireAllowlist.validateHttpRequest("DELETE", "/api/session/events", ""))
 
         val wrongMethodBody = JSONObject(validPageBody).put("method", "session/prompt").toString()
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", wrongMethodBody))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", wrongMethodBody))
     }
 
     @Test
@@ -351,7 +355,7 @@ class SessionWhitelistTest {
             JSONObject().put("type", "").put("streamId", "1"),
             JSONObject().put("type", "   ").put("streamId", "1"),
             JSONObject().put("type", "ping").put("streamId", "1"),
-            JSONObject().put("type", "client-request").put("rpcId", "r1").put("method", "session/page"),
+            JSONObject().put("type", "client-request").put("rpcId", "r1").put("method", "session/events"),
             JSONObject().put("type", "open").put("streamId", " ").put("endpoint", "\$events")
                 .put("payload", JSONObject().put("args", JSONObject())),
             JSONObject().put("type", "open").put("streamId", "1").put("endpoint", "")
@@ -385,11 +389,11 @@ class SessionWhitelistTest {
             "   ",
             "/",
             "/api/remote.mux/",
-            "/api/session/page/",
-            "/api/session/page/../prompt",
-            "/api/session/page?x=1",
-            "/api/session/page#frag",
-            "/api//session/page",
+            "/api/session/events/",
+            "/api/session/events/../prompt",
+            "/api/session/events?x=1",
+            "/api/session/events#frag",
+            "/api//session/events",
             "/api/unknown",
         )
         for (path in badPaths) {
@@ -398,16 +402,16 @@ class SessionWhitelistTest {
                 WireAllowlist.validateHttpRequest("POST", path, validPageBody),
             )
         }
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", ""))
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", "not-json"))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", ""))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", "not-json"))
         val emptyMethod = JSONObject(validPageBody).put("method", "").toString()
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", emptyMethod))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", emptyMethod))
         val missingRpcId = JSONObject(validPageBody).apply { remove("rpcId") }.toString()
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", missingRpcId))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", missingRpcId))
         val withActivate = JSONObject(validPageBody).apply {
             getJSONObject("payload").getJSONObject("args").getJSONObject("request").put("activate", true)
         }.toString()
-        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", withActivate))
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/events", withActivate))
     }
 
     @Test
@@ -624,7 +628,7 @@ class SessionWhitelistTest {
         mountPrefix: String = "",
     ): RecordedRequest? {
         val expectedWs = "$mountPrefix/api/remote.mux"
-        val expectedPage = "$mountPrefix/api/session/page"
+        val expectedPage = "$mountPrefix/api/session/events"
         repeat(4) {
             val req = server.takeRequest(5, TimeUnit.SECONDS) ?: return null
             val path = req.path.orEmpty()
