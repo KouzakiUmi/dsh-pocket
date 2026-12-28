@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.view.KeyEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.DshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -68,6 +71,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -786,6 +790,25 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.filter(ChatHomeFilter.Unread)).assertIsSelected()
         compose.onNodeWithText(labels.noUnread).assertIsDisplayed()
         assertEquals(listOf("open:b"), recorded())
+    }
+
+    @Test fun shortWorkspacePickerCoversTheContentAndSystemBackKeepsTheDrawerOpen() {
+        val folders = listOf(Workspace("one", "/tmp/one", "One", emptyList()))
+        compose.setContent { Shell(folders = folders, onSelect = { events += "select:$it" }) }
+        openDrawer()
+        val content = compose.runOnIdle { compose.activity.findViewById<View>(android.R.id.content) }
+        tag(ChatHomeTags.Workspace).performClick()
+        val picker = tag("home-workspace-picker").assertIsDisplayed()
+        val bounds = picker.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            assertTrue("Picker $bounds must cover ${content.width} x ${content.height}",
+                bounds.width >= content.width && bounds.height >= content.height)
+        }
+        tag("home-workspace-one").assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        picker.assertDoesNotExist()
+        row("a").assertIsDisplayed().assertIsSelected()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun workspacePickerKeepsItsFrameDuringVerticalDragsAndDismissesWithoutChangingFilter() {
