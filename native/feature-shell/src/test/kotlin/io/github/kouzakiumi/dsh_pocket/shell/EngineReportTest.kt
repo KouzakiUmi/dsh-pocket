@@ -49,6 +49,31 @@ class EngineReportTest {
         assertEquals(1, restarts)
     }
 
+    @Test fun logKeysTrackTheRetainedSuffixAcrossDuplicatesAndRingTrimming() {
+        val first = EngineLogWindow(listOf("old", "same", "same", "tail"))
+        val next = first.update(listOf("same", "same", "tail", "same", "latest"))
+        assertNotEquals(first.keyAt(1), first.keyAt(2))
+        assertEquals(first.keyAt(2), next.keyAt(4))
+        assertEquals(first.keyAt(1), next.keyAt(3))
+        assertEquals(2, next.indexOf(first.keyAt(0)))
+        assertEquals(4, next.indexOf(first.keyAt(3))) // Evicted row clamps to the oldest survivor.
+        val repeats = EngineLogWindow(List(80) { "same" })
+        val grown = repeats.update(List(90) { "same" })
+        assertEquals(repeats.keyAt(0), grown.keyAt(10))
+        val replaced = next.update(listOf("unrelated", "new"))
+        assertTrue(replaced.keyAt(1) > next.keyAt(0))
+        assertEquals(1, replaced.indexOf(next.keyAt(2)))
+        assertEquals(0, replaced.update(emptyList()).indexOf(replaced.keyAt(0)))
+    }
+
+    @Test fun runtimeVersionShortensOnlyKnownBuildIds() {
+        assertEquals("—", shortRuntimeVersion(null))
+        assertEquals("—", shortRuntimeVersion(""))
+        assertEquals("r11 · 01234567", shortRuntimeVersion("r11-dsh-rc.2-01234567abcd"))
+        assertEquals("r11-dsh-1234", shortRuntimeVersion("r11-dsh-1234"))
+        assertEquals("2.3.25", shortRuntimeVersion("2.3.25"))
+    }
+
     @Test fun searchableTailPreservesOrderAndOldFailuresHideOnceTheEngineStarts() {
         val all = listOf("Starting", "port", "STARTED")
         assertSame(all, filterEngineLog(all, " "))
