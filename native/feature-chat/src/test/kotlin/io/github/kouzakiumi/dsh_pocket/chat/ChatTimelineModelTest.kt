@@ -719,7 +719,7 @@ class ChatTimelineModelTest {
         val meta = mapOf("diffs" to paths.map { mapOf("path" to it, "oldText" to "a", "newText" to "b") })
         val changes = chatFileChanges(tool("apply_patch", "{}", meta))
         assertEquals(paths, changes.map { it.path })
-        assertEquals(paths, chatPatchPaths(paths.joinToString("\n") { "*** Update File: D:/Software Projects/pocket-2332-controls/$it" }))
+        assertEquals(paths, chatPatchPaths(paths.joinToString("\n") { "*** Update File: $it" }))
     }
 
     @Test fun fileChangesComeFromResultMeta() {
