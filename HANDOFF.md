@@ -19,6 +19,15 @@
 - 三个临时分支与工作树已核对、合入并移除。保留其他工作树及原有改动。未推送、发布或安装正式包。`RELEASE_NOTES.md` 仍对应已发布的 2.3.30，下次发布前按实际版本和变更更新。
 - 新的[历史传输约定](docs/design/multi-backend-agents.md)需要客户端与对应的桥或独立主机共同支持。内置桥随运行环境重新打包，外接旧主机可能仍拒绝大历史。待更新主机后，用原 Antigravity 长会话核验恢复、重试和实时消息，再核实配对电脑及 Relay。
 
+### Android 17 模拟器复核
+
+- Windows 本地保留 `Pocket_API_37`，镜像 `system-images;android-37.0;google_apis;x86_64`。按用户截图设置 1200 × 2670，测试密度为 480 dpi，使用系统手势导航和 Pixel Launcher。旧版命令行工具生成的 `target=android-0` 导致图形服务反复重启。把该实例的目标修正为 `android-37.0`，确认实际 API、首页焦点及图形服务进程稳定后再测。仅凭 `sys.boot_completed` 会误判。
+- `53143d8fcd` 将设备端 Compose 测试统一接入 Espresso 3.7.0，解决旧版测试库在 Android 17 初始化时无法找到 `InputManager.getInstance()` 的问题。Android 11 和 Android 17 均重跑通过 `ChatHomeShellTest` 35 项及 `SetupPagesTest` 32 项。应用运行依赖未调整。
+- 另在 Android 17 安装隔离的 x64 调试包。实测首次冷启动、来源提示页关闭后重开、进入本机或远程选择页。软件渲染下上滑录屏有停顿，使用宿主显卡后，Pocket 设置引导页和系统设置页都能观察到缩小、淡出、回到桌面。没有在这里启动真实本机引擎或打开 Unified Router。小米 HyperOS 的原场景仍待真机验证。
+- Android 17 的 `NativeChatDeviceTest` 首轮受系统通知授权弹窗干扰。确认仅在隔离模拟器为测试包 `io.github.kouzakiumi.dsh_pocket.smoke` 授予 `POST_NOTIFICATIONS` 后，7 项跨页用例均通过，包括切换引擎保留草稿、主机选择、工作区返回与重试、新建会话和首次发送。使用模拟宿主，无真实账号。
+- Android 17 的 `AgentScreenTest` 首轮 37/38，计划审阅确认修改后有一次未收到回调。原用例单独复跑 3 次通过，尚未稳定复现。`c187da289c` 保留实际点击，增加输入原文、按钮可见和启用状态、提交原文断言，整组复跑 38/38。后续继续留意此偶发现象。
+- 最终设备回归为 Android 17 共 112 项，Android 11 共 67 项。Android 17 实例已关机并保留宿主显卡设置和 `.nativecheck.rootdev` 调试包，已卸载 5 个测试包。调试包用于验证启动和界面，未配真实账号或 x64 引擎资源。CI 的 Android 11 设备矩阵保留，API 37 的结果来自本地模拟器。
+
 ## 2026-12-28 20:51（UTC+8）发布 2.3.30
 
 - 已整合 `ci/pocket-2329-parity` 至本地 `main` 并清理该已完成本地分支，版本升至 `2.3.30+1`，更新 `RELEASE_NOTES.md`。
