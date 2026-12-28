@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonObject
 data class SubagentNode(
     val parent: String, val id: String, val label: String?, val title: String?,
     val mode: String, val depth: Int, val running: Boolean, val model: String?,
+    val teamMember: Boolean = false,
 )
 
 /** agents_state.dart buildLineage. Catalog order first, then unlisted children by update time.
@@ -82,23 +83,30 @@ fun SubagentRow(
 internal fun List<SubagentNode>.visited(before: SubagentNode): SubagentNode? =
     singleOrNull { it.id == before.id && it.parent == before.parent && it.mode == before.mode && it.mode != "external" }
 
-/** Overview and full tree share the same child reader and visit-scoped grant.
- * A replacement identity, parent or mode requires another explicit visit. */
+/** A full-screen destination, never a pane inside the details pager. Team membership
+ * must still be observed after the roster has been popped off the back stack. */
 @Composable
 fun SubagentVisit(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, address: SubagentNode,
     strings: L10n, current: () -> Boolean, drafts: ChildDrafts?, back: () -> Unit,
 ) {
-    val selected = nodes.visited(address)
-    if (selected == null) {
-        LaunchedEffect(address) { back() }
+    if (address.teamMember) {
+        key(TeamConnection(carrier), frame.session, frame.actions, address) {
+            TeamMemberVisit(carrier, frame.session, address, strings, current, drafts, back)
+        }
         return
     }
+    val selected = nodes.visited(address)
+    if (selected == null) {
+        LaunchedEffect(address) { if (current()) back() }
+        return
+    }
+    val latest by rememberUpdatedState(nodes)
     val name = selected.label ?: strings.stateSubagent
     val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
     key(TeamConnection(carrier), frame.actions, selected.parent, selected.id, selected.mode) {
-        ChildPreview(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
-            onBack = back, current = current, drafts = drafts)
+        ChildPromptScreen(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
+            onBack = back, current = { current() && latest.visited(address) != null }, drafts = drafts)
     }
 }
 
@@ -106,33 +114,40 @@ fun SubagentVisit(
 fun SubagentsTab(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
     strings: L10n, current: () -> Boolean, drafts: ChildDrafts? = null,
+    onOpenSubagent: ((SubagentNode) -> Unit)? = null,
 ) {
-    var preview by remember(TeamConnection(carrier), frame.session, frame.actions) {
-        mutableStateOf<SubagentNode?>(null, referentialEqualityPolicy())
+    key(TeamConnection(carrier), frame.session, frame.actions) {
+        val delegations = rememberDelegationRows(frame, calls, strings)
+        SubagentSections(nodes, strings, current, onOpenSubagent, if (calls.isEmpty()) null else delegations)
     }
-    val address = preview
-    if (address != null) {
-        SubagentVisit(carrier, nodes, frame, address, strings, { current() && preview === address }, drafts,
-            back = { if (preview === address) preview = null })
-        return
-    }
-    val delegations = rememberDelegationRows(frame, calls, strings)
+}
+
+@Composable
+internal fun SubagentSections(
+    nodes: List<SubagentNode>, strings: L10n, current: () -> Boolean,
+    onOpenSubagent: ((SubagentNode) -> Unit)?, delegations: (@Composable () -> Unit)?,
+) {
+    val latest by rememberUpdatedState(nodes)
+    var live by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { live = false } }
     LazyColumn(Modifier.fillMaxSize().testTag("session-subagents"),
         verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        if (nodes.isEmpty() && calls.isEmpty()) item {
+        if (nodes.isEmpty() && delegations == null) item {
             FeatureEmptyView(FeatureKind.subagents, strings.hubSessionNoSubagents, Modifier.padding(vertical = 24.dp))
         }
         if (nodes.isNotEmpty()) item(key = "subagent-tree") {
-            DshSettingsSection(title = strings.botsSubagentCount(nodes.size.toLong())) {
+            DshSettingsSection(Modifier.testTag("subagent-tree"), title = strings.botsSubagentCount(nodes.size.toLong())) {
                 nodes.forEach { node ->
-                    SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id)) {
-                        if (current() && nodes.visited(node) != null) preview = node
+                    SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
+                        enabled = onOpenSubagent != null) {
+                        if (live && current()) latest.visited(node)?.let { onOpenSubagent?.invoke(it) }
                     }
                 }
             }
         }
-        if (calls.isNotEmpty()) item(key = "subagent-delegations") {
-            DshSettingsSection(title = if (nodes.isEmpty()) null else strings.hubSessionDelegations) {
+        if (delegations != null) item(key = "subagent-delegations") {
+            DshSettingsSection(Modifier.testTag("subagent-delegations"),
+                title = if (nodes.isEmpty()) null else strings.hubSessionDelegations) {
                 delegations()
             }
         }

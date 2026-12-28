@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ChildPreview(
+internal fun ChildPromptScreen(
     carrier: DshCarrier, parent: String, member: TeamMember, strings: L10n,
     load: suspend () -> ChatTranscript?, onBack: () -> Unit, current: () -> Boolean, drafts: ChildDrafts? = null,
 ) {
@@ -84,9 +84,15 @@ private fun ChildFollowScreen(
     }
     BackHandler(onBack = ::leave)
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("agent-team-conversation")) {
-        AgentPanelBack(member.name, strings, ::leave)
         val view = page.takeIf { owner() }
         val ready = connection == ChildConnection.Ready
+        ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name,
+            subtitle = if (view?.running == true) strings.commonRunning else strings.stateSubagent,
+            sessionReady = ready, connection = when (connection) {
+                ChildConnection.Opening -> ChatConnectionState.Connecting
+                ChildConnection.Ready -> ChatConnectionState.Connected
+                ChildConnection.Failed -> ChatConnectionState.Disconnected
+            }), strings, onNavigateBack = ::leave)
         when (connection) {
             ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
             ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())

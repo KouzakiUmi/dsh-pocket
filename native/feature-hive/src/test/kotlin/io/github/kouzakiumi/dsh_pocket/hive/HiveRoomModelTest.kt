@@ -24,6 +24,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HiveRoomModelTest {
+    @Test fun chronicleAxisStopsAtTheLastVisibleGapButExtendsToMore() {
+        fun line(at: Long) = HiveLine("id:$at", at, "you", "words")
+        val groups = listOf(line(0), line(1_800_000), line(3_599_999), line(3_600_010).copy(privateChat = true)).chronicle()
+        assertEquals(3, groups.size)
+        assertEquals(ChronicleAxis(false, true, null), groups.axis(0, 2))
+        assertEquals(ChronicleAxis(true, true, null), groups.axis(1, 2))
+        assertEquals(ChronicleAxis(true, true, 1_800_000L), groups.axis(1, 3))
+        assertEquals(ChronicleAxis(true, false, null), groups.axis(2, 3))
+        assertEquals(ChronicleAxis(false, false, null), groups.take(1).axis(0, 1))
+    }
+
     private fun record(json: String, host: String? = "host-a"): HiveRoomRecord =
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
 

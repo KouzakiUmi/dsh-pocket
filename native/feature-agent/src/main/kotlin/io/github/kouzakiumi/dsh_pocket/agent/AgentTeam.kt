@@ -71,6 +71,7 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
     val team = values["agentTeam"] as? JsonObject ?: return null
     val enabled = team.flag("enabled")
     val roster = team.rows("members").filter { !it.text("id").isNullOrBlank() }
+    val catalog = if (values.containsKey("subagentCatalog")) values else sessions[lead]?.projections?.values
     val seen = mutableSetOf<String>()
     val members = buildList<TeamMember> {
         fun member(id: String, name: String, phase: String, error: String?) {
@@ -78,7 +79,7 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             val row = sessions[id]
             if (row != null && id != lead && (!row.isSubagent || row.parentSessionId != lead)) return
             val identity = row?.projections?.values?.get("subagent") as? JsonObject
-            val entry = values.rows("subagentCatalog").singleOrNull { it.text("id") == id }
+            val entry = catalog?.rows("subagentCatalog")?.singleOrNull { it.text("id") == id }
             val mode = if (row?.isSubagent == true && row.parentSessionId == lead)
                 childMode(entry, identity) else "unknown"
             add(TeamMember(id, name, id == lead, phase, error, row?.running == true,
@@ -91,7 +92,6 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             }
         } else {
             member(lead, "lead", "active", null)
-            val catalog = if (values.containsKey("subagentCatalog")) values else sessions[lead]?.projections?.values
             for (entry in catalog?.rows("subagentCatalog").orEmpty()) {
                 if (entry.text("mode") != "continuable") continue
                 val id = entry.text("id")?.takeIf { it.isNotBlank() } ?: continue
@@ -108,6 +108,19 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             row.flag("ready") == true, row.strings("blockedBy"), row.strings("writeScopes"), row.strings("writeScopeWarnings"))
     }
     return TeamBoard(lead, values.text("title") ?: sessions[lead]?.title, enabled, members, tasks, team.text("failure"))
+}
+
+internal fun TeamBoard.address(member: TeamMember): SubagentNode? {
+    if (enabled == false || member.lead || member.id == lead || member.phase != "active" ||
+        member.mode == "external" || members.singleOrNull { it.id == member.id } !== member) return null
+    return SubagentNode(lead, member.id, member.name, member.duty, member.mode, 0, member.running, member.model,
+        teamMember = true)
+}
+
+internal fun TeamBoard.visited(node: SubagentNode): TeamMember? {
+    if (!node.teamMember || node.parent != lead || node.depth != 0) return null
+    val member = members.singleOrNull { it.id == node.id } ?: return null
+    return member.takeIf { address(it)?.mode == node.mode }
 }
 
 /** Only membership and turn activity can invalidate the set of recent inbox snapshots. */

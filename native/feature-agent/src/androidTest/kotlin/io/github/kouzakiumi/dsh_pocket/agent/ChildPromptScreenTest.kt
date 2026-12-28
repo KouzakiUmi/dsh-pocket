@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -29,7 +30,10 @@ class ChildPromptScreenTest {
     private val carrier = object : DshCarrier {
         override val kind = "fixture"
         override val hostVersion = "0.3.0"
+        override fun allowsEndpoint(endpoint: String) = endpoint != "session/control"
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            if (endpoint == "session/projections") return DshRpcResult.Ok(Json.parseToJsonElement(
+                """{"values":{"agentTeam":{"enabled":true},"subagentCatalog":[{"id":"child","mode":"continuable"}]}}"""))
             if (endpoint == "session/list") return DshRpcResult.Ok(Json.parseToJsonElement(
                 """{"items":[{"sessionId":"root"},{"sessionId":"child","origin":"subagent",
                     "parentSessionId":"root","projections":{"values":{"subagent":{"mode":"continuable"}}}}]}"""))
@@ -72,7 +76,7 @@ class ChildPromptScreenTest {
             DshTheme(darkTheme = false) {
                 if (visible) key(visit) {
                     val member = TeamMember("child", "Review", false, "active", null, false, null, null, mode)
-                    ChildPreview(carrier, "root", member, s, load = { null }, onBack = {},
+                    ChildPromptScreen(carrier, "root", member, s, load = { null }, onBack = {},
                         current = { true }, drafts = drafts)
                 }
             }
@@ -82,6 +86,27 @@ class ChildPromptScreenTest {
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("child-grant") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun teamDestinationRequiresAVisitGrantAndReturnsDirectlyToTheRoot() {
+        val address = SubagentNode("root", "child", "Review", null, "continuable", 0, false, null, teamMember = true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) TeamMemberVisit(carrier, "root", address, s, { visible }, drafts) { visible = false }
+                else androidx.compose.material3.Text("root chat")
+            }
+        }
+        waitForGrant()
+        rule.onNodeWithTag(ChatScreenTags.TopBar).assertExists()
+        rule.onNodeWithTag("child-grant").assertIsNotSelected().performClick()
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("continue review")
+        rule.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        rule.waitUntil(5_000) { prompts.size == 1 }
+        assertEquals("child", prompts.single().text("childSessionId"))
+        rule.onNodeWithTag(ChatScreenTags.Back).performClick()
+        rule.onNodeWithText("root chat").assertExists()
+        rule.onNodeWithTag("agent-team").assertDoesNotExist()
+        rule.onNodeWithTag("child-grant").assertDoesNotExist()
     }
 
     @Test fun runningChildMenuNeedsTheVisitGrantAndOnlyOffersItsTwoDeliveryModes() {

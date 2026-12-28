@@ -378,6 +378,28 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun chronicleDrawsTalkAndWorkOnTheAxisWithARealIdleGapAndNoStepCard() {
+        val view = buildHost().rooms.getValue("room-1").view()
+        val groups = listOf(HiveLine("talk", 1, "s1", "hello"),
+            HiveLine("step", 1_800_001, "s1", "detail", event = "step")).chronicle()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    groups.forEachIndexed { index, burst ->
+                        ChronicleEntry(burst, groups.axis(index, groups.size), view, en, 1_800_001)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("hive-work-mark-step").assertIsDisplayed()
+        rule.onNodeWithTag("hive-chronicle-gap-step").assertIsDisplayed()
+        rule.onNodeWithTag("hive-chronicle-card-step").assertDoesNotExist()
+        rule.onNodeWithTag("hive-talk-ring-talk").assertIsDisplayed()
+        rule.onNodeWithTag("hive-chronicle-card-talk").assertIsDisplayed()
+        rule.onNodeWithTag("hive-chronicle-gap-talk").assertDoesNotExist()
+    }
+
+    @Test
     fun keyboardSendsTheCurrentDraftAndOtherReplacesTheQuestionChoices() {
         val sent = mutableListOf<Pair<String, String>>()
         val answers = mutableListOf<String>()

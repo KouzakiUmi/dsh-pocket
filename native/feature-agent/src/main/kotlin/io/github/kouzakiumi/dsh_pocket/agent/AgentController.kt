@@ -75,6 +75,8 @@ data class AgentHistory(
     val loading: Boolean = true,
     val failed: Boolean = false,
     val sessions: List<AgentSessionSummary> = emptyList(),
+    val workspace: String? = null,
+    val allFolders: Boolean = true,
 )
 
 data class AgentChat(
@@ -106,6 +108,13 @@ data class AgentChat(
     /** Captured before create/resume resolves, even when the reply beats the first composition. */
     val draftOrigin: String = agentDraftKey(backendId, key, sessionId),
 ) {
+    // Only a newly created and still unused conversation can move. Never replace
+    // a sleeping, attached, or resumed session merely because its history is empty.
+    internal val canChooseWorkspace: Boolean get() = connection == AgentConnection.Connected &&
+        draftOrigin == agentDraftKey(backendId, null, null) && acceptedCount == 0 &&
+        !sending && !stopping && !configuring && timeline.items.isEmpty() && !timeline.running &&
+        timeline.permissions.isEmpty() && timeline.questions.isEmpty() && timeline.queue.isEmpty()
+
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     internal val steers: Boolean get() = !backendId.startsWith("acp:")
 
@@ -190,6 +199,7 @@ class AgentController(
     private val lang: String,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val reattachDelays: LongArray = ReattachDelays,
+    internal var newChatCwd: () -> String? = { null },
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
@@ -307,9 +317,7 @@ class AgentController(
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
                         if (backend == null || !backend.installed || backend.unchecked || backend.signInMissing) {
                             notice(AgentNotice.SessionChanged)
-                        } else openChat(AgentChat(backend.id), entry = target) {
-                            operations.create(backend.id, lang = lang)
-                        }
+                        } else createChat(AgentChat(backend.id), entry = target)
                     } else {
                         val session = live.singleOrNull {
                             it.backendId == target.backend && it.backendId == prior.backendId &&
@@ -370,18 +378,34 @@ class AgentController(
     }
 
     fun openHistory(backendId: String) {
+        val workspace = newChatCwd()?.takeUnless { it.isBlank() }
+        // The roster follows the selected workspace. /resume retains its all-folders entry.
+        readHistory(AgentHistory(backendId, workspace = workspace,
+            allFolders = workspace == null || mutable.value.chat != null))
+    }
+
+    internal fun filterHistory(shown: AgentHistory, allFolders: Boolean) {
+        if (mutable.value.history !== shown || shown.workspace == null) return
+        readHistory(AgentHistory(shown.backendId, workspace = shown.workspace, allFolders = allFolders))
+    }
+
+    private fun readHistory(query: AgentHistory) {
         val read = ++historyRead
-        mutable.update { it.copy(history = AgentHistory(backendId)) }
+        val cwd = query.workspace.takeUnless { query.allFolders }
+        mutable.update { it.copy(history = query) }
         scope.launch {
             val history = try {
-                AgentHistory(backendId, loading = false, sessions = operations.sessions(backendId, lang = lang))
+                val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang)
+                query.copy(loading = false, sessions = if (cwd == null) rows else rows.filter {
+                    it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
+                })
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                AgentHistory(backendId, loading = false, failed = true)
+                query.copy(loading = false, failed = true)
             }
             if (read == historyRead) {
-                mutable.update { if (it.history?.backendId == backendId) it.copy(history = history) else it }
+                mutable.update { if (it.history == query) it.copy(history = history) else it }
             }
         }
     }
@@ -391,14 +415,29 @@ class AgentController(
         mutable.update { it.copy(history = null) }
     }
 
-    fun startNew(backendId: String) {
-        openChat(AgentChat(backendId)) { operations.create(backendId, lang = lang) }
+    /** Capture the destination once per create, including retries after a failed open. */
+    private fun createChat(chat: AgentChat, entry: AgentEntryTarget? = null, directory: String? = newChatCwd()) {
+        val cwd = directory?.takeUnless { it.isBlank() }
+        openChat(chat.copy(cwd = cwd.orEmpty()), entry = entry) {
+            operations.create(chat.backendId, cwd = cwd, lang = lang)
+        }
+    }
+
+    fun startNew(backendId: String) = createChat(AgentChat(backendId))
+
+    internal fun selectWorkspace(shown: AgentChat, path: String?) {
+        val chat = mutable.value.chat ?: return
+        if (!activity.ownsComposer(shown) || !chat.canChooseWorkspace || !activity.canRunCommand(shown) ||
+            chat.cwd == path.orEmpty()) return
+        // The host binds cwd at create time. Keep the editor (including media and quotes)
+        // but use a fresh attachment; detach never kills a live host process.
+        createChat(AgentChat(chat.backendId, draftKey = chat.draftKey), directory = path)
     }
 
     /** Commit only at confirmation. The preview becomes editable text, never a submit. */
     internal fun continueInAgent(shown: AgentChat, target: String, draft: String): Boolean {
         if (draft.isBlank() || !activity.canHandoff(shown, target)) return false
-        openChat(AgentChat(target, initialDraft = draft)) { operations.create(target, lang = lang) }
+        createChat(AgentChat(target, initialDraft = draft))
         return true
     }
 

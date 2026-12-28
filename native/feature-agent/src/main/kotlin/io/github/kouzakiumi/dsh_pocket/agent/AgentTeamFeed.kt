@@ -96,7 +96,8 @@ internal class TeamProjection(private val lead: String) {
 /** This route pauses the shell's main reader. Never acquire host requests or activate a member.
  * A failed control socket leaves the independent HTTP read usable. */
 internal suspend fun observeTeam(
-    carrier: DshCarrier, lead: String, current: () -> Boolean, update: (TeamBoard?, Boolean) -> Unit,
+    carrier: DshCarrier, lead: String, current: () -> Boolean, waitForDirectory: Boolean = false,
+    update: (TeamBoard?, Boolean) -> Unit,
 ) = coroutineScope {
     val directory = SessionDirectory.from(carrier)
     val projection = TeamProjection(lead)
@@ -104,13 +105,20 @@ internal suspend fun observeTeam(
     var sessions: Map<String, SessionSummary> = emptyMap()
     var displayed: TeamBoard? = null
     var seeded = false
+    // A new destination has no cached directory yet. Don't mistake its temporary
+    // "unknown" member mode for a change of identity on a verified visit.
+    var pendingDirectory = waitForDirectory && carrier.allowsEndpoint("session/list")
     var seedJob: Job? = null
     var revision = 0L
     fun publish() {
         if (!projection.ready || !current()) return
+        if (pendingDirectory) {
+            refresh.trySend(Unit)
+            return
+        }
         val result = teamBoard(lead, projection.values, sessions)
         if (!seeded || displayed != result) {
-            val changed = displayed?.members?.map { it.id } != result?.members?.map { it.id }
+            val changed = (seeded || !waitForDirectory) && displayed?.members?.map { it.id } != result?.members?.map { it.id }
             displayed = result
             seeded = true
             update(result, false)
@@ -147,6 +155,7 @@ internal suspend fun observeTeam(
                 val rows = directory.listSessions()
                 ensureActive()
                 if (cut == revision && current()) {
+                    pendingDirectory = false
                     sessions = rows.groupBy { it.sessionId }.mapNotNull { (id, rows) ->
                         rows.singleOrNull()?.let { id to it }
                     }.toMap()
@@ -156,6 +165,7 @@ internal suspend fun observeTeam(
                 throw cancelled
             } catch (_: Exception) {
                 // Keep usable cards when a refresh fails. Every writer separately verifies the live roster.
+                if (pendingDirectory && current()) update(null, true)
             }
         }
     }
