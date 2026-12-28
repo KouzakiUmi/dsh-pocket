@@ -632,18 +632,21 @@ internal fun noticeText(strings: L10n, notice: AgentNotice): String = when (noti
     AgentNotice.Unconfirmed -> strings.hostCardUnconfirmed
 }
 
+/** Keep the live picker and its details consistent when more than one condition applies. */
+internal fun agentBackendProblem(strings: L10n, backend: AgentBackendInfo): String? = when {
+    backend.unchecked -> strings.agentNotChecked
+    backend.detectionTimedOut -> strings.agentDetectionTimeout
+    !backend.installed -> strings.agentBackendNotInstalled
+    backend.installVersion != null -> strings.agentBackendInstallComponent
+    backend.stale -> strings.agentBackendStale
+    backend.signInMissing -> strings.agentBackendNeedsLogin
+    else -> null
+}
+
 /** The version, then what stands in the way or how a ready agent signs in. */
 internal fun agentBackendDetail(strings: L10n, backend: AgentBackendInfo, disabled: Boolean): String {
     if (disabled && backend.installed) return strings.agentMcpDisabled
-    val problem = when {
-        backend.unchecked -> strings.agentNotChecked
-        backend.detectionTimedOut -> strings.agentDetectionTimeout
-        !backend.installed -> strings.agentBackendNotInstalled
-        backend.installVersion != null -> strings.agentBackendInstallComponent
-        backend.stale -> strings.agentBackendStale
-        backend.signInMissing -> strings.agentBackendNeedsLogin
-        else -> null
-    }
+    val problem = agentBackendProblem(strings, backend)
     if (!backend.installed) return problem ?: strings.agentBackendNotInstalled
     val about = problem ?: agentSignIn(strings, backend)
     return listOfNotNull(backend.version, about).joinToString(" · ").ifEmpty { strings.agentBackendReady }

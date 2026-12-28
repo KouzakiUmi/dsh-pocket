@@ -1,16 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
@@ -157,6 +161,84 @@ class AgentSettingsTest {
         rule.onNodeWithTag("agent-settings-detect").performClick()
         await("agent-settings-keys")
         rule.onNodeWithTag("agent-settings-channels").assertDoesNotExist()
+    }
+
+    @Test
+    fun livePickerRoutesSignInAndDetailsSeparatelyAndRetiresCollapsedRows() {
+        val login = AgentBackendInfo("claude", "Claude", false, true, auth = "missing")
+        val timeout = AgentBackendInfo("acp:qwen", "Qwen", true, false, hint = "detection timed out", installVersion = "1")
+        val other = AgentBackendInfo("acp:other", "Other", true, false, installVersion = "1")
+        val hidden = AgentBackendInfo("codex", "Codex", false, true)
+        val choices = mutableListOf<String?>()
+        val settings = mutableListOf<String>()
+        var managed = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentEnginePickerRows(strings, listOf(login, timeout, other, hidden), setOf(hidden.id), login.id,
+                    hasNativeDsh = true, onPick = { choices += it?.id }, onSettings = { settings += it.id },
+                    onManage = { managed++ }, modifier = Modifier.verticalScroll(rememberScrollState()))
+            }
+        }
+        fun row(tag: String) = rule.onNodeWithTag("switcher-" + tag)
+        row("agent-codex").assertDoesNotExist()
+        row("agent-acp:other").assertDoesNotExist()
+        row("dsh").assertIsNotSelected().performScrollTo().performClick()
+        row("agent-claude").assertIsSelected().assert(hasText(strings.agentBackendNeedsLogin))
+            .performScrollTo().performClick().performSemanticsAction(SemanticsActions.OnLongClick)
+        row("agent-acp:qwen").assert(hasText(strings.agentDetectionTimeout)).performScrollTo().performClick()
+        row("more").assert(hasText(strings.agentBackendMore)).performScrollTo().performClick()
+        val extra = row("agent-acp:other").performScrollTo().performClick()
+        val stale = checkNotNull(extra.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        row("more").assert(hasText(strings.commonCollapse)).performScrollTo().performClick()
+        extra.assertDoesNotExist()
+        rule.runOnIdle { stale() }
+        row("manage-agents").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(null, login.id), choices)
+            assertEquals(listOf(login.id, timeout.id, other.id), settings)
+            assertEquals(1, managed)
+        }
+    }
+
+    @Test
+    fun livePickerDisablesStaleAndInstallingActionsAndShowsOnlyOneDsh() {
+        val wrapper = AgentBackendInfo("acp:dsh", "DSH", true, true)
+        val pending = AgentBackendInfo("codex", "Codex", false, true, unchecked = true)
+        var failed by mutableStateOf(true)
+        var loading by mutableStateOf(false)
+        var enabled by mutableStateOf(true)
+        var installing by mutableStateOf(true)
+        val choices = mutableListOf<String?>()
+        val settings = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentEnginePickerRows(strings, listOf(wrapper, pending), emptySet(), wrapper.id, hasNativeDsh = false,
+                    onPick = { choices += it?.id }, onSettings = { settings += it.id }, onManage = {},
+                    failed = failed, loading = loading, enabled = enabled,
+                    onRetry = { failed = false; loading = true },
+                    installing = if (installing) mapOf(pending.id to "2/3") else emptyMap(),
+                    modifier = Modifier.verticalScroll(rememberScrollState()))
+            }
+        }
+        rule.onNodeWithTag("switcher-dsh").assertDoesNotExist()
+        val dsh = rule.onNodeWithTag("switcher-agent-acp:dsh").assertIsNotEnabled().assertIsSelected()
+        val codex = rule.onNodeWithTag("switcher-agent-codex")
+        rule.onNodeWithTag("switcher-retry").performScrollTo().performClick()
+        rule.onNodeWithTag("switcher-detecting").assertExists()
+        dsh.assertIsNotEnabled()
+        rule.runOnIdle { loading = false }
+        codex.assertIsNotEnabled().assert(hasText(strings.agentBackendInstalling)).assert(hasText("2/3"))
+        dsh.performScrollTo().performClick()
+        val old = checkNotNull(dsh.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle { enabled = false; installing = false }
+        dsh.assertIsNotEnabled()
+        rule.onNodeWithTag("switcher-manage-agents").assertIsNotEnabled()
+        rule.runOnIdle { old(); enabled = true }
+        codex.assert(hasText(strings.agentNotChecked)).performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(wrapper.id), choices)
+            assertEquals(listOf(pending.id), settings)
+        }
     }
 
     @Test

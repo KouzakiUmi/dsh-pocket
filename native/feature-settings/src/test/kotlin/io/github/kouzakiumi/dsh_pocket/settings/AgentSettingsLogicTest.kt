@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsChange
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsValue
@@ -38,6 +37,51 @@ class AgentSettingsLogicTest {
     private fun controller(availability: AgentAvailability? = null) =
         AgentSettingsController(host, "en", availability, CoroutineScope(Dispatchers.Unconfined), EmptyCoroutineContext)
             .also { it.load() }
+
+    @Test
+    fun pickerKeepsHostOrderAndListsOnlyInstalledSelectedOrFeaturedAcpBeforeMore() {
+        fun acp(id: String, installed: Boolean = false) = AgentBackendInfo("acp:" + id, id, true, installed)
+        val wrapper = acp("dsh", true)
+        val ambiguous = acp("duplicated", true)
+        val items = listOf(
+            wrapper, acp("old"), acp("agy"), acp("pi").copy(installVersion = "2"), acp("kiro"),
+            acp("perch"), acp("devin"), acp("opencode").copy(hint = " detection timed out "),
+            acp("qwen").copy(installVersion = "1"), acp("my-qwen").copy(installVersion = "1"),
+            acp("other").copy(hint = "detection timed out"), acp("working", true), acp("selected"),
+            acp("disabled", true), ambiguous, ambiguous.copy(installed = false),
+            AgentBackendInfo("claude", "Claude", false, false),
+        )
+        val options = agentPickerOptions(items, setOf("acp:disabled"), "acp:selected", hasNativeDsh = true)
+        assertTrue(options.nativeDsh)
+        assertEquals(listOf("acp:agy", "acp:pi", "acp:kiro", "acp:perch", "acp:devin", "acp:opencode",
+            "acp:qwen", "acp:working", "acp:selected", "claude"), options.featured.map { it.id })
+        assertEquals(listOf("acp:old", "acp:my-qwen", "acp:other"), options.more.map { it.id })
+        val agentOnly = agentPickerOptions(listOf(wrapper), emptySet(), "acp:dsh", hasNativeDsh = false)
+        assertTrue(!agentOnly.nativeDsh && agentOnly.featured.single() === wrapper)
+        val absent = agentPickerOptions(listOf(acp("dsh")), emptySet(), null, hasNativeDsh = false)
+        assertTrue(absent.nativeDsh && absent.featured.isEmpty() && absent.more.isEmpty())
+    }
+
+    @Test
+    fun pickerShowsOnlyTheDisplayNameOfAKeyAndGivesInstallationProgressPriority() {
+        val s = L10n.of(L10nLocale.En)
+        val item = AgentBackendInfo("acp:pi", "Pi", true, true, version = "3", apiKey = buildJsonObject {
+            put("name", "Work")
+            put("value", "not a display name")
+        })
+        assertEquals("3 · ACP · API Key · Work", agentPickerSubtitle(s, item, ""))
+        assertEquals("Step 2", agentPickerSubtitle(s, item, "Step 2"))
+        val empty = AgentBackendInfo("claude", "Claude", false, true)
+        assertNull(agentPickerSubtitle(s, empty, null))
+        assertNull(agentBackendProblem(s, empty))
+        val missing = empty.copy(auth = "missing")
+        assertEquals(s.agentBackendNeedsLogin, agentBackendProblem(s, missing))
+        assertEquals(s.agentBackendStale, agentBackendProblem(s, missing.copy(stale = true)))
+        assertEquals(s.agentBackendInstallComponent, agentBackendProblem(s, missing.copy(stale = true, installVersion = "2")))
+        val timeout = missing.copy(installed = false, hint = "detection timed out", installVersion = "2")
+        assertEquals(s.agentDetectionTimeout, agentBackendProblem(s, timeout))
+        assertEquals(s.agentNotChecked, agentBackendProblem(s, timeout.copy(unchecked = true)))
+    }
 
     @Test
     fun liveChoiceRequiresTheFirstSuccessfulEnabledAndKnownDetection(): Unit = runBlocking {
