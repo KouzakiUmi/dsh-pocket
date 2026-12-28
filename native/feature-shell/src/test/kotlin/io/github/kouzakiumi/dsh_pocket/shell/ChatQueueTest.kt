@@ -253,6 +253,27 @@ class ChatQueueTest {
         parts: List<Part> = listOf(TextPart(text)),
     ) = QueuedPrompt(Message(id, MessageRole.USER, parts, MessageSource(origin, JSONObject().put("rpcId", "sent-$id"))), steer)
 
+    @Test fun resumePreservesRemoteAttachmentsAndCannotRunAfterRetirementOrAnIdleTimeout(): Unit = runBlocking {
+        val remote = queued("remote", parts = listOf(FilePart(FileAttachment(name = "other.pdf"))))
+        assertFalse(remote.canSendQueued(false, null))
+        assertTrue(remote.canSendQueued(true, null))
+        assertFalse(queued("auto", origin = "tool-jobs").canSendQueued(true, null))
+        var active = true
+        var waiting = true
+        var running = true
+        var writes = 0
+        suspend fun attempt(stop: suspend () -> ChatStopResult) =
+            resumeWaitingInbox({ active }, { waiting }, { running }, stop) { writes++ }
+        assertFalse(attempt { ChatStopResult.TimedOut })
+        attempt { active = false; ChatStopResult.Idle }
+        active = true
+        attempt { waiting = false; running = false; ChatStopResult.Idle }
+        assertEquals(0, writes)
+        waiting = true
+        attempt { error("already idle") }
+        assertEquals(1, writes)
+    }
+
     @Test fun queueBehindAnInterjectionExcludesOtherInterjectionsAndMissingOriginals() {
         val first = queued("first", true)
         val rows = listOf(first, queued("second", true), queued("a"), queued("auto", origin = "tool-jobs"),

@@ -252,6 +252,13 @@ class SessionCommands internal constructor(
         })
     }
 
+    /** Wake the Host-owned inbox once. It retains ordering, attachments and original request IDs. */
+    suspend fun resumeQueue() {
+        rpc.call("session/resumeQueue", buildJsonObject {
+            putJsonObject("request") { put("sessionId", sessionId) }
+        })
+    }
+
     /** Interrupts the running turn via `session/cancel`. Never retries. */
     suspend fun cancel() {
         val args = buildJsonObject {

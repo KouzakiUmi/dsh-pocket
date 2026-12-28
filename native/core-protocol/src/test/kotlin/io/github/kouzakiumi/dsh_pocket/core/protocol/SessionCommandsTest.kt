@@ -41,6 +41,17 @@ class SessionCommandsTest {
         val endpoints: List<String> get() = calls.map { it.endpoint }
     }
 
+    @Test fun rc1QueueResumeIsOneSessionOnlyWriteEvenOnLostReceipt(): Unit = runBlocking {
+        assertFalse(sessionReleaseAtLeast("0.4.0-beta.9"))
+        assertFalse(sessionReleaseAtLeast("0.4.0-rc.0"))
+        assertTrue(sessionReleaseAtLeast("0.4.0-rc.1"))
+        assertTrue(sessionReleaseAtLeast("0.4.0"))
+        val rpc = FakeRpc { _, _ -> throw DshTransportException("lost") }
+        assertTrue(runCatching { SessionCommands("s", rpc).resumeQueue() }.exceptionOrNull() is DshTransportException)
+        assertEquals(listOf("session/resumeQueue"), rpc.endpoints)
+        assertEquals(buildJsonObject { putJsonObject("request") { put("sessionId", "s") } }, rpc.calls.single().args)
+    }
+
     @Test fun explicitContinuationHasNoContentAndNormalPromptsStillRequireInput(): Unit = runBlocking {
         val rpc = FakeRpc()
         val commands = SessionCommands("parent", rpc)

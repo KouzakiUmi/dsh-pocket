@@ -117,11 +117,35 @@ internal suspend fun moveQueued(
     for (item in moved) deliver(item)
 }
 
+internal fun QueuedPrompt.canSendQueued(resume: Boolean?, images: ChatImageInput?) = when (resume) {
+    true -> message.source.isHuman && id.isNotBlank()
+    false -> canReissue(images)
+    null -> false
+}
+
+internal suspend fun resumeWaitingInbox(
+    current: () -> Boolean, waiting: () -> Boolean, running: () -> Boolean,
+    stop: suspend () -> ChatStopResult, resume: suspend () -> Unit,
+): Boolean {
+    if (!current() || !waiting()) return true
+    if (running() && stop() != ChatStopResult.Idle) return false
+    if (current() && !running() && waiting()) resume()
+    return true
+}
+
 internal fun ChatHostModel.sendQueuedNow(
     chat: Conversation, owner: SessionActions, selected: QueuedPrompt, images: ChatImageInput?,
-    strings: L10n, canRestore: () -> Boolean,
+    strings: L10n, resume: Boolean, canRestore: () -> Boolean,
 ) = updateQueue(chat, owner, strings.stateSendFailed) {
     fun current() = selection === chat && chat.owns(owner)
+    if (resume) {
+        fun waiting() = selected.canSendQueued(true, images) &&
+            chat.session.state.value.inbox.singleOrNull { it.id == selected.id } == selected
+        val stopped = resumeWaitingInbox(::current, ::waiting, { chat.session.state.value.running },
+            { chat.stopForDelivery(owner, ::current) }, owner.commands::resumeQueue)
+        if (!stopped && current()) error = strings.stateChatStopFailed
+        return@updateQueue
+    }
     val plan = queuePlan(chat.session.state.value.inbox, selected, images)
     if (plan.isEmpty() || chat.queuedRecovery.any { it.source.id == selected.id }) return@updateQueue
     suspend fun takeOut(row: QueueDelivery): Boolean {

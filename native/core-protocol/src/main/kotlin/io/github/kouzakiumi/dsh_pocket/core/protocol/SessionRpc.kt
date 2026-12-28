@@ -632,7 +632,7 @@ internal class SessionControls(
             require(value != null && value.isString && value.content.isNotBlank()) { "Invalid $name" }
             return value.content
         }
-        if (endpoint == "session/selectModel" || endpoint == "session/prompt" ||
+        if (endpoint == "session/selectModel" || endpoint == "session/prompt" || endpoint == "session/resumeQueue" ||
             endpoint == "session/cancel" || endpoint == "session/fork" || endpoint == "session/attachment"
         ) {
             require(field("sessionId") == actions.sessionId) { "Command belongs to another session" }
@@ -650,7 +650,7 @@ internal class SessionControls(
         val key = when (endpoint) {
             "commands/execute" -> endpoint
             "session/prompt" -> "prompt:" + field("requestId")
-            "session/cancel", "session/fork", "session/selectModel" -> endpoint
+            "session/cancel", "session/fork", "session/selectModel", "session/resumeQueue" -> endpoint
             "session/updateQueue" -> "queue:" + field("sessionId") + ":" + field("itemId")
             "userQuestions/answer" -> "continued:" + (args["callId"] as? JsonPrimitive)?.content.orEmpty()
             else -> null
