@@ -1,29 +1,38 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.chat.chatAgentMarkName
 import io.github.kouzakiumi.dsh_pocket.chat.ChatConnectionState
@@ -34,6 +43,9 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatWelcomeContent
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyLayout
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 internal val AgentChat.folder: String?
@@ -125,6 +137,7 @@ internal fun agentMarkName(id: String, label: String) = chatAgentMarkName(id, la
 @Composable
 internal fun AgentMark(id: String, label: String, size: Int = 30) = ChatAgentMark(id, label, size)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentWelcome(
     chat: AgentChat,
@@ -134,7 +147,10 @@ internal fun AgentWelcome(
     onControls: () -> Unit,
     onResetMode: () -> Unit,
     onWorkspace: (() -> Unit)? = null,
+    onPickEngine: (() -> Unit)? = null,
+    onSignIn: (() -> Unit)? = null,
 ) {
+    val layout = DshThemeTokens.style.emptyState.layout
     val suggestions = remember(strings) {
         with(strings) {
             listOf(
@@ -155,32 +171,68 @@ internal fun AgentWelcome(
     }
     val tips = buildList {
         add(strings.agentTipDetails)
-        if (chat.steers) add(strings.viewTipMidRun)
+        add(strings.agentTipHistory)
+        add(strings.viewTipSlash)
+        add(strings.viewTipContextRing)
+        add(strings.viewTipQuickPanel)
+        if (chat.steers) {
+            add(strings.viewTipSteer)
+            add(strings.viewTipMidRun)
+        }
         if (chat.capabilities.imageLimits != null) add(strings.viewTipPasteImage)
     }
     ChatWelcomeContent(
         ready = chat.connection == AgentConnection.Connected && !chat.sending,
         title = backend, subtitle = subtitle, suggestions = suggestions, tips = tips,
-        hero = { AgentMark(chat.backendId, backend, size = 44) },
+        hero = {
+            val size = if (layout == ThemeEmptyLayout.compact) 34 else 44
+            AgentMark(chat.backendId, backend, if (agentMarkName(chat.backendId, backend) == null) size + 8 else size)
+        },
         onSuggestion = onSuggestion,
         options = {
-            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.widthIn(max = 160.dp)) {
+            val alignment = if (layout == ThemeEmptyLayout.editorial) Alignment.Start else Alignment.CenterHorizontally
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, alignment)) {
+                if (onPickEngine != null) key(onPickEngine) {
+                    WelcomeOption(AgentTags.PickEngine, 0xe077, backend, strings.agentBackendGroup + ": " + backend,
+                        strings.viewNewChatChange, onPickEngine)
+                }
+                if (onSignIn != null) key(onSignIn) {
+                    WelcomeOption(AgentTags.WelcomeSignIn, 0xe0b9, strings.commonSignIn,
+                        strings.agentLoginTitle(backend), null, onSignIn)
+                }
+                if (chat.showsMode) Box(Modifier.widthIn(max = 190.dp)) {
                     AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
                 }
                 if (onWorkspace != null) {
                     val folder = chat.folder ?: chat.cwd.ifBlank { strings.viewEmptyHostDefaultDirectory }
-                    AssistChip(onClick = onWorkspace, modifier = Modifier.testTag(AgentTags.Workspace)
-                        .widthIn(max = 200.dp).semantics { contentDescription = strings.viewEmptyWorkspace(folder) },
-                        leadingIcon = { ChatGlyph(0xe01c, size = 16) },
-                        label = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    WelcomeOption(AgentTags.Workspace, 0xe089, folder, strings.viewEmptyWorkspace(folder),
+                        strings.viewEmptySwitchWorkspace, onWorkspace)
                 } else chat.folder?.let { folder ->
-                    ChatGlyph(0xe01c, size = 16, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(folder, Modifier.padding(end = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ChatGlyph(0xe089, size = 14, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(folder, Modifier.padding(horizontal = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         },
     )
+}
+
+@Composable
+private fun WelcomeOption(
+    tag: String, icon: Int, label: String, description: String, hint: String?, open: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(DshShapeTokens.radiusSm)
+        .testTag(tag).semantics { contentDescription = description }
+        .clickable(role = Role.Button, onClickLabel = hint, onClick = open)
+        .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        ChatGlyph(icon, size = 14, color = muted)
+        Spacer(Modifier.width(5.dp))
+        Text(label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = muted)
+        Spacer(Modifier.width(2.dp))
+        ChatGlyph(0xe007, size = 14, color = DshThemeTokens.colors.textTertiary)
+    }
 }

@@ -53,6 +53,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.isActive
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -187,6 +190,7 @@ data class AgentScreenActions(
     val shareReply: AgentShareReply? = null,
     val replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
     val ownsReply: (AgentChat, AssistantChatItem) -> Boolean = { _, _ -> false },
+    val onPickEngine: (() -> Unit)? = null,
 )
 
 object AgentTags {
@@ -194,6 +198,8 @@ object AgentTags {
     const val Notice = "agent-notice"
     const val Requests = "agent-requests"
     const val Details = "agent-details"
+    const val PickEngine = "agent-pick-engine"
+    const val WelcomeSignIn = "agent-welcome-sign-in"
     const val Workspace = "agent-workspace"
     const val HistoryWorkspace = "agent-history-workspace"
     const val HistoryAll = "agent-history-all"
@@ -779,11 +785,25 @@ private fun ChatPage(
                 when {
                     log.items.isEmpty() && chat.awaitingHistory -> Box(Modifier.padding(contentPadding)) { Loading() }
                     welcome -> Box(Modifier.fillMaxSize().padding(contentPadding)) {
+                        // Empty history alone does not make a resumed or attached session a new chat.
+                        val fresh = chat.canChooseWorkspace && !images.busy && page.history == null && chat.activity.panel == null
+                        val login = info?.takeIf { !page.loading && !page.listFailed && !it.unchecked && it.offerSignIn }
+                        val visit = key(chat.activity.attachment, fresh, page.detection, login) { rememberCoroutineScope() }
+                        val pick by rememberUpdatedState(actions.onPickEngine)
+                        val signIn by rememberUpdatedState(actions.onSignIn)
+                        fun canOpen() = visit.isActive && fresh && current() && !details && !controls && !picking &&
+                            !pickingDirectory && !choosingChannel && !expanded && !goalEditor && handoff == null
                         AgentWelcome(chat, backend, strings, onSuggestion = {
-                            draft.setTextAndPlaceCursorAtEnd(it)
-                            focus.requestFocus()
+                            if (visit.isActive && actions.ownsComposer(chat)) {
+                                draft.setTextAndPlaceCursorAtEnd(it)
+                                focus.requestFocus()
+                            }
                         }, onControls = ::openControls, onResetMode = ::resetMode,
-                            onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }))
+                            onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }),
+                            onPickEngine = if (!fresh || pick == null) null else ({ if (canOpen()) pick?.invoke() }),
+                            onSignIn = if (!fresh || login == null || signIn == null) null else ({
+                                if (canOpen()) signIn?.invoke(login)
+                            }))
                     }
                     log.items.isEmpty() && log.running && pending == 0 ->
                         Text(strings.chatReplying, Modifier.padding(contentPadding))
