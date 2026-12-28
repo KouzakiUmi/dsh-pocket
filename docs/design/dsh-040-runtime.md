@@ -9,7 +9,7 @@
 | `17191d2d93` | 复用 `ee031b352f` 的 Core 锁、公共补丁和端侧差异，保留本分支专用 Root 构建与历史 donor 校验，更新严格的版本、锁和包内容测试。 |
 | `92476c4faa` | 技能 SDK 示例、槽位表及 `cf6b62f67c` 的插件模型菜单。按会话、包名、活动条目和子页归属过滤，保留 Pocket 已有插件设置页。 |
 | `b947c1d110` | 旧配置、离线插件、媒体插件、手机技能与会话迁移回归。补回 Pocket 移除 Companion 后失效的技能草稿路径。 |
-| `02dccaa3ab` | 适配 RC1 的服务测试，接入 Linux 真实 npm 输入、Android 构建及 Flutter 槽位和授权说明回归。 |
+| `02dccaa3ab` | 适配 RC1 的服务测试，接入 Linux 真实 npm 输入及 Flutter 槽位和授权说明回归。 |
 
 ## 构建与完整性
 
@@ -38,4 +38,8 @@
 4. Node 的模式测试 10 项、媒体兼容性 5 项、预设委派 2 项、插件精确版本 1 项通过。直接运行插件岛模拟页面核对了菜单往返、禁用选择器、缺少隔离、非官方选择器及其他插件子页五个情形。更改的 40 个 JS 文件语法检查通过。
 5. `phone-skills-host.test.mjs` 在 Windows 通过 37 项，余下 Direct 路径用例要求绝对 POSIX 路径。`test_runtime_layers.py` 通过 15 项，另 1 项受 Windows 符号链接权限限制。两项均已接入 Linux CI，不能当作 Windows 全绿。
 
-`.github/workflows/pocket.yml` 的 verify 通过 `runtime/tests/pocket-host.sh` 准备新旧隔离前缀，检查真实补丁、手机技能、媒体、配置迁移和会话与计划。既有清单另运行 `pocket-dsh-mode.test.mjs`、`ProfilePatchMigrationTest`、`test_pocket_inputs.py` 和插件校验。Flutter 清单含槽位表、授权说明和两个插件岛测试。已核对脚本语法与工作流 YAML。Linux CI、完整 APK 与实际设备升级仍以集成记录为准。未运行 OHOS 构建、媒体端到端生成或真实模型请求。手机只做轻量检查，重型验证交给 CI。
+`.github/workflows/pocket.yml` 的 verify 通过 `runtime/tests/pocket-host.sh` 准备新旧隔离前缀，检查真实补丁、手机技能、媒体、配置迁移和会话与计划。既有清单另运行 `pocket-dsh-mode.test.mjs`、`test_pocket_inputs.py` 和插件校验。Flutter 清单含槽位表、授权说明和两个插件岛测试。
+
+交叉检查发现，原先只有部分 `ci/pocket-*` 分支的 android-tests 作业运行 `ProfilePatchMigrationTest`。现已在主线发布任务实际调用的 `tooling/build-pocket.sh test` 中补入完整类名，由 `:app:testArm64DebugUnitTest` 执行。测试使用 app 模块已有的 JUnit 4.13.2 与 org.json 20240303，文件场景使用临时目录。
+
+已核对脚本语法与工作流 YAML。Linux CI、完整 APK 与实际设备升级仍以集成记录为准。未运行 OHOS 构建、媒体端到端生成或真实模型请求。手机只做轻量检查，重型验证交给 CI。
