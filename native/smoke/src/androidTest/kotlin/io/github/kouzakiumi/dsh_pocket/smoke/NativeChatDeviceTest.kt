@@ -1377,6 +1377,19 @@ class NativeChatDeviceTest {
                 }
                 node("new-chat-engine").assertExists()
                 assertDraft(draft)
+                // Re-enter through a new login choice. Back from the embedded Agent list must
+                // select DSH even with no intervening explicit engine switch, keeping this draft.
+                enabledNode("new-chat-engine").performScrollTo().performClick()
+                pickMissing().performClick()
+                assertEquals("claude", take(host.opens).getString("backend"))
+                assertEquals(host.key, take(host.watches))
+                node("agent-workspace").assertExists()
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                node("agent-list").assertIsDisplayed()
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+                compose.waitUntil(10_000) { gone("agent-list") && !prefs.contains(engine) }
+                node("new-chat-engine").assertIsDisplayed()
+                assertDraft(draft)
                 node("composer-field").performTextClearance()
             }
             assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
@@ -1620,6 +1633,11 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("detail-Changes") and isSelected()).fetchSemanticsNodes().isNotEmpty()
         }
+        node("detail-Files").performScrollTo().performClick()
+        node("workspace-embedded").assertExists()
+        node("workspace-refresh").assertIsEnabled()
+        compose.onAllNodesWithTag("detail-back").assertCountEquals(1)
+        compose.onNodeWithTag("dsh-settings-large-title").assertDoesNotExist()
         node("detail-back").performClick()
         node("composer-field").assert(hasText("unsent in detail"))
         assertEquals(1, follows.get())

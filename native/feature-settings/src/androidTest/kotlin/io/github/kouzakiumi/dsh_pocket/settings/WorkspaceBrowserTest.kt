@@ -95,6 +95,38 @@ class WorkspaceBrowserTest {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun detailTabUsesTheHostBackActionAndKeepsItsOwnSearchAndFileMenu() {
+        val navigation = WorkspaceBrowserNavigation()
+        var exits = 0
+        val host = Host { endpoint, _ ->
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[{"name":"notes","type":"file"}]}"""
+                "workspaceFiles/read" -> """{"text":"example","lines":1,"eof":true}"""
+                else -> error(endpoint)
+            }
+        }
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                WorkspaceBrowser(host, "s", strings, { exits++ }, renderMarkdown = null,
+                    sessionFiles = { listOf("notes") }, navigation = navigation)
+            }
+        }
+        awaitNode(hasTestTag("file-notes"))
+        compose.onNodeWithTag("workspace-embedded").assertExists()
+        compose.onNodeWithTag("dsh-settings-large-title").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-refresh").assertIsEnabled()
+        compose.onNodeWithTag("workspace-search").assertExists()
+        compose.onNodeWithTag("workspace-menu-notes").assertHasClickAction()
+        compose.onNodeWithTag("file-notes").performClick()
+        awaitNode(hasText("example"))
+        compose.runOnIdle { navigation.back { exits++ } }
+        awaitNode(hasTestTag("file-notes"))
+        assertEquals(0, exits)
+        compose.runOnIdle { navigation.back { exits++ } }
+        assertEquals(1, exits)
+    }
+
     @Test fun pullRefreshesTheOpenDirectoryEvenWhenTheHostHasNoWatch() {
         val count = AtomicInteger()
         val host = Host { endpoint, args ->

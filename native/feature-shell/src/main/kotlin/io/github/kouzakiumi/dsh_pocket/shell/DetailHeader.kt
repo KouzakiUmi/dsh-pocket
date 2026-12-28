@@ -1,37 +1,22 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDetailTab
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDetailTabs
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Collapse the figures before the list scrolls. Reopen only after the list reaches its top. */
@@ -75,41 +60,25 @@ internal fun Modifier.collapsedTitle(scroll: DetailHeaderScroll) = graphicsLayer
     translationY = 6.dp.toPx() * (1f - alpha)
 }
 
-/** All destinations remain visible. The thumb follows the swipe even between settled pages. */
 @Composable
 internal fun DetailSegments(
     tabs: List<DetailTab>, pager: PagerState, strings: L10n, gutter: Dp, select: (Int) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .5f
-    val label = MaterialTheme.typography.labelLarge
-    val measurer = rememberTextMeasurer()
-    val inset = with(LocalDensity.current) { 8.dp.toPx() }
-    BoxWithConstraints(Modifier.fillMaxWidth().testTag("detail-tabs")
-        .padding(start = gutter, end = gutter, top = 4.dp, bottom = 12.dp)
-        .height(36.dp).clip(CircleShape)
-        .background(colors.onSurface.copy(alpha = if (dark) .07f else .06f)).padding(3.dp)) {
-        val width = constraints.maxWidth.toFloat() / tabs.size
-        val at = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, tabs.lastIndex.toFloat())
-        Box(Modifier.offset { IntOffset((at * width).roundToInt(), 0) }
-            .width(maxWidth / tabs.size).fillMaxHeight()
-            .background(Color.White.copy(alpha = if (dark) .2f else 1f), CircleShape))
-        Row(Modifier.fillMaxSize().selectableGroup()) {
-            tabs.forEachIndexed { index, tab ->
-                val distance = abs(at - index).coerceAtMost(1f)
-                val selected = distance < .5f
-                Box(Modifier.weight(1f).fillMaxHeight().testTag("detail-" + tab.name)
-                    .selectable(selected, role = Role.Tab) { select(index) },
-                    contentAlignment = Alignment.Center) {
-                    val text = tab.label(strings)
-                    val weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    val pixels = measurer.measure(text, label.copy(fontWeight = weight), maxLines = 1).size.width
-                    val scale = ((width - inset) / pixels.coerceAtLeast(1)).coerceIn(.1f, 1f)
-                    Text(text, style = label, fontWeight = weight, maxLines = 1, softWrap = false,
-                        fontSize = label.fontSize * scale,
-                        color = lerp(colors.onSurface, colors.onSurfaceVariant, distance))
-                }
-            }
+    val items = remember(tabs, strings) {
+        tabs.map { tab ->
+            ChatDetailTab("detail-" + tab.name, tab.label(strings), when (tab) {
+                DetailTab.Trajectory -> 0xe0b0
+                DetailTab.Changes -> 0xe091
+                DetailTab.Files -> 0xe089
+                DetailTab.Progress -> 0xe02a
+                DetailTab.Context -> 0xe0c1
+                DetailTab.Subagents -> 0xe0a3
+                DetailTab.Jobs -> 0xe04d
+                DetailTab.Plugins -> 0xe0a0
+            })
         }
     }
+    ChatDetailTabs(items, pager.currentPage,
+        Modifier.testTag("detail-tabs").padding(horizontal = gutter, vertical = 4.dp),
+        position = pager.currentPage + pager.currentPageOffsetFraction, select = select)
 }
