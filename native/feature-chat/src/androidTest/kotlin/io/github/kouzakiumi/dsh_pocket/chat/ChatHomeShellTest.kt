@@ -54,6 +54,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveWaiting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatArchived
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -354,6 +356,12 @@ class ChatHomeShellTest {
         compose.runOnIdle {
             agent = agent.copy(live = listOf(AgentLiveSession("claude/saved", "claude", "saved", "/srv/project", "running")))
         }
+        compose.runOnIdle {
+            agent = agent.copy(pending = agent.strings.activityWaitingAnswer,
+                live = listOf(agent.live.single().copy(status = "requires-action")))
+        }
+        compose.onNodeWithContentDescription(agent.strings.activityWaitingAnswer).assertIsDisplayed()
+        compose.onNodeWithContentDescription(agent.strings.agentLiveWaiting).assertIsDisplayed()
         tag("home-agent-session-here").performClick()
         compose.runOnIdle { assertEquals(false, state.overlayVisible) }
         assertEquals(emptyList<String>(), recorded())

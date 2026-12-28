@@ -86,7 +86,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
@@ -902,7 +901,7 @@ private fun ChatHistoryHeader(
                 )
             }
             history.error != null -> Surface(
-                shape = DshShapeTokens.radiusMd,
+                shape = DshThemeTokens.style.cardShape(),
                 color = colors.errorContainer.copy(alpha = 0.65f),
             ) {
                 Row(
