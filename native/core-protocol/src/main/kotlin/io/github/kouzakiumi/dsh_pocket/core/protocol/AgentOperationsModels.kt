@@ -204,6 +204,16 @@ data class AgentCommand(val name: String, val description: String? = null, val a
     }
 }
 
+/** Only an explicit, valid inventory can withdraw commands. Older Hosts sent the array alone. */
+internal fun JsonObject.agentCommands(): List<AgentCommand>? {
+    if (agentBoolean("commandsDeclared") == false) return null
+    val rows = this["commands"] as? JsonArray ?: return null
+    val commands = rows.map { AgentCommand.fromJson(it) }.filter { command ->
+        command.name.isNotEmpty() && command.name.none { it.isWhitespace() || it.isISOControl() || it == '/' }
+    }.distinctBy { it.name }
+    return commands.takeIf { rows.isEmpty() || it.isNotEmpty() }
+}
+
 /** The pictures one input may carry, as the Host admits them. */
 data class AgentImageLimits(
     val mediaTypes: List<String>,
@@ -261,6 +271,8 @@ data class AgentSessionCapabilities(
     val rename: Boolean = false,
     val fork: Boolean = false,
     val rewind: Boolean = false,
+    /** False while the backend has yet to report its command list or a read failed. */
+    val commandsDeclared: Boolean = commands.isNotEmpty(),
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {
@@ -268,6 +280,7 @@ data class AgentSessionCapabilities(
             val models = map["models"].agentObjectOrEmpty()
             val modes = map["modes"].agentObjectOrEmpty()
             val effort = map["effort"].agentObjectOrEmpty()
+            val commands = map.agentCommands()
             fun flag(name: String) = map.agentBoolean(name) ?: false
             return AgentSessionCapabilities(
                 permissions = flag("permissions"),
@@ -280,7 +293,8 @@ data class AgentSessionCapabilities(
                 syntheticBypass = map.agentBoolean("syntheticBypass") ?: modes.agentBoolean("syntheticBypass") ?: false,
                 effort = effort.agentString("current"),
                 efforts = effort.agentArray("levels").map { AgentOption.fromJson(it) },
-                commands = map.agentArray("commands").map { AgentCommand.fromJson(it) },
+                commands = commands.orEmpty(),
+                commandsDeclared = commands != null,
                 compact = flag("compact"),
                 init = flag("init"),
                 context = flag("context"),

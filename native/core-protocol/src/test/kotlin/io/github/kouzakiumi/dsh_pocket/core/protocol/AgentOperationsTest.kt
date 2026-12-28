@@ -63,7 +63,30 @@ class AgentOperationsTest {
         assertEquals("m", capabilities.models.single().label)
         assertEquals("auto", capabilities.mode)
         assertEquals("compact", capabilities.commands.single().name)
+        assertTrue(capabilities.commandsDeclared)
         assertFalse(capabilities.questions || capabilities.queues)
+    }
+
+    @Test fun commandInventoryDistinguishesPendingAndMalformedRepliesFromExplicitWithdrawal() {
+        val key = "acp:example/s"
+        for (raw in listOf("{}", """{"commands":null}""", """{"commands":[{"name":42}]}""",
+            """{"commands":[],"commandsDeclared":false}""")) {
+            assertFalse(AgentSessionCapabilities.fromJson(json(raw)).commandsDeclared)
+            reply = { raw }
+            assertThrows(DshProtocolException::class.java) { runBlocking { operations.commands(key) } }
+        }
+        val listed = """{"commands":[{"name":"/pr:review","description":"Review","argumentHint":"<number>"},
+            {"name":"pr:review"},{"name":"not a command"},null]}"""
+        val expected = listOf(AgentCommand("pr:review", "Review", "<number>"))
+        assertEquals(expected, AgentSessionCapabilities.fromJson(json(listed)).commands)
+        reply = { listed }
+        assertEquals(expected, runBlocking { operations.commands(key) })
+        assertEquals("commands", sent.last().op)
+        assertEquals(json("""{"key":"acp:example/s"}"""), sent.last().args)
+        val cleared = """{"commands":[]}"""
+        assertTrue(AgentSessionCapabilities.fromJson(json(cleared)).commandsDeclared)
+        reply = { cleared }
+        assertTrue(runBlocking { operations.commands(key) }.isEmpty())
     }
 
     @Test fun anAttachmentWithoutAKeyIsRefused() {
