@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，使用 Core 0.3.0-rc.4 和 Node.js 26.15.0。项目源自对 DSH Go 2.1.0 及后续更新的非官方修改；上游 DSH Go 仓库已被删除，本项目自该时点起与上游完全脱节、独立维护，不再同步上游更新。感谢原作者 ccch1mneyyy 和上游贡献者。构建、签名与更新渠道均由本仓库自行维护。
+DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，使用 Core 0.4.0-rc.1 和 Node.js 26.15.0。项目源自对 DSH Go 2.1.0 及后续更新的非官方修改。Pocket 独立维护 Android 原生客户端，本次[内核适配](docs/design/dsh-040-rc1.md)复用了 DSH Go 的 RC1 运行时与协议变更。感谢原作者 ccch1mneyyy 和上游贡献者。构建、签名与更新渠道均由本仓库自行维护。
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
@@ -10,7 +10,7 @@ DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，
 
 Android 开发入口位于 [app/android](app/android)，由 Kotlin 和 Compose 实现。[native/](native/) 提供主聊天、Agent、蜂巢、设置、远程连接及协议模块。应用 APK 直接打包 Android 服务和运行时，构建不依赖 Flutter SDK。桌面、iOS、OHOS 的共享 Dart 代码及历史协议回放另行验证。
 
-2.3.24 的原生预览已撤回。[2.3.25](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605) 是本次移植使用的 Flutter 参照。2.3.26 沿用引擎重启后的网络恢复逻辑，具体改动与限制见[发布说明](RELEASE_NOTES.md)和[迁移核对记录](docs/design/android-flutter-parity.md)。从 2.3.x 升级时，请复制未发送的文字，等当前任务结束后用同签名的正式 APK 直接覆盖安装，保留原应用数据。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
+2.3.24 的原生预览已撤回。[2.3.25](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605) 是本次移植使用的 Flutter 参照。本版的改动与限制见[发布说明](RELEASE_NOTES.md)和[迁移核对记录](docs/design/android-flutter-parity.md)。从 2.3.x 升级时，请复制未发送的文字，等当前任务结束后用同签名的正式 APK 直接覆盖安装，保留原应用数据。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
 
 [原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 
@@ -58,7 +58,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.4/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r29 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。
+脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz。脚本按 [Core 锁文件](runtime/locks/dsh-0.4.0-rc.1/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r30 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。
 
 本地构建默认使用[插件基线锁](tooling/pocket-plugins/package-lock.json)。CI 每次构建都从 npm 官方注册表查询三个插件的 `latest`，只选择比基线更新且符合随包 DSH 和 Node.js 要求的稳定版本。预发布、弃用或不兼容版本回退到兼容基线；来源、摘要、依赖范围或许可异常时中止。CI 在构建摘要列出选用版本，将本次精确锁保存为 `plugin-lock-<run_id>`，不回写分支。要在本地采用相同的上游解析流程，把 `POCKET_PLUGIN_SNAPSHOT` 指向一个尚不存在的输出目录。
 

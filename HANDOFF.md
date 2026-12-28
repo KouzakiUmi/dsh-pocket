@@ -1,3 +1,9 @@
+# 2.3.32 · Android 原生客户端与 DSH Core 0.4.0-rc.1
+
+本次发布合并 2.3.31 之后的 [Agent 与设置改进](docs/design/agent-and-settings-ux.md) 和 [RC1 接入](docs/design/dsh-040-rc1.md)。详细升级注意见[发布说明](RELEASE_NOTES.md)。首次编辑后定时任务的 v3 存储无法降级，切换 SQLite 后新增历史不回写旧文件。覆盖安装前先备份。手机只做轻量检查，重型验证交给 CI。
+
+下列 2.3.31 记录保留当时的本地验证范围，最终发布状态以本版 GitHub Actions、签名和 Release 为准。
+
 # 2.3.31 · Android 原生版本
 
 ## 2026-12-29 · 发布后的 Agent 与设置核查

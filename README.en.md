@@ -2,17 +2,17 @@
 
 [简体中文](README.md) · [Download the Android arm64 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)
 
-DSH Pocket is an independent Android project maintained by KouzakiUmi. It began as an unofficial modification of DSH Go 2.1.0 and subsequent updates by ccch1mneyyy and contributors. The upstream DSH Go repository has since been deleted; this project is now fully independent and no longer tracks upstream changes. Builds, signing and the update channel are maintained here. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+DSH Pocket is an independent Android project maintained by KouzakiUmi. It began as an unofficial modification of DSH Go 2.1.0 and subsequent updates by ccch1mneyyy and contributors. Pocket maintains the native Android client independently. Its [Core migration](docs/design/dsh-040-rc1.md) draws on the RC1 runtime and protocol changes in DSH Go. Builds, signing and the update channel are maintained here. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Development
 
-Android 2.3.26 uses Kotlin and Compose for the app shell, conversations, settings and connections. The Android app builds directly from [app/android](app/android) and [native/](native/). The [migration record](docs/design/android-flutter-parity.md) tracks behavior against the [2.3.25 Flutter release](https://github.com/KouzakiUmi/dsh-pocket/tree/147aa2cb0432c69e678ed608d8173fd7db259c33). The package ID, signing certificate and update channel remain unchanged. Back up any unsent drafts, wait for running tasks to finish and install the signed arm64 APK over the existing app without clearing its data.
+The Android app uses Kotlin and Compose for the app shell, conversations, settings and connections. The Android app builds directly from [app/android](app/android) and [native/](native/). The [migration record](docs/design/android-flutter-parity.md) tracks behavior against the [2.3.25 Flutter release](https://github.com/KouzakiUmi/dsh-pocket/tree/147aa2cb0432c69e678ed608d8173fd7db259c33). The package ID, signing certificate and update channel remain unchanged. Back up any unsent drafts, wait for running tasks to finish and install the signed arm64 APK over the existing app without clearing its data.
 
 The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) is kept only for historical behavior comparison and no longer tracks upstream changes. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
 
 ## Running Pocket
 
-This build uses Core 0.3.0-rc.4 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
+This build uses Core 0.4.0-rc.1 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
 
 Pocket opens in Work by default and focuses on productive work: main chat, agents, phone control, models and voice. Tavern, Workshop, the companion room, pets and Whale Island entertainment have been removed. The Hive cross-device agent and room UI is retained. Existing data directories and backups are kept, but removed features no longer have entries.
 
@@ -52,7 +52,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r29 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`.
+The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r30 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`.
 
 Local builds use the [baseline plugin lock](tooling/pocket-plugins/package-lock.json). CI checks the three upstream npm `latest` tags once per build and selects newer stable releases compatible with the bundled DSH and Node.js. A prerelease, deprecated or incompatible candidate keeps the compatible baseline. Source, integrity, dependency or license violations fail the build. The selected versions appear in the job summary and the exact snapshot is archived as `plugin-lock-<run_id>` without writing to the branch. Set `POCKET_PLUGIN_SNAPSHOT` to a new output directory to opt in locally.
 
