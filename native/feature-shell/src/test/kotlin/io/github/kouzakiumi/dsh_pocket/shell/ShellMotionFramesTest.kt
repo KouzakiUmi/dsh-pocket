@@ -44,4 +44,21 @@ class ShellMotionFramesTest {
         assertTrue(frames.update(true, true))
         assertTrue(frames.active)
     }
+
+    @Test fun aQueuedVoteOrReleaseCannotRelayoutTheWindowOnTheWayHome() {
+        val frames = ShellMotionFrames()
+        frames.update(true, true)
+        assertTrue(frames.canChangeWindow(attached = true, focused = true))
+        // Focus or attachment may already be lost before the lifecycle/focus listener runs.
+        assertFalse(frames.canChangeWindow(attached = false, focused = true))
+        assertFalse(frames.canChangeWindow(attached = true, focused = false))
+        frames.update(false, true) // pause while the outgoing decor still reports focus
+        assertFalse(frames.canChangeWindow(attached = true, focused = true))
+        frames.update(false, false) // stop, disposal and a repeated late release
+        assertFalse(frames.canChangeWindow(attached = true, focused = true))
+        frames.update(true, false)
+        assertFalse(frames.canChangeWindow(attached = true, focused = true))
+        frames.update(true, true)
+        assertTrue(frames.canChangeWindow(attached = true, focused = true))
+    }
 }

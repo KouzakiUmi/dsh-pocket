@@ -1,8 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostPage
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostPageContent
@@ -52,12 +54,24 @@ internal fun rememberStablePluginWeb(model: ChatHostModel, carrier: io.github.ko
     return web ?: holder.locked
 }
 
+internal class PluginEntries(
+    val page: (@Composable () -> Unit)?,
+    val tiles: @Composable () -> Unit,
+)
+
+/** Full-page plugin forms share the Activity surface with the catalogue. There must be no
+ * second application window for Home to dismiss, or an interactive list beneath the form. */
+@Composable
+internal fun PluginEntryHost(page: (@Composable () -> Unit)?, catalogue: @Composable () -> Unit) {
+    if (page == null) catalogue() else Surface(Modifier.fillMaxSize().testTag("shell-plugin-page")) { page() }
+}
+
 /** Keep the open page outside the lazy row so recycling a tile cannot
  * close a form, and never restore it against a replacement login. */
 @Composable
 internal fun rememberPluginEntries(
     model: ChatHostModel?, strings: L10n, features: Boolean,
-): (@Composable () -> Unit)? {
+): PluginEntries? {
     val carrier = model?.carrier ?: return null
     val login = model.loginIdentity ?: return null
     val owner = model.pluginPreferenceHost ?: return null
@@ -66,13 +80,15 @@ internal fun rememberPluginEntries(
         model.pluginPreferenceHost == owner && !model.safeMode && !model.agentOnly
     val activeWeb = rememberStablePluginWeb(model, carrier)
     var page by remember(login, carrier, owner) { mutableStateOf<PluginHostPage?>(null) }
-    page?.let { selected ->
-        Dialog(onDismissRequest = { page = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val selected = page
+    val destination: (@Composable () -> Unit)? = if (selected == null) null else @Composable {
+        key(login, carrier, owner, selected) {
             PluginHostPageContent(selected, carrier, strings, { current() && selected === page },
-                model.managedLocal, activeWeb, model.safeMode, owner, onBack = { page = null })
+                model.managedLocal, activeWeb, model.safeMode, owner,
+                onBack = { if (selected === page) page = null })
         }
     }
-    return {
+    return PluginEntries(destination) {
         PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features) {
             if (current() && page == null) page = it
         }

@@ -1,10 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,12 +20,55 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.relay.WorkspaceBackupPage
 import io.github.kouzakiumi.dsh_pocket.computer.ComputerBookmark
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 
 class RemoteHostsTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.forTag("en")
+
+    @Test fun pluginSettingsShareTheActivityWindowAndBackRestoresTheCatalogueScroll() {
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        lateinit var catalogue: android.view.View
+        lateinit var plugin: android.view.View
+        lateinit var scroll: androidx.compose.foundation.lazy.LazyListState
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                var open by remember { mutableStateOf(false) }
+                scroll = rememberLazyListState()
+                back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                val page: (@Composable () -> Unit)? = if (!open) null else @Composable {
+                    plugin = LocalView.current.rootView
+                    BackHandler { open = false }
+                    DshSettingsScaffold("Plugin", onNavigateBack = { open = false }, backContentDescription = s.commonBack) {
+                        item { DshSettingsRow("Plugin settings", Modifier.testTag("fixture-form")) }
+                    }
+                }
+                PluginEntryHost(page) {
+                    catalogue = LocalView.current.rootView
+                    DshSettingsScaffold("Catalogue", listState = scroll, listModifier = Modifier.testTag("fixture-list")) {
+                        items(40) { index ->
+                            DshSettingsRow("Entry $index", Modifier.testTag("fixture-entry-$index"), onClick = { open = true })
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("fixture-list").performScrollToIndex(18)
+        val before = compose.runOnIdle { scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }
+        compose.onNodeWithTag("fixture-entry-19").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("fixture-form").assertIsDisplayed()
+        compose.onNodeWithTag("fixture-list").assertDoesNotExist()
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        compose.runOnIdle {
+            assertSame(catalogue, plugin)
+            back.onBackPressed()
+        }
+        compose.onNodeWithTag("shell-plugin-page").assertDoesNotExist()
+        compose.onNodeWithTag("fixture-entry-19").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(before, scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset) }
+    }
 
     @Test fun choosePairedComputerEditAndPairAreSeparateActions() {
         val actions = mutableListOf<Pair<String?, Boolean>>()

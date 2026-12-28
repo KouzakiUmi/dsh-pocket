@@ -83,50 +83,52 @@ internal fun AllFeaturesPage(
 ) {
     val plugins = rememberPluginEntries(host, strings, features = true)
     val sections = remember(strings, simple) { featureGroups(strings, simple) }
-    SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("feature-list"), state = scroll,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            item(key = "conversation") {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(strings.catalogAllFeaturesSubtitle, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                    // A standalone manual login has no engine page for disconnecting.
-                    if (connectionMenu != null) IconButton(connectionMenu, Modifier.testTag("chat-more")) {
-                        ChatGlyph(0xe004, strings.commonMore)
+    PluginEntryHost(plugins?.page) {
+        SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("feature-list"), state = scroll,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+                item(key = "conversation") {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(strings.catalogAllFeaturesSubtitle, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        // A standalone manual login has no engine page for disconnecting.
+                        if (connectionMenu != null) IconButton(connectionMenu, Modifier.testTag("chat-more")) {
+                            ChatGlyph(0xe004, strings.commonMore)
+                        }
+                    }
+                    DshSettingsSection {
+                        DshSettingsRow(
+                            if (hasChat) title?.trim()?.ifEmpty { null } ?: strings.commonUntitledChat else strings.catalogNoOpenChat,
+                            Modifier.testTag("feature-conversation"),
+                            subtitle = if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat,
+                            enabled = hasChat, leading = { ChatGlyph(if (hasChat) 0xe0ca else 0xe0c5) },
+                            onClick = if (hasChat) back else null,
+                        )
                     }
                 }
-                DshSettingsSection {
-                    DshSettingsRow(
-                        if (hasChat) title?.trim()?.ifEmpty { null } ?: strings.commonUntitledChat else strings.catalogNoOpenChat,
-                        Modifier.testTag("feature-conversation"),
-                        subtitle = if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat,
-                        enabled = hasChat, leading = { ChatGlyph(if (hasChat) 0xe0ca else 0xe0c5) },
-                        onClick = if (hasChat) back else null,
-                    )
-                }
-            }
-            sections.forEach { (heading, features) ->
-                item(key = "group-" + features.first().id) {
-                    DshSettingsSection(title = heading) {
-                        for (feature in features) {
-                            val enabled = !feature.needsSession || hasChat
-                            DshSettingsRow(featureLabel(feature, botUnread), Modifier.testTag("feature-" + feature.id),
-                                subtitle = if (enabled) feature.hint else strings.catalogOpenChatFirst,
-                                leading = { ChatGlyph(feature.icon) }, enabled = enabled,
-                                onClick = if (enabled) ({ open(feature.id) }) else null)
-                            if (feature.id == "voice-input") {
-                                DshSettingsRow(feature.title + " · " + strings.commonOpenInWeb,
-                                    Modifier.testTag("feature-voice-input-web"), leading = { ChatGlyph(0xe07c) },
-                                    onClick = { open("voice-input-web") })
+                sections.forEach { (heading, features) ->
+                    item(key = "group-" + features.first().id) {
+                        DshSettingsSection(title = heading) {
+                            for (feature in features) {
+                                val enabled = !feature.needsSession || hasChat
+                                DshSettingsRow(featureLabel(feature, botUnread), Modifier.testTag("feature-" + feature.id),
+                                    subtitle = if (enabled) feature.hint else strings.catalogOpenChatFirst,
+                                    leading = { ChatGlyph(feature.icon) }, enabled = enabled,
+                                    onClick = if (enabled) ({ open(feature.id) }) else null)
+                                if (feature.id == "voice-input") {
+                                    DshSettingsRow(feature.title + " · " + strings.commonOpenInWeb,
+                                        Modifier.testTag("feature-voice-input-web"), leading = { ChatGlyph(0xe07c) },
+                                        onClick = { open("voice-input-web") })
+                                }
+                            }
+                            if (features.any { it.id == "models" }) {
+                                DshSettingsRow(strings.catalogAllSettings, Modifier.testTag("all-settings"),
+                                    leading = { ChatGlyph(0xe03a) }, onClick = { open("settings-search") })
                             }
                         }
-                        if (features.any { it.id == "models" }) {
-                            DshSettingsRow(strings.catalogAllSettings, Modifier.testTag("all-settings"),
-                                leading = { ChatGlyph(0xe03a) }, onClick = { open("settings-search") })
-                        }
                     }
+                    if (features.any { it.id == "plugins" } && plugins != null) item(key = "plugin-host-entries") { plugins.tiles() }
                 }
-                if (features.any { it.id == "plugins" } && plugins != null) item(key = "plugin-host-entries") { plugins() }
             }
         }
     }
