@@ -462,9 +462,9 @@ class UserQuestionRequest(
     /** Host-owned blocking deadline id; a tool `wait` never uses watchTimeout or local rejection. */
     val timeoutId: String?
         get() {
-            if (!raw.isNull("wait")) return null
+            if (timed || !raw.isNull("wait")) return null
             val id = jStr(jObj(raw, "timeout"), "id")
-            return id?.takeIf { it.isNotEmpty() }
+            return id?.takeIf { it.isNotBlank() }
         }
 
     companion object {

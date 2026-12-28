@@ -505,10 +505,16 @@ class SessionInteractionTest {
             val actions = checkNotNull(host.actions())
 
             host.pushQuestion("wait-q", JSONObject().put("questions", timedQuestions(listOf("q1" to "Timed?")))
+                .put("timeout", JSONObject().put("id", "do-not-hold-a-tool-wait"))
                 .put("wait", JSONObject().put("callId", "tool-call-1").put("timed", true)))
             val waitTicket = pending(actions, "wait-q")
             assertFalse(actions.holdQuestionTimeout(waitTicket))
             assertNull(actions.watchQuestionTimeout(waitTicket, TimeoutEvents().listener))
+            host.pushQuestion("blank-q", JSONObject().put("questions", timedQuestions(listOf("q1" to "Blank?")))
+                .put("timeout", JSONObject().put("id", "   ")))
+            val blankTicket = pending(actions, "blank-q")
+            assertFalse(actions.holdQuestionTimeout(blankTicket))
+            assertNull(actions.watchQuestionTimeout(blankTicket, TimeoutEvents().listener))
             assertEquals(1, host.server.requestCount)
 
             host.pushQuestion("b-q", JSONObject().put("questions", timedQuestions(listOf("q1" to "Blocking?")))
