@@ -1,0 +1,21 @@
+{
+  "worktreeBase": "起始分支",
+  "worktreeName": "新分支名（留空自动生成）",
+  "worktreeUse": "在工作树中开始",
+  "worktreeCancel": "取消工作树请求，继续在原项目中运行",
+  "worktreeLeave": "回到原项目继续",
+  "worktreeRestore": "恢复工作树",
+  "worktreeStop": "停止创建",
+  "worktreeMissing": "工作树已丢失",
+  "worktreeCreating": "正在准备工作树",
+  "worktreePending": "下一轮使用工作树",
+  "worktreeWaiting": "消息正在等待工作树",
+  "worktreeUnavailable": "当前目录没有可用的 Git 工作树",
+  "worktreeFailed": "工作树操作失败",
+  "worktreeFetched": "使用已获取的分支",
+  "worktreeBlocked": "当前权限不允许在这里创建工作树",
+  "worktreeCleanupFailed": "对话已归档，工作树清理失败",
+  "worktreeNameTaken": "分支名已存在",
+  "worktreeInvalidName": "分支名无效",
+  "worktreeSearch": "搜索分支"
+}

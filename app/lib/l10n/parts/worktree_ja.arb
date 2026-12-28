@@ -1,0 +1,21 @@
+{
+  "worktreeBase": "ベースブランチ",
+  "worktreeName": "新しいブランチ名（空欄で自動生成）",
+  "worktreeUse": "ワークツリーで開始",
+  "worktreeCancel": "リクエストを取り消し元のプロジェクトで実行",
+  "worktreeLeave": "元のプロジェクトで続行",
+  "worktreeRestore": "ワークツリーを復元",
+  "worktreeStop": "作成を停止",
+  "worktreeMissing": "ワークツリーがありません",
+  "worktreeCreating": "ワークツリーを準備中",
+  "worktreePending": "次のターンでワークツリーを使用",
+  "worktreeWaiting": "メッセージはワークツリーの準備待ちです",
+  "worktreeUnavailable": "このディレクトリでは Git ワークツリーを利用できません",
+  "worktreeFailed": "ワークツリーの操作に失敗しました",
+  "worktreeFetched": "取得済みのブランチを使用",
+  "worktreeBlocked": "現在の権限ではここにワークツリーを作成できません",
+  "worktreeCleanupFailed": "会話をアーカイブしましたがワークツリーの削除に失敗しました",
+  "worktreeNameTaken": "ブランチ名が既に存在します",
+  "worktreeInvalidName": "無効なブランチ名です",
+  "worktreeSearch": "ブランチを検索"
+}

@@ -241,6 +241,17 @@ class McpSettingsLogicTest {
         assertEquals(listOf("connectors/scanImports", "connectors/importServers", "connectors/scanImports"), calls)
     }
 
+    @Test fun importAcceptsAllRc1SourcesAndDistinguishesAlreadyAddedServers() {
+        val kinds = listOf("codex", "claude-code", "kimi-code", "zcode", "antigravity")
+        val raw = kinds.joinToString(",", "[", "]") {
+            """{"kind":"$it","path":"config","state":"read","held":3,"servers":[]}"""
+        }
+        val plan = McpImportPlan.fromJson(Json.parseToJsonElement(raw))
+        assertEquals(kinds, plan.sources.map { it.kind })
+        assertTrue(plan.sources.all { it.held == 3 })
+        assertTrue(plan.defaults.isEmpty())
+    }
+
     @Test fun importRejectsAmbiguousSourceAndMismatchedOutcomes() {
         val item = """{"id":"a","digest":"d","name":"work","disabled":false}"""
         fun plan(rows: String) = McpImportPlan.fromJson(Json.parseToJsonElement(

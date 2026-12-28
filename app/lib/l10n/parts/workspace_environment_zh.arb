@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "工作区文件夹",
+  "workspaceDirectoriesHint": "主文件夹是默认工作目录。更改会在使用此环境的对话下一轮生效，移除文件夹不会删除文件。",
+  "workspaceMainDirectory": "主文件夹",
+  "workspaceMakeMain": "设为主文件夹",
+  "workspaceAddDirectory": "添加文件夹",
+  "workspaceDirectoriesInvalid": "请检查文件夹是否可用，且没有重复。",
+  "workspaceDirectoriesChanged": "文件夹列表已在其他地方更改，请重新打开。",
+  "workspaceExecHosts": "远程执行主机",
+  "workspaceExecHostHint": "在这台主机上运行新对话的命令并读写文件"
+}

@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "Nuevo chat en cada ejecución",
+  "scheduleSpacing": "Al menos {seconds} segundos entre chats nuevos",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "Pausar tarea",
+  "scheduleResume": "Reanudar tarea",
+  "scheduleClearEnded": "Borrar tareas finalizadas",
+  "scheduleClearEndedHint": "¿Eliminar para siempre todas las tareas finalizadas y su historial en este host? Se conservarán las tareas en pausa.",
+  "scheduleCreating": "Creando tarea"
+}

@@ -1,0 +1,16 @@
+{
+  "scheduleEachNew": "每次都新建对话",
+  "scheduleSpacing": "每次新建对话至少间隔 {seconds} 秒",
+  "@scheduleSpacing": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "schedulePause": "暂停任务",
+  "scheduleResume": "继续任务",
+  "scheduleClearEnded": "清除已结束的任务",
+  "scheduleClearEndedHint": "将永久删除此主机上所有已结束的任务及其运行记录。暂停的任务会保留。",
+  "scheduleCreating": "正在创建任务"
+}

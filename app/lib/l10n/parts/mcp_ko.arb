@@ -1,6 +1,6 @@
 {
   "mcpAddTitle": "MCP 서버 추가",
-  "mcpImport": "Codex / Claude Code에서 가져오기",
+  "mcpImport": "다른 앱에서 가져오기",
   "mcpOff": "꺼짐",
   "mcpUnrecognized": "인식할 수 없는 설정이에요. 호스트에서만 수정할 수 있어요",
   "mcpNotEditable": "이 서버는 커넥터가 제공하므로 여기서 수정할 수 없어요",
@@ -57,6 +57,7 @@
   "mcpImportNote": "이름과 URL 또는 명령어만 가져와요. 헤더, 토큰, OAuth, 환경 변수는 가져온 뒤 각 서버에서 설정하세요",
   "mcpImportMissing": "파일을 찾을 수 없어요: {path}",
   "mcpImportUnreadable": "이 파일을 읽을 수 없어요: {path}",
+  "mcpImportHeld": "이 파일의 MCP 서버는 모두 이미 추가되었어요",
   "mcpImportEmpty": "가져올 MCP 서버가 없어요",
   "mcpImportAction": "{count, plural, =0{가져오기} other{{count}개 가져오기}}",
   "mcpImportDone": "서버 {count}개를 가져왔어요",

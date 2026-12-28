@@ -1,0 +1,11 @@
+{
+  "workspaceDirectories": "Workspace folders",
+  "workspaceDirectoriesHint": "The main folder is the default working directory. Chats using this environment pick up changes on their next turn. Removing a folder keeps its files.",
+  "workspaceMainDirectory": "Main folder",
+  "workspaceMakeMain": "Make main folder",
+  "workspaceAddDirectory": "Add folder",
+  "workspaceDirectoriesInvalid": "Check that each folder is available and listed only once.",
+  "workspaceDirectoriesChanged": "The folder list changed elsewhere. Reopen it to continue.",
+  "workspaceExecHosts": "Remote execution hosts",
+  "workspaceExecHostHint": "Run commands and access files on this host in new chats"
+}

@@ -1,6 +1,6 @@
 {
   "mcpAddTitle": "Add MCP server",
-  "mcpImport": "Import from Codex / Claude Code",
+  "mcpImport": "Import from other apps",
   "mcpOff": "Off",
   "mcpUnrecognized": "Unrecognized entry; edit it on the host",
   "mcpNotEditable": "A connector provides this server, so it can’t be edited here",
@@ -85,6 +85,7 @@
       }
     }
   },
+  "mcpImportHeld": "All MCP servers in this file have already been added",
   "mcpImportEmpty": "It holds no MCP servers",
   "mcpImportAction": "{count, plural, =0{Import} =1{Import 1} other{Import {count}}}",
   "@mcpImportAction": {

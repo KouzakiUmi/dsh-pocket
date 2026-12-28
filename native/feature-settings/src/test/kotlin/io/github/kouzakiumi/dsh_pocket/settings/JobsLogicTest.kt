@@ -45,12 +45,19 @@ class JobsLogicTest {
         val carrier = JobsFixture()
         carrier.frames = listOf(
             """{"jobs":[{"id":"ended","startedAt":200.0,"status":"completed"},
-                {"id":"a","startedAt":9},{"id":"b","status":"stopping","startedAt":90.0}]}""",
+                {"id":"hidden","attached":true},{"id":"a","startedAt":9},
+                {"id":"b","description":"Compile","label":"make","status":"stopping","startedAt":90.0}]}""",
             """{"jobs":[]}""",
         )
         val snapshots = mutableListOf<List<String>>()
         val client = JobsClient(PresetHost(carrier) { true }, "s")
-        client.watch { jobs -> snapshots.add(jobs.map { it.id }) }
+        client.watch { jobs ->
+            jobs.firstOrNull()?.let {
+                assertEquals("Compile", it.displayName)
+                assertEquals("make", it.label)
+            }
+            snapshots.add(jobs.map { it.id })
+        }
         assertEquals(listOf(listOf("b", "a", "ended"), emptyList()), snapshots)
         assertEquals("job/list", carrier.endpoint)
         assertEquals(Json.parseToJsonElement("""{"args":{"request":{"sessionId":"s"}}}"""), carrier.payload)
