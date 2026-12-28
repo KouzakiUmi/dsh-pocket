@@ -61,6 +61,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
     export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
     bash native/gradlew -p app/android :app:testArm64DebugUnitTest \
       --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProfilePatchMigrationTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DirectLaunchTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeLaunchRouteTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProotTempFilesTest' \
