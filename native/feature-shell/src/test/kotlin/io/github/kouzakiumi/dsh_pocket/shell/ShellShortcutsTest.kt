@@ -47,16 +47,54 @@ class ShellShortcutsTest {
     private val launcher = ComponentName(app, NativeMainActivity::class.java)
     private val privateEntry = ComponentName(app, ShellShortcutActivity::class.java)
 
-    @Test fun picturePinOnlyOpensTheAppWithoutAnActionOrAttachment() {
-        val intent = pictureShortcutEntry(app)
-        assertEquals("io.github.kouzakiumi.dsh_pocket.action.OPEN_APP", intent.action)
+    private val night = ComponentName(app.packageName, "io.github.kouzakiumi.dsh_pocket.LauncherNight")
+    private val oldPicture = Intent("io.github.kouzakiumi.dsh_pocket.action.OPEN_APP")
+        .setComponent(ComponentName(app.packageName, "io.github.kouzakiumi.dsh_pocket.shortcuts.EntryActivity"))
+
+    @Test fun picturePinUsesTheSameSingleLaunchAsTheAppIconWithoutAnActionOrAttachment() {
+        val intent = pictureShortcutEntry(night)
+        assertEquals(night, intent.component)
+        assertEquals(Intent.ACTION_MAIN, intent.action)
+        assertEquals(setOf(Intent.CATEGORY_LAUNCHER), intent.categories)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED, intent.flags)
         assertNull(intent.extras)
         assertNull(intent.data)
-        val forward = checkNotNull(ShellShortcuts.handoff(app, intent))
+        assertNull(ShellShortcuts.handoff(app, intent))
+        assertNull(ShellShortcuts.take(intent))
+        val forward = checkNotNull(ShellShortcuts.handoff(app, oldPicture))
         assertEquals(launcher, forward.component)
         assertNull(forward.extras)
         assertNull(ShellShortcuts.take(forward))
         assertNull(readShortcutPicture(app, android.net.Uri.parse("file:///private")))
+    }
+
+    @Test fun upgradeRewritesAnExistingPinOnceEvenOnTheSameAliasAndFollowsLaterIconChanges() {
+        val pin = ShortcutInfo.Builder(app, "picture:123").setActivity(night)
+            .setShortLabel("Custom").setIntent(oldPicture).build()
+        val update = checkNotNull(launcherShortcutUpdate(app, pin, night))
+        assertEquals(pin.id, update.id)
+        assertEquals(night, update.activity)
+        assertNull(update.shortLabel)
+        assertTrue(pictureShortcutEntry(night).filterEquals(update.intent))
+        assertNull(launcherShortcutUpdate(app, update, night))
+        val ink = ComponentName(app.packageName, "io.github.kouzakiumi.dsh_pocket.LauncherInk")
+        val next = checkNotNull(launcherShortcutUpdate(app, update, ink))
+        assertEquals(ink, next.activity)
+        assertEquals(ink, next.intent?.component)
+        assertNull(launcherShortcutUpdate(app, next, ink))
+    }
+
+    @Test fun changingIconsLeavesPrivateConversationIntentsAndUnrelatedPinsAlone() {
+        for (id in listOf("chat:known", "shell:recent:abc")) {
+            val chat = ShortcutInfo.Builder(app, id).setActivity(launcher)
+                .setIntent(ShellShortcuts.entry(app, ShellShortcut.Recent("remote.office", "known"))).build()
+            val patch = checkNotNull(launcherShortcutUpdate(app, chat, night))
+            assertEquals(night, patch.activity)
+            assertNull(patch.intent)
+            assertNull(launcherShortcutUpdate(app, chat, launcher))
+        }
+        val other = ShortcutInfo.Builder(app, "foreign").setActivity(launcher).setIntent(oldPicture).build()
+        assertNull(launcherShortcutUpdate(app, other, night))
     }
 
     @Test fun theAdaptiveLayerExtendsTheSameCropAroundTheMaskedPreview() {

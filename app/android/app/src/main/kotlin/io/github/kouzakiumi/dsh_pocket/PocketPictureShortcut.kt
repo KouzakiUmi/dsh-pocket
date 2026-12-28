@@ -20,9 +20,10 @@ internal suspend fun pinPictureShortcut(
     if (manager == null || !manager.isRequestPinShortcutSupported) return@withLauncherChange PicturePinResult.Unsupported
     require(bitmap.width == 432 && bitmap.height == 432)
     val name = PictureShortcuts.label(label)
+    val target = launcher.entry()
     val info = ShortcutInfo.Builder(app, PictureShortcuts.id(System.currentTimeMillis()))
-        .setActivity(launcher.entry())
-        .setIntent(pictureShortcutEntry(app))
+        .setActivity(target)
+        .setIntent(pictureShortcutEntry(target))
         .setShortLabel(name).setLongLabel(name)
         .setIcon(Icon.createWithAdaptiveBitmap(bitmap))
         .build()

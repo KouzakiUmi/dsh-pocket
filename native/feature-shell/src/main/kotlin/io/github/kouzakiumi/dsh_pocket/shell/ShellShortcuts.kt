@@ -20,11 +20,28 @@ private const val LegacyEntry = "io.github.kouzakiumi.dsh_pocket.shortcuts.Entry
 private const val LegacyAction = "io.github.kouzakiumi.dsh_pocket.action."
 private val updates = ShellShortcutUpdates()
 
-/** Picture pins use the private open-only entry, never a chat, pending draft or host. */
-fun pictureShortcutEntry(context: Context): Intent =
-    Intent(LegacyAction + "OPEN_APP").setComponent(ComponentName(context.packageName, LegacyEntry))
+/** Launch exactly like the app icon. A private trampoline creates a second task on HyperOS. */
+fun pictureShortcutEntry(launcher: ComponentName): Intent =
+    Intent.makeMainActivity(launcher).addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+    )
 
-/** Move mutable shortcuts without changing their private intents, names or pinned picture artwork. */
+/** Patch only the changed fields. The launcher owns the pinned picture, name and position. */
+internal fun launcherShortcutUpdate(app: Context, item: ShortcutInfo, target: ComponentName): ShortcutInfo? {
+    if (!item.isEnabled || item.isImmutable) return null
+    val picture = item.id.startsWith("picture:")
+    if (!picture && !item.id.startsWith("shell:") && !item.id.startsWith("chat:")) return null
+    val open = if (picture) pictureShortcutEntry(target) else null
+    val matches = open == null || item.intents?.singleOrNull()?.let {
+        it.filterEquals(open) && it.flags == open.flags && it.extras?.isEmpty != false
+    } == true
+    if (item.activity == target && matches) return null
+    return ShortcutInfo.Builder(app, item.id).setActivity(target).apply {
+        if (open != null) setIntent(open)
+    }.build()
+}
+
+/** Also upgrade existing picture pins when the launcher alias hasn't changed. */
 suspend fun <T> withLauncherChange(context: Context, change: ((ComponentName) -> Boolean) -> T): T =
     withContext(Dispatchers.IO) {
         val app = context.applicationContext
@@ -34,9 +51,7 @@ suspend fun <T> withLauncherChange(context: Context, change: ((ComponentName) ->
                 require(target.packageName == app.packageName)
                 val manager = checkNotNull(app.getSystemService(ShortcutManager::class.java))
                 val moved = (manager.dynamicShortcuts + manager.pinnedShortcuts).distinctBy { it.id }
-                    .filter { it.isEnabled && !it.isImmutable && it.activity != target }
-                    .filter { it.id.startsWith("shell:") || it.id.startsWith("chat:") || it.id.startsWith("picture:") }
-                    .map { ShortcutInfo.Builder(app, it.id).setActivity(target).build() }
+                    .mapNotNull { launcherShortcutUpdate(app, it, target) }
                 moved.isEmpty() || manager.updateShortcuts(moved)
             }
         }
