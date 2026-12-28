@@ -23,6 +23,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 
+/** Defaults shared by the code renderer and the theme editor's inherited swatches. */
+@Immutable
+class MistSyntaxPalette private constructor(dark: Boolean) {
+    val keyword = Color(if (dark) 0xFFC4ACF2L else 0xFF6A499BL)
+    val string = Color(if (dark) 0xFF97D2A2L else 0xFF336F43L)
+    val number = Color(if (dark) 0xFFF2BB8AL else 0xFF90561AL)
+    val comment = Color(if (dark) 0xFF868C97L else 0xFF636975L)
+    val function = Color(if (dark) 0xFF95BDF8L else 0xFF2C5CA3L)
+    val type = Color(if (dark) 0xFF85CFD8L else 0xFF006E77L)
+    val attribute = Color(if (dark) 0xFFECA4A9L else 0xFF97464FL)
+    val meta = Color(if (dark) 0xFFBFAF95L else 0xFF726042L)
+
+    companion object {
+        private val light = MistSyntaxPalette(false)
+        private val night = MistSyntaxPalette(true)
+        fun forBrightness(dark: Boolean) = if (dark) night else light
+    }
+}
+
 /** Optional syntax-highlighting colours supplied by a [ThemePack]. */
 @Immutable
 data class ThemeSyntaxColors(

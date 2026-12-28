@@ -640,14 +640,16 @@ internal fun MarkdownCodeBlock(
             System.nanoTime() / 1_000_000L,
         )
     }
-    LaunchedEffect(stream, block.code, block.language, block.closed, style.syntax, syntaxDark, diff) {
-        if (diff) return@LaunchedEffect
+    // A growing fence keeps a single settlement job until the active deadline changes.
+    LaunchedEffect(stream, stream.cooldownUntilMs, diff) {
+        if (diff || stream.cooldownUntilMs == 0L) return@LaunchedEffect
         while (true) {
             val remaining = stream.remainingCooldownMs(System.nanoTime() / 1_000_000L)
             if (remaining <= 0L) break
-            delay(remaining.coerceAtLeast(1L))
-            if (stream.flushDue(System.nanoTime() / 1_000_000L)) cooldownTick++
+            delay(remaining)
         }
+        // The first frame can itself have taken longer than the cooldown.
+        if (stream.flushDue(System.nanoTime() / 1_000_000L)) cooldownTick++
     }
 
     val surfaces = DshThemeTokens.surfaces

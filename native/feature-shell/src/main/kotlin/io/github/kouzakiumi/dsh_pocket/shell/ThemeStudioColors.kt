@@ -26,6 +26,7 @@ private class StudioSwatches(pack: ThemePack, dark: Boolean) {
     private val surface = applyThemePackSurfaces(
         if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent), pack, dark, blurEnabled = true)
     private val colors = applyThemePackColors(DshColors.forAccent(dark, accent), pack, dark)
+    private val syntax = MistSyntaxPalette.forBrightness(dark)
     private val send = pack.components.sendButtonStyle
     val custom = if (dark) pack.palette.dark else pack.palette.light
     operator fun get(key: String) = custom[key] ?: when (key) {
@@ -69,11 +70,12 @@ private class StudioSwatches(pack: ThemePack, dark: Boolean) {
             ThemeSendButtonStyle.outlined -> scheme.primary
             ThemeSendButtonStyle.primary -> scheme.onPrimary
         }
-        "syntaxKeyword" -> scheme.primary
-        "syntaxString" -> colors.success
-        "syntaxNumber" -> colors.warning
-        "syntaxComment" -> colors.textTertiary
-        "syntaxFunction" -> colors.info
+        "syntaxKeyword" -> syntax.keyword
+        "syntaxString" -> syntax.string
+        "syntaxNumber" -> syntax.number
+        "syntaxComment" -> syntax.comment
+        "syntaxFunction" -> syntax.function
+        "syntaxType" -> syntax.type
         else -> colors.codeWellFg
     }.toArgb()
 }
