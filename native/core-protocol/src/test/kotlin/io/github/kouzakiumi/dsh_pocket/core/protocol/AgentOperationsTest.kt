@@ -64,7 +64,25 @@ class AgentOperationsTest {
         assertEquals("auto", capabilities.mode)
         assertEquals("compact", capabilities.commands.single().name)
         assertTrue(capabilities.commandsDeclared)
+        assertFalse(capabilities.commandsPending)
         assertFalse(capabilities.questions || capabilities.queues)
+    }
+
+    @Test fun onlyAnExplicitPendingInventoryAllowsAColdStartRead() {
+        val pending = AgentSessionCapabilities.fromJson(json("""{"commands":[],"commandsDeclared":false}"""))
+        assertTrue(pending.commandsPending)
+        assertFalse(pending.commandsDeclared)
+        for (raw in listOf("{}", """{"commands":null}""", """{"commandsDeclared":"false"}""",
+            """{"commands":[{"name":42}]}""")) {
+            val unknown = AgentSessionCapabilities.fromJson(json(raw))
+            assertFalse(unknown.commandsPending)
+            assertFalse(unknown.commandsDeclared)
+        }
+        for (raw in listOf("""{"commands":[]}""", """{"commands":[],"commandsDeclared":true}""")) {
+            val withdrawn = AgentSessionCapabilities.fromJson(json(raw))
+            assertFalse(withdrawn.commandsPending)
+            assertTrue(withdrawn.commandsDeclared)
+        }
     }
 
     @Test fun commandInventoryDistinguishesPendingAndMalformedRepliesFromExplicitWithdrawal() {
