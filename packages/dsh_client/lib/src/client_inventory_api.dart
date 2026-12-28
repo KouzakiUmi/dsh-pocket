@@ -200,6 +200,7 @@ class ClientSlotOccupant {
     this.order = 0,
     this.label,
     this.official = false,
+    this.active = true,
   });
 
   /// Null without a package name.
@@ -214,6 +215,7 @@ class ClientSlotOccupant {
       order: asInt(map['order']) ?? 0,
       label: LocalizedText.fromJson(map['label']),
       official: map['official'] == true,
+      active: map['active'] != false,
     );
   }
 
@@ -228,6 +230,9 @@ class ClientSlotOccupant {
   /// As the bridge marked it; [ClientInventory] adds its own judgement.
   final bool official;
 
+  /// Whether this entry won its cell on the reporting client.
+  final bool active;
+
   ClientSlotOccupant copyWith({bool? official}) => ClientSlotOccupant(
     slot: slot,
     package: package,
@@ -235,6 +240,7 @@ class ClientSlotOccupant {
     order: order,
     label: label,
     official: official ?? this.official,
+    active: active,
   );
 }
 

@@ -74,14 +74,15 @@ class SeatInventory {
       occupancy: inventory.slots?.map(
         (slot, list) => MapEntry(slot, [
           for (final o in list)
-            SlotOccupant(
-              slot: slot,
-              package: o.package,
-              cell: o.cell,
-              order: o.order,
-              label: o.label?.resolve(locale),
-              official: o.official,
-            ),
+            if (o.active || (slot != Slots.modelOptions && slot != Slots.modelPane))
+              SlotOccupant(
+                slot: slot,
+                package: o.package,
+                cell: o.cell,
+                order: o.order,
+                label: o.label?.resolve(locale),
+                official: o.official,
+              ),
         ]),
       ),
       occupancyStale: inventory.occupancyStale,

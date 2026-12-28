@@ -94,6 +94,7 @@ List<WebPlace> pluginWebPlaces(
   final places = <WebPlace>{
     for (final MapEntry(key: slot, value: occupants) in occupancy.entries)
       if (!Slots.seated.contains(slot) &&
+          !(slot == Slots.modelPane && inventory.occupantsFor(Slots.modelOptions, package: package).isNotEmpty) &&
           !(overlaySeated && slot == Slots.shellOverlay) &&
           occupants.any((o) => o.package == package && !o.official))
         WebPlace.of(slot),

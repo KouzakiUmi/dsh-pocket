@@ -62,13 +62,24 @@ void main() {
     final book = IslandRecipeBook.parse(File('assets/islands/recipes.json').readAsStringSync());
 
     test('the shipped book reads', () {
-      expect(book.release, '0.2.2-rc.1');
+      expect(book.release, '0.4.0-rc.1');
       expect(book.officialSettings, containsAll(['general', 'models']));
       expect(book.recipeFor('settings.section')!.stretch, IslandStretch.scroller);
       expect(book.recipeFor('main')!.stretch, IslandStretch.child);
       expect(book.recipeFor('conversation.input.dock')!.forms, {IslandForm.panel});
       expect(book.recipeFor('shell.overlay')!.forms, {IslandForm.overlay});
       expect(book.labels['pluginsBack'], contains('返回插件'));
+    });
+
+    test('a model menu needs a real conversation and an identified option', () {
+      const slot = 'conversation.input.model.options';
+      expect(book.targetFor(_spec(slot, package: 'p', cell: 'opt')), isNull);
+      expect(book.targetFor(_spec(slot, session: 's', cell: 'opt')), isNull);
+      expect(book.targetFor(_spec(slot, session: 's', package: 'p')), isNull);
+      expect(book.targetFor(_spec(slot, session: 's', package: 'p', cell: 'opt')), {
+        'session': 's',
+        'then': {'modelMenu': true},
+      });
     });
 
     test('settings: official ids directly, third-party by label', () {

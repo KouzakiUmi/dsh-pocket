@@ -266,7 +266,38 @@
     return Array.prototype.slice.call(document.querySelectorAll('[data-slot="' + cssEscape(slot) + '"]'));
   }
 
+  // ModelSelect portals its menu to the document. The owner replaces the
+  // options list with a keyed pane and back, keeping the same aria-controls.
+  var MODEL_OPTIONS = 'conversation.input.model.options';
+  var MODEL_PANE = 'conversation.input.model.pane';
+
+  async function openModelMenu(session) {
+    var trigger = await waitFor(function () {
+      var buttons = document.querySelectorAll('[data-slot="conversation.input.model"] button[aria-haspopup="menu"]');
+      if (buttons.length !== 1 || buttons[0].disabled || storedSession() !== session) return null;
+      var owner = buttons[0].closest('[data-slot="conversation.input.model"]');
+      if (!owner || owner.getAttribute('data-plugin') !== '@deepseek-ai/dsh-client-ui-model-selection') return null;
+      return buttons[0];
+    }, 2000);
+    if (!trigger) return false;
+    st.modelTrigger = trigger;
+    if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+    return true;
+  }
+
+  function modelOutlet() {
+    var trigger = st.modelTrigger;
+    if (!trigger || !trigger.isConnected || storedSession() !== st.cfg.target.session) return null;
+    var menu = document.getElementById(trigger.getAttribute('aria-controls'));
+    if (!menu || !menu.hasAttribute('data-model-menu')) return null;
+    var pane = menu.querySelector('[data-slot="' + MODEL_PANE + '"]');
+    if (pane) return pane.getAttribute('data-plugin') === st.cfg.package && rendered(pane, 0) ? pane : null;
+    var options = menu.querySelector('[data-slot="' + MODEL_OPTIONS + '"]');
+    return options && rendered(options, 0) ? options : null;
+  }
+
   function findSlot(slot) {
+    if (slot === MODEL_OPTIONS) return modelOutlet();
     var all = outlets(slot);
     // Cordis draws one same-named outlet per business card. A page with
     // business keys must not show another card when this target is absent.
@@ -480,7 +511,8 @@
     }
     var slotEl = findSlot(cfg.slot);
     if (!slotEl) return false;
-    frame = frameFor(slotEl, cfg.stretch || 'scroller');
+    if (cfg.slot === MODEL_OPTIONS) frame = slotEl.closest('[data-model-menu]');
+    else frame = frameFor(slotEl, cfg.stretch || 'scroller');
     st.slotEl = slotEl;
     st.slotEls = [slotEl];
     st.frame = frame;
@@ -1250,6 +1282,7 @@
     step('web done');
     var then = target.then;
     if (!then) return true;
+    if (then.modelMenu) return openModelMenu(target.session);
     if (then.sidebar) return !!(await waitFor(function () { return findSlot('sidebar.footer.action'); }, 2500));
     if (then.settingsPlugin) return openSettingsPlugin(then.settingsPlugin);
     if (then.settings) return openSettingsSection(then.settings);
@@ -1538,13 +1571,20 @@
       st.phase = 'failed';
       return post({ t: 'error', slot: cfg.slot, code: 'boot', detail: 'no client' });
     }
-    var filtered = cfg.mode === 'overlay' || ['sidebar.footer.action', 'settings.plugins.tab', 'plugins.detail.section'].indexOf(cfg.slot) >= 0;
+    var filtered = cfg.slot === MODEL_OPTIONS || cfg.mode === 'overlay' || ['sidebar.footer.action', 'settings.plugins.tab', 'plugins.detail.section'].indexOf(cfg.slot) >= 0;
     if (filtered) {
       var bridge = await waitFor(function () { return window.__dshGoBridge; }, 2500);
       var allowed = false;
       try {
         allowed = !!(cfg.package && typeof cfg.cell === 'string' && bridge && bridge.filter && bridge.occupants &&
           bridge.filter(cfg.slot, [{ package: cfg.package, cell: cfg.cell }]) === true);
+        if (allowed && cfg.slot === MODEL_OPTIONS) {
+          // An option may open several panes. Their keys need not match its list id.
+          var panes = bridge.occupants(MODEL_PANE).filter(function (o) {
+            return o.active && !o.official && o.package === cfg.package;
+          });
+          allowed = bridge.filter(MODEL_PANE, panes) === true;
+        }
       } catch (e) {}
       if (!allowed) {
         st.phase = 'failed';
