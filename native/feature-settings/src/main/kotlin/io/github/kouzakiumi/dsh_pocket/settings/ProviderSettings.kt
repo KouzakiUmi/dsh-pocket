@@ -91,9 +91,7 @@ fun ProviderSettings(
         BackHandler(enabled = auxiliary || state.page != ProviderPage.List || state.busy, onBack = ::back)
         if (auxiliary) {
             AuxiliaryModelSettings(carrier, strings, currentHost, ::back) { changed() }
-            return@key
-        }
-        key(state.page, state.route) {
+        } else key(state.page, state.route) {
             when (state.page) {
                 ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null,
                     pending, { pending = ProviderEntry.List }, onAccount, account, ::back, { auxiliary = true })
@@ -104,7 +102,7 @@ fun ProviderSettings(
                 ProviderPage.Subscription -> ProviderSubscriptionPage(state, controller, strings, localSecrets != null, ::back)
             }
         }
-        if (discard) DshConfirmDialog(
+        if (!auxiliary && discard) DshConfirmDialog(
             title = strings.botsDiscardTitle, message = strings.pluginConfigUnsaved,
             confirmLabel = strings.botsDiscard, dismissLabel = strings.botsKeepEditing,
             onConfirm = { discard = false; controller.back() }, onDismiss = { discard = false },
