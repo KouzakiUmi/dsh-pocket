@@ -1014,7 +1014,8 @@ class AgentController(
                     val previous = it.capabilities
                     val next = pushedConfig(change(previous))
                     it.copy(capabilities = if (next.commandsDeclared) next else
-                        next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared))
+                        next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared,
+                            commandsPending = !previous.commandsDeclared && (next.commandsPending || previous.commandsPending)))
                 }
                 syncCommands(owner, publish = mutable.value.chat?.capabilities?.commands != chat.capabilities.commands ||
                     mutable.value.chat?.capabilities?.commandsDeclared != chat.capabilities.commandsDeclared)
@@ -1227,8 +1228,8 @@ class AgentController(
         syncCommands(owner)
         // Codex can miss both built-ins and skills if the first skills/list fails.
         // A single read can recover them even when no skills/changed event follows.
-        if (!attachment.capabilities.commandsDeclared &&
-            (session.backendId == "codex" || attachment.events.commandInventoryChanged())) {
+        val pendingCodex = session.backendId == "codex" && attachment.capabilities.commandsPending
+        if (!attachment.capabilities.commandsDeclared && (pendingCodex || attachment.events.commandInventoryChanged())) {
             mutable.value.chat?.let { refreshCommands(owner, it) }
         }
         early.forEach(::receive)
@@ -1430,7 +1431,7 @@ class AgentController(
                 return@launch // Keep the last inventory from this attachment.
             }
             if (current()) {
-                changeCapabilities(owner) { it.copy(commands = rows, commandsDeclared = true) }
+                changeCapabilities(owner) { it.copy(commands = rows, commandsDeclared = true, commandsPending = false) }
                 syncCommands(owner)
             }
         }

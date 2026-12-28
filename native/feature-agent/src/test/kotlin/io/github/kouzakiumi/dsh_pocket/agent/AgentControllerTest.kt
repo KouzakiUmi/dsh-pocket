@@ -369,16 +369,24 @@ class AgentControllerTest {
         assertTrue(chat.capabilities.commands.isEmpty())
     }
 
-    @Test fun codexReadsOnceAfterAnUndeclaredInventoryButRespectsAnExplicitEmptyList() {
+    @Test fun codexReadsOnceOnlyForAnExplicitlyPendingDirectoryAndRespectsOldHostsAndWithdrawals() {
         replies["commands"] = { """{"commands":[{"name":"review"}]}""" }
         open("codex")
+        assertEquals(0, ops("commands"))
+        assertFalse(chat.capabilities.commandsPending)
+        replies["open"] = { attachment("codex").replace("\"capabilities\":{}",
+            """"capabilities":{"commandsDeclared":false,"commands":[]}""") }
+        controller.startNew("codex")
         assertEquals(1, ops("commands"))
         assertEquals("review", chat.capabilities.commands.single().name)
-        replies["commands"] = { throw DshRemoteException("agent-backends/unsupported", "older host") }
-        open("codex")
+        assertTrue(chat.capabilities.commandsDeclared)
+        assertFalse(chat.capabilities.commandsPending)
+        replies["commands"] = { throw DshRemoteException("agent-backends/unavailable", "skills not ready") }
+        controller.startNew("codex")
         assertEquals(2, ops("commands"))
         assertEquals(AgentConnection.Connected, chat.connection)
         assertFalse(chat.capabilities.commandsDeclared)
+        assertTrue(chat.capabilities.commandsPending)
         replies["open"] = { attachment("codex").replace("\"capabilities\":{}", """"capabilities":{"commands":[]}""") }
         controller.startNew("codex")
         assertEquals(2, ops("commands"))
