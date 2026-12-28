@@ -433,6 +433,29 @@ class AgentActivityScreenTest {
         assertEquals(2, calls("task-output").size)
     }
 
+    @Test fun aLiveChildFoldsItsOwnCompletedProcessWithoutClosingTheParentTurn() {
+        show(
+            """$lane,{"type":"turn.start","turn":1},
+                {"type":"turn.start","turn":1,"parentCallId":"call"},
+                {"type":"tool.call","name":"read","callId":"check","parentCallId":"call"},
+                {"type":"tool.result","callId":"check","text":"done","parentCallId":"call"},
+                {"type":"assistant.message","attemptId":"end","parentCallId":"call","blocks":[{"type":"text","text":"child answer"}]}""",
+            """"subagents":true,"subagentHistory":true""",
+        )
+        click(AgentActivityTags.Lanes)
+        click(AgentActivityTags.lane("call"))
+        node("chat_item-tcheck-tool").assertExists()
+        compose.runOnIdle { host.emit("""{"type":"turn.end","turn":1,"parentCallId":"call"}""") }
+        val process = node("chat-disclosure-fold:turn:1:tcheck")
+        process.assertExists()
+        node("chat_item-tcheck-tool").assertDoesNotExist()
+        compose.onNodeWithText("child answer").assertExists()
+        process.performClick()
+        node("chat_item-tcheck-tool").assertExists()
+        assertEquals(0, calls("subagent-history").size)
+        compose.runOnIdle { assertEquals(null, host.controller.state.value.chat!!.timeline.turns.single().endSeq) }
+    }
+
     @Test fun liveSubagentHasItsOwnTranscriptAndAConfirmedStopOnlyNamesIt() {
         host.replies["subagent-stop"] = { """{"stopped":true}""" }
         show(

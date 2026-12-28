@@ -287,6 +287,39 @@ class AgentActivityTest {
         )
     }
 
+    @Test fun lanePrependCompletesOnlyRealBoundariesAndDoesNotRepeatTheLiveRelay() {
+        val newest = AgentSubagentPage(listOf(
+            json("""{"type":"assistant.message","attemptId":"saved","blocks":[{"type":"text","text":"answer"}]}"""),
+            json("""{"type":"turn.end","turn":2}"""),
+            json("""{"type":"user.message","id":"shared","text":"again"}"""),
+            json("""{"type":"user.message","id":"separate","text":"again"}"""),
+        ))
+        val partial = AgentLaneHistory().prepend(newest)
+        assertTrue(partial.turns.isEmpty())
+        val history = partial.prepend(AgentSubagentPage(listOf(
+            json("""{"type":"turn.start","turn":2}"""),
+            json("""{"type":"tool.call","name":"read","callId":"old"}"""),
+            json("""{"type":"tool.result","callId":"old","text":"done"}"""),
+        )))
+        assertEquals("completed", history.turns.single().reason)
+        val root = AgentTimeline()
+        root.apply(listOf(
+            json(child),
+            json("""{"type":"turn.start","turn":2,"parentCallId":"c"}"""),
+            json("""{"type":"user.message","id":"shared","text":"again","parentCallId":"c"}"""),
+        ))
+        val snapshot = root.snapshot()
+        val active = snapshot.lanes.single()
+        assertTrue(snapshot.turns.isEmpty())
+        assertNull(active.turns.single().endSeq)
+        assertEquals(history.turns.single().startSeq, active.turns.single().startSeq)
+        assertEquals(listOf("separate"), history.before(active.items).filterIsInstance<UserChatItem>().map { it.requestId })
+        assertEquals(4, history.items.size)
+        root.apply(listOf(json("""{"type":"turn.end","turn":2,"parentCallId":"c","reason":{"kind":"error"}}""")))
+        assertEquals("error", root.snapshot().lanes.single().turns.single().reason)
+        assertNull(active.turns.single().endSeq)
+    }
+
     @Test fun historyIsReadInOrderAndAReusedCallCannotAcceptAnOldPageOrStop(): Unit = runBlocking {
         openSession(child)
         activity.open(chat, AgentPanel.Lane(lane.ref))

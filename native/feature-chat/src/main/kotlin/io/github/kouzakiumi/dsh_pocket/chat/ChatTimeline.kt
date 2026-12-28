@@ -216,9 +216,10 @@ fun ChatTimeline(
     }
     val artifacts = page.artifacts
     val ends = artifacts?.ends.orEmpty()
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, page.header != null, slices) {
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, layout?.saved,
+        expanded, ends, cards, page.header != null, slices) {
         timelineRows(page.items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value, ends, cards, withHistory = page.header != null, slices = slices)
+            expanded.toSet(), batch.value, ends, cards, withHistory = page.header != null, slices = slices, saved = layout?.saved)
     }
     val keys = display.keys
     val arrivals = remember(state, source, display) {
