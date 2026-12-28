@@ -390,7 +390,8 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     suspend fun commands(key: String): List<AgentCommand> =
-        session("commands", key).agentObjectOrEmpty().agentArray("commands").map { AgentCommand.fromJson(it) }
+        session("commands", key).agentObjectOrEmpty().agentCommands()
+            ?: throw DshProtocolException("agent-backends: command inventory unavailable")
 
     private suspend fun open(
         backend: String,
