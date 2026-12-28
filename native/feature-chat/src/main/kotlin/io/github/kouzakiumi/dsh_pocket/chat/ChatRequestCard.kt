@@ -22,6 +22,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +63,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
-import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowForChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatAction
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskDontShowAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCustomAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCustomAnswerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDecline
@@ -78,6 +80,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonLater
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewTimerAlarmSeconds
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiTimerPause
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
@@ -93,6 +97,48 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** SharedPreferences key used by Flutter `PrefsRiskNoticeStore` (unprefixed logical key). */
+internal const val RISK_SILENCE_PREFS_KEY = "risk_notice.silenced"
+private const val CHAT_REQUEST_BUSY_TIMEOUT_MS = 15_000L
+private const val ALLOW_FOR_CHAT_RISK_ID = "chat.allow-for-chat"
+
+/** Stores medium-risk notice silencing; every-time (high) notices never use this store. */
+public interface RiskSilenceStore {
+    public fun isSilenced(id: String): Boolean
+    public fun silence(id: String)
+}
+
+private class PrefsRiskSilenceStore(private val prefs: PrefsStore) : RiskSilenceStore {
+    override fun isSilenced(id: String): Boolean =
+        runCatching { isRiskSilenced(prefs.stringList(RISK_SILENCE_PREFS_KEY), id) }.getOrDefault(false)
+
+    override fun silence(id: String) {
+        runCatching {
+            prefs.putStringList(RISK_SILENCE_PREFS_KEY, nextSilencedRiskIds(prefs.stringList(RISK_SILENCE_PREFS_KEY), id))
+        }
+    }
+}
+
+internal fun isRiskSilenced(stored: List<String>?, id: String): Boolean = stored?.contains(id) == true
+
+internal fun nextSilencedRiskIds(stored: List<String>?, id: String): List<String> =
+    (stored.orEmpty() + id).toSet().sorted()
+
+internal enum class ChatRequestBusy { Reject, AllowOnce, Pass, AllowForChat, SubmitQuestion, DeclineQuestion }
+
+@Composable
+private fun RequestButtonContent(busyHere: Boolean, label: String, indicatorColor: Color) {
+    if (busyHere) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(16.dp).testTag("chat_request_busy"),
+            strokeWidth = 2.dp,
+            color = indicatorColor,
+        )
+    } else {
+        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /**
  * Pure Compose approval / user-question card styled with [DshThemeTokens].
@@ -119,17 +165,52 @@ fun ChatRequestCard(
     onHold: (suspend () -> Boolean)? = null,
     watchTimeout: ((QuestionTimeoutListener) -> Closeable?)? = null,
     claimWait: ((QuestionTimeoutListener) -> Closeable?)? = null,
+    busyResetToken: Any? = null,
+    riskSilenceStore: RiskSilenceStore? = null,
 ) {
     val currentOnRespond by rememberUpdatedState(onRespond)
+    val context = LocalContext.current
+    val riskStore = riskSilenceStore ?: remember(context) {
+        PrefsRiskSilenceStore(FlutterSharedPrefsStore(context.applicationContext))
+    }
     key(request) {
+        var busy by remember(request) { mutableStateOf(false) }
+        var busyKind by remember(request) { mutableStateOf<ChatRequestBusy?>(null) }
+        // Failure (statusError) or connectivity change releases local busy so the person can retry.
+        LaunchedEffect(busyResetToken, enabled) {
+            busy = false
+            busyKind = null
+        }
+        LaunchedEffect(busy) {
+            if (!busy) return@LaunchedEffect
+            delay(CHAT_REQUEST_BUSY_TIMEOUT_MS)
+            busy = false
+            busyKind = null
+        }
+        fun trigger(kind: ChatRequestBusy, action: () -> Unit) {
+            if (!enabled || busy) return
+            busy = true
+            busyKind = kind
+            try {
+                action()
+            } catch (error: Throwable) {
+                busy = false
+                busyKind = null
+                throw error
+            }
+        }
+        val interactive = enabled && !busy
         when (val event = request.event) {
             is ApprovalRequestedEvent -> ApprovalRequestCardBody(
                 request = event.request,
                 strings = strings,
                 passLabel = passLabel,
                 onAllowForChat = onAllowForChat,
-                enabled = enabled,
-                onRespond = { outcome -> if (enabled) currentOnRespond(outcome) },
+                enabled = interactive,
+                busyKind = busyKind,
+                onTrigger = ::trigger,
+                riskStore = riskStore,
+                onRespond = { outcome -> if (interactive) currentOnRespond(outcome) },
                 modifier = modifier,
             )
             is UserQuestionRequestedEvent -> QuestionRequestCardBody(
@@ -137,8 +218,10 @@ fun ChatRequestCard(
                 onEdit = onQuestionEdit,
                 request = event.request,
                 strings = strings,
-                enabled = enabled,
-                onRespond = { outcome -> if (enabled) currentOnRespond(outcome) },
+                enabled = interactive,
+                busyKind = busyKind,
+                onTrigger = ::trigger,
+                onRespond = { outcome -> if (interactive) currentOnRespond(outcome) },
                 modifier = modifier,
                 draftStore = draftStore,
                 onHold = onHold,
@@ -157,6 +240,9 @@ private fun ApprovalRequestCardBody(
     passLabel: String,
     onAllowForChat: (() -> Unit)?,
     enabled: Boolean,
+    busyKind: ChatRequestBusy?,
+    onTrigger: (ChatRequestBusy, () -> Unit) -> Unit,
+    riskStore: RiskSilenceStore,
     onRespond: (HostOutcome) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -241,7 +327,7 @@ private fun ApprovalRequestCardBody(
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.md),
             ) {
                 OutlinedButton(
-                    onClick = { onRespond(HostOutcome.Reject) },
+                    onClick = { onTrigger(ChatRequestBusy.Reject) { onRespond(HostOutcome.Reject) } },
                     enabled = enabled,
                     shape = DshShapeTokens.radiusMd,
                     modifier = Modifier
@@ -250,10 +336,10 @@ private fun ApprovalRequestCardBody(
                         .testTag("chat_request_reject"),
                     contentPadding = PaddingValues(horizontal = DshSpace.md),
                 ) {
-                    Text(text = strings.chatDecline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RequestButtonContent(busyKind == ChatRequestBusy.Reject, strings.chatDecline, scheme.primary)
                 }
                 Button(
-                    onClick = { onRespond(HostOutcome.AllowOnce) },
+                    onClick = { onTrigger(ChatRequestBusy.AllowOnce) { onRespond(HostOutcome.AllowOnce) } },
                     enabled = enabled,
                     shape = DshShapeTokens.radiusMd,
                     modifier = Modifier
@@ -262,36 +348,108 @@ private fun ApprovalRequestCardBody(
                         .testTag("chat_request_allow_once"),
                     contentPadding = PaddingValues(horizontal = DshSpace.md),
                 ) {
-                    Text(text = strings.chatAllowOnce, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RequestButtonContent(
+                        busyKind == ChatRequestBusy.AllowOnce || busyKind == ChatRequestBusy.AllowForChat,
+                        strings.chatAllowOnce,
+                        scheme.onPrimary,
+                    )
                 }
             }
 
             if (onAllowForChat != null) {
-                var confirm by remember(request, enabled) { mutableStateOf(false) }
+                var riskOpen by remember(request) { mutableStateOf(false) }
+                var silence by remember(request) { mutableStateOf(true) }
+                LaunchedEffect(busyKind) { if (busyKind != null) riskOpen = false }
+                val noticeId = ALLOW_FOR_CHAT_RISK_ID
+                val noticeTitle = strings.riskAllowForChatTitle
+                val noticeBody = strings.riskAllowForChatBody
+                val noticeAction = strings.riskAllowForChatAction
                 TextButton(
-                    onClick = { confirm = true }, enabled = enabled,
+                    onClick = {
+                        if (!enabled) return@TextButton
+                        val silenced = runCatching { riskStore.isSilenced(noticeId) }.getOrDefault(false)
+                        if (silenced) onTrigger(ChatRequestBusy.AllowForChat) { onAllowForChat() }
+                        else riskOpen = true
+                    },
+                    enabled = enabled,
                     modifier = Modifier.align(Alignment.CenterHorizontally).testTag("approval-allow-chat"),
                 ) { Text(strings.chatAllowForChat, color = scheme.onSurfaceVariant) }
-                if (confirm) DshHoldToConfirmDialog(
-                    strings.riskAllowForChatTitle, strings.riskAllowForChatBody,
-                    strings.riskAllowForChatAction, strings.riskAllowForChatAction, strings.commonCancel,
-                    onConfirm = {
-                        if (enabled && confirm) onAllowForChat()
-                        confirm = false
-                    }, onDismiss = { confirm = false },
-                    guide = GuideTopic.AllowForChat to strings.riskAskAi,
-                )
+                if (riskOpen) {
+                    DshBottomSheet(
+                        onDismissRequest = { riskOpen = false },
+                        title = noticeTitle,
+                        closeContentDescription = strings.commonClose,
+                        showDragHandle = false,
+                    ) {
+                        Text(
+                            text = noticeBody,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = DshSpace.gutter),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = DshSpace.md, start = DshSpace.gutter - 7.dp, end = DshSpace.gutter)
+                                .toggleable(
+                                    value = silence,
+                                    enabled = enabled,
+                                    role = Role.Checkbox,
+                                    onValueChange = { silence = it },
+                                )
+                                .testTag("chat-risk-silence"),
+                        ) {
+                            Checkbox(
+                                checked = silence,
+                                onCheckedChange = null,
+                                enabled = enabled,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = strings.riskDontShowAgain,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (!enabled) return@Button
+                                if (silence) runCatching { riskStore.silence(noticeId) }
+                                riskOpen = false
+                                onTrigger(ChatRequestBusy.AllowForChat) { onAllowForChat() }
+                            },
+                            enabled = enabled,
+                            shape = DshShapeTokens.radiusMd,
+                            modifier = Modifier
+                                .padding(horizontal = DshSpace.gutter, vertical = DshSpace.md)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("chat-risk-confirm"),
+                        ) {
+                            Text(text = noticeAction, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            AskGuideLink(
+                                topic = GuideTopic.AllowForChat,
+                                label = strings.riskAskAi,
+                                dismiss = { riskOpen = false },
+                            )
+                        }
+                    }
+                }
             } else Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 TextButton(
-                    onClick = { onRespond(HostOutcome.Pass) },
+                    onClick = { onTrigger(ChatRequestBusy.Pass) { onRespond(HostOutcome.Pass) } },
                     enabled = enabled,
                     modifier = Modifier.testTag("chat_request_pass"),
                     colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurfaceVariant),
                 ) {
-                    Text(text = passLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RequestButtonContent(busyKind == ChatRequestBusy.Pass, passLabel, scheme.primary)
                 }
             }
         }
@@ -305,6 +463,8 @@ private fun QuestionRequestCardBody(
     request: UserQuestionRequest,
     strings: L10n,
     enabled: Boolean,
+    busyKind: ChatRequestBusy?,
+    onTrigger: (ChatRequestBusy, () -> Unit) -> Unit,
     onRespond: (HostOutcome) -> Unit,
     modifier: Modifier = Modifier,
     draftStore: QuestionDraftStore?,
@@ -377,7 +537,7 @@ private fun QuestionRequestCardBody(
     }
 
     fun launchHold() {
-        if (isWaitOrTimed) return
+        if (isWaitOrTimed || !enabled) return
         val hold = currentOnHold ?: return
         val started = QuestionDeadlineLogic.beginHold(deadlineState) ?: return
         deadlineState = started
@@ -431,7 +591,7 @@ private fun QuestionRequestCardBody(
                 if (left != null && left > 0L) {
                     TextButton(
                         onClick = { launchHold() },
-                        enabled = onHold != null && !deadlineState.holding,
+                        enabled = enabled && onHold != null && !deadlineState.holding,
                         modifier = Modifier.testTag("chat_request_question_pause"),
                     ) {
                         Text(
@@ -479,7 +639,7 @@ private fun QuestionRequestCardBody(
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.md),
             ) {
                 OutlinedButton(
-                    onClick = { onRespond(HostOutcome.RejectQuestion.declined()) },
+                    onClick = { onTrigger(ChatRequestBusy.DeclineQuestion) { onRespond(HostOutcome.RejectQuestion.declined()) } },
                     enabled = enabled,
                     shape = DshShapeTokens.radiusMd,
                     modifier = Modifier
@@ -488,12 +648,12 @@ private fun QuestionRequestCardBody(
                         .testTag("chat_request_question_decline"),
                     contentPadding = PaddingValues(horizontal = DshSpace.md),
                 ) {
-                    Text(text = strings.chatDeclineQuestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RequestButtonContent(busyKind == ChatRequestBusy.DeclineQuestion, strings.chatDeclineQuestion, scheme.primary)
                 }
                 Button(
                     onClick = {
                         val outcome = ChatRequestLogic.buildAnswers(request, drafts)
-                        if (outcome != null) onRespond(outcome)
+                        if (outcome != null) onTrigger(ChatRequestBusy.SubmitQuestion) { onRespond(outcome) }
                     },
                     enabled = enabled && complete,
                     shape = DshShapeTokens.radiusMd,
@@ -503,7 +663,7 @@ private fun QuestionRequestCardBody(
                         .testTag("chat_request_question_submit"),
                     contentPadding = PaddingValues(horizontal = DshSpace.md),
                 ) {
-                    Text(text = strings.chatSubmit, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RequestButtonContent(busyKind == ChatRequestBusy.SubmitQuestion, strings.chatSubmit, scheme.onPrimary)
                 }
             }
         }

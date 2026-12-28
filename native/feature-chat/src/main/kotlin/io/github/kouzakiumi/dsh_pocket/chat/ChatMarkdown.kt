@@ -85,7 +85,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeBulletStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeBlockStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeHeaderStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeadingStyle
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMermaidChart
@@ -629,8 +628,25 @@ internal fun MarkdownCodeBlock(
             color = colors.codeWellFg,
         ),
     )
-    val highlighted = remember(block.code, block.language, style.syntax, colors.codeWellFg) {
-        if (diff) AnnotatedString("") else highlightCodeSimple(block.code, style.syntax)
+    val stream = remember { CodeStreamHighlight() }
+    val syntaxDark = DshThemeTokens.isDark
+    var cooldownTick by remember { mutableIntStateOf(0) }
+    val highlighted = if (diff) AnnotatedString("") else {
+        // Read the tick so cooldown settlement recomposes; prefix reuse happens synchronously in render.
+        cooldownTick
+        stream.render(
+            block.code, block.language, style.syntax, syntaxDark, block.closed,
+            System.nanoTime() / 1_000_000L,
+        )
+    }
+    LaunchedEffect(stream, block.code, block.language, block.closed, style.syntax, syntaxDark, diff) {
+        if (diff) return@LaunchedEffect
+        while (true) {
+            val remaining = stream.remainingCooldownMs(System.nanoTime() / 1_000_000L)
+            if (remaining <= 0L) break
+            delay(remaining.coerceAtLeast(1L))
+            if (stream.flushDue(System.nanoTime() / 1_000_000L)) cooldownTick++
+        }
     }
 
     val surfaces = DshThemeTokens.surfaces
@@ -739,79 +755,6 @@ internal fun MarkdownCodeBlock(
                 softWrap = wrap,
                 modifier = codeModifier,
             )
-        }
-    }
-}
-
-private val CODE_KEYWORDS = setOf(
-    "fun", "val", "var", "class", "object", "interface", "return", "if", "else", "when", "for", "while",
-    "import", "package", "def", "const", "let", "function", "async", "await", "try", "catch", "finally",
-    "true", "false", "null", "final", "void", "struct", "enum", "sealed", "data", "private", "internal",
-)
-
-/** Fast linear single-pass highlighter (no regex backtracking) using theme pack syntax tokens. */
-private fun highlightCodeSimple(code: String, syntax: ThemeSyntaxColors?): AnnotatedString {
-    if (syntax == null || code.length > 20_000) return AnnotatedString(code)
-    return buildAnnotatedString {
-        var i = 0
-        val n = code.length
-        while (i < n) {
-            val c = code[i]
-            // Line comments (// or #)
-            if ((c == '/' && i + 1 < n && code[i + 1] == '/') || (c == '#' && (i == 0 || code[i - 1] == '\n'))) {
-                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
-                val comment = code.substring(i, end)
-                if (syntax.comment != null) withStyle(SpanStyle(color = syntax.comment!!)) { append(comment) }
-                else append(comment)
-                i = end
-                continue
-            }
-            // String literals
-            if (c == '"' || c == '\'') {
-                var end = i + 1
-                while (end < n) {
-                    if (code[end] == '\\') {
-                        end += 2
-                        continue
-                    }
-                    if (code[end] == c) {
-                        end++
-                        break
-                    }
-                    if (code[end] == '\n') break
-                    end++
-                }
-                val lit = code.substring(i, end.coerceAtMost(n))
-                if (syntax.string != null) withStyle(SpanStyle(color = syntax.string!!)) { append(lit) }
-                else append(lit)
-                i = end.coerceAtMost(n)
-                continue
-            }
-            // Numbers
-            if (c.isDigit() && (i == 0 || !code[i - 1].isLetterOrDigit())) {
-                var end = i
-                while (end < n && (code[end].isDigit() || code[end] == '.' || code[end] == '_')) end++
-                val num = code.substring(i, end)
-                if (syntax.number != null) withStyle(SpanStyle(color = syntax.number!!)) { append(num) }
-                else append(num)
-                i = end
-                continue
-            }
-            // Identifiers / keywords
-            if (c.isLetter() || c == '_') {
-                var end = i
-                while (end < n && (code[end].isLetterOrDigit() || code[end] == '_')) end++
-                val word = code.substring(i, end)
-                if (word in CODE_KEYWORDS && syntax.keyword != null) {
-                    withStyle(SpanStyle(color = syntax.keyword!!, fontWeight = FontWeight.Medium)) { append(word) }
-                } else {
-                    append(word)
-                }
-                i = end
-                continue
-            }
-            append(c)
-            i++
         }
     }
 }

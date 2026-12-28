@@ -21,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +45,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeTurnDivider
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
@@ -53,6 +60,25 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
+import java.io.Closeable
+
+/** Host request callbacks needed to render approvals/questions inline in the timeline. */
+public class ChatTimelineRequestActions(
+    public val requests: List<PendingHostRequest>,
+    public val continued: List<ContinuedQuestion>,
+    public val enabled: Boolean,
+    public val strings: L10n,
+    public val draftStore: QuestionDraftStore? = null,
+    public val onQuestionEdit: (PendingHostRequest) -> Unit = {},
+    public val onAllowForChat: ((PendingHostRequest) -> Unit)? = null,
+    public val onRespond: (PendingHostRequest, HostOutcome) -> Unit,
+    public val onAnswerContinued: (ContinuedQuestion, List<QuestionAnswer>) -> Unit = { _, _ -> },
+    public val onHold: (suspend (PendingHostRequest) -> Boolean)? = null,
+    public val watchTimeout: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
+    public val claimWait: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
+    public val busyResetToken: Any? = null,
+)
 
 /** Caller-supplied copy. No user-visible string is hard-coded in the timeline. */
 data class ChatTimelineLabels(
@@ -142,6 +168,9 @@ fun ChatTimeline(
     peerSelf: String = "dsh",
     historyHeader: (@Composable () -> Unit)? = null,
     backgroundTasks: List<NativeBackgroundTask> = emptyList(),
+    requestActions: ChatTimelineRequestActions? = null,
+    pendingPrompts: List<ChatPendingPrompt> = emptyList(),
+    pendingHandlers: ChatPendingPromptHandlers? = null,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -224,6 +253,9 @@ fun ChatTimeline(
     val style = DshThemeTokens.style
     val turnDivider = style.components.turnDivider
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    val attachedApprovalIds = remember(page.items) {
+        page.items.filterIsInstance<ToolChatItem>().mapNotNull { it.pendingApproval?.eventId }.toSet()
+    }
     TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
         LazyColumn(
             modifier = modifier
@@ -336,6 +368,23 @@ fun ChatTimeline(
                                 onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                             )
                         }
+                        if (requestActions != null && item is ToolChatItem && item.pendingApproval != null &&
+                            row.disclosure == null && row.peerTalk == null && row.changes == null &&
+                            row.cardOnly == null && row.artifactEnd == null
+                        ) {
+                            val pendingEventId = item.pendingApproval?.eventId
+                            val ticket = requestActions.requests.firstOrNull { candidate ->
+                                (candidate.event as? ApprovalRequestedEvent)?.request?.eventId == pendingEventId
+                            }
+                            if (ticket != null) {
+                                Column(
+                                    Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 4.dp).testTag("chat-attached-approval"),
+                                ) {
+                                    InlineRequestCard(ticket, requestActions)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -343,8 +392,98 @@ fun ChatTimeline(
                 contentType = { _, _ -> "job-notice" }) { _, task ->
                 ChatBackgroundTask(task, labels) { state.holdExpansion() }
             }
+            if (requestActions != null) {
+                val orphans = remember(requestActions.requests, attachedApprovalIds) {
+                    requestActions.requests.filter { ticket ->
+                        val event = ticket.event as? ApprovalRequestedEvent
+                        event != null && event.request.eventId !in attachedApprovalIds
+                    }
+                }
+                val questionRequests = remember(requestActions.requests) {
+                    requestActions.requests.filter { it.event is UserQuestionRequestedEvent }
+                }
+                itemsIndexed(
+                    orphans,
+                    key = { _, ticket -> "inline-approval-${ticket.eventId}" },
+                    contentType = { _, _ -> "inline-approval" },
+                ) { _, ticket ->
+                    Column(
+                        Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
+                            .padding(top = DshSpace.md).testTag("chat-inline-request"),
+                    ) {
+                        key(ticket) { InlineRequestCard(ticket, requestActions) }
+                    }
+                }
+                itemsIndexed(
+                    questionRequests,
+                    key = { _, ticket -> "inline-question-${ticket.eventId}" },
+                    contentType = { _, _ -> "inline-question" },
+                ) { _, ticket ->
+                    Column(
+                        Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
+                            .padding(top = DshSpace.md).testTag("chat-inline-request"),
+                    ) {
+                        key(ticket) { InlineRequestCard(ticket, requestActions) }
+                    }
+                }
+                itemsIndexed(
+                    requestActions.continued,
+                    key = { index, continued -> "inline-continued-${continued.callId}-$index" },
+                    contentType = { _, _ -> "inline-continued" },
+                ) { _, continued ->
+                    Column(
+                        Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
+                            .padding(top = DshSpace.md).testTag("chat-inline-continued"),
+                    ) {
+                        key(continued) { InlineContinuedCard(continued, requestActions) }
+                    }
+                }
+            }
+            itemsIndexed(
+                pendingPrompts,
+                key = { index, prompt -> "pending-prompt-${prompt.key}-$index" },
+                contentType = { _, _ -> "pending-prompt" },
+            ) { _, prompt ->
+                Column(
+                    Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
+                        .padding(top = DshSpace.inTurn),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    PendingPromptBubble(prompt = prompt, handlers = pendingHandlers, labels = labels)
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun InlineRequestCard(ticket: PendingHostRequest, actions: ChatTimelineRequestActions) {
+    val hold = actions.onHold
+    val watch = actions.watchTimeout
+    val claim = actions.claimWait
+    ChatRequestCard(
+        request = ticket,
+        strings = actions.strings,
+        enabled = actions.enabled,
+        onQuestionEdit = { actions.onQuestionEdit(ticket) },
+        onAllowForChat = actions.onAllowForChat?.let { allow -> { allow(ticket) } },
+        onRespond = { outcome -> actions.onRespond(ticket, outcome) },
+        draftStore = actions.draftStore,
+        onHold = if (hold != null) ({ hold(ticket) }) else null,
+        watchTimeout = if (watch != null) ({ listener -> watch(ticket, listener) }) else null,
+        claimWait = if (claim != null) ({ listener -> claim(ticket, listener) }) else null,
+        busyResetToken = actions.busyResetToken,
+    )
+}
+
+@Composable
+private fun InlineContinuedCard(continued: ContinuedQuestion, actions: ChatTimelineRequestActions) {
+    ContinuedQuestionCard(
+        question = continued,
+        strings = actions.strings,
+        enabled = actions.enabled,
+        onAnswer = { answers -> actions.onAnswerContinued(continued, answers) },
+    )
 }
 
 @Composable

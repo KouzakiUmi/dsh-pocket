@@ -6,21 +6,34 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -31,8 +44,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeAssistantStyle
@@ -183,5 +198,154 @@ internal fun AssistantSurface(modifier: Modifier, content: @Composable () -> Uni
         }
     } else {
         Box(decoration) { content() }
+    }
+}
+
+/** Inline queue prompt published by the integrator (ChatQueue) for transcript bubbles. */
+public data class ChatPendingPrompt(
+    val key: String,
+    val promptId: String,
+    val text: String,
+    val attachments: List<String> = emptyList(),
+    val label: String,
+    val failed: Boolean = false,
+    val canSendNow: Boolean = false,
+    val sendNowLabel: String = "",
+    val canSteer: Boolean = false,
+    val steerLabel: String = "",
+    val canWithdraw: Boolean = false,
+    val withdrawLabel: String = "",
+    val canEditFailed: Boolean = false,
+    val editFailedLabel: String = "",
+    val actionsEnabled: Boolean = true,
+)
+
+public class ChatPendingPromptHandlers(
+    val onSendNow: (String) -> Unit,
+    val onSteer: (String) -> Unit,
+    val onWithdraw: (String) -> Unit,
+    val onEditFailed: (String) -> Unit,
+)
+
+/**
+ * Per-conversation presentation bridge from composer/header slots into the chat overlay.
+ * Each field has exactly one writer (ChatQueue owns pendingPrompts/pendingHandlers,
+ * SessionHeaderAgents owns composerBanners) and clears only its own field on dispose.
+ */
+public class ChatInlineBridge {
+    public var pendingPrompts: List<ChatPendingPrompt> by mutableStateOf(emptyList())
+    public var pendingHandlers: ChatPendingPromptHandlers? by mutableStateOf(null)
+    public var composerBanners: (@Composable () -> Unit)? by mutableStateOf(null)
+}
+
+public val LocalChatInlineBridge = compositionLocalOf<ChatInlineBridge?> { null }
+
+/** Optimistic / queued user bubble with Flutter UserBubble._PendingMeta status and actions below. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PendingPromptBubble(
+    prompt: ChatPendingPrompt,
+    handlers: ChatPendingPromptHandlers?,
+    labels: ChatTimelineLabels,
+    modifier: Modifier = Modifier,
+) {
+    val style = DshThemeTokens.style
+    val muted = DshThemeTokens.colors.textTertiary
+    val visible = remember(prompt.text) { withoutAppNotes(prompt.text) }
+    val body = remember(visible) { chatBubbleText(visible) }
+    Column(
+        modifier = modifier
+            .widthIn(max = DshSpace.readingWidth)
+            .fillMaxWidth()
+            .testTag("chat-pending-bubble"),
+        horizontalAlignment = Alignment.End,
+    ) {
+        ThemeRoleTag(user = true, languageTag = labels.visualStrings?.locale?.tag)
+        Column(
+            Modifier.fillMaxWidth(style.shapes.bubbleMaxWidth.toFloat()),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (prompt.attachments.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().alpha(0.72f),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    for (name in prompt.attachments) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LocalContentColor.current.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (visible.isNotBlank() || prompt.attachments.isEmpty()) {
+                UserBubbleSurface(Modifier.alpha(0.72f).testTag("chat-pending-bubble-body")) {
+                    if (body.quote != null) {
+                        Text(
+                            chatQuotePreview(body.quote),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalContentColor.current.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (body.body.isNotEmpty()) {
+                        Text(
+                            chatMentionDisplay(chatMaskedText(body.body)),
+                            style = style.readingTextStyle(MaterialTheme.typography.bodyLarge),
+                        )
+                    }
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                prompt.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (prompt.failed) MaterialTheme.colorScheme.error else muted,
+                modifier = Modifier.padding(top = if (prompt.canSendNow || prompt.canSteer || prompt.canWithdraw || prompt.canEditFailed) 0.dp else 4.dp),
+            )
+            val actionPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            val actionStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+            if (prompt.canEditFailed) {
+                TextButton(
+                    onClick = { handlers?.onEditFailed?.invoke(prompt.promptId) },
+                    enabled = prompt.actionsEnabled && handlers != null,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.heightIn(min = 32.dp).testTag("chat-pending-edit-failed"),
+                ) { Text(prompt.editFailedLabel, style = actionStyle) }
+            }
+            if (prompt.canSendNow) {
+                TextButton(
+                    onClick = { handlers?.onSendNow?.invoke(prompt.promptId) },
+                    enabled = prompt.actionsEnabled && handlers != null,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.heightIn(min = 32.dp).testTag("chat-pending-send-now"),
+                ) { Text(prompt.sendNowLabel, style = actionStyle) }
+            }
+            if (prompt.canSteer) {
+                TextButton(
+                    onClick = { handlers?.onSteer?.invoke(prompt.promptId) },
+                    enabled = prompt.actionsEnabled && handlers != null,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.heightIn(min = 32.dp).testTag("chat-pending-steer"),
+                ) { Text(prompt.steerLabel, style = actionStyle) }
+            }
+            if (prompt.canWithdraw) {
+                TextButton(
+                    onClick = { handlers?.onWithdraw?.invoke(prompt.promptId) },
+                    enabled = prompt.actionsEnabled && handlers != null,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.heightIn(min = 32.dp).testTag("chat-pending-withdraw"),
+                ) { Text(prompt.withdrawLabel, style = actionStyle) }
+            }
+        }
     }
 }
