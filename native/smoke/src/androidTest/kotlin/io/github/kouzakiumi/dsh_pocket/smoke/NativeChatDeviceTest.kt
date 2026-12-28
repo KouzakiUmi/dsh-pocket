@@ -854,6 +854,19 @@ class NativeChatDeviceTest {
         assertEquals(1, logins.get())
     }
 
+    @Test fun mainChatUsesTheSameSwipeAndCloseGestureAsAgent() = withMainChat(1) {
+        node("chat_timeline").performTouchInput {
+            swipe(Offset(width * .84f, height * .4f), Offset(width * .16f, height * .4f), durationMillis = 350L)
+        }
+        node("quick-panel").assertIsDisplayed()
+        node("panel-overview").assertIsSelected()
+        node("panel-plugins").performClick()
+        node("panel-plugins").assertIsSelected()
+        node("quick-panel").performTouchInput { swipeRight() }
+        compose.waitUntil(10_000) { gone("quick-panel") }
+        node("composer-field").assertIsDisplayed()
+    }
+
     @Test fun cancellingAShareDoesNotChangeAnExistingSessionOrItsDraft() = withMainChat(1) {
         node("composer-field").performTextInput("my existing draft")
         share("/new")

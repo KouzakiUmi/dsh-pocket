@@ -1516,11 +1516,15 @@ private fun ChatListContent(
         var details by remember(chat) { mutableStateOf<DetailTab?>(null) }
         var resumeDetails by remember(chat) { mutableStateOf(false) }
         var expanded by remember(chat) { mutableStateOf(false) }
-        var shortcuts by remember(chat) { mutableStateOf(false) }
         val catalogVisit = remember(view, chat) { view.featuresFor(chat?.id) }
         var features by catalogVisit::visible
+        val panelEnabled = (view.engine.selected == null || model.agentCarrier == null) &&
+            quick.canOpen(chat != null) && !shell.sidebarPersistent && !shell.overlayVisible &&
+            !expanded && !features && details == null && editing == null && !managing && !chooseWorkspace
+        val slide = rememberChatPanelSlide(chat ?: view, panelEnabled, if (chat == null) 260.dp else 360.dp)
+        val shortcuts = slide.visible
         fun closePanels() {
-            features = false; expanded = false; shortcuts = false
+            features = false; expanded = false; slide.dismiss()
             details = null; selectedTurn = null; resumeDetails = false
         }
         fun showFeatures() { closePanels(); catalogVisit.show() }
@@ -1698,7 +1702,6 @@ private fun ChatListContent(
                 AgentDrawerBinding(id, selectedCwd)
             }
         }
-        LaunchedEffect(engineChoice, agentVisit) { shortcuts = false }
         fun selectEngine(id: String?) {
             if (carrier == null || (id != null && agentSocket == null)) return
             if (view.engine.select(id) {
@@ -1933,20 +1936,7 @@ private fun ChatListContent(
                 if (active()) { closePanels(); navigate(page) }
             }
             WithChatExtensions(model, chat, strings, ::openFeature, ::closePanels) { extensionEditor ->
-                if (engineChoice == null && shortcuts && quick.canOpen(chat != null)) {
-                    ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
-                        current = { active() && shortcuts }, close = ::closePanels, sharedJobs = jobs,
-                        manageSchedule = { visit(ScheduleSettingsPage(it)) },
-                        open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
-                        onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
-                        onOpenSubagent = { node -> chat?.id?.let { root -> visit(subagentRouteOf(root, node)) } },
-                        rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
-                            { closePanels(); editing = row }
-                        })
-                }
-                val swipe = if (engineChoice == null && quick.canOpen(chat != null) && details == null) Modifier.openChatPanel {
-                    if (active()) { closePanels(); shortcuts = true }
-                } else Modifier
+                val swipe = ChatPanelGesture(slide, panelEnabled)
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val presentation = detailPresentation(maxWidth.value, maxHeight.value)
                     val beside = details != null && presentation == DetailPresentation.Panel
@@ -2083,6 +2073,17 @@ private fun ChatListContent(
                     }
                     if (chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
                         io.github.kouzakiumi.dsh_pocket.settings.PluginOverlayLayer()
+                    }
+                    if (panelEnabled) {
+                        ConversationQuickPanel(slide, chat, model, selectedHost, strings, hostLabel, quick.items,
+                            current = { active() && slide.visible }, sharedJobs = jobs,
+                            manageSchedule = { visit(ScheduleSettingsPage(it)) },
+                            open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
+                            onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
+                            onOpenSubagent = { node -> chat?.id?.let { root -> visit(subagentRouteOf(root, node)) } },
+                            rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
+                                { closePanels(); editing = row }
+                            })
                     }
                 }
             }

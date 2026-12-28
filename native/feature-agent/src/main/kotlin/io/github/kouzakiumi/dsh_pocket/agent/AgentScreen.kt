@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatChromeFrame
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.DetailPresentation
 import io.github.kouzakiumi.dsh_pocket.chat.detailPresentation
 import io.github.kouzakiumi.dsh_pocket.chat.panelWidth
@@ -796,9 +798,9 @@ private fun BoxWithConstraintsScope.ChatPage(
     val slideEnabled = actions.quickPanelEnabled && page.history == null && chat.activity.panel == null &&
         chat.activity.confirmation == null && !details && !controls && !picking && !pickingDirectory &&
         handoff == null && !choosingChannel && !reviewing && !goalEditor && sharing == null && inventory == null
-    val slide = rememberAgentSlide(chat, slideEnabled)
+    val slide = rememberChatPanelSlide(chat.activity.attachment, slideEnabled)
     ChatChromeFrame(
-        modifier = Modifier.padding(end = detailWidth).then(AgentSlideGesture(slide, slideEnabled)),
+        modifier = Modifier.padding(end = detailWidth).then(ChatPanelGesture(slide, slideEnabled)),
         timelineState = timeline,
         veiled = veiled,
         hideHeader = typingLandscape,

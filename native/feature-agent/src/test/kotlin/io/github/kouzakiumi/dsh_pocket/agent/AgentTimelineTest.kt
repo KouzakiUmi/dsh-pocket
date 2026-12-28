@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.chatPanelTarget
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -17,11 +18,11 @@ import org.junit.Test
 
 class AgentTimelineTest {
     @Test fun panelSettlesByDistanceUnlessTheLastFlingGivesAnExplicitDirection() {
-        assertFalse(agentPanelTarget(.49f, 0f))
-        assertTrue(agentPanelTarget(.50f, 0f))
-        assertTrue(agentPanelTarget(.1f, 60f))
-        assertFalse(agentPanelTarget(.9f, -60f))
-        assertTrue(agentPanelTarget(.9f, -40f))
+        assertFalse(chatPanelTarget(.49f, 0f))
+        assertTrue(chatPanelTarget(.50f, 0f))
+        assertTrue(chatPanelTarget(.1f, 60f))
+        assertFalse(chatPanelTarget(.9f, -60f))
+        assertTrue(chatPanelTarget(.9f, -40f))
     }
 
     @Test fun persistentRulesNeverLoseTheBackendScopeOrImplyFullSessionApproval() {

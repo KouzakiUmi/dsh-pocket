@@ -29,7 +29,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import kotlin.math.abs
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
 import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
@@ -160,10 +162,12 @@ internal val QuickPanelDestination.icon: Int get() = when (this) {
 
 /** A swipe from a new draft shows only the configured destinations. In a chat the same
  * gesture opens ConversationPanel, with the shortcuts at the foot of either pane. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationQuickPanel(
+    slide: ChatPanelSlide,
     chat: Conversation?, model: ChatHostModel, carrier: DshCarrier, s: L10n, host: String,
-    shortcuts: List<QuickPanelDestination>, current: () -> Boolean, close: () -> Unit,
+    shortcuts: List<QuickPanelDestination>, current: () -> Boolean,
     open: (QuickPanelDestination) -> Unit, details: (DetailTab) -> Unit, terminal: () -> Unit,
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
     sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
@@ -172,156 +176,150 @@ internal fun ConversationQuickPanel(
     val view = model.chatView?.state
     var plugins by remember(view) { mutableStateOf(view?.overviewPlugins == true) }
     val feedback = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize().openChatPanel(close = true, action = close)) {
-            Box(Modifier.fillMaxSize().clickable(onClick = close, onClickLabel = s.commonClose))
-            val width = minOf((maxWidth - 56.dp).coerceAtLeast(0.dp), if (chat == null) 260.dp else 360.dp)
-            Surface(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight().testTag("quick-panel"),
-                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)) {
-                Column(Modifier.safeDrawingPadding().padding(horizontal = 8.dp)) {
-                    if (chat == null) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
-                            Text(s.shellQuickPanel, Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
-                            for (item in shortcuts) DropdownMenuItem(
-                                text = { Text(item.label(s)) },
-                                leadingIcon = { ChatGlyph(item.icon) },
-                                onClick = { open(item) }, modifier = Modifier.testTag("quick-" + item.id))
-                            Text(s.shellQuickPanelHint(s.commonSettings + " › " + s.hubSettingsInterface),
-                                Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        return@Column
+    ChatPanelLayer(slide, s.commonClose, "quick-panel-layer", "quick-panel") { width ->
+        Column(Modifier.safeDrawingPadding().padding(horizontal = 8.dp)) {
+            if (chat == null) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
+                    Text(s.shellQuickPanel, Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
+                    for (item in shortcuts) DropdownMenuItem(
+                        text = { Text(item.label(s)) },
+                        leadingIcon = { ChatGlyph(item.icon) },
+                        onClick = { open(item) }, modifier = Modifier.testTag("quick-" + item.id))
+                    Text(s.shellQuickPanelHint(s.commonSettings + " › " + s.hubSettingsInterface),
+                        Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                return@Column
+            }
+            Row(Modifier.padding(top = 12.dp, bottom = 8.dp, start = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                SecondaryTabRow(
+                    selectedTabIndex = if (plugins) 1 else 0,
+                    modifier = Modifier.weight(1f),
+                    containerColor = Color.Transparent,
+                ) {
+                    for (section in listOf(false, true)) {
+                        Tab(
+                            selected = plugins == section,
+                            onClick = {
+                                if (plugins != section) {
+                                    feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    plugins = section
+                                    view?.overviewPlugins = section
+                                }
+                            },
+                            modifier = Modifier.testTag(if (section) "panel-plugins" else "panel-overview"),
+                            text = {
+                                Text(if (section) s.hubPlugins else s.shellPanelOverview,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                        )
                     }
-                    Row(Modifier.padding(top = 12.dp, bottom = 8.dp, start = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Surface(Modifier.weight(1f), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-                            Row(Modifier.padding(3.dp)) {
-                                for (section in listOf(false, true)) {
-                                    Surface(onClick = {
-                                        if (plugins != section) {
-                                            feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                            plugins = section
-                                            view?.overviewPlugins = section
+                }
+                IconButton(terminal, Modifier.testTag("panel-terminal")) { ChatGlyph(0xe04d, s.hubTerminal) }
+                IconButton({ details(DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
+                    ChatGlyph(0xe00a, s.shellPanelOpenFull)
+                }
+            }
+            val web = remember(carrier) { model.pluginWeb(carrier) }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (plugins) {
+                    ConversationPluginsPane(carrier, chat.id, s, current,
+                        onPlugins = { open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
+                        web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost)
+                } else {
+                    val frame by chat.session.state.collectAsStateWithLifecycle()
+                    val row = model.sessions.firstOrNull { it.sessionId == chat.id }
+                    val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
+                    val registration = frame.actions
+                    val workspace = frame.cwd ?: row?.cwd
+                    val readOnly = registration == null || row?.isSubagent == true
+                    val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+                    fun mounted() = current() && !plugins && chat.session.state.value.actions === registration
+                    val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
+                        ?: rememberSessionJobs(carrier, chat.id, s, current)
+                    var pick by remember(registration, model.modelRevision) { mutableStateOf(false) }
+                    val choose: (() -> Unit)? = if (readOnly) null else ({
+                        if (mounted() && !chat.busy) pick = true
+                    })
+                    if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
+                        onDismiss = { pick = false }, onSelected = {
+                            if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
+                        })
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val skew = if (model.managedLocal) 0L else frame.progress.clockSkewMs
+                        CompositionLocalProvider(LocalSessionClockSkew provides skew) {
+                            SessionOverviewFigures(frame, s, frame.title?.takeIf(String::isNotBlank) ?: row?.title,
+                                rename, trajectory = { details(DetailTab.Trajectory) },
+                                changes = { details(DetailTab.Changes) }, context = { details(DetailTab.Context) })
+                        }
+                        DshSettingsSection {
+                            key(registration) {
+                                if (!workspace.isNullOrBlank()) {
+                                    val folder = workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+                                        .ifEmpty { workspace }
+                                    DshSettingsRow(
+                                        s.shellPanelWorkspace, Modifier.testTag("overview-workspace"),
+                                        subtitle = folder.takeIf { under }, value = folder.takeUnless { under },
+                                        leading = { ChatGlyph(0xe089) }, onClick = { details(DetailTab.Files) })
+                                    if (registration != null) key(registration) {
+                                        PullRequestRow(carrier, chat.id, workspace, frame.running, s, under) {
+                                            mounted() && (chat.session.state.value.cwd ?:
+                                                model.sessions.firstOrNull { it.sessionId == chat.id }?.cwd) == workspace
                                         }
-                                    }, selected = plugins == section,
-                                        modifier = Modifier.weight(1f).testTag(if (section) "panel-plugins" else "panel-overview"),
-                                        shape = CircleShape,
-                                        color = if (section == plugins) MaterialTheme.colorScheme.surface
-                                            else MaterialTheme.colorScheme.surfaceContainer) {
-                                        Box(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                            Text(if (section) s.hubPlugins else s.shellPanelOverview, maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                                        }
+                                    }
+                                }
+                                SessionOverviewSetting(s.shellPanelModel, selectedModel?.model ?: s.activityModel, under,
+                                    0xe077, "overview-model", enabled = !chat.busy, open = choose)
+                                selectedModel?.reasoningEffort?.let {
+                                    SessionOverviewSetting(s.engineFieldReasoningEffort,
+                                        resolveEffortLabel(ReasoningEffort(it, it), s), under,
+                                        0xe0b5, "overview-effort", enabled = !chat.busy, open = choose)
+                                }
+                                val app = LocalContext.current.applicationContext as? StandaloneChatHost
+                                SessionModeRows(carrier, frame, s, row?.projections?.permissionPreset, under, readOnly,
+                                    local = if (model.managedLocal && !model.safeMode) app?.localPermissions else null,
+                                    current = ::mounted)
+                                SessionOverviewPreset(s, frame.progress.agentPreset ?: row?.projections?.agentPreset, under)
+                                SessionOverviewSetting(s.shellPanelHost, host.ifBlank { s.commonThisPhone }, under,
+                                    0xe07b, "overview-host")
+                                if (mounted()) {
+                                    val revision = model.execHostRevision
+                                    ExecHostRow(carrier, chat.id, s, model.managedLocal, revision,
+                                        { mounted() && revision == model.execHostRevision },
+                                        readOnly = readOnly, under = under, onAddSsh = onAddSsh)
+                                    SessionOverviewVersion(carrier, s, under, ::mounted)
+                                    if (registration != null && manageSchedule != null) {
+                                        HeaderSchedule(carrier, chat.id, frame.scheduleRevision,
+                                            frame.phase == NativeChatFrame.Phase.READY,
+                                            s, ::mounted, queue = { id, text, zone ->
+                                                check(mounted() && id == chat.id && chat.owns(registration) &&
+                                                    !model.hasPendingSetup(chat))
+                                                registration.commands.prompt(text, timeZone = zone)
+                                            }, manage = manageSchedule, overviewUnder = under)
+                                    }
+                                    LocalConversationExtensions.current?.sessionActions?.forEach { action ->
+                                        SessionOverviewSetting(action.label, action.source, under, 0xe0a0,
+                                            "overview-action|" + action.key.removePrefix("session.actions|"),
+                                            enabled = !action.busy) { if (mounted()) action.invoke() }
                                     }
                                 }
                             }
                         }
-                        IconButton(terminal, Modifier.testTag("panel-terminal")) { ChatGlyph(0xe04d, s.hubTerminal) }
-                        IconButton({ details(DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
-                            ChatGlyph(0xe00a, s.shellPanelOpenFull)
+                        SessionProgressOverview(frame.progress, frame.running, s) { details(DetailTab.Progress) }
+                        SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
+                        OverviewSubagents(model, frame, carrier, s, { registration != null && mounted() },
+                            onOpenSubagent) {
+                            details(DetailTab.Subagents)
                         }
                     }
-                    val web = remember(carrier) { model.pluginWeb(carrier) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        if (plugins) {
-                            ConversationPluginsPane(carrier, chat.id, s, current,
-                                onPlugins = { open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
-                                web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost)
-                        } else {
-                            val frame by chat.session.state.collectAsStateWithLifecycle()
-                            val row = model.sessions.firstOrNull { it.sessionId == chat.id }
-                            val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
-                            val registration = frame.actions
-                            val workspace = frame.cwd ?: row?.cwd
-                            val readOnly = registration == null || row?.isSubagent == true
-                            val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
-                            fun mounted() = current() && !plugins && chat.session.state.value.actions === registration
-                            val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
-                                ?: rememberSessionJobs(carrier, chat.id, s, current)
-                            var pick by remember(registration, model.modelRevision) { mutableStateOf(false) }
-                            val choose: (() -> Unit)? = if (readOnly) null else ({
-                                if (mounted() && !chat.busy) pick = true
-                            })
-                            if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
-                                onDismiss = { pick = false }, onSelected = {
-                                    if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
-                                })
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                val skew = if (model.managedLocal) 0L else frame.progress.clockSkewMs
-                                CompositionLocalProvider(LocalSessionClockSkew provides skew) {
-                                    SessionOverviewFigures(frame, s, frame.title?.takeIf(String::isNotBlank) ?: row?.title,
-                                        rename, trajectory = { details(DetailTab.Trajectory) },
-                                        changes = { details(DetailTab.Changes) }, context = { details(DetailTab.Context) })
-                                }
-                                DshSettingsSection {
-                                    key(registration) {
-                                        if (!workspace.isNullOrBlank()) {
-                                            val folder = workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
-                                                .ifEmpty { workspace }
-                                            DshSettingsRow(
-                                                s.shellPanelWorkspace, Modifier.testTag("overview-workspace"),
-                                                subtitle = folder.takeIf { under }, value = folder.takeUnless { under },
-                                                leading = { ChatGlyph(0xe089) }, onClick = { details(DetailTab.Files) })
-                                            if (registration != null) key(registration) {
-                                                PullRequestRow(carrier, chat.id, workspace, frame.running, s, under) {
-                                                    mounted() && (chat.session.state.value.cwd ?:
-                                                        model.sessions.firstOrNull { it.sessionId == chat.id }?.cwd) == workspace
-                                                }
-                                            }
-                                        }
-                                        SessionOverviewSetting(s.shellPanelModel, selectedModel?.model ?: s.activityModel, under,
-                                            0xe077, "overview-model", enabled = !chat.busy, open = choose)
-                                        selectedModel?.reasoningEffort?.let {
-                                            SessionOverviewSetting(s.engineFieldReasoningEffort,
-                                                resolveEffortLabel(ReasoningEffort(it, it), s), under,
-                                                0xe0b5, "overview-effort", enabled = !chat.busy, open = choose)
-                                        }
-                                        val app = LocalContext.current.applicationContext as? StandaloneChatHost
-                                        SessionModeRows(carrier, frame, s, row?.projections?.permissionPreset, under, readOnly,
-                                            local = if (model.managedLocal && !model.safeMode) app?.localPermissions else null,
-                                            current = ::mounted)
-                                        SessionOverviewPreset(s, frame.progress.agentPreset ?: row?.projections?.agentPreset, under)
-                                        SessionOverviewSetting(s.shellPanelHost, host.ifBlank { s.commonThisPhone }, under,
-                                            0xe07b, "overview-host")
-                                        if (mounted()) {
-                                            val revision = model.execHostRevision
-                                            ExecHostRow(carrier, chat.id, s, model.managedLocal, revision,
-                                                { mounted() && revision == model.execHostRevision },
-                                                readOnly = readOnly, under = under, onAddSsh = onAddSsh)
-                                            SessionOverviewVersion(carrier, s, under, ::mounted)
-                                            if (registration != null && manageSchedule != null) {
-                                                HeaderSchedule(carrier, chat.id, frame.scheduleRevision,
-                                                    frame.phase == NativeChatFrame.Phase.READY,
-                                                    s, ::mounted, queue = { id, text, zone ->
-                                                        check(mounted() && id == chat.id && chat.owns(registration) &&
-                                                            !model.hasPendingSetup(chat))
-                                                        registration.commands.prompt(text, timeZone = zone)
-                                                    }, manage = manageSchedule, overviewUnder = under)
-                                            }
-                                            LocalConversationExtensions.current?.sessionActions?.forEach { action ->
-                                                SessionOverviewSetting(action.label, action.source, under, 0xe0a0,
-                                                    "overview-action|" + action.key.removePrefix("session.actions|"),
-                                                    enabled = !action.busy) { if (mounted()) action.invoke() }
-                                            }
-                                        }
-                                    }
-                                }
-                                SessionProgressOverview(frame.progress, frame.running, s) { details(DetailTab.Progress) }
-                                SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
-                                OverviewSubagents(model, frame, carrier, s, { registration != null && mounted() },
-                                    onOpenSubagent) {
-                                    details(DetailTab.Subagents)
-                                }
-                            }
-                        }
-                    }
-                    FlowRow(Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly) {
-                        for (item in shortcuts) IconButton({ open(item) }, Modifier.testTag("quick-" + item.id)) {
-                            ChatGlyph(item.icon, item.label(s))
-                        }
-                    }
+                }
+            }
+            FlowRow(Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly) {
+                for (item in shortcuts) IconButton({ open(item) }, Modifier.testTag("quick-" + item.id)) {
+                    ChatGlyph(item.icon, item.label(s))
                 }
             }
         }
