@@ -237,6 +237,26 @@ class PluginSettingsLogicTest {
         }
     }
 
+    @Test fun firstFrameReflectsTheRequestedPageBeforeHostReadsStart(): Unit = runBlocking {
+        val gateway = FakeGateway()
+        val inventory = PluginSettingsController(gateway, this)
+        val detail = PluginSettingsController(gateway, this, initialBundle = "tools")
+        val config = PluginSettingsController(gateway, this, initialConfig = "search")
+        assertTrue(inventory.state.value.loading)
+        assertFalse(inventory.state.value.showEmptyInstalled())
+        assertEquals(PluginScreenPage.Detail("tools"), detail.state.value.page)
+        assertTrue(detail.state.value.loading)
+        assertEquals(PluginScreenPage.Config("search"), config.state.value.page)
+        assertTrue(config.state.value.configLoading)
+        assertEquals(0, gateway.listBundleCalls + gateway.listPluginCalls + gateway.readConfigCalls)
+
+        inventory.load()
+        yield()
+        assertTrue(inventory.state.value.showEmptyInstalled())
+        val unsupported = PluginSettingsController(FakeGateway(caps = PluginHostCapabilities()), this)
+        assertFalse(unsupported.state.value.loading)
+    }
+
     private fun sampleDetail(writable: Boolean = true, rev: String = "rev-1"): PluginConfigEntryDetail =
         PluginConfigEntryDetail.fromJson(
             Json.parseToJsonElement(
@@ -366,6 +386,33 @@ class PluginSettingsLogicTest {
         yield()
         assertFalse(controller.state.value.entriesFailed)
         assertEquals(listOf(entry), controller.state.value.plugins)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun retryKeepsTheOriginatingDetailOnlyForTheCurrentVisit(): Unit = runBlocking {
+        val detail = sampleDetail()
+        var attempts = 0
+        val gateway = FakeGateway(onReadConfig = {
+            if (++attempts == 1) error("offline")
+            detail
+        })
+        val controller = PluginSettingsController(gateway, this)
+        controller.openDetail("tools")
+        controller.openConfig(detail.entryId)
+        yield()
+        assertEquals(PluginNoticeKind.ConfigFailed, controller.state.value.noticeKind)
+        controller.openConfig(detail.entryId)
+        yield()
+        assertEquals(detail, controller.state.value.configDetail)
+        assertEquals(PluginScreenPage.Detail("tools"), controller.state.value.page.detailPage)
+        assertTrue(controller.navigateBack())
+        assertEquals(PluginScreenPage.Detail("tools"), controller.state.value.page)
+        assertTrue(controller.navigateBack())
+        controller.openConfig(detail.entryId)
+        assertNull(controller.state.value.page.detailPage)
+        assertTrue(controller.navigateBack())
+        assertEquals(PluginScreenPage.List, controller.state.value.page)
         controller.cancel()
     }
 

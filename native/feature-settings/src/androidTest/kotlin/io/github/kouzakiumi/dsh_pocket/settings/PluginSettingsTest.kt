@@ -2,20 +2,29 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -24,9 +33,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogSeatGone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
@@ -39,6 +51,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
@@ -111,6 +124,35 @@ class PluginSettingsTest {
     }
 
     @Test
+    fun waitingForPluginRegistrationDoesNotCreateAnExtraScrollablePage() {
+        val gate = CompletableDeferred<JsonArray>()
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = DshRpcResult.Ok(gate.await())
+        }
+        val page = PluginHostPage(PresetOwnerKey(carrier), "test", features = false, id = "config|tools|search")
+        var backs = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginHostPageContent(page, carrier, en, { true }, local = false, web = null,
+                    safeMode = false, preferenceHost = "test", onBack = { backs++ })
+            }
+        }
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).assertDoesNotExist()
+        val title = rule.onNodeWithText(en.catalogPlugins)
+        val before = title.getUnclippedBoundsInRoot()
+        rule.onNodeWithTag("plugin-island-viewport").performTouchInput { swipeUp() }
+        assertEquals(before, title.getUnclippedBoundsInRoot())
+        rule.onNodeWithContentDescription(en.commonBack).assertIsDisplayed()
+        rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertDoesNotExist()
+        rule.onNodeWithText(en.catalogSeatGone).assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
     fun directBundleDoesNotReportMissingWhileTheHostIsStillReading() {
         val gate = CompletableDeferred<JsonArray>()
         val carrier = object : DshCarrier by UnsupportedCarrier() {
@@ -172,6 +214,126 @@ class PluginSettingsTest {
         rule.onNodeWithText("bundle-40").assertIsDisplayed()
         rule.onNodeWithContentDescription(en.commonBack).performClick()
         rule.onNodeWithTag(lastBundle).assertIsDisplayed()
+    }
+
+    @Test
+    fun delayedConfigReturnsToTheSameDetailRowAndAnotherBundleStartsAtItsTitle() {
+        val config = CompletableDeferred<PluginConfigEntryDetail>()
+        val rows = (1..40).map { PluginBundleRow("row-$it", "Module $it", entryId = if (it == 40) "search" else null) }
+        val gateway = object : PluginSettingsGateway by CarrierPluginSettingsGateway(UnsupportedCarrier()) {
+            override fun capabilities() = PluginHostCapabilities(canListBundles = true, canConfigure = true)
+            override suspend fun listBundles() = listOf("tools", "other").map {
+                PluginBundle(it, installed = true, rows = rows)
+            }
+            override suspend fun listPluginConfig() = listOf(PluginConfigEntrySummary("search", configurable = true))
+            override suspend fun readPluginConfig(entryId: String) = config.await()
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = rememberCoroutineScope()
+                val controller = remember { PluginSettingsController(gateway, scope) }
+                val state by controller.state.collectAsState()
+                LaunchedEffect(controller) { controller.load() }
+                PluginSettingsContent(
+                    state, en, onBack = { controller.navigateBack() }, onRefresh = controller::load,
+                    onQueryChange = controller::updateQuery, onOpenDetail = controller::openDetail,
+                    onOpenConfig = controller::openConfig, onToggleBundle = controller::toggleBundle,
+                    onTogglePlugin = controller::togglePlugin, onDraftChange = controller::setDraftValue,
+                    onDraftUnset = controller::unsetDraftValue, onDiscardDraft = controller::discardDraft,
+                    onSaveConfig = controller::saveConfig, onDismissNotice = controller::dismissNotice,
+                )
+            }
+        }
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("tools")).performClick()
+        val configure = PluginSettingsTags.configureButton("search")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(configure))
+        val action = rule.onNodeWithTag(configure).performScrollTo().assertIsDisplayed()
+        val before = action.getUnclippedBoundsInRoot()
+        action.performClick()
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertIsDisplayed()
+        rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
+        rule.runOnIdle {
+            config.complete(PluginConfigEntryDetail("search", "r1", Json.parseToJsonElement(
+                """{"uid":"root","refs":{"root":{"type":"object","dict":{"enabled":"f"}},"f":{"type":"boolean"}}}""",
+            ) as JsonObject))
+        }
+        rule.onNodeWithTag(PluginSettingsTags.configField("enabled")).assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        assertEquals(before, rule.onNodeWithTag(configure).assertIsDisplayed().getUnclippedBoundsInRoot())
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("other")).performClick()
+        rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
+        rule.onNodeWithText("Module 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun extensionCatalogCanFinishOffscreenAndIsRetiredWhenTheLoginChanges() {
+        var carrier by mutableStateOf<DshCarrier>(UnsupportedCarrier())
+        val web = PluginWebHost(0, "unused")
+        val bundle = PluginBundle("tools", enabled = true, installed = true)
+        var first: PresetHost? = null
+        val gate = CompletableDeferred<ConversationPlugins>()
+        val reads = AtomicInteger()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = paneScope(carrier, "", "en", false, "same-host")
+                val catalog = rememberPluginDetailCatalog(scope, bundle, web, { true }) { host ->
+                    if (reads.incrementAndGet() == 1) {
+                        first = host
+                        gate.await()
+                    } else ConversationPlugins()
+                }
+                LazyColumn {
+                    item(key = "native-extensions") {
+                        Column {
+                            Text("Extensions")
+                            PluginDetailExtensions(catalog, en, { true }, {}, {})
+                        }
+                    }
+                    items(60) { Text("Entry $it", Modifier.height(64.dp)) }
+                }
+            }
+        }
+        rule.waitUntil(5_000) { reads.get() > 0 }
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(60)
+        rule.onNodeWithText("Extensions").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(true, first?.live())
+            gate.complete(ConversationPlugins(turnNotes = mapOf("tools" to "summary")))
+        }
+        list.performScrollToIndex(0)
+        rule.onNodeWithTag("native-switch-$TURN_NOTE").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(1, reads.get())
+            carrier = UnsupportedCarrier()
+        }
+        rule.waitUntil(5_000) { reads.get() >= 2 }
+        rule.onNodeWithTag("native-switch-$TURN_NOTE").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(false, first?.live())
+            assertEquals(2, reads.get())
+        }
+    }
+
+    @Test
+    fun sameBundleOnAnotherLoginStartsAtTheTop() {
+        fun carrier(label: String) = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = DshRpcResult.Ok(
+                JsonArray(listOf(JsonObject(mapOf(
+                    "name" to JsonPrimitive("tools"), "installed" to JsonPrimitive(true),
+                    "rows" to JsonArray((1..40).map { JsonObject(mapOf("moduleName" to JsonPrimitive("$label $it"))) }),
+                )))),
+            )
+        }
+        var login by mutableStateOf<DshCarrier>(carrier("First"))
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(login, en, {}, initialBundle = "tools") } }
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("First 40"))
+        rule.onNodeWithText("First 40").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { login = carrier("Second") }
+        rule.onNodeWithText("Second 1").assertIsDisplayed()
+        rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
     }
 
     @Test
