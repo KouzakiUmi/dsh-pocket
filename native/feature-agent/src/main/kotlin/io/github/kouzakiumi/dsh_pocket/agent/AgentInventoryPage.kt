@@ -2,9 +2,15 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -28,6 +34,11 @@ internal fun AgentInventoryPage(
     actions: AgentScreenActions, close: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val lists = remember { InventoryPart.entries.associateWith { LazyListState() } }
+    val folded = remember { mutableStateMapOf<String, Boolean>() }
+    var search by remember { mutableStateOf("") }
+    var reading by remember { mutableStateOf(true) }
+    var detail by remember { mutableStateOf<AgentResource?>(null) }
     var part by remember { mutableStateOf(initial) }
     var request by remember { mutableStateOf(AgentWorkId()) }
     var loaded by remember { mutableStateOf<AgentInventory?>(null) }
@@ -49,7 +60,8 @@ internal fun AgentInventoryPage(
     fun reload() {
         selected = null
         file = null
-        loaded = null
+        detail = null
+        reading = true
         error = null
         request = AgentWorkId()
     }
@@ -68,10 +80,13 @@ internal fun AgentInventoryPage(
             if (owner === request && isActive) error = if (e is DshRemoteException &&
                 e.code in listOf("agent-backends/unknown-op", "agent-backends/unsupported")
             ) s.agentInventoryUpdateHostHint else s.agentInventoryFailed
+        } finally {
+            if (owner === request && isActive) reading = false
         }
     }
     val inventory = loaded
-    fun active() = scope.isActive && inventory === loaded && !changing && selected == null && file == null
+    fun active() = scope.isActive && inventory === loaded && !changing && selected == null && file == null && detail == null
+    val canEdit = !changing && !reading && error == null
     var keys by remember(chat.activity.attachment) { mutableStateOf(false) }
     val keyPage = actions.keyPage
     if (keys && keyPage != null) {
@@ -79,6 +94,12 @@ internal fun AgentInventoryPage(
         return
     }
     val editing = file
+    detail?.let { resource ->
+        DshBottomSheet(title = resource.name, closeContentDescription = s.commonClose,
+            onDismissRequest = { if (detail === resource) detail = null }) {
+            Text(resource.description.orEmpty(), Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
+        }
+    }
     if (inventory != null && editing != null) {
         key(editing) {
             InstructionEditor(chat, inventory, editing, s, controller, current = {
@@ -125,18 +146,35 @@ internal fun AgentInventoryPage(
     }
     val note = if (!acp) s.agentInventoryNote(label) else if (part == InventoryPart.Mcp)
         s.agentInventoryMcpClientOnly else s.agentInventoryCliManaged
-    fun count(n: Int) = if (acp) null else if (n == 0) s.agentInventoryNone else s.agentInventoryCount(n.toLong())
+    fun count(n: Int) = if (n > 0) s.agentInventoryCount(n.toLong()) else if (acp) null else s.agentInventoryNone
     val routes = actions.inventoryActions
     val route = if (part == InventoryPart.Settings) routes?.channelLabel?.invoke() else null
     val currentBackend by rememberUpdatedState(backend)
     val currentRoute by rememberUpdatedState(route)
     fun settingsActive() = active() && part == InventoryPart.Settings && !keys && actions.ownsComposer(chat) &&
         backend === currentBackend && route == currentRoute
+    val query = search.trim()
+    val skills = remember(inventory, query) { inventory?.skills.orEmpty().matching(query) }
+    val agents = remember(inventory, query) { inventory?.subagents.orEmpty().matching(query) }
     key(part) {
         DshSettingsScaffold(title, Modifier.testTag("agent-inventory"), onNavigateBack = ::back,
+            listState = lists.getValue(part), listModifier = Modifier.testTag("agent-inventory-list"),
+            itemSpacing = if (part == InventoryPart.Skills) 0.dp else DshSettingsMetrics.groupGap,
             backContentDescription = s.commonBack, actions = {
-                TextButton({ message = null; reload() }, enabled = !changing && (inventory != null || error != null)) {
+                if (reading || changing) CircularProgressIndicator(Modifier.padding(horizontal = 16.dp).size(20.dp),
+                    strokeWidth = 2.dp)
+                else TextButton({ if (active() && !reading) { message = null; reload() } },
+                    Modifier.testTag("agent-inventory-refresh")) {
                     Text(s.pluginsRefresh)
+                }
+            }, bottomBar = {
+                error?.let { failure ->
+                    Surface(color = DshThemeTokens.surfaces.chrome.fallbackFill) {
+                        DshSettingsRow(failure, Modifier.navigationBarsPadding().testTag("agent-inventory-retry"),
+                            value = s.commonRetry, showChevron = false,
+                            leading = { Icon(DshIcons.Warning, null, tint = DshThemeTokens.colors.warning) },
+                            onClick = { if (active() && !reading) reload() })
+                    }
                 }
             }) {
             if (part == InventoryPart.Settings) item {
@@ -171,10 +209,6 @@ internal fun AgentInventoryPage(
                 }
             }
             message?.let { failure -> item { Text(failure, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
-            if (changing || inventory == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (error != null) item { DshSettingsSection {
-                DshSettingsRow(s.commonRetry, subtitle = error, onClick = ::reload)
-            } }
             if (inventory == null) return@DshSettingsScaffold
             when (part) {
                 InventoryPart.Settings -> item {
@@ -182,11 +216,13 @@ internal fun AgentInventoryPage(
                         DshSettingsRow(s.agentInventoryMcp, subtitle = s.agentInventoryMcpClientOnly.takeIf { acp },
                             value = count(inventory.servers.size), leading = { ChatGlyph(0xe0a1) },
                             onClick = { if (active()) part = InventoryPart.Mcp })
-                        DshSettingsRow(s.agentInventorySkills, subtitle = s.agentInventoryCliManaged.takeIf { acp },
+                        DshSettingsRow(s.agentInventorySkills, Modifier.testTag("agent-inventory-skills"),
+                            subtitle = s.agentInventoryCliManaged.takeIf { acp && inventory.skills.isEmpty() && inventory.subagents.isEmpty() },
+                            leading = { ChatGlyph(0xe0a2) },
                             value = count(inventory.skills.size + inventory.subagents.size),
                             onClick = { if (active()) part = InventoryPart.Skills })
-                        DshSettingsRow(s.agentInventoryInstructions, subtitle = s.agentInventoryCliManaged.takeIf { acp },
-                            value = count(inventory.files.size), leading = { ChatGlyph(0xe04c) },
+                        DshSettingsRow(s.agentInventoryInstructions, subtitle = s.agentInventoryCliManaged.takeIf { acp && inventory.files.isEmpty() },
+                            value = count(inventory.files.count { it.exists }), leading = { ChatGlyph(0xe04c) },
                             onClick = { if (active()) part = InventoryPart.Instructions })
                     }
                 }
@@ -197,8 +233,8 @@ internal fun AgentInventoryPage(
                             val writable = inventory.canManage(chat, row, true) || inventory.canManage(chat, row, false)
                             DshSettingsRow(row.name, Modifier.testTag("agent-mcp-$index"),
                                 subtitle = row.detail(s, acp), leading = { ChatGlyph(0xe0a1) },
-                                enabled = !changing, onClick = if (!writable) null else {
-                                    { if (active() && part == InventoryPart.Mcp) selected = row }
+                                enabled = !writable || canEdit, onClick = if (!writable) null else {
+                                    { if (active() && !reading && error == null && part == InventoryPart.Mcp) selected = row }
                                 })
                         }
                     }
@@ -206,16 +242,27 @@ internal fun AgentInventoryPage(
                 InventoryPart.Skills -> {
                     if (inventory.skills.isEmpty() && inventory.subagents.isEmpty()) item {
                         Text(if (acp) s.agentInventoryCliManaged else s.agentInventoryNoSkills, Modifier.padding(16.dp))
-                    }
-                    if (inventory.skills.isNotEmpty()) item {
-                        DshSettingsSection(title = s.agentContextSkills, footer = note) {
-                            inventory.skills.forEach { DshSettingsRow(it.name, subtitle = it.description) }
+                    } else {
+                        item("search") {
+                            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth()
+                                .padding(horizontal = DshSettingsMetrics.inset).testTag("agent-inventory-search"),
+                                singleLine = true, shape = DshThemeTokens.style.cardShape(),
+                                placeholder = { Text(s.botsGlyphSearch) },
+                                trailingIcon = if (search.isEmpty()) null else ({
+                                    IconButton({ search = "" }) { Icon(DshIcons.Close, s.commonClear) }
+                                }))
                         }
-                    }
-                    if (inventory.subagents.isNotEmpty()) item {
-                        DshSettingsSection(title = s.hubTabSubagents) {
-                            inventory.subagents.forEach { DshSettingsRow(it.name, subtitle = it.description) }
+                        if (skills.isEmpty() && agents.isEmpty()) item { DshSettingsRow(s.commonNoResults) }
+                        fun resources(id: String, name: String, glyph: Int, rows: List<AgentResource>) {
+                            val key = if (query.isEmpty()) id else "$id-search"
+                            val open = !(folded[key] ?: (query.isEmpty() && rows.size > 8))
+                            resourceGroup(s, id, name, glyph, rows, open,
+                                toggle = { folded[key] = open },
+                                select = { if (active() && part == InventoryPart.Skills) detail = it })
                         }
+                        resources("skills", s.agentContextSkills, 0xe0a2, skills)
+                        resources("agents", s.hubTabSubagents, 0xe0a3, agents)
+                        if (!acp) item { Text(note, Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 InventoryPart.Instructions -> item {
@@ -224,13 +271,40 @@ internal fun AgentInventoryPage(
                         inventory.files.forEachIndexed { index, row ->
                             DshSettingsRow(row.name, Modifier.testTag("agent-instruction-$index"),
                                 subtitle = row.detail(s), leading = { ChatGlyph(0xe04c) },
-                                enabled = inventory.canEdit(chat, row), onClick = {
-                                    if (active() && part == InventoryPart.Instructions) file = row
+                                enabled = canEdit && inventory.canEdit(chat, row), onClick = {
+                                    if (active() && !reading && error == null && part == InventoryPart.Instructions) file = row
                                 })
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun List<AgentResource>.matching(query: String) = if (query.isEmpty()) this else filter {
+    it.name.contains(query, ignoreCase = true) || it.description?.contains(query, ignoreCase = true) == true
+}
+
+private fun LazyListScope.resourceGroup(
+    s: L10n, id: String, title: String, glyph: Int, rows: List<AgentResource>, open: Boolean,
+    toggle: () -> Unit, select: (AgentResource) -> Unit,
+) {
+    if (rows.isEmpty()) return
+    item("group-$id") {
+        DshSettingsSection(Modifier.padding(top = 14.dp)) {
+            DshSettingsRow(title, Modifier.testTag("agent-group-$id"), value = s.agentInventoryCount(rows.size.toLong()),
+                leading = { ChatGlyph(glyph) }, trailing = {
+                    Icon(DshIcons.ChevronRight, if (open) s.commonCollapse else s.commonOpen,
+                        Modifier.size(20.dp).rotate(if (open) 90f else 0f))
+                }, onClick = toggle)
+        }
+    }
+    if (open) itemsIndexed(rows, key = { index, row -> "$id-$index-${row.name}" }) { index, row ->
+        Column(Modifier.padding(horizontal = DshSettingsMetrics.inset)) {
+            if (index > 0) DshSettingsDivider()
+            DshSettingsRow(row.name, Modifier.testTag("agent-$id-$index"), subtitle = row.description,
+                onClick = if (row.description.isNullOrBlank()) null else ({ select(row) }))
         }
     }
 }
@@ -290,6 +364,7 @@ private fun InstructionEditor(
     }
     BackHandler(onBack = ::back)
     if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text(s.pluginConfigUnsaved) },
+        shape = DshThemeTokens.style.groupShape(),
         confirmButton = { TextButton({ if (current()) close() }) { Text(s.pluginConfigDiscard) } },
         dismissButton = { TextButton({ discard = false }) { Text(s.commonCancel) } })
     DshSettingsScaffold(file.name, onNavigateBack = ::back, backContentDescription = s.commonBack, actions = {
@@ -303,7 +378,7 @@ private fun InstructionEditor(
         if (loaded != null) item {
             OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp)
                 .testTag("agent-instruction-text"), enabled = !saving, minLines = 12, maxLines = 24,
-                placeholder = { Text(s.agentInstructionPlaceholder) })
+                shape = DshThemeTokens.style.cardShape(), placeholder = { Text(s.agentInstructionPlaceholder) })
         }
     }
 }

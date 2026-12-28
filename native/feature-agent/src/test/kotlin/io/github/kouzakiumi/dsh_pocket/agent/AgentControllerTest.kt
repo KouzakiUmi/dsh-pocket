@@ -119,6 +119,23 @@ class AgentControllerTest {
         assertNull(chat.timeline.goal)
     }
 
+    @Test fun inventoryRetriesOnlyTransientReadsForTheSameAttachment(): Unit = runBlocking {
+        open()
+        replies["inventory"] = {
+            if (ops("inventory") == 1) throw DshRemoteException("gateway/not-ready", "starting")
+            """{"skills":[{"name":"first"}]}"""
+        }
+        assertEquals("first", controller.activity.inventory(chat)?.skills?.single()?.name)
+        assertEquals(2, ops("inventory"))
+        replies["inventory"] = { throw DshRemoteException("agent-backends/unsupported", "unsupported") }
+        assertTrue(runCatching { controller.activity.inventory(chat) }.isFailure)
+        assertEquals(3, ops("inventory"))
+        val before = chat
+        open()
+        assertNull(controller.activity.inventory(before))
+        assertEquals(3, ops("inventory"))
+    }
+
     @Test fun inventoryActionsRequireTheListedRowAndTheSameConnectedOwner() = runBlocking {
         replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"mcpReconnect\":true,\"mcpToggle\":true}") }
         replies["inventory"] = { """{

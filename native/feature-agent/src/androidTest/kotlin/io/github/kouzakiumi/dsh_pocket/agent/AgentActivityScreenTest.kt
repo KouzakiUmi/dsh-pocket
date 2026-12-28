@@ -21,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -591,6 +593,32 @@ class AgentActivityScreenTest {
         compose.runOnIdle { host.emit("""{"type":"subagent.end","agentId":"a","status":"cancelled","summary":"halted"}""") }
         node(AgentActivityTags.stopLane("call")).assertDoesNotExist()
         compose.onNodeWithText("halted").assertExists()
+    }
+
+    @Test fun inventorySearchTemporarilyExpandsMatchesAndRefreshKeepsTheVisibleSkill() {
+        val rows = (1..40).joinToString(",") { """{"name":"skill-$it","description":"detail-$it"}""" }
+        host.replies["inventory"] = { """{"skills":[$rows],"subagents":[{"name":"worker"}]}""" }
+        compose.setContent {
+            val state by host.controller.state.collectAsState()
+            val chat = state.chat
+            if (chat != null && chat.connection == AgentConnection.Connected) DshTheme(darkTheme = false) {
+                AgentInventoryPage(chat, null, InventoryPart.Skills, strings,
+                    AgentScreenActions(AgentControlActions(), host.controller.activity)) {}
+            }
+        }
+        compose.runOnIdle { host.open("", "") }
+        node("agent-group-skills").assertExists()
+        node("agent-skills-0").assertDoesNotExist()
+        node("agent-inventory-search").performTextInput("DETAIL-35")
+        node("agent-skills-0").assertTextContains("skill-35")
+        node("agent-inventory-search").performTextClearance()
+        node("agent-skills-0").assertDoesNotExist()
+        node("agent-group-skills").performScrollTo().performClick()
+        node("agent-inventory-list").performScrollToNode(hasTestTag("agent-skills-30"))
+        node("agent-skills-30").assertIsDisplayed()
+        node("agent-inventory-refresh").performClick()
+        node("agent-skills-30").assertIsDisplayed()
+        assertEquals(2, calls("inventory").size)
     }
 
     @Test fun usageNeedsAReadingOrActionAndDoesNotInventAContextFraction() {
