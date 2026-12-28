@@ -87,13 +87,16 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         } catch (_: TimeoutCancellationException) {
             operation.current = false
             operation.job?.cancel()
-            operation.watch?.let { removeWatch(it, DshTransportException("agent channel: $op timed out")) }
-            throw DshTransportException("agent channel: $op timed out")
+            val error = DshTransportException("agent channel: $op timed out")
+            operation.watch?.let { removeWatch(it, error) }
+            throw operation.failure(error)
         } catch (cancelled: CancellationException) {
             operation.current = false
             operation.job?.cancel()
             operation.watch?.let { removeWatch(it, cancelled) }
             throw cancelled
+        } catch (error: Exception) {
+            throw operation.failure(error)
         } finally {
             operation.current = false
             synchronized(lock) {
@@ -230,16 +233,21 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             detach(key)
             ensureCurrent(operation)
         }
-        val result = remoteCall(op, args, timeout)
+        // The watch supplies the authoritative snapshot. Asking open for the full log
+        // too can exceed the unary reply budget before the watch is even started.
+        val watchOpened = op == "open" && args.boolean("feed") != true
+        val request = if (watchOpened) JsonObject(args + ("feed" to JsonPrimitive(true))) else args
+        val result = remoteCall(op, request, timeout)
         ensureCurrent(operation)
-        if (op == "open" && args.boolean("feed") != true) {
-            val openedKey = (result as? JsonObject)?.string("key").orEmpty()
-            return attach(openedKey, operation)
+        if (watchOpened) {
+            val opened = AgentLiveSession.fromJson(result)
+            operation.opened = opened.takeIf { it.key.isNotBlank() }
+            return attach(opened.key, operation, opened.instanceId)
         }
         return result
     }
 
-    private suspend fun attach(key: String, operation: AgentOperation): JsonObject {
+    private suspend fun attach(key: String, operation: AgentOperation, instanceId: String? = null): JsonObject {
         if (key.isBlank()) throw DshRemoteException("agent-backends/bad-request", "key is required")
         operation.attachmentKey = key
         synchronized(lock) { attaching[key] = operation }
@@ -252,7 +260,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             watches[key]?.let { removeWatch(it, DshClosedException("agent attachment replaced")) }
         }
         val agentLink = currentLink()
-        val watch = AgentWatch(key)
+        val watch = AgentWatch(key, instanceId)
         watch.onFrame = { onWatchFrame(watch, it) }
         watch.onLost = { onWatchLost(watch, it) }
         watch.onSnapshotConsumed = { flushWatch(watch) }
@@ -263,7 +271,10 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         }
         try {
             watch.stream = agentLink.open(WATCH_ENDPOINT, keyRequest(key), watch::receive, watch::fail)
-            val snapshot = watch.first.await()
+            watch.first.await()
+            val snapshot = checkNotNull(watch.snapshot)
+            // Do not pin the full history in a completed Deferred for this watch's lifetime.
+            watch.snapshot = null
             watch.snapshotConsumed()
             return snapshot
         } catch (error: Throwable) {
@@ -373,7 +384,10 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             if (watches[watch.key] === watch) watches.remove(watch.key)
         }
         watch.terminal = true
-        synchronized(watch) { watch.deferred.clear() }
+        synchronized(watch) {
+            watch.deferred.clear()
+            watch.replay = null
+        }
         if (!watch.first.isCompleted) {
             val failure = if (error is DshCarrierLostException) {
                 DshTransportException(error.message ?: "agent link lost", error)
@@ -388,10 +402,36 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
     private fun onWatchFrame(watch: AgentWatch, frame: JsonObject) {
         if (!currentWatch(watch) || watch.terminal) return
         if (!watch.attached) {
+            // Keep historical mode/model/permission changes out of the live push path.
+            // Only a complete, same-instance snapshot may enable input or approvals.
+            val snapshot = try {
+                if (frame.string("key") != watch.key ||
+                    (watch.instanceId != null && frame.string("instanceId") != watch.instanceId)) {
+                    throw DshProtocolException("Agent attachment changed while loading history")
+                }
+                val replay = watch.replay
+                if (replay == null && "replayMore" !in frame && "replayFragment" !in frame) {
+                    if ("op" in frame && frame.string("op") != "attached") {
+                        throw DshProtocolException("Missing Agent attachment")
+                    }
+                    frame // Unsplit response, including older hosts.
+                } else {
+                    val state = replay ?: AgentReplay().also { watch.replay = it }
+                    state.accept(frame) ?: return
+                }
+            } catch (error: DshProtocolException) {
+                removeWatch(watch, error)
+                return
+            }
+            watch.replay = null
+            watch.snapshot = snapshot
+            watch.instanceId = snapshot.string("instanceId")
             watch.attached = true
-            watch.first.complete(frame)
+            watch.first.complete(Unit)
             return
         }
+        if ("key" in frame && frame.string("key") != watch.key) return
+        if (watch.instanceId != null && "instanceId" in frame && frame.string("instanceId") != watch.instanceId) return
         when (frame.string("op")) {
             "events" -> {
                 val events = (frame["events"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -471,12 +511,17 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         var current = true
         val reply = CompletableDeferred<JsonElement?>()
         @Volatile var job: Job? = null
+        @Volatile var opened: AgentLiveSession? = null
         var attachmentKey: String? = null
         var watch: AgentWatch? = null
+
+        fun failure(error: Exception): Exception = opened?.let { AgentWatchException(it, error) } ?: error
     }
 
-    private class AgentWatch(val key: String) {
-        val first = CompletableDeferred<JsonObject>()
+    private class AgentWatch(val key: String, var instanceId: String?) {
+        val first = CompletableDeferred<Unit>()
+        var snapshot: JsonObject? = null
+        var replay: AgentReplay? = null
         val deferred = mutableListOf<AgentPush>()
         var stream: AgentStream? = null
         @Volatile
@@ -733,7 +778,10 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
     }
 
     private fun keyRequest(key: String): JsonObject = buildJsonObject {
-        putJsonObject("request") { put("key", key) }
+        putJsonObject("request") {
+            put("key", key)
+            put("replayChunks", true)
+        }
     }
 
     private fun nodeRequest(node: String): JsonObject = buildJsonObject {

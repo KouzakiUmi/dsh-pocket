@@ -146,7 +146,8 @@ class ComputerAgentCarrierTest {
             }
             server.serveAgent { socket, msg ->
                 seen.add(msg.jsonObject)
-                socket.reply(msg, """{"key":"agent/s","events":[{"type":"snapshot"}]}""")
+                socket.reply(msg, """{"key":"agent/s","instanceId":"i","replayMore":true,"events":[{"type":"snapshot"}]}""")
+                socket.send("""{"op":"events","key":"agent/s","instanceId":"i","replayMore":false,"events":[{"type":"tail"}]}""")
                 socket.send("""{"op":"events","key":"other","events":[{"type":"wrong"}]}""")
                 socket.send("""{"op":"events","key":"agent/s","events":[{"type":"new"}]}""")
             }
@@ -160,7 +161,7 @@ class ComputerAgentCarrierTest {
                 val channels = channel.request("channels", buildJsonObject {})
                 assertTrue(channels.toString().contains("Remote"))
                 val first = AgentOperations(channel).create("agent")
-                assertEquals("snapshot", first.events.single().text("type"))
+                assertEquals(listOf("snapshot", "tail"), first.events.map { it.text("type") })
                 assertEquals("new", events.await().events.single().text("type"))
                 AgentOperations(channel).detach("agent/s")
                 val failure = runCatching { channel.request("unsupported", buildJsonObject {}) }.exceptionOrNull()
@@ -168,6 +169,7 @@ class ComputerAgentCarrierTest {
                 assertEquals(listOf("channels", "open", "attach", "unsupported"), seen.map { it.text("op") })
                 assertEquals(true, seen[1].flag("feed"))
                 assertEquals("agent/s", seen[2].text("key"))
+                assertEquals(true, seen[2].flag("replayChunks"))
                 repeat(2) { server.agentRequest("$root/channel") }
                 assertEquals(2, server.requestCount)
             } finally {

@@ -44,8 +44,10 @@ internal class DesktopAgentLink(
         val request = args.fields()
         val key = request.text("key")?.takeIf { it.isNotBlank() && it.length <= 1024 }
         val node = request.text("node")?.takeIf { it.isNotBlank() && it.length <= 64 }
-        require(request.size == 1 && (key != null) != (node != null))
-        val watch = DesktopAgentWatch(carrier, this, streamId, key, node)
+        val replayChunks = request.flag("replayChunks") == true
+        require((key != null) != (node != null))
+        require(request.size == 1 || (key != null && replayChunks && request.size == 2))
+        val watch = DesktopAgentWatch(carrier, this, streamId, key, node, replayChunks)
         synchronized(this) {
             if (closed || deliver == null) throw DshClosedException("Agent link closed")
             require(streamId !in watches)
@@ -104,6 +106,7 @@ internal class DesktopAgentWatch(
     val id: String,
     private val key: String?,
     private val node: String?,
+    private val replayChunks: Boolean,
 ) : Closeable {
     private val stopped = AtomicBoolean()
     @Volatile private var attached = false
@@ -118,6 +121,7 @@ internal class DesktopAgentWatch(
                     if (key != null) {
                         put("op", "attach")
                         put("key", key)
+                        if (replayChunks) put("replayChunks", true)
                     } else {
                         put("op", "link")
                         put("node", checkNotNull(node))

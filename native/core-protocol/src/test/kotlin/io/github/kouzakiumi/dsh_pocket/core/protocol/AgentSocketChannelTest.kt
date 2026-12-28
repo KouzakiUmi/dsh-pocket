@@ -181,6 +181,99 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun resumeRequestsOneLogAndDeliversHistoricalSwitchesOnlyInItsSnapshot(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val identity = """"key":"agy/s","backendId":"agy","sessionId":"s","instanceId":"i""""
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(Json.parseToJsonElement("{$identity}"))) }
+        try {
+            val next = async(start = CoroutineStart.UNDISPATCHED) { channel.pushes.first() }
+            val request = async(start = CoroutineStart.UNDISPATCHED) { AgentOperations(channel).resume("agy", "s") }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            val open = carrier.calls.single().args.getValue("request").jsonObject
+            assertEquals(JsonPrimitive(true), open["feed"])
+            assertEquals("resume", open.getValue("target").jsonObject.string("kind"))
+            assertEquals(JsonPrimitive(true), stream.payload.getValue("args").jsonObject
+                .getValue("request").jsonObject["replayChunks"])
+            fun emit(json: String) = carrier.link.emit(stream.id, Json.parseToJsonElement(json).jsonObject)
+            emit("""{"op":"attached",$identity,"capabilities":{"mode":"safe"},"replayMore":true,
+                "events":[{"type":"user.message","text":"history"}]}""")
+            emit("""{"op":"events",$identity,"replayMore":true,"events":[{"type":"mode.changed","mode":"old"}]}""")
+            assertTrue(!request.isCompleted)
+            emit("""{"op":"events",$identity,"replayMore":false,"events":[{"type":"commands.changed"}]}""")
+            emit("""{"op":"events",$identity,"events":[{"type":"live"}]}""")
+            val snapshot = request.await()
+            assertEquals("safe", snapshot.capabilities.mode)
+            assertEquals(listOf("user.message", "mode.changed", "commands.changed"), snapshot.events.map { it.string("type") })
+            assertEquals("live", (next.await() as AgentPush.Events).events.single().string("type"))
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun replayReassemblesUnicodeEventAndRejectsGapsAndTruncatedEvents() {
+        val head = Json.parseToJsonElement("""{"key":"k","instanceId":"i","replayMore":true,"events":[]}""").jsonObject
+        val event = buildJsonObject {
+            put("type", "tool.result")
+            put("text", "历史🌟" + "x".repeat(512 * 1024))
+        }
+        val wire = event.toString()
+        val split = wire.indexOf("xxx")
+        fun part(start: Int, text: String, done: Boolean, more: Boolean) = buildJsonObject {
+            put("op", "events")
+            put("key", "k")
+            put("instanceId", "i")
+            put("replayMore", more)
+            putJsonArray("events") {}
+            putJsonObject("replayFragment") {
+                put("offset", start)
+                put("text", text)
+                put("done", done)
+            }
+        }
+        fun started() = AgentReplay().apply {
+            assertEquals(null, accept(head))
+            assertEquals(null, accept(part(0, wire.take(split), done = false, more = true)))
+        }
+        val full = checkNotNull(started().accept(part(split, wire.drop(split), done = true, more = false)))
+        assertEquals(event, full.getValue("events").jsonArray.single())
+        for (bad in listOf(
+            part(split + 1, "suffix", done = true, more = false),
+            part(0, "repeated", done = false, more = true),
+            part(split, "unfinished", done = false, more = false),
+            part(split, "bad JSON", done = true, more = false),
+        )) {
+            assertTrue(runCatching { started().accept(bad) }.exceptionOrNull() is DshProtocolException)
+        }
+    }
+
+    @Test(timeout = 20_000) fun wrongReplayInstanceCancelsOnlyThatWatchAndRetryStartsClean(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val failed = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { AgentOperations(channel).attach("k") }.exceptionOrNull()
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, Json.parseToJsonElement(
+                """{"op":"attached","key":"k","instanceId":"i","replayMore":true,"events":[{"type":"old"}]}""",
+            ).jsonObject)
+            carrier.link.emit(stream.id, Json.parseToJsonElement(
+                """{"op":"events","key":"k","instanceId":"other","replayMore":false,"events":[]}""",
+            ).jsonObject)
+            assertTrue(failed.await() is DshProtocolException)
+            assertTrue(stream.id in carrier.link.cancelled)
+            assertTrue(!carrier.link.closed.isCompleted)
+            val retry = async(start = CoroutineStart.UNDISPATCHED) { AgentOperations(channel).attach("k") }
+            val again = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, keyResult("k"))
+            carrier.link.emit(again.id, keyResult("k"))
+            assertTrue(retry.await().events.isEmpty())
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun lostLinkEmitsDownAndFailsPendingAttach(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val channel = AgentSocketChannel(carrier)
@@ -202,6 +295,34 @@ class AgentSocketChannelTest {
                 // Expected.
             }
             assertTrue(carrier.link.cancelled.contains(stream.id).not())
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test(timeout = 20_000) fun linkLossDuringReplayKeepsTheConfirmedOpenIdentityWithoutReplayingIt(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val opened = Json.parseToJsonElement(
+            """{"key":"agy/s","backendId":"agy","sessionId":"s","instanceId":"i"}""",
+        ).jsonObject
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(opened)) }
+        try {
+            val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { AgentOperations(channel).create("agy") }.exceptionOrNull()
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, buildJsonObject {
+                opened.forEach { (key, value) -> put(key, value) }
+                put("op", "attached")
+                put("replayMore", true)
+                putJsonArray("events") {}
+            })
+            carrier.link.fail()
+            val error = pending.await() as AgentWatchException
+            assertEquals(AgentLiveSession.fromJson(opened), error.opened)
+            assertTrue(error.cause is DshTransportException)
+            assertEquals(listOf("open"), carrier.calls.map { it.op })
         } finally {
             channel.close()
         }
@@ -366,7 +487,7 @@ class AgentSocketChannelTest {
                     if (frame.string("type") != "open") return
                     val streamId = frame.string("streamId").orEmpty()
                     if (frame.string("endpoint") != WATCH_ENDPOINT ||
-                        frame["payload"] != Json.parseToJsonElement("""{"args":{"request":{"key":"k"}}}""")) {
+                        frame["payload"] != Json.parseToJsonElement("""{"args":{"request":{"key":"k","replayChunks":true}}}""")) {
                         webSocket.close(1008, "expected payload.args.request.key")
                         return
                     }
