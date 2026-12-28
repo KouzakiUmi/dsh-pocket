@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceEnvironment
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,6 +47,28 @@ class WorkspaceManagerTest {
                 )
             }
         }
+    }
+
+    @Test fun workspaceFolderEditorStopsSavingWhenAnotherClientReplacesTheEnvironment() {
+        val row = alpha.copy(defaultEnvironmentId = "e")
+        var environment by mutableStateOf(WorkspaceEnvironment("e", listOf("/one", "/two")))
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceManager(
+                    workspaces = listOf(row), strings = strings, enabled = true,
+                    initialWorkspace = row, environments = mapOf("e" to environment),
+                    onDismiss = {}, onBrowse = {}, onEdit = { edits.add(it); null },
+                )
+            }
+        }
+        node("dirs-a").performScrollTo().performClick()
+        node("save-dirs").assertIsNotEnabled()
+        node("main-1").performScrollTo().performClick()
+        node("save-dirs").assertIsEnabled()
+        compose.runOnIdle { environment = environment.copy(directories = listOf("/other")) }
+        node("save-dirs").assertIsNotEnabled()
+        compose.onNodeWithText(strings.workspaceDirectoriesChanged).assertExists()
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
     }
 
     private fun node(tag: String) = compose.onNodeWithTag("workspace-$tag")

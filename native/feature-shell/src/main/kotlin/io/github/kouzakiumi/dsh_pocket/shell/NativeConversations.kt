@@ -2254,6 +2254,7 @@ internal fun WorkspaceDialogs(
         }
         WorkspaceManager(
             snapshot.workspaces, strings, enabled = true,
+            environments = if (carrier.allowsEndpoint("workspace/updateEnvironment")) snapshot.environments else emptyMap(),
             initialWorkspace = initialWorkspace, initialChatCount = counts[initialWorkspace?.workspaceId] ?: 0,
             chatCounts = counts, listState = listState, local = model.managedLocal,
             onNewConversation = onNewConversation,

@@ -217,6 +217,27 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
+    fun environmentUpdatesAndReplacementNeverExposePartialOrRetiredResources(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(6).toList() }
+        val link = carrier.awaitLink()
+        val id = link.awaitOpen().streamId
+        val env = """{"environmentId":"e","resources":[{"kind":"dir","path":"/a"}]}"""
+        val row = """{"workspaceId":"w","defaultEnvironmentId":"e","path":"/a"}"""
+        link.item(id, json("""{"type":"baseline","value":{"items":[$row],"environments":[$env]}}"""))
+        link.item(id, json("""{"type":"environment","environment":{"environmentId":"e",
+            "resources":[{"kind":"dir","path":"/b"},{"kind":"future"}]}}"""))
+        link.item(id, json("""{"type":"environment","environment":$env}"""))
+        link.item(id, json("""{"type":"environmentRemoved","environmentId":"e"}"""))
+        link.item(id, json("""{"type":"environment","environment":$env}"""))
+        link.item(id, json("""{"type":"replace","value":{"items":[$row]}}"""))
+        val snapshots = withTimeout(TEST_TIMEOUT_MS) { result.await() }
+        assertTrue(snapshots.all { it.workspaces.single().defaultEnvironmentId == "e" })
+        assertEquals(listOf("/a", null, "/a", null, "/a", null),
+            snapshots.map { it.environments["e"]?.directories?.single() })
+    }
+
+    @Test(timeout = 30_000)
     fun replaceFrameSwapsTheEntireSnapshot(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(2).toList() }

@@ -237,6 +237,7 @@ data class Workspace(
     val sessionIds: List<String>,
     val createdAt: Instant? = null,
     val updatedAt: Instant? = null,
+    val defaultEnvironmentId: String? = null,
 ) {
     companion object {
         internal fun fromJson(json: JsonElement?): Workspace {
@@ -246,6 +247,7 @@ data class Workspace(
                 path = map.stringValue("path") ?: "",
                 title = map.stringValue("title") ?: "",
                 sessionIds = stringListOrEmpty(map["sessionIds"]),
+                defaultEnvironmentId = map.stringValue("defaultEnvironmentId")?.takeIf { it.isNotBlank() },
                 createdAt = parseIsoInstant(map.stringValue("createdAt")),
                 updatedAt = parseIsoInstant(map.stringValue("updatedAt")),
             )
@@ -539,6 +541,19 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
             },
         )
         return requiredStringList(result, "workspaceIds", ENDPOINT_WORKSPACE_MOVE)
+    }
+
+    /** The optional global check is diagnostic. It grants no authority to replace the environment. */
+    suspend fun checkWorkspaceResources(directories: List<String>): List<String> {
+        val reply = callObject("workspace/checkResources", workspaceResourceRequest(directories))
+        return workspaceDirectories(reply["unavailable"]) ?: throw DshProtocolException("Invalid workspace resources")
+    }
+
+    suspend fun updateWorkspaceEnvironment(environmentId: String, directories: List<String>): WorkspaceEnvironment {
+        requireNonBlank(environmentId, "environmentId")
+        val reply = callObject("workspace/updateEnvironment", workspaceResourceRequest(directories, environmentId))
+        return WorkspaceEnvironment.fromJson(reply["environment"])?.takeIf { it.environmentId == environmentId }
+            ?: throw DshProtocolException("Invalid workspace environment")
     }
 
     /** `workspace/pinSession`; returns the pin set, most recently pinned first. */

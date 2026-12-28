@@ -44,6 +44,26 @@ class WorkspaceActionsTest {
     private suspend fun WorkspaceActions.applyEdit(edit: WorkspaceEdit) =
         this.edit(initial, edit, strings) { selected.add(it) }
 
+    @Test(timeout = 10_000) fun directoryReplacementBindsTheVisibleEnvironmentAndWaitsForCanonicalPaths(): Unit = runBlocking {
+        val row = a.copy(defaultEnvironmentId = "e")
+        val original = WorkspaceEnvironment("e", listOf("/a"))
+        val shown = initial.copy(workspaces = listOf(row), environments = mapOf("e" to original))
+        val change = WorkspaceEdit.Directories(row, original, listOf("/new/", "/a"))
+        val owner = actions { """{"environment":{"environmentId":"e","resources":[
+            {"kind":"dir","path":"/new"},{"kind":"dir","path":"/a"}]}}""" }
+        owner.update(shown)
+        val result = async(start = CoroutineStart.UNDISPATCHED) { owner.edit(shown, change, strings) {} }
+        assertFalse(result.isCompleted)
+        val (method, request) = calls.single()
+        assertEquals("workspace/updateEnvironment", method)
+        assertEquals(Json.parseToJsonElement("""{"environmentId":"e","resources":[
+            {"kind":"dir","path":"/new/"},{"kind":"dir","path":"/a"}]}"""), request)
+        owner.update(shown.copy(environments = mapOf("e" to original.copy(directories = listOf("/new", "/a")))))
+        assertNull(result.await())
+        assertEquals(strings.workspaceDirectoriesChanged, owner.edit(shown, change, strings) {})
+        assertEquals(1, calls.size)
+    }
+
     @Test(timeout = 10_000) fun archiveWaitsForAnOwnedFeedCutAndCannotReplayAfterRetirement(): Unit = runBlocking {
         val owner = actions { """{"archivedSessionIds":["s"]}""" }
         val result = async(start = CoroutineStart.UNDISPATCHED) { owner.archive("s", strings) }

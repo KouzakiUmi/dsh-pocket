@@ -48,6 +48,7 @@ internal class WorkspaceActions(
     ): String? {
         val fallback = when (edit) {
             is WorkspaceEdit.Add -> strings.remoteWorkspaceErrAdd
+            is WorkspaceEdit.Directories -> strings.workspaceDirectoriesInvalid
             is WorkspaceEdit.Rename -> strings.remoteWorkspaceErrRename
             is WorkspaceEdit.Remove -> strings.remoteWorkspaceErrRemove
             is WorkspaceEdit.Move -> strings.commonSaveFailed
@@ -62,6 +63,36 @@ internal class WorkspaceActions(
                         return@write unconfirmed(strings)
                     }
                     onAdded(added.workspaceId)
+                }
+                is WorkspaceEdit.Directories -> {
+                    val original = edit.environment
+                    val id = original.environmentId
+                    if (edit.workspace.defaultEnvironmentId != id || edit.workspace !in current.workspaces ||
+                        shown.environments[id] != original || current.environments[id] != original
+                    ) return@write strings.workspaceDirectoriesChanged
+                    val paths = edit.paths
+                    if (paths == original.directories) return@write null
+                    if (paths.isEmpty() || paths.distinct().size != paths.size ||
+                        paths.any { it !in original.directories && !isAbsoluteHostDirectory(it) }
+                    ) return@write strings.workspaceDirectoriesInvalid
+                    val reply = try {
+                        directory.updateWorkspaceEnvironment(id, paths)
+                    } catch (failure: DshRemoteException) {
+                        if (failure.code != "workspace/environment-resources-invalid") throw failure
+                        currentCoroutineContext().ensureActive()
+                        // A denied diagnostic read must not obscure the original validation failure.
+                        val missing = try {
+                            directory.checkWorkspaceResources(paths).filter { it in paths }
+                        } catch (read: DshException) {
+                            if (read is DshHttpException && read.requiresSignIn) throw read
+                            emptyList()
+                        }
+                        return@write (listOf(strings.workspaceDirectoriesInvalid) + missing).joinToString("\n")
+                    }
+                    if (!confirmed { state ->
+                        state.workspaces.any { it.workspaceId == edit.workspace.workspaceId && it.defaultEnvironmentId == id } &&
+                            state.environments[id]?.directories == reply.directories
+                    }) return@write unconfirmed(strings)
                 }
                 is WorkspaceEdit.Rename -> {
                     val row = edit.workspace
@@ -156,6 +187,7 @@ internal class WorkspaceActions(
         } catch (e: DshRemoteException) {
             when (e.code) {
                 "workspace/invalid-path" -> strings.remoteWorkspaceErrInvalidPath
+                "workspace/environment-not-found" -> strings.workspaceDirectoriesChanged
                 "workspace/name-conflict" -> strings.remoteWorkspaceErrNameConflict
                 "workspace/not-found" -> strings.remoteWorkspaceErrNotFound
                 "gateway/method-not-found" -> strings.remoteWorkspaceErrUnsupported
