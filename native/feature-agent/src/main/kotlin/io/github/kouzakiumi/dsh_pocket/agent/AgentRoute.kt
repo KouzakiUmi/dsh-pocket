@@ -203,6 +203,7 @@ fun AgentRoute(
     onOpenDrawer: (() -> Unit)? = null,
     onPickEngine: (() -> Unit)? = null,
     takeLoginChoice: (String) -> Boolean = { false },
+    agentDrawer: AgentDrawerBinding? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -324,6 +325,13 @@ fun AgentRoute(
         } else {
             fun rosterCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
                 model.channel(controller) === rosterChannel
+            if (agentDrawer != null && rosterChannel != null && agentDrawer.backendId == initialBackend &&
+                agentDrawer.backendId !in hidden && !overHive && (detection != 0 || state.listFailed) &&
+                (chat == null || chat.backendId == agentDrawer.backendId)) {
+                agentDrawer.Bind(controller, rosterChannel, state, strings) {
+                    rosterCurrent() && agentDrawer.backendId !in hidden
+                }
+            }
             fun listCurrent() = rosterCurrent() && controller.state.value.let { it.chat == null && it.history == null }
             fun emptyCurrent(): Boolean {
                 val shown = chat ?: return false

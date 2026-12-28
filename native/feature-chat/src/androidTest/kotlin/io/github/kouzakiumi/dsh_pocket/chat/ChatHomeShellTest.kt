@@ -51,11 +51,17 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatArchived
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -103,6 +109,7 @@ class ChatHomeShellTest {
         add: (() -> Unit)? = null,
         leading: (@Composable (() -> Unit) -> Unit)? = null,
         actions: ChatDrawerActions? = null,
+        agent: ChatAgentDrawerSource? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)),
@@ -142,6 +149,8 @@ class ChatHomeShellTest {
                     zone = ZoneOffset.UTC,
                     leading = leading,
                     drawerActions = actions,
+                    engineChosenId = agent?.backendId,
+                    agentSessions = agent,
                 ) { openDrawer ->
                     Column(Modifier.fillMaxSize().testTag("body")) {
                         Button(openDrawer, Modifier.testTag("menu")) { Text("menu") }
@@ -187,6 +196,8 @@ class ChatHomeShellTest {
         compose.waitForIdle()
         tag(ChatHomeTags.EngineBar).assertIsDisplayed()
         tag(ChatHomeTags.engine("claude")).assertIsSelected()
+        row("a").assertDoesNotExist()
+        tag(ChatHomeTags.NewChat).assertIsNotEnabled()
         tag("home-engine-channel").assertIsDisplayed()
         // External engine chosen: status filter capsules yield to the agent list (sessions_drawer.dart).
         tag(ChatHomeTags.filter(ChatHomeFilter.All)).assertDoesNotExist()
@@ -204,6 +215,7 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.engine("dsh")).performClick()
         compose.waitForIdle()
         tag(ChatHomeTags.engine("dsh")).assertIsSelected()
+        row("a").assertIsDisplayed()
         tag(ChatHomeTags.filter(ChatHomeFilter.All)).assertIsDisplayed()
         org.junit.Assert.assertEquals(listOf<String?>("codex", null), picked)
         org.junit.Assert.assertTrue(eventsList.isEmpty())
@@ -308,6 +320,93 @@ class ChatHomeShellTest {
         override suspend fun archive(id: String): String? { events += "archive:$id"; return null }
         override suspend fun deletionSupported() = false
         override suspend fun delete(id: String): String? = error("unsupported")
+    }
+
+    private fun agentSource(load: suspend () -> List<AgentSessionSummary>) = ChatAgentDrawerSource(
+        Any(), "claude", null, L10n.of(L10nLocale.Zh), active = { true }, load = load,
+        onResume = { events += "resume:" + it.id }, onNew = { events += "create" },
+    )
+
+    @Test fun agentDrawerUsesItsOwnRowsAndNewChatAndDoesNotPollWhileClosedOrOnLiveUpdates() {
+        val actions = drawerActions()
+        var reads = 0
+        var agent by mutableStateOf(agentSource {
+            reads++
+            listOf(AgentSessionSummary("saved", "History", "/srv/project", now))
+        }.copy(current = AgentSessionSummary("here", "Current", "/srv/project")))
+        compose.setContent {
+            Shell(host = true, status = ChatHomeStatus.Failed, agent = agent, actions = actions,
+                leading = { Text("Bot", Modifier.testTag("bot")) })
+        }
+        compose.runOnIdle { assertEquals(0, reads) }
+        openDrawer()
+        row("a").assertDoesNotExist()
+        tag("bot").assertDoesNotExist()
+        tag("home-view-options").assertDoesNotExist()
+        compose.onNodeWithText(labels.loadFailed).assertDoesNotExist()
+        tag("home-agent-session-here").assertIsSelected()
+        tag("home-agent-session-saved").assertIsDisplayed()
+        compose.runOnIdle {
+            agent = agent.copy(live = listOf(AgentLiveSession("claude/saved", "claude", "saved", "/srv/project", "running")))
+        }
+        tag("home-agent-session-here").performClick()
+        compose.runOnIdle { assertEquals(false, state.overlayVisible) }
+        assertEquals(emptyList<String>(), recorded())
+        openDrawer()
+        tag("home-agent-session-saved").performClick()
+        openDrawer()
+        tag(ChatHomeTags.NewChat).performClick()
+        compose.runOnIdle {
+            assertEquals(1, reads)
+            assertEquals(false, state.overlayVisible)
+            assertEquals(listOf("resume:saved", "create"), events)
+        }
+    }
+
+    @Test fun agentDrawerRetiresDelayedRepliesAndOldButtonsEvenWhenBackendAndIdMatch() {
+        val gate = CompletableDeferred<Unit>()
+        var started = false
+        var agent by mutableStateOf(agentSource {
+            started = true
+            withContext(NonCancellable) { gate.await() }
+            listOf(AgentSessionSummary("same", "Previous login", "/one"))
+        })
+        compose.setContent { Shell(agent = agent) }
+        openDrawer()
+        compose.runOnIdle {
+            assertEquals(true, started)
+            agent = agentSource { listOf(AgentSessionSummary("same", "Next login", "/two")) }
+        }
+        compose.onNodeWithText("Next login").assertIsDisplayed()
+        val old = checkNotNull(tag("home-agent-session-same").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.onNodeWithText("Previous login").assertDoesNotExist()
+        compose.runOnIdle {
+            agent = agent.copy(workspace = "/three/", load = { listOf(
+                AgentSessionSummary("same", "New folder", "/three"), AgentSessionSummary("out", "Wrong folder", "/two"),
+            ) })
+        }
+        compose.onNodeWithText("New folder").assertIsDisplayed()
+        tag("home-agent-session-out").assertDoesNotExist()
+        compose.runOnIdle { old() }
+        assertEquals(emptyList<String>(), recorded())
+        tag("home-agent-session-same").performClick()
+        assertEquals(listOf("resume:same"), recorded())
+    }
+
+    @Test fun agentHistoryCanRetryWithoutFallingBackToDsh() {
+        var reads = 0
+        val agent = agentSource {
+            if (++reads == 1) throw DshRemoteException("offline", "offline")
+            listOf(AgentSessionSummary("saved", "Back online", ""))
+        }
+        compose.setContent { Shell(agent = agent) }
+        openDrawer()
+        row("a").assertDoesNotExist()
+        tag("home-agent-retry").performClick()
+        compose.onNodeWithText("Back online").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, reads) }
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun draftFolderPickerOffersCountsAndClearingWithoutCreatingOrEditingFolders() {

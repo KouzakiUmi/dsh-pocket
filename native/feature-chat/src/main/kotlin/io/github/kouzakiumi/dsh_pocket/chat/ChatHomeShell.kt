@@ -258,15 +258,23 @@ fun ChatHomeShell(
     engineChannelChip: (@Composable () -> Unit)? = null,
     onSelectEngine: ((String?) -> Unit)? = null,
     onManageEngines: (() -> Unit)? = null,
+    agentSessions: ChatAgentDrawerSource? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    val selection = key(state, drawerActions) {
+    val selection = if (engineChosenId != null) null else key(state, drawerActions) {
         val lifetime = rememberCoroutineScope()
         remember { drawerActions?.let { DrawerSelection(it, lifetime) } }
+    }
+    // The compact drawer unmounts on close. Keep its history and scroll position in this
+    // visit only, separate from the ordinary DSH list, and never load a hidden drawer.
+    val agentList = agentSessions?.takeIf { it.backendId == engineChosenId }?.let { source ->
+        key(state, source.owner, source.backendId, source.workspace) {
+            rememberAgentDrawer(source, state.sidebarPersistent || state.overlayVisible)
+        }
     }
     val ui = LocalHostUiConfig.current
     LaunchedEffect(state, ui.drawerFilter) {
@@ -315,7 +323,7 @@ fun ChatHomeShell(
     }
     val sidebar: @Composable () -> Unit = {
         val hidden = selection?.hidden.orEmpty()
-        val scoped = remember(sessions, workspaces, state.workspaceId, archivedIds, hidden) {
+        val scoped = if (engineChosenId != null) emptyList() else remember(sessions, workspaces, state.workspaceId, archivedIds, hidden) {
             chatHomeRows(sessions, workspaces, state.workspaceId, archivedIds + hidden)
         }
         val saved = selection?.layout ?: ChatFolderLayout()
@@ -335,7 +343,7 @@ fun ChatHomeShell(
         val attention = drawerActions?.attention.orEmpty()
         val waiting = remember(pendingIds, attention) { pendingIds + attention.keys }
         val query = if (onOpenLibrary == null) state.search.text.toString() else ""
-        val groups = remember(scoped, labels, now.atZone(zone).toLocalDate(), zone, query, index, layout,
+        val groups = if (engineChosenId != null) emptyList() else remember(scoped, labels, now.atZone(zone).toLocalDate(), zone, query, index, layout,
             state.filter, waiting, unread, created, ui.drawerGroups, state.workspaceId) {
             scoped.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, waiting, unread,
                 layout, index, collapseVersions, state.workspaceId != null, created, ui.drawerGroups)
@@ -364,8 +372,10 @@ fun ChatHomeShell(
             onSessionLongPress = onSessionLongPress,
             onManageWorkspaces = leave(onManageWorkspaces),
             onNewSession = {
-                closeDrawer()
-                onNewSession(state.workspaceId)
+                if (engineChosenId == null) {
+                    closeDrawer()
+                    onNewSession(state.workspaceId)
+                } else if (agentList?.startNew() == true) closeDrawer()
             },
             onOpenSettings = {
                 closeDrawer()
@@ -393,6 +403,7 @@ fun ChatHomeShell(
             },
             engineOptions = engineOptions,
             engineChosenId = engineChosenId,
+            agentList = agentList,
             engineTones = engineTones,
             engineChannelChip = engineChannelChip,
             onSelectEngine = onSelectEngine,
@@ -512,6 +523,7 @@ private fun Sidebar(
     onWorkspaceLongPress: ((Workspace) -> Unit)?,
     engineOptions: List<ChatEngineOption>,
     engineChosenId: String?,
+    agentList: AgentDrawerList?,
     engineTones: Map<String, ChatEngineTone>,
     engineChannelChip: (@Composable () -> Unit)?,
     onSelectEngine: ((String?) -> Unit)?,
@@ -544,7 +556,8 @@ private fun Sidebar(
     }
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
-        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents,
+        else DrawerBrand(labels, if (engineChosenId == null) status == ChatHomeStatus.Ready else agentList?.canOpen == true,
+            onNewSession, onOpenAgents,
             webMode, onSwitchWeb, onCalendar, todayPending)
         recovery?.invoke()
         if (onOpenLibrary != null) {
@@ -611,7 +624,7 @@ private fun Sidebar(
                 }
             }
         }
-        if (status == ChatHomeStatus.Failed) {
+        if (engineChosenId == null && status == ChatHomeStatus.Failed) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -631,7 +644,13 @@ private fun Sidebar(
         var footerHeight by remember { mutableStateOf(0) }
         Column(Modifier.fillMaxSize()) {
             if (!compact) header()
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag(ChatHomeTags.SessionList), state = list) {
+            val listArea = Modifier.fillMaxWidth().weight(1f)
+            if (engineChosenId != null) {
+                key(agentList?.cache, engineChosenId) {
+                    AgentSessionList(agentList, engineOptions.firstOrNull { it.backendId == engineChosenId }?.label ?: engineChosenId,
+                        labels, listArea, if (compact) header else null, closeDrawer)
+                }
+            } else LazyColumn(listArea.testTag(ChatHomeTags.SessionList), state = list) {
                 if (compact) item(key = "home-controls") { Column { header() } }
                 if (leading != null && !selecting) item(key = "home-leading") { leading(closeDrawer) }
                 var foldersShown = false
@@ -797,7 +816,7 @@ internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = 
     }
 }
 
-private val DrawerStandardEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
+internal val DrawerStandardEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
 
 /** agent_engine_bar.dart: the cached signInMissing flag must never redirect a drawer tap to login. */
 @Composable
@@ -1189,7 +1208,7 @@ private fun WorkspaceChoice(
 }
 
 @Composable
-private fun SectionTitle(title: String) {
+internal fun SectionTitle(title: String) {
     Text(
         title,
         modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp).semantics { heading() },

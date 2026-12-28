@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -16,6 +20,34 @@ import org.junit.Test
 class ChatHomeShellModelTest {
     // A Thursday.
     private val now = Instant.parse("2026-12-24T12:00:00Z")
+
+    @Test fun agentHistoryMergesTheCurrentTurnAndUsesOnlyThisBackendAndFolderForOtherRows() {
+        val source = ChatAgentDrawerSource(
+            Any(), "claude", "/project/", L10n.of(L10nLocale.En), active = { true }, load = { emptyList() },
+            onResume = {}, onNew = {}, current = AgentSessionSummary("here", "Updated", "/project", now),
+            live = listOf(
+                AgentLiveSession("claude/here", "claude", "here", "/project", "running"),
+                AgentLiveSession("claude/busy", "claude", "busy", "/project", "requires-action"),
+                AgentLiveSession("codex/idle", "codex", "idle", "/project", "running"),
+            ),
+        )
+        val busy = AgentSessionSummary("busy", "Confirm", "/project", now.plusSeconds(5))
+        val history = listOf(AgentSessionSummary("here", "Old", "/project", now.minusSeconds(5)),
+            AgentSessionSummary("idle", "Idle", "/project/", now.minusSeconds(1)), busy,
+            AgentSessionSummary("outside", "Elsewhere", "/project/sub", now),
+            AgentSessionSummary("dup", "One", "/project"), AgentSessionSummary("dup", "Two", "/project"),
+            AgentSessionSummary("", "Malformed", "/project"))
+        val rows = agentDrawerRows(source, history)
+        assertEquals(listOf("busy", "here", "idle"), rows.map { it.session.id })
+        assertEquals(listOf(true, false, false), rows.map { it.running })
+        assertTrue(rows[0].session === busy)
+        assertEquals(source.current, rows.single { it.current }.session)
+
+        val new = source.copy(current = AgentSessionSummary("new", "", "/project"), running = true)
+        assertEquals(AgentDrawerRow(checkNotNull(new.current), true, true), agentDrawerRows(new, history).first())
+        assertTrue(agentDrawerRows(new.copy(workspace = "/other"), history).isEmpty())
+        assertTrue(agentDrawerRows(new.copy(workspace = null), history).any { it.session.id == "outside" })
+    }
 
     @Test fun flutterFoldersStayCompatibleAndUndoOnlyTouchesTheSelectedAssignments() {
         val layout = ChatFolderLayout.decode("""{"sort":"created","folders":[
