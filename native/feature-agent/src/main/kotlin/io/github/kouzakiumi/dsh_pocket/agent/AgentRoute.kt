@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -108,6 +109,7 @@ internal class AgentRouteModel(initialMember: String? = null) : ViewModel() {
     private var binding: AgentBinding? = null
     val entry = AgentRouteEntry()
     var signIn by mutableStateOf<String?>(null)
+    var refreshOnReturn = false
 
     var onDismiss: ((String) -> AgentReplyTail?)? = null
     var member by mutableStateOf(initialMember)
@@ -117,6 +119,7 @@ internal class AgentRouteModel(initialMember: String? = null) : ViewModel() {
         binding?.let {
             if (it.carrier === carrier && it.lang == lang) return it.controller
             signIn = null
+            refreshOnReturn = false
             it.close()
         }
         return AgentBinding(carrier, lang, viewModelScope, allowTail).also { binding = it }.controller
@@ -184,7 +187,7 @@ fun AgentRoute(
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
     initialBackend: String? = null,
     initialLive: AgentLiveSession? = null,
-    onBackendSettings: ((String) -> Unit)? = null,
+    onBackendSettings: ((AgentBackendInfo) -> Unit)? = null,
     onLocalSend: ((String, String, String) -> Unit)? = null,
     onLocalFrame: ((String, List<ChatItem>, Boolean, Boolean) -> Unit)? = null,
     onLocalLeave: (() -> Unit)? = null,
@@ -273,6 +276,13 @@ fun AgentRoute(
             controller.activity.foreground(true)
             onStopOrDispose { controller.activity.foreground(false) }
         }
+        LifecycleResumeEffect(controller) {
+            if (model.refreshOnReturn && active()) {
+                model.refreshOnReturn = false
+                controller.loadList(null, refresh = true)
+            }
+            onPauseOrDispose {}
+        }
         LaunchedEffect(controller) {
             val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
                 AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
@@ -354,6 +364,36 @@ fun AgentRoute(
                 return (listCurrent() || (welcome && chat?.backendId == backend.id && emptyCurrent())) && latest.detection == detection && !latest.loading && !latest.listFailed &&
                     backend.id !in hidden && latest.backends.singleOrNull { it.id == backend.id } === backend
             }
+            // The roster's actions intentionally reject active chats. Bind this menu to the
+            // current attachment and detection instead, including resumed conversations.
+            val inventoryActions = if (chat == null || rosterChannel == null || overHive) null else {
+                val row = visible.singleOrNull { it.id == chat.backendId }
+                fun ownsInventory() = row != null && rosterCurrent() && row.id !in hidden &&
+                    controller.activity.ownsComposer(chat) && controller.state.value.let { live ->
+                        !live.loading && !live.listFailed && live.detection == detection &&
+                            live.backends.singleOrNull { it.id == row.id } === row
+                    }
+                if (row == null || state.loading || state.listFailed) null else AgentInventoryActions(
+                    channelLabel = if (channelLabel == null || onBackendChannels == null) null else ({
+                        key(detection) { channelLabel(rosterChannel, row.id) }
+                    }),
+                    channels = if (onBackendChannels == null) null else ({
+                        if (ownsInventory()) {
+                            model.refreshOnReturn = true
+                            onBackendChannels(row.id)
+                        }
+                    }),
+                    settings = if (onBackendSettings == null) null else ({
+                        if (ownsInventory()) {
+                            model.refreshOnReturn = true
+                            onBackendSettings(row)
+                        }
+                    }),
+                    signIn = if (!row.offerSignIn) null else ({
+                        if (ownsInventory()) model.signIn = row.id
+                    }),
+                )
+            }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
@@ -369,8 +409,9 @@ fun AgentRoute(
                             key(state.detection) { channelEntry(rosterChannel, open) }
                         }),
                     onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
+                    inventoryActions = inventoryActions,
                     onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
-                        if (ownsRow(backend)) onBackendSettings(backend.id)
+                        if (ownsRow(backend)) onBackendSettings(backend)
                     }),
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)

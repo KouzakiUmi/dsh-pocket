@@ -14,6 +14,13 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlinx.coroutines.*
 
+class AgentInventoryActions(
+    val channelLabel: (@Composable () -> String?)? = null,
+    val channels: (() -> Unit)? = null,
+    val settings: (() -> Unit)? = null,
+    val signIn: (() -> Unit)? = null,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentInventoryPage(
@@ -119,7 +126,12 @@ internal fun AgentInventoryPage(
     val note = if (!acp) s.agentInventoryNote(label) else if (part == InventoryPart.Mcp)
         s.agentInventoryMcpClientOnly else s.agentInventoryCliManaged
     fun count(n: Int) = if (acp) null else if (n == 0) s.agentInventoryNone else s.agentInventoryCount(n.toLong())
-    fun destination(name: String) = actions.palette?.destination(chat, name) { active() && controller.canRunCommand(chat) }
+    val routes = actions.inventoryActions
+    val route = if (part == InventoryPart.Settings) routes?.channelLabel?.invoke() else null
+    val currentBackend by rememberUpdatedState(backend)
+    val currentRoute by rememberUpdatedState(route)
+    fun settingsActive() = active() && part == InventoryPart.Settings && !keys && actions.ownsComposer(chat) &&
+        backend === currentBackend && route == currentRoute
     key(part) {
         DshSettingsScaffold(title, Modifier.testTag("agent-inventory"), onNavigateBack = ::back,
             backContentDescription = s.commonBack, actions = {
@@ -129,25 +141,32 @@ internal fun AgentInventoryPage(
             }) {
             if (part == InventoryPart.Settings) item {
                 DshSettingsSection(title = s.agentSettingsTitle) {
-                    if (backend != null && actions.onSignIn != null) DshSettingsRow(s.agentSettingsSignIn,
+                    if (backend?.offerSignIn == true && routes?.signIn != null) DshSettingsRow(s.agentSettingsSignIn,
+                        Modifier.testTag("agent-inventory-login"),
                         subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
-                        leading = { ChatGlyph(0xe0b9) }, onClick = { if (active()) actions.onSignIn.invoke(backend) })
-                    if (backend?.hasSharedChannels == true && actions.palette != null) {
+                        leading = { ChatGlyph(0xe0b9) }, onClick = { if (settingsActive()) routes.signIn.invoke() })
+                    if (route != null && routes?.channels != null) {
                         DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
-                            subtitle = backend.activeChannel?.text("name") ?: s.channelOfficial,
-                            onClick = { destination("channels") })
-                    } else if (backend != null && backend.id in agentKeyBackends && keyPage != null) {
+                            subtitle = route, leading = { ChatGlyph(0xe0b4) },
+                            onClick = { if (settingsActive()) routes.channels.invoke() })
+                    } else if (routes != null && backend != null && backend.id in agentKeyBackends && keyPage != null) {
                         val pi = backend.id == "acp:pi"
                         DshSettingsRow(if (pi) s.agentProvidersCustom else s.agentSettingsApi,
-                            Modifier.testTag("agent-settings-keys"), subtitle = if (pi) s.agentProvidersCustomHint else null,
-                            onClick = { if (active() && actions.ownsComposer(chat)) keys = true })
+                            Modifier.testTag("agent-settings-keys"), leading = { ChatGlyph(0xe0b4) },
+                            subtitle = when (backend.id) {
+                                "acp:pi" -> s.agentProvidersCustomHint
+                                "acp:agy" -> s.agentApiKeyGeminiHint
+                                "claude" -> s.agentApiKeyClaudeHint
+                                else -> s.agentApiKeyCodexHint
+                            }, onClick = { if (settingsActive()) keys = true })
                     }
-                    DshSettingsRow(s.agentSettingsTitle, subtitle = s.agentSettingsEntryHint,
-                        leading = { ChatGlyph(0xe03c) }, onClick = { destination("settings") })
+                    if (routes?.settings != null) DshSettingsRow(s.agentSettingsTitle,
+                        Modifier.testTag("agent-inventory-settings"), subtitle = s.agentSettingsEntryHint,
+                        leading = { ChatGlyph(0xe03c) }, onClick = { if (settingsActive()) routes.settings.invoke() })
                     DshSettingsRow(s.commonVersion, value = backend?.version ?: "—")
                     if (backend?.id?.startsWith("acp:custom-") == true && actions.onCustom != null) {
                         DshSettingsRow(s.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
-                            subtitle = s.agentCustomEntryHint, onClick = { if (active()) actions.onCustom.invoke() })
+                            subtitle = s.agentCustomEntryHint, onClick = { if (settingsActive()) actions.onCustom.invoke() })
                     }
                 }
             }
