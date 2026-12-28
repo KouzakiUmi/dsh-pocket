@@ -188,7 +188,8 @@ internal fun conversationPluginsFrom(
             val label = entry["label"]
             if (label is JsonObject) label.values.mapNotNull { it.presetString() } else listOfNotNull(label.presetString())
         }
-        ConversationWebPage(slot, bundle.name, cell, title, (names + title).distinct(), icon = bundle.meta?.icon)
+        val icon = listOfNotNull(row.field("icon"), heading?.field("icon")).firstOrNull { pluginGlyph(it) != null }
+        ConversationWebPage(slot, bundle.name, cell, title, (names + title).distinct(), icon = icon ?: bundle.meta?.icon)
     }.distinctBy { it.key }
     // When there are no conversation tabs, views precede global panels. A global
     // panel never receives the containing chat's id.

@@ -151,6 +151,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             catalog = newCatalog()
         }
         val key = UUID.randomUUID().toString()
+        val pluginEntries = PluginEntrySession()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
         val replyPrompts = ComposerReplyPrompts()
@@ -200,6 +201,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun stayOnLogin() { firstLogin = false }
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
+    internal val pluginEntrySession get() = host?.pluginEntries
     val voiceModel get() = host?.voiceModel
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier

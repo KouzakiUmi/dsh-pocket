@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostPage
+import io.github.kouzakiumi.dsh_pocket.settings.PluginHostDirectory
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostPageContent
 import io.github.kouzakiumi.dsh_pocket.settings.PluginHostTiles
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
@@ -26,13 +27,23 @@ internal class StablePluginWeb {
     }
 }
 
+/** One login owns the two directory snapshots and their Web identity. No activity, live
+ * callback, WebView or open form is retained when settings leaves the back stack. */
+internal class PluginEntrySession {
+    val web = StablePluginWeb()
+    val directory = PluginHostDirectory()
+}
+
 /** Keep one PluginWebHost per login: callers that key composition on web identity must not
  * rebuild their catalog or page midway when a second wrapper is constructed. */
 @Composable
-internal fun rememberStablePluginWeb(model: ChatHostModel, carrier: io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier): PluginWebHost? {
+internal fun rememberStablePluginWeb(
+    model: ChatHostModel, carrier: io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier,
+    directoryWeb: StablePluginWeb? = null,
+): PluginWebHost? {
     val login = model.loginIdentity
-    val holder = remember(carrier, login) { StablePluginWeb() }
-    var web by remember(holder) { mutableStateOf(holder.locked) }
+    val holder = directoryWeb ?: remember(carrier, login) { StablePluginWeb() }
+    var web by remember(holder) { mutableStateOf(holder.locked ?: holder.accept(model.pluginWeb(carrier))) }
     // model.pluginWeb reads ChatHostModel.host snapshot state, so composition resubscribes when
     // the host connection is replaced. Stop allocating wrappers once locked.
     val candidate = if (web == null) model.pluginWeb(carrier) else null
@@ -77,22 +88,25 @@ internal fun rememberPluginEntries(
 ): PluginEntries? {
     val carrier = model?.carrier ?: return null
     val login = model.loginIdentity ?: return null
+    val session = model.pluginEntrySession ?: return null
     val owner = model.pluginPreferenceHost ?: return null
     if (model.agentOnly || model.safeMode) return null
     fun current() = model.loginIdentity === login && model.owns(carrier) &&
         model.pluginPreferenceHost == owner && !model.safeMode && !model.agentOnly
-    val activeWeb = rememberStablePluginWeb(model, carrier)
+    val activeWeb = rememberStablePluginWeb(model, carrier, session.web)
     var page by remember(login, carrier, owner) { mutableStateOf<PluginHostPage?>(null) }
     val selected = page
     val destination: (@Composable () -> Unit)? = if (selected == null) null else ({
         key(login, carrier, owner, selected) {
             PluginHostPageContent(selected, carrier, strings, { current() && selected === page },
                 model.managedLocal, activeWeb, model.safeMode, owner,
+                directory = session.directory,
                 onBack = { if (selected === page) page = null })
         }
     })
     return PluginEntries(destination) { management ->
-        PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features, management) {
+        PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features,
+            management, session.directory) {
             if (current() && page == null) page = it
         }
     }

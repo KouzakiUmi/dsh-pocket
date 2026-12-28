@@ -193,6 +193,64 @@ class PluginSettingsTest {
         rule.runOnIdle { assertEquals(1, backs) }
     }
 
+    @Test fun capabilityRowsSurviveRecyclingButOpeningAPageRechecksTheLogin() {
+        val reads = AtomicInteger()
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                check(endpoint == "pluginManager/listBundles")
+                val count = reads.incrementAndGet()
+                return DshRpcResult.Ok(JsonArray((1..count).map { JsonObject(mapOf("name" to JsonPrimitive("p$it"))) }))
+            }
+        }
+        val page = PluginHostPage(PresetOwnerKey(carrier), "test", false, "gone")
+        var session by mutableStateOf(PluginHostDirectory())
+        var tile by mutableStateOf(true)
+        var detail by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (detail) PluginHostPageContent(page, carrier, en, { true }, false, null, false, "test",
+                    directory = session) { detail = false }
+                else if (tile) PluginHostTiles(carrier, en, { true }, false, null, false, "test", false,
+                    management = { Text("Installed $it") }, directory = session) { detail = true }
+            }
+        }
+        rule.onNodeWithText("Installed 1").assertExists()
+        rule.runOnIdle { tile = false }
+        rule.runOnIdle { tile = true }
+        rule.onNodeWithText("Installed 1").assertExists()
+        rule.runOnIdle { detail = true }
+        rule.onNodeWithText(en.catalogSeatGone).assertExists()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.onNodeWithText("Installed 2").assertExists()
+        rule.runOnIdle { pluginSurfaceRevision.longValue++ }
+        rule.onNodeWithText("Installed 3").assertExists()
+        rule.runOnIdle { session = PluginHostDirectory() }
+        rule.onNodeWithText("Installed 4").assertExists()
+        rule.runOnIdle { assertEquals(4, reads.get()) }
+    }
+
+    @Test fun directorySeparatesHostWebLanguageAndSurfaceAndDoesNotReuseFailures() {
+        val directory = PluginHostDirectory()
+        val scope = PaneScope(PresetOwnerKey(UnsupportedCarrier()), "", "en", true, "local", "1")
+        val web = PluginWebHost(1234, "fixture")
+        val revision = pluginSurfaceRevision.longValue
+        val shown = PluginHostCatalog(installed = 2)
+        directory.publish(scope, web, false, revision, shown)
+        assertEquals(shown, directory.read(scope, web, false, revision))
+        assertEquals(null, directory.read(scope, null, false, revision))
+        assertEquals(null, directory.read(scope, PluginWebHost(1234, "fixture"), false, revision))
+        assertEquals(null, directory.read(scope, web, true, revision))
+        assertEquals(null, directory.read(scope.copy(locale = "ja"), web, false, revision))
+        assertEquals(null, directory.read(scope.copy(owner = PresetOwnerKey(UnsupportedCarrier())), web, false, revision))
+        assertEquals(null, directory.read(scope.copy(preferenceHost = "other"), web, false, revision))
+        assertEquals(null, directory.read(scope, web, false, revision + 1))
+        directory.publish(scope, web, false, revision - 1, PluginHostCatalog(installed = 0))
+        assertEquals(shown, directory.read(scope, web, false, revision))
+        directory.publish(scope, web, false, revision, PluginHostCatalog(failed = true))
+        assertEquals(null, directory.read(scope, web, false, revision))
+    }
+
     @Test
     fun directBundleDoesNotReportMissingWhileTheHostIsStillReading() {
         val gate = CompletableDeferred<JsonArray>()
