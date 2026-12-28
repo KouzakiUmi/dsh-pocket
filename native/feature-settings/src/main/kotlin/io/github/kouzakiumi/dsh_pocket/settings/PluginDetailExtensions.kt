@@ -131,6 +131,11 @@ internal fun PluginDetailExtensions(
                 catch (_: Exception) { runtime.notice(strings.pluginsListReadFailed) }
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                all.issues[pkg]?.let { codes ->
+                    DshSettingsSection(title = strings.plugslotsProblems) {
+                        for (code in codes) DshSettingsRow(strings.pluginIssue(code))
+                    }
+                }
                 if ((surfaces.isNotEmpty() || voice) && owner != null) DshSettingsSection(title = strings.plugslotsNativeUi) {
                     for ((surface, title) in surfaces) {
                         val enabled = pkg !in hiddenConversationPanels(hidden, owner, surface)

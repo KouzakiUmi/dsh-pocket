@@ -1,7 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -17,6 +21,63 @@ import org.junit.Test
 class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
+
+    @Test fun lastAllowedOptionIsSelectableButTheTwentyFifthNeverAppears() {
+        val view = buildJsonObject {
+            put("type", "options")
+            put("id", "pick")
+            putJsonArray("options") { for (i in 1..25) add("Option $i") }
+        }
+        val tree = pluginTree(view, strings)
+        val sent = mutableListOf<PluginControlAction>()
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember { PluginDrafts(JsonNull, strings, jobs) { action, _ -> sent.add(action) } }
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { PluginControl(tree, drafts) }
+            }
+        }
+        compose.onNodeWithTag("plugin-option:view:23").performScrollTo().performClick().assertIsOn()
+        compose.onNodeWithText("Option 25").assertDoesNotExist()
+        compose.runOnIdle { assertEquals("Option 24", sent.single().args.field("value")) }
+    }
+
+    @Test fun retainedOfflineFormIsLockedUntilTheLatestReadAndKeepsUnsavedText() {
+        val tree = pluginTree(Json.parseToJsonElement("""{"v":2,"type":"form","submit":"save","children":[
+            {"type":"textField","label":"Name","bind":"data.name"},
+            {"type":"actions","items":[{"label":"Refresh","action":"reload"}]},
+            {"type":"options","id":"pick","options":["Choice"]}
+        ]}""").jsonObject, strings)
+        val state = PluginPanelState().apply { loaded(generation) }
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember { PluginDrafts(JsonNull, strings, jobs, panel = state) { _, _ -> error("unexpected") } }
+            DshTheme(darkTheme = false) { PluginControl(tree, drafts) }
+        }
+        compose.onNodeWithTag("input:data.name").performTextInput("unsaved")
+        compose.runOnIdle { state.fail(state.generation, "no-stream") }
+        compose.onNodeWithTag("input:data.name").assertIsNotEnabled().assertTextContains("unsaved")
+        compose.onNodeWithTag("submit:view").assertIsNotEnabled()
+        compose.onNodeWithText("Refresh").assertIsNotEnabled()
+        compose.onNodeWithText("Choice").assertIsNotEnabled()
+        compose.runOnIdle { state.refresh() }
+        compose.onNodeWithTag("submit:view").assertIsNotEnabled()
+        compose.runOnIdle { state.loaded(state.generation) }
+        compose.onNodeWithTag("input:data.name").assertIsEnabled().assertTextContains("unsaved")
+        compose.onNodeWithTag("submit:view").assertIsEnabled()
+    }
+
+    @Test fun pendingShowsTheBridgeLabelAndCancelTargetsOnlyItsOwnWork() {
+        val frames = mutableListOf<JsonObject>()
+        val work = PluginPending(buildJsonObject { put("id", "p1"); put("label", "Preparing") }) { frames.add(it) }
+        compose.setContent { DshTheme(darkTheme = false) { PluginPendingNotice(work, strings) } }
+        compose.onNodeWithText("Preparing").assertIsDisplayed()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.runOnIdle {
+            assertFalse(work.active)
+            assertEquals(buildJsonObject { put("t", "cancel"); put("pending", "p1") }, frames.single())
+        }
+    }
 
     @Test fun toolResultKeepsAccessibleBodyAndSelectionsWithoutOfferingLivePluginActions() {
         val card = requireNotNull(pluginToolCard(Json.parseToJsonElement("""

@@ -1,11 +1,24 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -15,6 +28,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonLater
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRestartEngine
@@ -26,6 +40,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -93,6 +108,71 @@ class PluginSettingsTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+    }
+
+    @Test
+    fun directBundleDoesNotReportMissingWhileTheHostIsStillReading() {
+        val gate = CompletableDeferred<JsonArray>()
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = DshRpcResult.Ok(gate.await())
+        }
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}, initialBundle = "tools") } }
+        rule.onNodeWithTag(PluginSettingsTags.Loading).assertIsDisplayed()
+        rule.onNodeWithTag(PluginSettingsTags.Empty).assertDoesNotExist()
+        rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
+        rule.onNodeWithTag(PluginSettingsTags.Empty).assertIsDisplayed()
+    }
+
+    @Test
+    fun partialLoaderFailureKeepsLongBundleListScrollableAcrossSessionSelection() {
+        var session by mutableStateOf<String?>(null)
+        var loads = 0
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint in setOf("pluginManager/listBundles", "pluginManager/listPlugins")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "pluginManager/listPlugins") {
+                    if (loads == 1) error("loader unavailable")
+                    return DshRpcResult.Ok(JsonArray(emptyList()))
+                }
+                loads++
+                return DshRpcResult.Ok(JsonArray((1..40).map { index ->
+                    JsonObject(mapOf("name" to JsonPrimitive("bundle-$index"), "installed" to JsonPrimitive(true)))
+                }))
+            }
+        }
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}, sessionId = session) } }
+        rule.onNodeWithTag(PluginSettingsTags.Error).assertDoesNotExist()
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasTestTag(PluginSettingsTags.Retry))
+        list.performScrollToNode(hasTestTag(PluginSettingsTags.bundleRow("bundle-40")))
+        rule.runOnIdle { session = "restored" }
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-40")).assertIsDisplayed()
+        rule.runOnIdle { assertEquals(1, loads) }
+        // Refresh is pinned even after the first list item was recycled.
+        rule.onNodeWithTag(PluginSettingsTags.Refresh).performClick()
+        rule.runOnIdle { assertEquals(2, loads) }
+        rule.onNodeWithTag(PluginSettingsTags.Retry).assertDoesNotExist()
+    }
+
+    @Test
+    fun pluginViewportLeavesScrollingToItsBodyAndKeepsTheTitleAndBackButton() {
+        var backs = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginIslandViewport("Plugin settings", en, { backs++ }) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        repeat(100) { Text("Setting $it") }
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("plugin-island-viewport").assertIsDisplayed().performTouchInput { swipeUp() }
+        rule.onNodeWithText("Setting 0").assertIsNotDisplayed()
+        rule.onNodeWithText("Setting 99").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Plugin settings").assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
     }
 
     @Test

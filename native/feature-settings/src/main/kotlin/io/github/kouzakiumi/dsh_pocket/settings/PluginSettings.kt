@@ -151,7 +151,7 @@ fun PluginSettings(
     onConnectors: (() -> Unit)? = null,
     relay: Boolean = false,
     restart: (suspend () -> Unit)? = null,
-) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle, initialConfig, localDirect) {
+) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, initialBundle, initialConfig, localDirect) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
@@ -159,7 +159,8 @@ fun PluginSettings(
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
     var seam by remember { mutableStateOf<PluginSeam?>(null) }
-    var webPlace by remember { mutableStateOf<PluginWebPlace?>(null) }
+    // Only the contextual Web destination depends on chat selection, not the host catalog.
+    var webPlace by remember(sessionId) { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
 
@@ -419,6 +420,10 @@ internal fun PluginSettingsContent(
                         else -> {
                             val bundles = state.filteredBundles(locale)
                             val plugins = state.filteredPlugins(locale)
+                            if (state.entriesFailed || state.error != null) item(key = "partial-read-error") {
+                                DshSettingsRow(if (state.entriesFailed) strings.pluginsHostPluginsReadFailed else strings.pluginsListReadFailed,
+                                    modifier = Modifier.testTag(PluginSettingsTags.Retry), value = strings.commonRetry, onClick = onRefresh)
+                            }
                             if (state.query.isBlank() && !state.loading && state.error == null && onConnectors != null) {
                                 item(key = "connectors") {
                                     DshSettingsRow(strings.connectorsTitle, Modifier.testTag("plugins-connectors"),
@@ -495,7 +500,9 @@ internal fun PluginSettingsContent(
                     DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = onRefresh)
                 }
                 if (bundle == null) {
-                    item(key = "missing") {
+                    if (state.loading) item(key = "detail-loading") {
+                        PluginStatusBox(text = strings.pluginsReadingPlugins, tag = PluginSettingsTags.Loading)
+                    } else if (state.error == null) item(key = "missing") {
                         PluginStatusBox(text = strings.pluginsNoPlugins, tag = PluginSettingsTags.Empty)
                     }
                 } else {

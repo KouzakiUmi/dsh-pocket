@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.chat.parseHostUiConfig
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -141,9 +142,45 @@ class ConversationPluginsLogicTest {
         val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Tools", true, true, false)
         val response = json("""{"v":1,"view":{"type":"text","text":"ok"},"data":{}}""")
         assertEquals("ok", panel.document(response).view.field("text"))
+        assertEquals("ok", panel.lines(response).single().label)
+        assertEquals(panel.document(response), panel.document(JsonObject(response + ("pkg" to JsonPrimitive(panel.pkg)))))
+        assertEquals(panel.document(response), panel.document(JsonObject(response + ("id" to JsonPrimitive(panel.id)))))
+        for (id in listOf(JsonPrimitive("other"), JsonPrimitive(""), JsonPrimitive(1))) {
+            val wrong = JsonObject(response + ("id" to id))
+            assertTrue(runCatching { panel.document(wrong) }.isFailure)
+            assertTrue(runCatching { panel.lines(wrong) }.isFailure)
+        }
         assertTrue(runCatching {
             panel.document(JsonObject(response + ("pkg" to JsonPrimitive("other"))))
         }.isFailure)
+    }
+
+    @Test fun coldAndStaleInventoryKeepNativeFeaturesBeforeAnyBrowserReport(): Unit = runBlocking {
+        val strings = L10n.forTag("en")
+        MockWebServer().use { server ->
+            server.start()
+            val host = PluginWebHost(server.port, "dsh-auth-fixture=test")
+            for (table in listOf(
+                """"occupancy":null,"slots":null""",
+                """"bootRev":"old","occupancy":{"stale":true},"slots":{"main":[{"package":"tools","cell":"stale"}]}""",
+                """"bootRev":"now","occupancy":{"stale":false},"slots":{}""",
+            )) {
+                server.enqueue(MockResponse().setResponseCode(401))
+                server.enqueue(MockResponse().setBody("""{"v":1,"routeGuard":true,"currentRev":"now",$table}"""))
+                server.enqueue(MockResponse().setBody(contributions))
+                val result = host.conversationPlugins(true, "en", bundles) { true }
+                assertEquals(if ("\"bootRev\":\"now\"" in table) null else "now", result.probeBoot)
+                val catalog = PluginHostCatalog(bundles, result)
+                val row = catalog.rows(true, PluginSeats(), strings, web = false).single()
+                assertEquals("global", row.panel?.id)
+                assertFalse(checkNotNull(row.panel).sessionScoped)
+                assertTrue(catalog.rows(true, PluginSeats(mapOf("main" to mapOf("tools" to "hidden"))), strings, false).isEmpty())
+                assertEquals("/dsh-go/v1/inventory", server.request().path)
+                assertEquals("/dsh-go/v1/inventory", server.request().path)
+                assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath)
+            }
+            assertEquals(9, server.requestCount)
+        }
     }
 
     @Test fun localBridgeRequiresBothAnAnonymousDenialAndASignedGuardReport(): Unit = runBlocking {

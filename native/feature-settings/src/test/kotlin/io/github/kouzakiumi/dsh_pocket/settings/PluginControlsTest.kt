@@ -60,11 +60,66 @@ class PluginControlsTest {
     }
 
     @Test fun optionsKeepTheFullContractLimit() {
-        val choices = JsonArray((1..24).map {
+        val choices = JsonArray((1..25).map {
             JsonObject(mapOf("label" to JsonPrimitive("Item $it"), "value" to JsonPrimitive("$it")))
         })
         val node = pluginTree(json("""{"type":"options","id":"pick","options":{"$":"data.choices"}}"""), s)
-        assertEquals(24, node.displayValues(json("""{"choices":$choices}""")).pluginOptions().size)
+        val options = node.displayValues(json("""{"choices":$choices}""")).pluginOptions()
+        assertEquals((1..24).map { it.toString() }, options.map { it.value })
+    }
+
+    @Test fun refreshFencesOldReadsActionsAndStreamFailuresEvenWithAnIdenticalView() {
+        val panel = PluginPanelState()
+        val initial = panel.generation
+        assertTrue(panel.loaded(initial))
+        val initiating = PluginPanelGuard(panel)
+        val stale = PluginPanelGuard(panel)
+        panel.refresh()
+        initiating.acceptRefresh()
+        assertFalse(panel.ready)
+        assertFalse(stale.current())
+        assertTrue(initiating.current())
+        val read = panel.generation
+        assertFalse(panel.loaded(initial))
+        panel.fail(initial, "no-stream")
+        assertNull(panel.failure)
+        assertTrue(panel.loaded(read))
+        panel.fail(read, "limit")
+        assertFalse(panel.ready)
+        assertFalse(initiating.current())
+        assertFalse(panel.loaded(read))
+        assertEquals("limit", panel.failure)
+        panel.refresh()
+        assertTrue(panel.loaded(panel.generation))
+        assertNull(panel.failure)
+        assertFalse(stale.current())
+    }
+
+    @Test fun queuedActionsCannotOutliveRefreshAndOfflineControlsCannotSubmit(): Unit = runBlocking {
+        val state = PluginPanelState()
+        state.loaded(state.generation)
+        val sent = mutableListOf<String>()
+        val drafts = PluginDrafts(JsonNull, s, this, panel = state) { action, _ ->
+            sent.add(action.id)
+            throw PluginFailure("timeout")
+        }
+        drafts.tap("a", JsonPrimitive("old"))
+        state.refresh()
+        state.loaded(state.generation)
+        yield()
+        assertTrue(sent.isEmpty())
+        state.fail(state.generation, "no-stream")
+        drafts.tap("b", JsonPrimitive("offline"))
+        drafts.submit(form)
+        drafts.edit(form.children.first(), JsonPrimitive("offline"))
+        assertTrue(drafts.errors.isEmpty())
+        assertEquals(JsonNull, drafts.data)
+        state.refresh()
+        state.loaded(state.generation)
+        drafts.tap("c", JsonPrimitive("current"))
+        yield()
+        assertEquals(listOf("current"), sent)
+        assertEquals(s.plugslotsCodeTimeout, drafts.errors["c"])
     }
 
     private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},

@@ -56,6 +56,8 @@ internal data class ConversationPlugins(
     val globalPages: List<ConversationWebPage> = emptyList(),
     val embedChat: Boolean = true,
     val overlays: List<PluginIsland> = emptyList(),
+    val issues: Map<String, List<String>> = emptyMap(),
+    val probeBoot: String? = null,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -123,12 +125,14 @@ internal fun conversationPluginsFrom(
     val files = mutableSetOf<String>()
     val media = mutableMapOf<String, PluginCapabilities>()
     val notes = linkedMapOf<String, String>()
+    val issues = mutableMapOf<String, List<String>>()
     val available = if (supportsFiles) mediaFeatures + "files" else mediaFeatures - "files"
     if (native != null) {
         check(native["v"].presetNumber() == 1L && native["plugins"] is JsonArray)
         for (plugin in native.rows("plugins").distinctBy { it.field("pkg") }) {
             val pkg = plugin.field("pkg") ?: continue
             val bundle = enabled[pkg] ?: continue
+            plugin.pluginIssues().takeIf { it.isNotEmpty() }?.let { issues[pkg] = it }
             if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
             val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
             val caps = plugin.pluginCapabilities(source, available)
@@ -159,7 +163,8 @@ internal fun conversationPluginsFrom(
         }
     }
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
-        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available, turnNotes = notes)
+        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available,
+        turnNotes = notes, issues = issues, probeBoot = inventory?.seatProbeBoot())
     if (inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared
@@ -200,10 +205,7 @@ internal data class PanelLine(val label: String, val value: String? = null, val 
 /** Render the declarative v1 display components only. Do not execute an effect, follow a
  * URL, or expose a JSON object as text. The bridge caps a view at depth 8 and 120 nodes. */
 internal fun ConversationPanelEntry.lines(response: JsonObject): List<PanelLine> {
-    check(response["v"].presetNumber() == 1L && response.field("pkg") == pkg && response.field("id") == id)
-    val view = response["view"] as? JsonObject ?: error("Missing panel")
-    check(view.toString().toByteArray().size <= 32_768)
-    val data = response["data"]
+    val (view, data) = document(response)
     fun value(raw: JsonElement?): String? {
         var field = raw
         if (raw is JsonObject) {

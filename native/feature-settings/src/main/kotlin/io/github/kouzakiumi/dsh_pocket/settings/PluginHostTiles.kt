@@ -6,8 +6,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -176,8 +178,24 @@ fun PluginHostTiles(
         val host = rememberPaneHost(carrier, current)
         var retry by remember { mutableIntStateOf(0) }
         val catalog = pluginHostCatalog(host, scope, web, features, retry)
-        val render = web != null && PluginWebHost.views != null
+        val views = PluginWebHost.views
+        val render = web != null && views != null
         val rows = remember(catalog, seats, render) { catalog?.rows(features, seats, strings, render).orEmpty() }
+        // Native declarations above are independent of WebView and of the browser's occupancy report.
+        val boot = catalog?.plugins?.probeBoot
+        if (boot != null && web != null && views != null && boot !in web.probedBoots) key(boot) {
+            fun finish() {
+                if (host.live() && web.probedBoots.add(boot)) retry++
+            }
+            Box(Modifier.size(0.dp).clipToBounds().clearAndSetSemantics {}) {
+                // Clip the probe, not the web layout: the client must boot at a phone-sized viewport.
+                Box(Modifier.requiredSize(360.dp, 640.dp)) {
+                    PluginWebFrame(web, views, null, null, local, strings, host::live,
+                        island = PluginIsland("probe", "", "", null, probeBoot = boot),
+                        onIslandReady = ::finish, onIslandFailure = ::finish)
+                }
+            }
+        }
         if (rows.isNotEmpty() || catalog?.failed == true) DshSettingsSection(title = strings.catalogPlugins) {
             if (catalog?.failed == true) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
                 onClick = { if (host.live()) retry++ })
@@ -223,7 +241,8 @@ fun PluginHostPageContent(
                 val runtime = rememberPluginRuntime(host, scope, web, strings, catalog.plugins)
                 DshSettingsScaffold(row.title, onNavigateBack = onBack, backContentDescription = strings.commonBack,
                     contentPadding = PaddingValues(0.dp)) {
-                    item { Box(Modifier.fillParentMaxSize()) { NativeConversationPanel(row.panel, runtime) } }
+                    // The scaffold owns scrolling, including the large title and the entire native form.
+                    item(key = row.id) { NativeConversationPanel(row.panel, runtime, inline = true) }
                 }
             }
             else -> DshSettingsScaffold(strings.catalogPlugins, onNavigateBack = onBack,

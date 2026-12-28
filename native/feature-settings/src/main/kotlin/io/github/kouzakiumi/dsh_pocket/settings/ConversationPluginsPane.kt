@@ -430,58 +430,75 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
     val scope = runtime.scope
     val s = runtime.strings
     key(runtime, panel) {
-        var revision by remember { mutableIntStateOf(0) }
+        val state = remember { PluginPanelState() }
+        val read = state.generation
         var model by remember { mutableStateOf<Pair<PluginDocument, ControlNode>?>(null, neverEqualPolicy()) }
-        var failed by remember { mutableStateOf(false) }
-        fun refresh() { if (runtime.host.live()) revision++ }
-        LaunchedEffect(revision) {
-            failed = false
+        fun refresh() { if (runtime.host.live()) state.refresh() }
+        fun current() = runtime.host.live() && read == state.generation
+        DisposableEffect(runtime, panel) {
+            val remove = runtime.observe(panel) { if (it.type == "refresh") refresh() }
+            onDispose { remove() }
+        }
+        LaunchedEffect(read) {
+            if (state.failure != null) return@LaunchedEffect
             try {
                 runtime.host.verify()
-                val doc = runtime.web.pluginView(scope, panel, runtime.host::live)
+                val doc = runtime.web.pluginView(scope, panel, ::current)
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
-                model = doc to tree
+                if (state.loaded(read)) model = doc to tree
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                if (runtime.host.live()) failed = true
+            } catch (failure: Exception) {
+                if (runtime.host.live()) state.fail(read, (failure as? PluginFailure)?.code ?: "offline")
             }
         }
         val container = if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         Column(container.padding(top = 4.dp, bottom = 16.dp)) {
             DshSettingsSection(title = panel.source, modifier = Modifier.testTag(panel.key)) {
                 val content = model
-                if (failed) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)
-                if (content == null && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                val failure = state.failure
+                if (failure != null) PluginReadFailure(
+                    if (failure == "offline") s.plugslotsPanelOffline else s.pluginIssue(failure), s, ::refresh)
+                else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
                     val target = pluginScope(scope.session.takeIf { panel.sessionScoped })
                     val drafts = remember {
                         val assets = runtime.web.pluginAssets(scope.local, panel.pkg) { jobs.isActive && runtime.host.live() }
-                        PluginDrafts(content.first.data, s, jobs, assets) { action, gesture ->
+                        PluginDrafts(content.first.data, s, jobs, assets, state) { action, gesture ->
                             val call = PluginInvocation(panel.pkg, panel.id, "panel", target, scope.locale, action.id, action.args)
-                            runtime.invoke(call, gesture, panel) { jobs.isActive && runtime.host.live() }
+                            val guard = PluginPanelGuard(state)
+                            fun valid() = jobs.isActive && runtime.host.live() && guard.current()
+                            try {
+                                runtime.invoke(call, gesture, panel, guard, ::valid)
+                            } finally {
+                                if (!valid()) throw CancellationException()
+                            }
                         }
                     }
                     DisposableEffect(runtime, drafts) {
                         val remove = runtime.observe(panel) { effect ->
-                            if (effect.data != null) drafts.patch(effect.data) else refresh()
+                            if (state.ready && effect.data != null) drafts.patch(effect.data)
                         }
                         onDispose { remove() }
                     }
                     val lifecycle = LocalLifecycleOwner.current.lifecycle
-                    LaunchedEffect(content, lifecycle) {
+                    LaunchedEffect(content, lifecycle, read, state.ready) {
+                        if (!current() || !state.ready) return@LaunchedEffect
                         val doc = content.first
                         drafts.receive(doc.data)
                         if (doc.live || panel.live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            runtime.stream.watch(panel.pkg, panel.id, target, runtime.host::live, doc.data, doc.rev,
-                                onData = { failed = false; drafts.receive(it) },
-                                onStale = { failed = true },
-                                onChanged = ::refresh)
+                            if (!current()) return@repeatOnLifecycle
+                            runtime.stream.watch(panel.pkg, panel.id, target, ::current, doc.data, doc.rev,
+                                onData = { drafts.receive(it) },
+                                onStale = { refresh() }, onChanged = ::refresh,
+                                onLost = { if (current()) state.fail(read, "no-stream") },
+                                onEnd = { reason -> state.fail(read, reason) })
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        for (code in content.first.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
                         PluginControl(content.second, drafts)
                         val channel = panel.micro
                         if (channel != null && (runtime.openPanel == null || runtime.openPanel == panel)) {

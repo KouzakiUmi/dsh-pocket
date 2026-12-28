@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.*
 
 internal val pluginActionName = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
@@ -8,19 +9,53 @@ internal val extensionSurfaces = listOf(
 )
 internal const val TURN_NOTE = "turn.note"
 
+/** Keep protocol codes, never render arbitrary bridge exception messages or request data. */
+internal class PluginFailure(val code: String) : Exception()
+
+internal fun JsonObject.pluginIssues() = rows("issues").mapNotNull { it.field("code")?.take(64) }.distinct().take(8)
+
+internal fun L10n.pluginIssue(code: String) = when (code) {
+    "invalid-manifest" -> plugslotsCodeInvalidManifest
+    "invalid-field" -> plugslotsCodeInvalidField
+    "missing-field" -> plugslotsIssueMissing
+    "duplicate-id" -> plugslotsIssueDuplicate
+    "unknown-field" -> plugslotsCodeUnknownField
+    "unknown-surface" -> plugslotsCodeUnknownSurface
+    "unsupported-version", "needs-app" -> plugslotsIssueNewerProtocol
+    "too-many" -> plugslotsCodeTooMany
+    "too-long" -> plugslotsCodeTooLong
+    "no-handler" -> plugslotsCodeNoHandler
+    "undeclared" -> plugslotsCodeUndeclared
+    "view-file" -> plugslotsCodeViewFile
+    "bad-effect" -> plugslotsCodeBadEffect
+    "unknown-effect" -> plugslotsCodeUnknownEffect
+    "degraded" -> plugslotsCodeDegraded
+    "timeout" -> plugslotsCodeTimeout
+    "rate-limited" -> plugslotsCodeRateLimited
+    "not-found", "not-native" -> plugslotsCodeNotFound
+    "plugin-error", "error" -> plugslotsCodePluginError
+    "invalid-view" -> plugslotsCodeInvalidView
+    "limit" -> plugslotsCodeLimit
+    "too-many-pending" -> plugslotsCodeTooManyPending
+    "no-stream", "disconnected" -> plugslotsCodeNoStream
+    "cancelled" -> commonCancelled
+    else -> plugslotsCodeOther
+}
+
 internal data class PluginDocument(
     val view: JsonObject,
     val data: JsonElement,
     val rev: String?,
     val live: Boolean,
+    val issues: List<String> = emptyList(),
 )
 
 internal fun ConversationPanelEntry.document(response: JsonObject): PluginDocument {
     check(response["v"].presetNumber() == 1L &&
-        (response.field("pkg") ?: pkg) == pkg && (response.field("id") ?: id) == id)
+        ("pkg" !in response || response.field("pkg") == pkg) && ("id" !in response || response.field("id") == id))
     val view = response.getValue("view").jsonObject
     check(view.toString().toByteArray().size <= 32_768)
-    return PluginDocument(view, response["data"] ?: JsonNull, response.field("rev"), response.flag("live"))
+    return PluginDocument(view, response["data"] ?: JsonNull, response.field("rev"), response.flag("live"), response.pluginIssues())
 }
 
 internal fun pluginScope(session: String?, message: String? = null, turn: String? = null) = buildJsonObject {

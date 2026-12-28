@@ -340,6 +340,66 @@ class PluginSettingsLogicTest {
     }
 
     @Test(timeout = 30_000)
+    fun loaderFailureDoesNotDiscardVerifiedBundlesOrTheirConfigAndRetryRecovers(): Unit = runBlocking {
+        val bundle = PluginBundle(name = "tools", enabled = true, installed = true)
+        val entry = PluginEntry("search-plugin", "search")
+        val config = PluginConfigEntrySummary(entry.entryId, configurable = true)
+        val gateway = FakeGateway(bundles = listOf(bundle), configSummaries = listOf(config))
+        var fail = true
+        val partial = object : PluginSettingsGateway by gateway {
+            override suspend fun listPlugins(): List<PluginEntry> {
+                if (fail) throw DshTransportException("timeout")
+                return listOf(entry)
+            }
+        }
+        val controller = PluginSettingsController(partial, this)
+        controller.load()
+        yield()
+        with(controller.state.value) {
+            assertTrue(entriesFailed)
+            assertNull(error)
+            assertEquals(listOf(bundle), bundles)
+            assertEquals(config, configSummaries[entry.entryId])
+        }
+        fail = false
+        controller.load()
+        yield()
+        assertFalse(controller.state.value.entriesFailed)
+        assertEquals(listOf(entry), controller.state.value.plugins)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun catalogRefreshCannotStrandDirectConfigReadOrItsSaveReadback(): Unit = runBlocking {
+        val detail = sampleDetail()
+        val first = CompletableDeferred<PluginConfigEntryDetail>()
+        val saved = CompletableDeferred<PluginConfigEntryDetail>()
+        var reads = 0
+        val gateway = FakeGateway(onReadConfig = { if (++reads == 1) first.await() else saved.await() },
+            onWriteConfig = { _, _, _ -> detail })
+        val controller = PluginSettingsController(gateway, this)
+        controller.load()
+        controller.openConfig(detail.entryId)
+        yield()
+        assertTrue(controller.state.value.configLoading)
+        controller.load()
+        first.complete(detail)
+        yield()
+        assertFalse(controller.state.value.configLoading)
+        assertEquals(detail, controller.state.value.configDetail)
+        controller.setDraftValue(listOf("mode"), JsonPrimitive("deep"))
+        controller.saveConfig()
+        yield()
+        controller.load()
+        saved.complete(detail.copy(value = JsonObject(detail.value + ("mode" to JsonPrimitive("deep")))))
+        yield()
+        assertFalse(controller.state.value.configSaving)
+        assertEquals(PluginNoticeKind.Saved, controller.state.value.noticeKind)
+        assertEquals(1, gateway.writeConfigCalls.size)
+        controller.cancel()
+    }
+
+    @Test(timeout = 30_000)
     fun unsupportedHostSkipsAllCalls(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
