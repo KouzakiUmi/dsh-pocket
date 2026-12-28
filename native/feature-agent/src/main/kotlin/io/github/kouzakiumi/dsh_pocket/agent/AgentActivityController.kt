@@ -159,6 +159,12 @@ class AgentActivityController internal constructor(
             shown.timeline.running && !shown.stopping && chat.timeline.stall === warning
     }
 
+    internal fun canUsePalette(shown: AgentChat): Boolean {
+        val latest = current(shown) ?: return false
+        return ownsComposer(shown) && canRunCommand(shown) && latest.timeline.permissions.isEmpty() &&
+            latest.timeline.questions.isEmpty()
+    }
+
     internal fun canRunCommand(shown: AgentChat): Boolean {
         val chat = current(shown) ?: return false
         return chat.capabilities == shown.capabilities && chat.activity.panel == null &&

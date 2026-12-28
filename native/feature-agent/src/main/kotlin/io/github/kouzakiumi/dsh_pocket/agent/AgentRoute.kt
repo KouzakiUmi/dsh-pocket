@@ -472,7 +472,7 @@ internal fun AgentController.actions(
         interruptAndSend(turn, message, images, files) { current() && state.value.chat?.backendId?.let(enabled) == true }
     },
     ownsRequest = { current() && activity.ownsRequest(it) },
-    ownsComposer = { shown -> current() && activity.ownsComposer(shown) },
+    ownsComposer = { shown -> current() && enabled(shown.backendId) && activity.ownsComposer(shown) },
     onStop = this::stop,
     onRespond = this::respond,
     onAllowForSession = { chat, request, accepted ->

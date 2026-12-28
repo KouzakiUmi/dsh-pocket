@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -424,10 +425,9 @@ private fun BoxWithConstraintsScope.ChatPage(
             !images.busy && !chat.sending && !chat.stopping && !chat.configuring && page.history == null &&
             chat.connection == AgentConnection.Connected && chat.activity.panel == null
     }
-    fun send(choice: AgentSendMenu? = null, steer: Boolean = false, interrupt: Boolean = false, picked: Boolean = false) {
+    fun submitPrompt(choice: AgentSendMenu? = null, steer: Boolean = false, interrupt: Boolean = false, command: Boolean = false) {
         if (!actions.ownsComposer(chat)) return
         val text = draft.text.toString()
-        if (choice == null && !picked && palette?.pick() == true) return
         if (answer != null && choice == null && quote == null && images.attachments.isEmpty()) {
             actions.onComposerAnswer?.invoke(answer, text) {
                 if (draft.text.toString() == text) draft.clearText()
@@ -438,7 +438,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         editor.submittedQuote = quote
         editor.submittedImages = images.attachments.map { it.id }
         val message = withChatQuote(quote, text)
-        val hostSteer = choice == null && actions.busySteer && chat.timeline.running
+        val hostSteer = !command && choice == null && actions.busySteer && chat.timeline.running
         val owner = if (hostSteer) turn ?: return else choice?.turn
         if (interrupt || hostSteer && !chat.steers) {
             actions.onInterrupt?.invoke(owner ?: return, message, images.images, images.files)
@@ -460,7 +460,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             fun choose(steer: Boolean = false, interrupt: Boolean = false) {
                 if (menu !== choice) return
                 dismiss()
-                if (current()) send(choice, steer, interrupt)
+                if (current()) submitPrompt(choice, steer, interrupt)
             }
             ChatSendMenu(strings, ::dismiss,
                 onSteer = if (canSelect && chat.steers) ({ choose(steer = true) }) else null,
@@ -665,6 +665,97 @@ private fun BoxWithConstraintsScope.ChatPage(
         },
         current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
 
+    val commandQuery = if (actions.palette != null && answer == null && quote == null && images.attachments.isEmpty())
+        slashQuery(draft.text) else null
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val commandScope = key(chat.activity.attachment, chat.activity.inputTurn, page.detection, palette) { rememberCoroutineScope() }
+    var commandError by remember(commandScope, commandQuery) { mutableStateOf<String?>(null) }
+    fun commandCurrent() = commandScope.isActive && actions.ownsComposer(chat) && actions.activity.canUsePalette(chat) &&
+        !expanded && !picking && !controls &&
+        !choosingChannel && !goalEditor && inventory == null && !reviewing && !pickingDirectory &&
+        quote == null && images.attachments.isEmpty() && !images.busy && !chat.sending && !chat.stopping &&
+        !chat.configuring && answer == null && chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()
+
+    fun dispatch(name: String, selectedApp: Boolean? = null) {
+        val source = actions.palette ?: return
+        val query = slashQuery(draft.text) ?: return
+        if (!actions.ownsComposer(chat)) return
+        val picked = selectedApp != null
+        val kind = source.resolve(chat, info, name)
+        if (picked && (selectedApp != (kind == AgentCommandKind.App) || query != commandQuery)) return
+        val token = query.takeWhile { !it.isWhitespace() }
+        val knownToken = picked && source.resolve(chat, info, token) in
+            setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument)
+        val disposition = slashDisposition(query, kind, picked, !knownToken && draft.selection.end < draft.text.length)
+        if (disposition == SlashDisposition.Ignore) return
+        if (disposition == SlashDisposition.Prompt && kind == AgentCommandKind.Unknown) {
+            submitPrompt()
+            return
+        }
+        if (palette == null || !commandCurrent() || !draft.selection.collapsed ||
+            disposition == SlashDisposition.Reject) {
+            commandError = if (kind == AgentCommandKind.Unsupported) strings.stateCommandMissing else strings.stateCommandFailed
+            return
+        }
+        commandError = null
+        if (disposition == SlashDisposition.Insert) {
+            val result = agentCompletion(draft.text.toString(), draft.selection.end, name, !picked || knownToken)
+            draft.edit { replace(0, length, result.text); placeCursorBeforeCharAt(result.caret) }
+            focus.requestFocus()
+            keyboardController?.show()
+            return
+        }
+        val action = name.lowercase()
+        if (kind != AgentCommandKind.App || action == "login" && chat.capabilities.login) {
+            if (disposition == SlashDisposition.Execute) {
+                draft.setTextAndPlaceCursorAtEnd("/" + if (kind == AgentCommandKind.App) action else name)
+            }
+            // A command must not take the busy-steer path, which can interrupt a running turn
+            // or turn the dedicated /login request into an ordinary prompt.
+            submitPrompt(command = true)
+            return
+        }
+        if (action == "channel" && !availableRoutes || action == "login" && chatSignIn == null ||
+            action == "goal" && actions.onGoal == null) {
+            commandError = strings.stateCommandMissing
+            return
+        }
+        val open: () -> Unit = when (action) {
+            "new", "clear" -> ({ actions.onNew(chat.backendId) })
+            "channel" -> ({ choosingChannel = true })
+            "login" -> ({ chatSignIn?.invoke() })
+            "model" -> ({ openControls() })
+            "mode", "permissions", "approvals" -> ({ openControls(permissions = true) })
+            "context", "usage", "cost" -> ({ actions.activity.open(chat, AgentPanel.Usage) })
+            "agents" -> ({ actions.activity.open(chat, AgentPanel.Lanes) })
+            "mcp" -> ({ inventory = InventoryPart.Mcp })
+            "settings" -> ({ inventory = InventoryPart.Settings })
+            "compact" -> ({ actions.activity.askCompact(chat) })
+            "goal" -> ({ goalEditor = true })
+            "init" -> ({ actions.onInit(chat) })
+            "status" -> ({ details = true })
+            "resume" -> ({ actions.onHistory(chat.backendId) })
+            "terminal" -> ({ source.destination(chat, action, ::commandCurrent) })
+            else -> { commandError = strings.stateCommandMissing; return }
+        }
+        draft.clearText()
+        open()
+    }
+
+    fun send() {
+        val query = slashQuery(draft.text)
+        if (query == null || actions.palette == null || answer != null || quote != null || images.attachments.isNotEmpty()) {
+            submitPrompt()
+            return
+        }
+        // ChatComposer consumes hardware Enter during IME composition. A deliberate
+        // button tap still belongs to the text currently displayed by the keyboard.
+        if (query.isBlank()) return
+        val token = query.takeWhile { !it.isWhitespace() }
+        if (token == query && palette != null && commandCurrent() && draft.selection.collapsed && palette.pick()) return
+        dispatch(token)
+    }
+
     val turnLayout = rememberAgentTurnLayout(log.items, log.turns, log.running)
     val veiled = !welcome && turnLayout.items.isNotEmpty()
     val slideEnabled = actions.quickPanelEnabled && page.history == null && chat.activity.panel == null &&
@@ -804,35 +895,14 @@ private fun BoxWithConstraintsScope.ChatPage(
                         AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
                     }
                 }
-                val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
-                if (query != null && palette != null) {
-                    palette.Candidates(chat, info, draft, query, current = {
-                        actions.activity.canRunCommand(chat) && !expanded && quote == null &&
-                            images.attachments.isEmpty() && !images.busy && draft.selection.collapsed
-                    }) { name, app ->
-                        if (!app || name == "login" && chat.capabilities.login) {
-                            draft.setTextAndPlaceCursorAtEnd("/$name")
-                            send(picked = true)
-                        } else {
-                            draft.clearText()
-                            when (name) {
-                                "new" -> actions.onNew(chat.backendId)
-                                "channel" -> chooseChannel()
-                                "login" -> chatSignIn?.invoke()
-                                "model" -> openControls()
-                                "mode", "permissions", "approvals" -> openControls(permissions = true)
-                                "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
-                                "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
-                                "mcp" -> inventory = InventoryPart.Mcp
-                                "settings" -> inventory = InventoryPart.Settings
-                                "compact" -> actions.activity.askCompact(chat)
-                                "goal" -> goalEditor = true
-                                "init" -> actions.onInit(chat)
-                                "status" -> details = true
-                                "resume" -> actions.onHistory(chat.backendId)
-                            }
-                        }
-                    }
+                commandError?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp).testTag("agent-command-error")) }
+                if (commandQuery != null && palette != null && draft.selection.collapsed &&
+                    chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()) {
+                    palette.Candidates(chat, info, draft, commandQuery, current = {
+                        commandCurrent() && draft.selection.collapsed &&
+                            slashQuery(draft.text) == commandQuery
+                    }) { name, app -> dispatch(name, app) }
                 }
                 Box(
                     Modifier.fillMaxWidth().padding(
@@ -864,7 +934,8 @@ private fun BoxWithConstraintsScope.ChatPage(
                         },
                         onSend = { send() },
                         sendMenu = sendMenu,
-                        onSendOptions = if (turn != null && (canSelect || actions.onInterrupt != null) && !images.busy) {
+                        onSendOptions = if (commandQuery == null && turn != null &&
+                            (canSelect || actions.onInterrupt != null) && !images.busy) {
                             { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
                         } else null,
                         onStop = { if (actions.ownsComposer(chat)) actions.onStop() },
