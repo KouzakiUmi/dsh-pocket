@@ -156,6 +156,25 @@ class PluginSettingsTest {
     }
 
     @Test
+    fun bundleDetailsStartAtTheTitleAndBackRestoresTheInstalledListPosition() {
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) =
+                DshRpcResult.Ok(JsonArray((1..40).map { index ->
+                    JsonObject(mapOf("name" to JsonPrimitive("bundle-$index"), "installed" to JsonPrimitive(true)))
+                }))
+        }
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}) } }
+        val lastBundle = PluginSettingsTags.bundleRow("bundle-40")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(lastBundle))
+        rule.onNodeWithTag(lastBundle).assertIsDisplayed().performClick()
+        rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
+        rule.onNodeWithText("bundle-40").assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonBack).performClick()
+        rule.onNodeWithTag(lastBundle).assertIsDisplayed()
+    }
+
+    @Test
     fun pluginViewportLeavesScrollingToItsBodyAndKeepsTheTitleAndBackButton() {
         var backs = 0
         rule.setContent {

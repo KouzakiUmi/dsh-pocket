@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -155,6 +157,7 @@ fun PluginSettings(
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
+    val inventoryScroll = rememberLazyListState()
     var market by remember { mutableStateOf(false) }
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
@@ -263,6 +266,7 @@ fun PluginSettings(
             onSaveConfig = controller::saveConfig,
             onDismissNotice = controller::dismissNotice,
             modifier = modifier,
+            inventoryScroll = inventoryScroll,
         )
     }
 }
@@ -292,8 +296,11 @@ internal fun PluginSettingsContent(
     pluginDetails: (@Composable (PluginBundle) -> Unit)? = null,
     commandOnly: Boolean = false,
     onRestart: (() -> Unit)? = null,
+    inventoryScroll: LazyListState = rememberLazyListState(),
 ) {
     val locale = strings.locale.tag
+    val scroll = if (state.page == PluginScreenPage.List) inventoryScroll
+        else key(state.page) { rememberLazyListState() }
     val pageTitle = when (val page = state.page) {
         PluginScreenPage.List -> strings.pluginsTitle
         is PluginScreenPage.Detail -> state.bundles.firstOrNull { it.name == page.bundleName }?.title(locale)
@@ -320,6 +327,7 @@ internal fun PluginSettingsContent(
             }
         },
         contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+        listState = scroll,
     ) {
         if (state.noticeKind != PluginNoticeKind.None) {
             item(key = "notice") {
