@@ -38,6 +38,18 @@ internal class PocketEngineSettings(context: android.content.Context) : RootMain
 
     private val runtime get() = RuntimeController.get(applicationContext)
     override fun read() = EngineReport.from(runtime.status())
+    override fun readAtLaunch(): EngineReport {
+        if (LaunchStart.decided != null) return read()
+        val initial = read()
+        if (initial.phase != "installed" || initial.safe || initial.maintenance || initial.rootProgress != null) {
+            return initial
+        }
+        // The launch worker posts its decision to main. Wait on the observer's IO thread only.
+        // On timeout expose manual controls. A later start is still delivered by observe().
+        LaunchStart.awaitDecision(1_000L)
+        return read()
+    }
+
     override fun observe(onChange: () -> Unit): () -> Unit {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         var active = true

@@ -274,9 +274,16 @@ internal fun NativeConversations(
                         )
                     }
                 } else if (engine == null) LocalSignIn(model, strings) { remote = true }
-                else EngineStatus(engine, strings, login = model, onRemote = { model.stayOnLogin(); remote = true },
-                    setup = setup, refreshSetup = refresh, skipKey = skipKey,
-                    onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
+                else ManagedHomeLogin(
+                    strings, setup == LaunchPage.Home && model.firstLogin,
+                    model.setupRuntime.report, model.setupRuntime.active, model.setupRuntime.failed,
+                    model.connecting, model.loginFailed, connect = { model.connectManaged(automatic = true) },
+                    chooseControls = model::stayOnLogin,
+                ) {
+                    EngineStatus(engine, strings, login = model, onRemote = { model.stayOnLogin(); remote = true },
+                        setup = setup, refreshSetup = refresh, skipKey = skipKey,
+                        onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
+                }
             }
         }
         return

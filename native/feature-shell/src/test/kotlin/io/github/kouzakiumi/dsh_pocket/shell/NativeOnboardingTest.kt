@@ -3,7 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class NativeOnboardingTest {
     @Test fun switchDirectionAndDriftMatchFlutterOnboardingSwitcher() {
@@ -41,6 +45,39 @@ class NativeOnboardingTest {
     private val fresh = EngineReport("notInstalled", null, null, "2", false, true, false)
     private val current = fresh.copy(phase = "installed", installed = "2")
     private val seen = FirstRun(welcomeSeen = true, channelsSeen = true)
+
+    @Test fun firstObservationWaitsForTheLaunchDecisionThenFollowsOnlyLiveStatus(): Unit = runBlocking {
+        val engine = SetupEngine(current)
+        var decisions = 0
+        lateinit var invalidate: () -> Unit
+        var closed = false
+        val host = object : ManagedEngineHost by engine {
+            override fun readAtLaunch(): EngineReport {
+                decisions++
+                // The application, not the UI, accepted START while the initial report was idle.
+                engine.snapshot = current.copy(phase = "starting")
+                return engine.read()
+            }
+            override fun observe(onChange: () -> Unit): () -> Unit {
+                invalidate = onChange
+                return { closed = true }
+            }
+        }
+        val setup = SetupRuntime(host, this)
+        val watch = launch { setup.watch() }
+        try {
+            withTimeout(5_000) { while (setup.report == null) delay(5) }
+            assertEquals("starting", setup.report?.phase)
+            engine.snapshot = current.copy(phase = "running")
+            invalidate()
+            withTimeout(5_000) { while (setup.report?.phase != "running") delay(5) }
+            assertEquals(1, decisions)
+            assertEquals(emptyList<EngineAction>(), engine.calls)
+        } finally {
+            watch.cancelAndJoin()
+        }
+        assertEquals(true, closed)
+    }
 
     private class SetupEngine(var snapshot: EngineReport) : RootMaintenanceHost {
         val calls = mutableListOf<EngineAction>()

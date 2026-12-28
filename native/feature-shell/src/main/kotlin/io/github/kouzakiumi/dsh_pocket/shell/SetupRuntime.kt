@@ -21,12 +21,14 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         val stop = host.observe { refresh.trySend(Unit) }
         try {
             refresh.trySend(Unit)
+            var initial = true
             for (ignored in refresh) {
                 val ticket = generation
                 val next = try {
-                    withContext(Dispatchers.IO) { host.read() }
+                    withContext(Dispatchers.IO) { if (initial) host.readAtLaunch() else host.read() }
                 } catch (c: CancellationException) { throw c }
                 catch (_: Exception) { if (!active) failed = true; continue }
+                initial = false
                 if (ticket == generation) report = next
             }
         } finally {
