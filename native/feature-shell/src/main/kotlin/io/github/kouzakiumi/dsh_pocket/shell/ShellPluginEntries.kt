@@ -56,8 +56,11 @@ internal fun rememberStablePluginWeb(model: ChatHostModel, carrier: io.github.ko
 
 internal class PluginEntries(
     val page: (@Composable () -> Unit)?,
-    val tiles: @Composable () -> Unit,
-)
+    private val content: @Composable ((@Composable (Int?) -> Unit)?) -> Unit,
+) {
+    @Composable
+    fun tiles(management: (@Composable (Int?) -> Unit)? = null) = content(management)
+}
 
 /** Full-page plugin forms share the Activity surface with the catalogue. There must be no
  * second application window for Home to dismiss, or an interactive list beneath the form. */
@@ -88,8 +91,8 @@ internal fun rememberPluginEntries(
                 onBack = { if (selected === page) page = null })
         }
     }
-    return PluginEntries(destination) {
-        PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features) {
+    return PluginEntries(destination) { management ->
+        PluginHostTiles(carrier, strings, ::current, model.managedLocal, activeWeb, model.safeMode, owner, features, management) {
             if (current() && page == null) page = it
         }
     }

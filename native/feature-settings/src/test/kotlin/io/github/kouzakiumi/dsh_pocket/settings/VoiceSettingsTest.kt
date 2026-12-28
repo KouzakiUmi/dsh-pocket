@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -9,10 +10,25 @@ import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSettingsTest {
+    @Test fun voiceSummaryUsesTheSameModeAsTheEditorAndHidesAnUnselectedRelay() {
+        val s = L10n.forTag("en")
+        val selection = VoiceInputSelection()
+        val current = Any()
+        selection.select(current)
+        assertEquals(s.voiceModeEngine, s.voiceModeLabel(selection.resolve("system", current)))
+        assertNull(s.voiceModeLabel(selection.resolve("engine", Any())))
+        assertEquals(s.voiceModeAuto, s.voiceModeLabel(selection.resolve(null, null)))
+        assertEquals(s.voiceModeCloud, s.voiceModeLabel("cloud"))
+        assertEquals(s.voiceModeSystem, s.voiceModeLabel("system"))
+        assertEquals(s.voiceModeDeepseek, s.voiceModeLabel("deepseek"))
+        assertNull(s.voiceModeLabel("unknown"))
+    }
+
     @Test fun presetRequestsUseTheSelectedContractAndNeverInterpretSpeechAsJson() {
         val message = "note \"quoted\"\n{voice}"
         for (preset in SpeechPreset.entries) {

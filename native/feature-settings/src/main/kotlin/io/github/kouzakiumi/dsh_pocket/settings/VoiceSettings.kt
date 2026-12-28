@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,6 +36,19 @@ import kotlinx.serialization.json.*
 internal const val INPUT_KEY = "voice_recognition_mode"
 internal const val CALL_KEY = "speech_call_v1"
 internal const val OUTPUT_KEY = "speech_voice_v1"
+
+/** Read the saved preference on IO. A relay engine choice only belongs to its live carrier. */
+fun readVoiceModeLabel(strings: L10n, prefs: PrefsStore, remote: DshCarrier?): String? =
+    strings.voiceModeLabel(voiceSelection.resolve(prefs.string(INPUT_KEY), remote))
+
+internal fun L10n.voiceModeLabel(mode: String): String? = when (mode) {
+    "auto" -> voiceModeAuto
+    "system" -> voiceModeSystem
+    "deepseek" -> voiceModeDeepseek
+    "engine" -> voiceModeEngine
+    "cloud" -> voiceModeCloud
+    else -> null
+}
 
 private fun record(raw: String?) = if (raw == null) JsonObject(emptyMap()) else Json.parseToJsonElement(raw).jsonObject
 internal fun voiceSource(raw: String?) = record(raw)["source"]?.jsonPrimitive?.content ?: "system"
@@ -239,12 +253,7 @@ fun VoiceSettings(
                 item("mode") {
                     DshSettingsSection(title = voiceModeSection) {
                         for (choice in listOf("auto", "deepseek", "system", "engine")) {
-                            val title = when (choice) {
-                                "system" -> voiceModeSystem
-                                "deepseek" -> voiceModeDeepseek
-                                "engine" -> voiceModeEngine
-                                else -> voiceModeAuto
-                            }
+                            val title = checkNotNull(voiceModeLabel(choice))
                             val detail = when (choice) {
                                 "system" -> voiceModeSystemHint
                                 "deepseek" -> voiceModeDeepseekHint

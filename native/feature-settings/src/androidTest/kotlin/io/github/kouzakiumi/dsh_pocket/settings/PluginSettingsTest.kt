@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogSeatGone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -69,6 +71,45 @@ class PluginSettingsTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun embeddedPluginRowsKeepManagementThroughLoadingFailureAndEmptyCatalog() {
+        var catalog by mutableStateOf<PluginHostCatalog?>(null)
+        var embedded by mutableStateOf(true)
+        var retries = 0
+        val opened = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val management: (@Composable (Int?) -> Unit)? = if (embedded) {
+                        @Composable { count -> Text(if (count == null) "Manage" else "Manage $count") }
+                    } else null
+                    val rows = if (catalog?.installed == 4) listOf(PluginHostRow("form", "Settings form")) else emptyList()
+                    PluginHostRows(en, catalog, rows, management, retry = { retries++ }) { opened.add(it) }
+                }
+            }
+        }
+        rule.onNodeWithText("Manage").assertExists()
+        rule.runOnIdle { catalog = PluginHostCatalog(installed = 0) }
+        rule.onNodeWithText("Manage").assertExists()
+        rule.runOnIdle { catalog = PluginHostCatalog(failed = true) }
+        rule.onNodeWithText("Manage").assertExists()
+        rule.onNodeWithText(en.pluginsListReadFailed).performClick()
+        rule.runOnIdle {
+            assertEquals(1, retries)
+            catalog = PluginHostCatalog(installed = 4)
+        }
+        rule.onNodeWithText(en.pluginsListReadFailed).assertDoesNotExist()
+        rule.onNodeWithText(en.catalogPlugins).assertDoesNotExist()
+        rule.onNodeWithText("Manage 4").assertExists()
+        rule.onNodeWithTag("plugin-seat:form").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("form"), opened)
+            embedded = false
+        }
+        rule.onNodeWithText("Manage 4").assertDoesNotExist()
+        rule.onNodeWithText(en.catalogPlugins).assertExists()
+        rule.onNodeWithTag("plugin-seat:form").assertExists()
+    }
 
     @Test fun restartIsExplicitAndARejectedRestartIsNeverRetried() {
         var visible by mutableStateOf(true)

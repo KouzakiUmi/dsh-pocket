@@ -25,7 +25,12 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperInlineSection
+import io.github.kouzakiumi.dsh_pocket.settings.readVoiceModeLabel
+import io.github.kouzakiumi.dsh_pocket.ssh.sshBookmarks
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -91,15 +96,49 @@ internal fun SettingsHome(
     }
     var blocked by remember { mutableStateOf<BlockedAlerts?>(null) }
     var battery by remember { mutableStateOf<Boolean?>(null) }
+    var resume by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(context) {
+        resume++
         blocked = blockedAlerts(context)
         battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
         onPauseOrDispose {}
     }
-    val hostName = if (remote) strings.commonRemoteHost else strings.commonThisPhone
+    val connected = host?.takeIf { current ->
+        !current.safeMode && !current.connecting && current.carrier?.let(current::owns) == true
+    }
+    val relay = connected?.takeIf { it.relayHost && !it.agentOnly }?.carrier
+    // These are local preferences. Re-read on return from the child pages without probing a host.
+    val voice by key(connected?.loginIdentity, relay, strings) {
+        produceState<String?>(null, resume) {
+            if (resume == 0 || connected == null || connected.agentOnly) return@produceState
+            value = withContext(Dispatchers.IO) {
+                runCatching { readVoiceModeLabel(strings, FlutterSharedPrefsStore(context), relay) }.getOrNull()
+            }
+        }
+    }
+    val sshCount by produceState<Int?>(null, context, resume) {
+        if (resume == 0) return@produceState
+        value = try {
+            withContext(Dispatchers.IO) { sshBookmarks(context).size.takeIf { it > 0 } }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    }
+    val remoteKind = when (connected?.remoteProfile?.kind) {
+        "relay" -> strings.remotePathRelay
+        "ssh" -> "SSH"
+        "computer" -> strings.remotePairComputer
+        else -> null
+    }
+    val hostName = if (remote) remoteKind ?: strings.commonRemoteHost else strings.commonThisPhone
     val appearanceAccent = model.hostUi.active.accent?.let(::hostAccent) ?: config.accent
     val appearanceDot = appearanceAccent.seedFor(DshThemeTokens.isDark)
     fun detail(page: ShellPage): String? = when (page) {
+        ShellPage.Agents -> connected?.let { current ->
+            val selected = current.chatView?.engine?.selected.takeIf { current.agentCarrier != null }
+            settingsAgentLabel(strings, selected, current.knownAgents, current.agentOnly)
+        }
+        ShellPage.Voice -> voice
+        ShellPage.Remote -> sshCount?.let { strings.hubValueHosts(it.toLong()) }
         ShellPage.Appearance -> appearanceSummary(strings, config, mode)
         ShellPage.ChatTextSize -> chatSizeLabel(options.chat.textScale)
         ShellPage.Language -> config.appearance.language.displayName(strings)
@@ -157,6 +196,7 @@ internal fun SettingsHome(
                     DshSettingsRow(
                         if (account == ShellPage.Remote) strings.commonRemoteHost else strings.hubSettingsAccount,
                         Modifier.testTag("settings-overview").heightIn(min = 72.dp),
+                        subtitle = remoteKind?.let { strings.remoteActiveHost(it) },
                         leading = {
                             DshSettingsIconBadge(tintIndex = 0) {
                                 ChatGlyph(if (account == ShellPage.Remote) 0xe07b else 0xe0b9, color = LocalContentColor.current)
@@ -173,33 +213,57 @@ internal fun SettingsHome(
             model.localGit?.let { git -> item(key = "git-tools") { git.Banner(strings) } }
             if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error) }
-            if (plugins != null) item(key = "host-plugins") { plugins.tiles() }
             for (group in SettingsGroup.entries) {
                 val links = availability.visibleLinks(group)
                 if (links.isEmpty()) continue
                 item(key = group.name) {
-                    DshSettingsSection(title = group.title(strings), modifier = Modifier.testTag("settings-group-${group.name}")) {
-                        links.forEachIndexed { index, (page, icon) ->
-                            if (index > 0) DshSettingsDivider(indented = true)
-                            HomeRow(
-                                page, strings, icon, group.hue, detail(page),
-                                enabled = !saving || (page != ShellPage.Language && page != ShellPage.ChatTextSize),
-                                warning = (page == ShellPage.Background && battery == false) ||
-                                    (page == ShellPage.Notifications && options.alerts.enabled && blocked != null),
-                                accentDot = appearanceDot.takeIf { page == ShellPage.Appearance },
-                                navigate = navigate,
-                            )
-                            if (page == ShellPage.ChatTextSize) {
-                                DshSettingsDivider(indented = true)
-                                Toggle(strings.hubSettingsCollapseSteps, SwitchKey.FoldTurns,
-                                    options.chat.foldCompletedTurns, model, strings.hubSettingsCollapseStepsHint)
-                            }
+                    SettingsGroupRows(group, strings, links, plugins) { page, icon, installed ->
+                        HomeRow(
+                            page, strings, icon, group.hue, installed?.let { strings.hubValuePlugins(it.toLong()) } ?: detail(page),
+                            enabled = !saving || (page != ShellPage.Language && page != ShellPage.ChatTextSize),
+                            warning = (page == ShellPage.Background && battery == false) ||
+                                (page == ShellPage.Notifications && options.alerts.enabled && blocked != null),
+                            accentDot = appearanceDot.takeIf { page == ShellPage.Appearance },
+                            navigate = navigate,
+                        )
+                        if (page == ShellPage.ChatTextSize) {
+                            DshSettingsDivider(indented = true)
+                            Toggle(strings.hubSettingsCollapseSteps, SwitchKey.FoldTurns,
+                                options.chat.foldCompletedTurns, model, strings.hubSettingsCollapseStepsHint)
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun SettingsGroupRows(
+    group: SettingsGroup, strings: L10n, links: List<Pair<ShellPage, Int>>, plugins: PluginEntries?,
+    row: @Composable (ShellPage, Int, Int?) -> Unit,
+) {
+    val guide = LocalAskGuide.current.takeIf { group == SettingsGroup.Help }
+    DshSettingsSection(title = group.title(strings), modifier = Modifier.testTag("settings-group-" + group.name)) {
+        if (guide != null) {
+            DshSettingsRow(strings.askAiHelpTitle, Modifier.testTag("settings-ask-ai"), subtitle = strings.askAiTooltip,
+                leading = { DshSettingsIconBadge(tintIndex = group.hue) { DshGlyph(0xe09e, color = LocalContentColor.current) } },
+                onClick = { guide.open(GuideTopic.Overview) })
+        }
+        links.forEachIndexed { index, (page, icon) ->
+            if (index > 0 || guide != null) DshSettingsDivider(indented = true)
+            if (page == ShellPage.Plugins && plugins != null) {
+                plugins.tiles { count -> row(page, icon, count) }
+            } else row(page, icon, null)
+        }
+    }
+}
+
+internal fun settingsAgentLabel(
+    strings: L10n, selected: String?, agents: List<AgentBackendInfo>, agentOnly: Boolean,
+): String? {
+    if (selected == null) return strings.agentBackendDsh.takeUnless { agentOnly }
+    return agents.firstOrNull { it.id == selected }?.label?.trim()?.takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }
 }
 
 internal fun appearanceSummary(strings: L10n, config: ShellConfiguration, mode: String): String {
