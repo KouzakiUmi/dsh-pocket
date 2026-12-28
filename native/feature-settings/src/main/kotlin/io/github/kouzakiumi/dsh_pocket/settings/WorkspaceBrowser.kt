@@ -1,25 +1,40 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.kouzakiumi.dsh_pocket.chat.readBoundedPicture
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.io.ByteArrayOutputStream
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 // The public boundaries must reach the referential owner check even when two
 // carrier instances compare equal. A reconnect is never the same file reader.
@@ -120,18 +135,37 @@ private fun BrowserForLogin(
         }
         BackHandler { up() }
 
+        val reloads = remember(request) { Channel<Unit>(Channel.CONFLATED) }
+        var refreshing by remember(request) { mutableStateOf(false) }
+        var listing by remember(request) { mutableIntStateOf(0) }
+        val rowReads = remember { Semaphore(2) }
         val page: WorkspacePage? = key(request) {
             val result by produceState<WorkspacePage?>(null) {
                 if (target.query.isNotBlank()) delay(180)
-                if (!current()) return@produceState
-                val loaded = try {
-                    withContext(Dispatchers.IO) { reader.read(target) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    WorkspacePage.Failed()
+                if (target.folder && target.query.isBlank() && current()) {
+                    val ready = CompletableDeferred<Unit>()
+                    launch(Dispatchers.IO) {
+                        reader.watchFolder(target, ready) { reloads.trySend(Unit) }
+                    }
+                    // Don't miss edits between listing and subscribing, but don't block on an old Host.
+                    withTimeoutOrNull(600) { ready.await() }
+                    ready.complete(Unit)
                 }
-                if (current()) value = loaded
+                while (current()) {
+                    val loaded = try {
+                        withContext(Dispatchers.IO) { reader.read(target) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        WorkspacePage.Failed()
+                    }
+                    if (!current()) return@produceState
+                    value = loaded
+                    if (!target.folder) return@produceState
+                    listing++ // Refresh metadata even if all names and sizes stayed the same.
+                    refreshing = false
+                    reloads.receive() // Coalesce invalidations during a read; don't retire active transfers.
+                }
             }
             result
         }
@@ -141,7 +175,14 @@ private fun BrowserForLogin(
             }
         }
         var showSessionFiles by remember(request) { mutableStateOf(false) }
-        var menu by remember(request) { mutableStateOf<WorkspaceFileEntry?>(null) }
+        var menu by remember(request) { mutableStateOf<WorkspaceEntryMenu?>(null) }
+        fun refresh() {
+            if (!current() || actions.busy || refreshing) return
+            if (target.folder) {
+                refreshing = true
+                reloads.trySend(Unit)
+            } else state.refresh(request, restart = true)
+        }
         var source by remember(target.path) { mutableStateOf(false) }
         var filter by remember(request) { mutableStateOf("") }
         val archive = (page as? WorkspacePage.Archive)?.listing
@@ -171,7 +212,7 @@ private fun BrowserForLogin(
 
         // Keep the text field mounted while the search request changes. Navigating
         // to a different directory or text window starts the lazy list at the top.
-        key(target.path, target.offset) {
+        WorkspaceRefreshFrame(target, refreshing, ::refresh) {
             DshSettingsScaffold(
                 title = target.path.substringAfterLast('/').ifEmpty { strings.catalogFiles },
                 onNavigateBack = ::up,
@@ -192,7 +233,7 @@ private fun BrowserForLogin(
                     TextButton(
                         modifier = Modifier.testTag("workspace-refresh"),
                         enabled = !actions.busy,
-                        onClick = { if (current()) state.refresh(request, restart = !target.folder) },
+                        onClick = ::refresh,
                     ) { Text(strings.webRefresh) }
                 },
                 bottomBar = {
@@ -273,26 +314,23 @@ private fun BrowserForLogin(
                                 Modifier.padding(top = 36.dp, bottom = 24.dp))
                         }
                         items(page.children, key = { "entry/${it.path}" }, contentType = { "entry" }) { entry ->
-                            val subtitle = if (target.query.isNotBlank()) entry.path.substringBeforeLast('/', strings.botsWorkspace)
-                            else entry.bytes?.let { "$it B" }
-                            DshSettingsRow(
-                                entry.name,
-                                modifier = Modifier.testTag("file-${entry.path}").combinedClickable(
-                                    enabled = !actions.busy,
-                                    onLongClickLabel = strings.botsMoreActions,
-                                    onLongClick = { menu = entry },
-                                    onClick = { openEntry(entry) },
-                                ),
-                                enabled = !actions.busy,
-                                subtitle = subtitle,
-                                showChevron = entry.directory,
-                                trailing = {
-                                    TextButton(
-                                        modifier = Modifier.testTag("workspace-menu-${entry.path}"),
-                                        enabled = !actions.busy, onClick = { menu = entry },
-                                    ) { Text(strings.commonMore) }
-                                },
-                            )
+                            key(request) {
+                                WorkspaceEntryRow(entry, strings, reader.files, rowReads, listing, target.query.isNotBlank(),
+                                    enabled = !actions.busy, open = { openEntry(entry) },
+                                    showMenu = { if (current()) menu = WorkspaceEntryMenu(entry, it) })
+                            }
+                        }
+                        if (target.query.isBlank() && page.children.isNotEmpty()) item(key = "counts") {
+                            val counts = remember(page, strings) {
+                                val folders = page.children.count { it.directory }.toLong()
+                                val files = page.children.size - folders
+                                listOfNotNull(
+                                    if (folders > 0) strings.botsFolderCount(folders) else null,
+                                    if (files > 0) strings.botsFileCount(files) else null,
+                                ).joinToString(strings.botsListSeparator)
+                            }
+                            Text(counts, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("workspace-counts"),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (page.truncated) item(key = "truncated") {
                             Text(strings.viewUiFirstItems(page.children.size.toLong()), Modifier.padding(16.dp))
@@ -368,8 +406,9 @@ private fun BrowserForLogin(
                 }
             }
         }
-        menu?.let { entry ->
-            ModalBottomSheet(onDismissRequest = { menu = null }) {
+        menu?.let { selected ->
+            val entry = selected.entry
+            WorkspaceEntrySheet(onDismiss = { menu = null }) {
                 SelectionContainer { Text(entry.path, Modifier.padding(horizontal = 16.dp)) }
                 DshSettingsRow(if (entry.directory) strings.commonOpen else strings.viewSharePreview, onClick = {
                     menu = null
@@ -380,6 +419,17 @@ private fun BrowserForLogin(
                     actions.copy(entry.path)
                 })
                 if (!entry.directory && canDownload) {
+                    actions.sendFile?.let { send ->
+                        fun sendSelected(share: Boolean) {
+                            if (!current() || menu !== selected) return
+                            menu = null
+                            send(entry.path, selected.stat, share)
+                        }
+                        DshSettingsRow(strings.commonOpenWith, modifier = Modifier.testTag("workspace-open-with"),
+                            onClick = { sendSelected(false) })
+                        DshSettingsRow(strings.commonShare, modifier = Modifier.testTag("workspace-share"),
+                            onClick = { sendSelected(true) })
+                    }
                     DshSettingsRow(strings.chatSaveToDownloads, modifier = Modifier.testTag("workspace-download"),
                         subtitle = strings.chatDownloadsFolderHint, leading = { DshGlyph(0xe02d) }, onClick = {
                             menu = null
@@ -391,6 +441,125 @@ private fun BrowserForLogin(
                     })
                 }
                 Spacer(Modifier.navigationBarsPadding())
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspaceEntrySheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()), content = content)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspaceRefreshFrame(
+    target: WorkspaceLocation, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit,
+) {
+    key(target.path, target.offset) {
+        if (target.folder) {
+            PullToRefreshBox(isRefreshing = refreshing, onRefresh = refresh,
+                modifier = Modifier.fillMaxSize().testTag("workspace-pull")) { content() }
+        } else content()
+    }
+}
+
+private class WorkspaceEntryMenu(val entry: WorkspaceFileEntry, val stat: WorkspaceFileStat?)
+
+private fun workspaceTime(version: String?, strings: L10n): String? {
+    val now = ZonedDateTime.now()
+    val at = workspaceModified(version, now.toInstant())?.atZone(now.zone) ?: return null
+    val clock = at.format(DateTimeFormatter.ofPattern("HH:mm"))
+    return when {
+        at.toLocalDate() >= now.toLocalDate() -> clock
+        at.toLocalDate() == now.toLocalDate().minusDays(1) -> strings.botsYesterdayTime(clock)
+        at.year == now.year -> strings.commonMonthDay(at.monthValue.toString(), at.dayOfMonth.toLong())
+        else -> "${at.year}/${at.monthValue}/${at.dayOfMonth}"
+    }
+}
+
+private const val THUMBNAIL_LIMIT = 2 * 1024 * 1024
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun WorkspaceEntryRow(
+    entry: WorkspaceFileEntry, strings: L10n, files: WorkspaceFileClient, reads: Semaphore, listing: Int, search: Boolean,
+    enabled: Boolean, open: () -> Unit, showMenu: (WorkspaceFileStat?) -> Unit,
+) {
+    val kind = workspaceFileKind(entry.name)
+    var stat by remember(entry) { mutableStateOf<WorkspaceFileStat?>(null) }
+    var picture by remember(entry) { mutableStateOf<ImageBitmap?>(null) }
+    // Only composed rows may fetch metadata. Never open a listed host path as a device file or URL.
+    if (!entry.directory && !search) LaunchedEffect(entry, listing) {
+        reads.withPermit {
+            try {
+                val revision = withContext(Dispatchers.IO) { files.stat(entry.path) }
+                // Changes elsewhere in the same directory must not re-download the visible images.
+                if (picture != null && revision == stat) return@withPermit
+                picture = null
+                if (entry.bytes != null && revision.bytes != null && entry.bytes != revision.bytes) {
+                    stat = null
+                    return@withPermit
+                }
+                stat = revision
+                if (kind == WorkspaceFileKind.Image && files.canDownload && revision.version != null &&
+                    (revision.bytes ?: entry.bytes ?: Long.MAX_VALUE) in 1L..THUMBNAIL_LIMIT.toLong()) {
+                    picture = withContext(Dispatchers.IO) {
+                        val sink = ByteArrayOutputStream()
+                        files.copyTo(entry.path, sink, revision, limit = THUMBNAIL_LIMIT.toLong())
+                        readBoundedPicture(sink.toByteArray().inputStream(), THUMBNAIL_LIMIT, 128)?.asImageBitmap()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // An unsupported stat or unreadable image still has a usable name and type glyph.
+                picture = null
+            }
+        }
+    }
+    val modified = remember(stat, strings) { workspaceTime(stat?.version, strings) }
+    val subtitle = when {
+        search -> entry.path.substringBeforeLast('/', strings.botsWorkspace)
+        entry.directory -> null
+        else -> listOfNotNull((entry.bytes ?: stat?.bytes)?.let { "$it B" }, modified).joinToString(" · ")
+    }
+    val more = { showMenu(stat ?: entry.bytes?.let { WorkspaceFileStat(null, null, it) }) }
+    DshSettingsRow(entry.name,
+        modifier = Modifier.testTag("file-${entry.path}").combinedClickable(enabled = enabled,
+            onLongClickLabel = strings.botsMoreActions, onLongClick = more, onClick = open),
+        enabled = enabled, subtitle = subtitle, showChevron = entry.directory,
+        leading = { WorkspaceEntryGlyph(entry, kind, picture) },
+        trailing = {
+            TextButton(modifier = Modifier.testTag("workspace-menu-${entry.path}"), enabled = enabled, onClick = more) {
+                Text(strings.commonMore)
+            }
+        })
+}
+
+@Composable
+private fun WorkspaceEntryGlyph(entry: WorkspaceFileEntry, kind: WorkspaceFileKind, picture: ImageBitmap?) {
+    val shape = MaterialTheme.shapes.small
+    val scheme = MaterialTheme.colorScheme
+    Surface(shape = shape, color = scheme.surfaceContainerHigh, modifier = Modifier.size(32.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            val extension = entry.name.substringAfterLast('.', "").take(4).uppercase()
+            when {
+                entry.directory -> DshGlyph(0xe08a, color = DshThemeTokens.colors.warning)
+                picture != null -> Image(picture, null, Modifier.fillMaxSize().clip(shape)
+                    .testTag("workspace-thumbnail-${entry.path}"), contentScale = ContentScale.Crop)
+                kind == WorkspaceFileKind.Image -> DshGlyph(0xe01d, color = scheme.primary)
+                kind == WorkspaceFileKind.Video -> DshGlyph(0xe093, color = scheme.primary)
+                kind == WorkspaceFileKind.Audio -> DshGlyph(0xe095, color = scheme.primary)
+                kind == WorkspaceFileKind.Pdf -> DshGlyph(0xe092, color = scheme.error)
+                kind == WorkspaceFileKind.Zip -> DshGlyph(0xe097, color = scheme.secondary)
+                kind == WorkspaceFileKind.Office -> DshGlyph(0xe04c, color = scheme.primary)
+                extension.isNotBlank() && entry.name.lastIndexOf('.') > 0 -> Text(extension, maxLines = 1,
+                    fontSize = if (extension.length > 3) 9.sp else 11.sp, fontFamily = FontFamily.Monospace)
+                else -> DshGlyph(0xe08f, color = scheme.onSurfaceVariant)
             }
         }
     }

@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.terminal
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,44 @@ class AnsiScreenTest {
     private val screen = AnsiScreen(10, 3, scrollbackLimit = 2)
 
     private fun text() = screen.lines().map { it.text }
+
+    @Test fun loginDetectionReadsOnlyTheViewportAndRejoinsAnsiSoftWrapsAndTuiFrames() {
+        val url = "https://auth.openai.com/oauth/authorize?client_id=cli&response_type=code"
+        val terminal = AnsiScreen(32, 8)
+        terminal.write("\u001b[32m$url\u001b[0m\r\n")
+        val lines = terminal.lines()
+        assertEquals(url, visibleTerminalLogin(lines, 0, 7)?.toString())
+        assertEquals(url, visibleTerminalLogin(lines, 1, 3)?.toString())
+        assertNull(visibleTerminalLogin(lines, 0, 0))
+        assertNull(visibleTerminalLogin(lines, 4, 7))
+        terminal.write("\u001b[2J\u001b[H")
+        assertNull(visibleTerminalLogin(terminal.lines(), 0, 7))
+
+        val box = listOf("https://github.com/login/device", "│ https://chat.qwen.ai/authorize?user_c    │",
+            "│ ode=TEST-TEST&client=cli&entry=qwen_c    │", "│ ode&paywallScene=cli                     │",
+            "│ Waiting for authorization...             │", "https://github.com/not-login")
+            .map { TermLine(listOf(TermRun(it, TermStyle()))) }
+        assertEquals("https://chat.qwen.ai/authorize?user_code=TEST-TEST&client=cli&entry=qwen_code&paywallScene=cli",
+            visibleTerminalLogin(box, 0, box.lastIndex)?.toString())
+        assertEquals("github.com", visibleTerminalLogin(box, 0, 0)?.host)
+        assertNull(visibleTerminalLogin(box, 2, box.lastIndex))
+    }
+
+    @Test fun loginDetectionRequiresTheExactHttpsAuthorityAndLoginPath() {
+        val valid = listOf("https://github.com/login/device", "https://auth.openai.com/codex/device",
+            "https://accounts.google.com/o/oauth2/v2/auth?scope=openid%20profile",
+            "https://claude.ai/oauth/authorize", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize")
+        for (url in valid) assertEquals(url, parseTerminalLogin(url)?.toString())
+        for (url in listOf("https://github.com.evil.example/login", "https://evil@github.com/login",
+            "https://github.com:443/login", "http://github.com/login", "https://github.com/logins",
+            "https://github.com/login/../other", "https://github.com/login/%2e%2e/other",
+            "https://github.com/user/repo", "https://chаt.qwen.ai/authorize", "https://localhost/oauth",
+            "https://chat.qwen.ai@evil.example/oauth", "intent://github.com/login", "javascript:https://github.com/login",
+            "https://github.com/login?query=" + "a".repeat(4096))) {
+            assertNull(parseTerminalLogin(url))
+            assertNull(visibleTerminalLogin(listOf(TermLine(listOf(TermRun(url, TermStyle())))), 0, 0))
+        }
+    }
 
     @Test fun linesWrapAndScrollIntoABoundedHistory() {
         screen.write("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix")

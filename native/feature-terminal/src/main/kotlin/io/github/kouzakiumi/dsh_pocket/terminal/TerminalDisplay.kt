@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,12 +43,15 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kouzakiumi.dsh_pocket.core.design.FontResolver
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlin.math.ceil
 import kotlinx.coroutines.delay
@@ -75,19 +78,29 @@ internal fun terminalColor(value: Int, fallback: Color): Color = when {
 }
 
 /** The same physical cell metrics drive painting, hit testing and the host's PTY size. */
-private class Grid(val fontSize: Float) {
+private class TerminalGrid(fontSize: Float, face: Typeface) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.MONOSPACE
+        typeface = face
+        fontFeatureSettings = FontResolver.MONO_DISABLE_LIGATURES
         textSize = fontSize
     }
     val width = paint.measureText("M").coerceAtLeast(1f)
+    val proportional = paint.measureText("i") != width || paint.measureText("W") != width
     val height = ceil(maxOf(fontSize * 4 / 3, paint.descent() - paint.ascent())).coerceAtLeast(1f)
     val baseline = (height - paint.descent() - paint.ascent()) / 2
 }
 
+@Composable
+private fun rememberTerminalGrid(fontSize: Double, family: FontFamily?): TerminalGrid {
+    val px = with(LocalDensity.current) { fontSize.sp.toPx() }
+    val resolver = LocalFontFamilyResolver.current
+    val face by remember(resolver, family) { resolver.resolve(family ?: FontFamily.Monospace) }
+    return remember(px, family, face) { TerminalGrid(px, face as? Typeface ?: Typeface.MONOSPACE) }
+}
+
 private fun DrawScope.drawLine(
     line: TermLine,
-    grid: Grid,
+    grid: TerminalGrid,
     cursor: Int?,
     selected: IntRange?,
 ) {
@@ -109,7 +122,17 @@ private fun DrawScope.drawLine(
         // A fallback CJK or emoji font can have a different advance. Fit this cluster
         // to its reserved cells and always start the next run on the grid.
         paint.textScaleX = 1f
-        if ((run.text.firstOrNull()?.code ?: 0) !in 32..126 || run.text.length != run.columns) {
+        if (grid.proportional && run.text.length == run.columns && run.text.all { it.code in 32..126 }) {
+            // A pack can supply a proportional font. Do not let a whole ASCII run drift off-grid.
+            for (i in run.text.indices) {
+                paint.textScaleX = 1f
+                val measured = paint.measureText(run.text, i, i + 1)
+                if (measured > grid.width) paint.textScaleX = grid.width / measured
+                drawContext.canvas.nativeCanvas.drawText(run.text, i, i + 1, x + i * grid.width, grid.baseline, paint)
+            }
+            x += advance
+            continue
+        } else if ((run.text.firstOrNull()?.code ?: 0) !in 32..126 || run.text.length != run.columns) {
             val measured = paint.measureText(run.text)
             if (measured > 0) paint.textScaleX = advance / measured
         }
@@ -132,6 +155,8 @@ private fun DrawScope.drawLine(
 @Composable
 internal fun TerminalDisplay(
     state: TerminalUiState,
+    list: LazyListState,
+    family: FontFamily?,
     strings: L10n,
     actions: TerminalScreenActions,
     selection: TerminalSelection?,
@@ -141,7 +166,7 @@ internal fun TerminalDisplay(
     modifier: Modifier,
 ) {
     val density = LocalDensity.current
-    val grid = remember(density, state.fontSize) { Grid(with(density) { state.fontSize.sp.toPx() }) }
+    val grid = rememberTerminalGrid(state.fontSize, family)
     val currentTap by rememberUpdatedState(onTap)
     val currentSelection by rememberUpdatedState(onSelection)
     val currentFont by rememberUpdatedState(state.fontSize)
@@ -177,14 +202,13 @@ internal fun TerminalDisplay(
     ) {
         val columns = (constraints.maxWidth / grid.width).toInt()
         val rows = (constraints.maxHeight / grid.height).toInt()
-        LaunchedEffect(columns, rows, state.generation) {
+        LaunchedEffect(columns, rows, state.generation, grid) {
             if (columns < 2 || rows < 1) return@LaunchedEffect
             // An IME or split-screen transition changes height on every animation frame.
             delay(150)
             actions.onResize(columns, rows)
         }
         key(state.alternate) {
-            val list = rememberLazyListState()
             val scroll = rememberScrollState()
             var follow by remember { mutableStateOf(true) }
             val dragging by list.interactionSource.collectIsDraggedAsState()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,11 +41,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 private data class PasteRequest(val text: String, val submitLine: Boolean)
@@ -184,13 +186,18 @@ internal fun ColumnScope.TerminalWorkspace(
             surfaceFocus.requestFocus()
         }
     }
+    val history = key(state.alternate) { rememberLazyListState() }
+    val theme = DshThemeTokens.style
+    val base = MaterialTheme.typography.bodyMedium
+    val style = remember(theme, base) { theme.codeTextStyle(base, applyScale = false) }
     TerminalDisplay(
-        state, strings, actions, selection,
+        state, history, style.fontFamily, strings, actions, selection,
         onSelection = { selection = it },
         onCopy = ::copy,
         onTap = { if (selection != null) selection = null else showKeyboard() },
         modifier = Modifier.weight(1f).fillMaxWidth().focusRequester(surfaceFocus).then(hardware(false)).focusable(),
     )
+    if (enabled && selection == null) key(history) { TerminalLoginBar(history, state.lines, strings) }
     TerminalKeyBar(
         strings, enabled, ctrl, alt,
         onCtrl = { ctrl = !ctrl },
@@ -206,7 +213,6 @@ internal fun ColumnScope.TerminalWorkspace(
             keyboardType = KeyboardType.Text,
             imeAction = ImeAction.Send,
         )
-        val style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
         if (direct) {
             OutlinedTextField(
                 value = editor,
@@ -259,7 +265,7 @@ internal fun ColumnScope.TerminalWorkspace(
                 Text(
                     remember(pending) { pastePreview(pending.text) },
                     Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-                    fontFamily = FontFamily.Monospace,
+                    style = style,
                 )
             },
             confirmButton = {

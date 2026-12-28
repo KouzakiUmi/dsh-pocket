@@ -5,15 +5,20 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,8 +29,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.font.FontFamily
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.FontConfig
+import io.github.kouzakiumi.dsh_pocket.core.design.FontResolver
+import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import kotlinx.coroutines.runBlocking
@@ -81,6 +90,57 @@ class TerminalInteractionTest {
     }
 
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun onlyExplicitActionsUseTheVisibleLoginLinkAndReconnectRetiresOldTaps() {
+        val opened = mutableListOf<String>()
+        val browser = object : UriHandler {
+            override fun openUri(uri: String) { opened += uri }
+        }
+        val url = "https://github.com/login/device?client_id=test"
+        state = state.copy(lines = listOf(TermLine(listOf(TermRun(url, TermStyle())))), cursor = null)
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides browser) {
+                DshTheme(false) { TerminalScreen(state, strings, TerminalScreenActions()) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithTag("terminal-login-host").assertTextEquals("github.com")
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
+        compose.onNodeWithTag("terminal-login-copy").performClick()
+        compose.runOnIdle {
+            assertEquals(url, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(opened.isEmpty())
+        }
+        val oldTap = checkNotNull(compose.onNodeWithTag("terminal-login-open").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        compose.onNodeWithTag("terminal-login-open").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(url), opened)
+            state = state.copy(generation = state.generation + 1, lines = emptyList())
+        }
+        compose.onNodeWithTag("terminal-login-link-bar").assertDoesNotExist()
+        compose.runOnIdle { oldTap(); assertEquals(listOf(url), opened) }
+    }
+
+    @Test fun sameSizeThemeFontChangeRebuildsTheGridAndResizesWithoutClearingDraft() {
+        var mono by mutableStateOf(MonoFontChoice.system)
+        val families = mapOf(FontResolver.FAMILY_JETBRAINS_MONO to FontFamily.Serif)
+        compose.setContent {
+            DshTheme(false, fontConfig = FontConfig(monoFont = mono), fontFamilies = families) {
+                TerminalScreen(state, strings, TerminalScreenActions(onResize = { cols, rows -> resizes += cols to rows }))
+            }
+        }
+        compose.onNodeWithTag(TerminalTags.Input).performTextInput("draft")
+        compose.mainClock.advanceTimeBy(300)
+        val first = compose.runOnIdle { resizes.last() }
+        compose.runOnIdle { mono = MonoFontChoice.jetBrains }
+        compose.mainClock.advanceTimeBy(300)
+        compose.runOnIdle {
+            assertTrue(resizes.last().first < first.first)
+            assertEquals(13.0, state.fontSize, 0.0)
+        }
+        compose.onNodeWithText("draft").assertExists()
+    }
 
     @Test fun reviewIsSingleUseAndCannotSurviveReconnectingToTheSameTab() {
         show()

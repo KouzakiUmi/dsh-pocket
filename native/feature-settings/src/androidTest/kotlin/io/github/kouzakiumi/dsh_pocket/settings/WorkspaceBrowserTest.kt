@@ -33,6 +33,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.LocalMediaCard
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsFileCount
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsFolderCount
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDetails
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaOriginalPrompt
@@ -91,6 +93,56 @@ class WorkspaceBrowserTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun pullRefreshesTheOpenDirectoryEvenWhenTheHostHasNoWatch() {
+        val count = AtomicInteger()
+        val host = Host { endpoint, args ->
+            assertEquals("workspaceFiles/list", endpoint)
+            assertEquals(JsonPrimitive("."), args["path"])
+            """{"entries":[{"name":"dir-${count.incrementAndGet()}","type":"directory"}]}"""
+        }
+        compose.setContent { DshTheme(false) { WorkspaceBrowser(host, "s", strings) {} } }
+        awaitNode(hasTestTag("file-dir-1"))
+        compose.onNodeWithTag("workspace-pull").performTouchInput { swipeDown(startY = height * .35f) }
+        awaitNode(hasTestTag("file-dir-2"))
+        compose.onNodeWithTag("file-dir-1").assertDoesNotExist()
+        compose.onNodeWithTag("file-dir-2").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("workspace-share").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-open-with").assertDoesNotExist()
+    }
+
+    @Test fun visibleImageShowsTimeAndCountsAndLongPressPinsTheThumbnailRevision() {
+        val png = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val data = Base64.getEncoder().encodeToString(png)
+        var version = "1:2:${png.size}:1700000000000000000:3"
+        val host = Host { endpoint, args ->
+            assertEquals(JsonPrimitive("s"), args["workspaceFileScopeId"])
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[{"name":"src","type":"directory"},{"name":"icon.png","type":"file","size":${png.size}}]}"""
+                "workspaceFiles/stat" -> {
+                    assertEquals(JsonPrimitive("icon.png"), args["path"])
+                    """{"bytes":${png.size},"version":"$version"}"""
+                }
+                "workspaceFiles/readBytes" -> """{"version":"$version","data":"$data","eof":true}"""
+                else -> error(endpoint)
+            }
+        }
+        compose.setContent { DshTheme(false) { WorkspaceBrowser(host, "s", strings) {} } }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("workspace-thumbnail-icon.png", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("workspace-counts").assertTextContains(strings.botsFolderCount(1), substring = true)
+            .assertTextContains(strings.botsFileCount(1), substring = true)
+        compose.onNodeWithTag("file-icon.png").assertTextContains("${png.size} B · ", substring = true)
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("workspace-open-with").assertExists()
+        compose.runOnIdle { version = "replacement" }
+        compose.onNodeWithTag("workspace-share").performClick()
+        awaitNode(hasText(strings.viewArtifactChanged))
+        assertEquals(1, host.calls.count { it == "workspaceFiles/readBytes" })
     }
 
     @Test fun generatedGalleryDetailsUseTheSelectedImageAndOnlyItsVerifiedWorkspaceAction() {
@@ -351,7 +403,8 @@ class WorkspaceBrowserTest {
             compose.waitUntil(5_000) { resumed.isCompleted }
             compose.onNodeWithTag("file-old").assertDoesNotExist()
             compose.onNodeWithTag("file-new").assertExists()
-            assertEquals(listOf("workspaceFiles/list"), replacement.calls.toList())
+            compose.waitUntil(5_000) { "workspaceFiles/stat" in replacement.calls }
+            assertEquals(listOf("workspaceFiles/list", "workspaceFiles/stat"), replacement.calls.toList())
         } finally {
             delayed.complete(Unit)
         }
@@ -361,6 +414,7 @@ class WorkspaceBrowserTest {
         val first = Host { endpoint, _ ->
             when (endpoint) {
                 "workspaceFiles/list" -> """{"entries":[{"name":"file.txt","type":"file"}]}"""
+                "workspaceFiles/stat" -> """{"version":"v1"}"""
                 "workspaceFiles/read" -> """{"text":"notes","lines":1,"eof":true}"""
                 else -> error(endpoint)
             }
@@ -387,18 +441,20 @@ class WorkspaceBrowserTest {
             }
         }
         awaitNode(hasTestTag("file-file.txt"))
+        compose.waitUntil(5_000) { "workspaceFiles/stat" in first.calls }
         compose.onNodeWithTag("file-file.txt").performClick()
         awaitNode(hasText("notes"))
         compose.onNodeWithTag("workspace-save").performClick()
         compose.waitUntil(5_000) { pending.get() != -1 }
         compose.runOnIdle { active.value = second }
         awaitNode(hasTestTag("file-other"))
+        compose.waitUntil(5_000) { "workspaceFiles/stat" in second.calls }
         compose.runOnIdle {
             registry.dispatchResult(pending.get(), Activity.RESULT_OK, Intent().setData(Uri.parse("content://test/old")))
         }
         compose.waitForIdle()
-        assertEquals(listOf("workspaceFiles/list", "workspaceFiles/read"), first.calls.toList())
-        assertEquals(listOf("workspaceFiles/list"), second.calls.toList())
+        assertEquals(listOf("workspaceFiles/list", "workspaceFiles/stat", "workspaceFiles/read"), first.calls.toList())
+        assertEquals(listOf("workspaceFiles/list", "workspaceFiles/stat"), second.calls.toList())
         compose.onNodeWithTag("file-other").assertExists()
     }
 }

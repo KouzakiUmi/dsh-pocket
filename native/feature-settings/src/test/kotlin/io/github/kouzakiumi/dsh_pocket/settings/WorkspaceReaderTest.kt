@@ -3,13 +3,124 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import java.time.Instant
 import kotlin.time.Duration
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceReaderTest {
+    @Test fun directoryWatchCoalescesBurstsRelistsAfterReadyAndCancelsOnlyItsLink(): Unit = runBlocking {
+        var links = 0
+        var cancelled = false
+        var closed = false
+        lateinit var push: (String, Boolean) -> Unit
+        val reader = WorkspaceReader(object : DshCarrier {
+            override val kind = "fixture"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = error("watch is not unary")
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
+                private lateinit var emit: DshMuxFrameHandler
+                override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { emit = onFrame }
+                override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+                    links++
+                    assertEquals("workspaceFiles/changes", endpoint)
+                    assertEquals(Json.parseToJsonElement("""{"args":{"workspaceFileScopeId":"chat-a","path":"."}}"""), payload)
+                    push = { kind, ours -> emit(buildJsonObject {
+                        put("type", "item")
+                        put("streamId", if (ours) streamId else "foreign")
+                        putJsonObject("value") { put("kind", kind) }
+                    }) }
+                    push("ready", true)
+                }
+                override fun sendItem(streamId: String, value: JsonElement?) = error("no writes")
+                override fun endUplink(streamId: String) = error("no writes")
+                override fun cancel(streamId: String) { cancelled = true }
+                override suspend fun close(code: Int, reason: String) { closed = true }
+            }
+            override suspend fun close() = error("must not close the shared carrier")
+        }, "chat-a")
+        val updates = Channel<Unit>(Channel.UNLIMITED)
+        val ready = CompletableDeferred<Unit>()
+        val job = launch { reader.watchFolder(WorkspaceLocation(), ready) { updates.trySend(Unit) } }
+        try {
+            withTimeout(2_000) { ready.await() }
+            push("change", false)
+            push("unknown", true)
+            assertNull(withTimeoutOrNull(300) { updates.receive() })
+            repeat(10) { push("change", true) }
+            assertNull(withTimeoutOrNull(100) { updates.receive() })
+            withTimeout(2_000) { updates.receive() }
+            assertTrue(updates.tryReceive().isFailure)
+            push("ready", true)
+            withTimeout(2_000) { updates.receive() }
+        } finally {
+            job.cancelAndJoin()
+        }
+        assertTrue(closed && cancelled)
+        for (location in listOf(WorkspaceLocation(query = "abc"), WorkspaceLocation("file", 1), WorkspaceLocation("../bad"))) {
+            reader.watchFolder(location, CompletableDeferred()) { fail() }
+        }
+        assertEquals(1, links)
+    }
+
+    @Test fun onlyPlausibleFilesystemVersionsContributeModificationTimes() {
+        val now = Instant.ofEpochMilli(1_700_000_000_000L)
+        assertEquals(now, workspaceModified("1:2:3:1700000000000123456:4", now))
+        for (token in listOf(null, "opaque", "1:2:3:4", "1:2:3:4:5", "1:2:x:1700000000000123456:4",
+            "1:2:3:1700200000000000000:4", "1:2:3:99999999999999999999999:4")) {
+            assertNull(workspaceModified(token, now))
+        }
+    }
+
+    @Test fun chooserCopiesRejectMissingChangedOrRetiredRevisions(): Unit = runBlocking {
+        val output = java.io.File.createTempFile("handoff-", ".txt")
+        var version = "v1"
+        var finalVersion = "v1"
+        var windows = 0
+        val files = WorkspaceFileClient(object : DshCarrier {
+            override val kind = "fixture"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected stream")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals(JsonPrimitive("s"), args["workspaceFileScopeId"])
+                assertEquals(JsonPrimitive("report.txt"), args["path"])
+                return DshRpcResult.Ok(buildJsonObject {
+                    put("version", version)
+                    put("bytes", 3)
+                    when (endpoint) {
+                        "workspaceFiles/stat" -> Unit
+                        "workspaceFiles/readBytes" -> {
+                            windows++
+                            put("data", "YWJj"); put("eof", true)
+                            version = finalVersion
+                        }
+                        else -> error(endpoint)
+                    }
+                })
+            }
+        }, "s")
+        var current = true
+        suspend fun copy(expected: WorkspaceFileStat?) = writeWorkspaceHandoff(
+            files, "report.txt", expected, output, { current }, { _, _ -> })
+        try {
+            val stale = runCatching { copy(WorkspaceFileStat(null, "old", 3L)) }.exceptionOrNull()
+            assertEquals("workspace-file/changed", (stale as DshRemoteException).code)
+            version = ""
+            assertTrue(runCatching { copy(null) }.exceptionOrNull() is DshRemoteException)
+            assertEquals(0, windows)
+            version = "v1"
+            finalVersion = "v2"
+            val changed = runCatching { copy(null) }.exceptionOrNull()
+            assertEquals("workspace-file/changed", (changed as DshRemoteException).code)
+            copy(null)
+            assertEquals("abc", output.readText())
+            current = false
+            assertTrue(runCatching { copy(null) }.exceptionOrNull() is CancellationException)
+            assertEquals(2, windows)
+        } finally { output.delete() }
+    }
+
     @Test fun publicNamesUseOnlyTheSafeLeafAndReportTheNameRetainedByDownloads() {
         assertEquals("report__.pdf", downloadName("out/ report?*.pdf "))
         assertEquals("one_two.txt", downloadName("dir/one\\two.txt"))

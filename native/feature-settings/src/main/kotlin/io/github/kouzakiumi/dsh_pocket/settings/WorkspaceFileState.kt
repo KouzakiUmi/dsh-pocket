@@ -4,6 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.serialization.json.*
 
 internal data class WorkspaceLocation(
     val path: String = "",
@@ -59,9 +66,77 @@ internal sealed interface WorkspacePage {
     data class Failed(val code: String? = null) : WorkspacePage
 }
 
+/** The local backend's dev:ino:size:mtimeNs:ctimeNs is the only known timestamp format.
+ * Other backends' opaque versions remain usable for revision checks, never as dates. */
+internal fun workspaceModified(version: String?, now: Instant = Instant.now()): Instant? {
+    val fields = version?.split(':', limit = 6) ?: return null
+    if (fields.size != 5 || fields.any { field -> field.isEmpty() || field.any { it !in '0'..'9' } }) return null
+    val nanos = fields[3].toLongOrNull() ?: return null
+    return Instant.ofEpochMilli(nanos / 1_000_000).takeIf {
+        it.epochSecond >= 631_152_000L && it <= now.plusSeconds(86_400)
+    }
+}
+
 /** Never retain previous file contents just to navigate back one page. */
-internal class WorkspaceReader(carrier: DshCarrier, sessionId: String) {
+internal class WorkspaceReader(private val carrier: DshCarrier, private val sessionId: String) {
     val files = WorkspaceFileClient(carrier, sessionId)
+
+    /** A watch is only an invalidation hint. Read the authoritative listing on this same
+     * login after each burst and on a late/reconnected ready, never trust paths in frames. */
+    suspend fun watchFolder(location: WorkspaceLocation, ready: CompletableDeferred<Unit>, invalidate: () -> Unit) {
+        val endpoint = "workspaceFiles/changes"
+        try {
+            if (!location.folder || location.query.isNotBlank() ||
+                location.path.isNotEmpty() && !validWorkspaceFilePath(location.path)) return
+            while (carrier.allowsEndpoint(endpoint)) {
+                currentCoroutineContext().ensureActive()
+                val id = UUID.randomUUID().toString()
+                val changes = Channel<Unit>(Channel.CONFLATED)
+                try {
+                    val link = carrier.openLink()
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        link.start({ frame ->
+                            if (frame["streamId"] == JsonPrimitive(id)) when (frame["type"]) {
+                                JsonPrimitive("item") -> when ((frame["value"] as? JsonObject)?.get("kind")) {
+                                    JsonPrimitive("ready") -> if (!ready.complete(Unit)) changes.trySend(Unit)
+                                    JsonPrimitive("change") -> changes.trySend(Unit)
+                                    else -> Unit
+                                }
+                                JsonPrimitive("end"), JsonPrimitive("error") -> changes.close()
+                                else -> Unit
+                            }
+                        }, { loss, _ -> changes.close(loss) })
+                        link.open(id, endpoint, buildJsonObject {
+                            putJsonObject("args") {
+                                put("workspaceFileScopeId", sessionId)
+                                put("path", location.path.ifEmpty { "." })
+                            }
+                        })
+                        changes.receiveAsFlow().collectLatest {
+                            delay(250)
+                            invalidate()
+                        }
+                        return // A normal end or Host refusal is not a broken connection.
+                    } finally {
+                        changes.cancel()
+                        runCatching { link.cancel(id) }
+                        withContext(NonCancellable) { runCatching { link.close() } }
+                    }
+                } catch (_: DshCarrierLostException) {
+                    delay(1_000)
+                } catch (_: DshTransportException) {
+                    delay(1_000)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Unsupported watches must not prevent a unary listing or manual refresh.
+        } finally {
+            ready.complete(Unit)
+        }
+    }
 
     suspend fun read(location: WorkspaceLocation): WorkspacePage = try {
         val (path, offset) = location

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
@@ -41,6 +42,7 @@ internal class WorkspaceFileActions(
     val share: (() -> Unit)?,
     val download: (String, WorkspaceFileStat?) -> Unit,
     val fraction: Float? = null,
+    val sendFile: ((path: String, expected: WorkspaceFileStat?, share: Boolean) -> Unit)? = null,
 )
 
 private data class Export(val path: String, val expected: WorkspaceFileStat?) {
@@ -142,6 +144,31 @@ internal suspend fun publishWorkspaceFile(
             check(copyWorkspaceStream(source, it, WORKSPACE_FILE_TRANSFER_LIMIT) == size)
         }
     }
+}
+
+/** A distinct private output per chooser, never a public download. copyTo rechecks the
+ * version before the first byte, at every window and after the last byte. */
+internal suspend fun writeWorkspaceHandoff(
+    files: WorkspaceFileClient, path: String, expected: WorkspaceFileStat?, output: File,
+    current: () -> Boolean, progress: (Long, Long?) -> Unit,
+) {
+    fun verify() {
+        if (!current() || !files.canDownload) throw CancellationException()
+    }
+    verify()
+    val pinned = expected?.takeIf { it.version != null } ?: files.stat(path)
+    if (expected?.bytes != null && pinned.bytes != null && expected.bytes != pinned.bytes) {
+        throw DshRemoteException("workspace-file/changed", "Listed size changed")
+    }
+    if (pinned.version.isNullOrBlank()) throw DshRemoteException("workspace-file/unsupported", "Missing file revision")
+    verify()
+    output.outputStream().use { sink ->
+        files.copyTo(path, sink, pinned) { done, total ->
+            verify()
+            progress(done, total)
+        }
+    }
+    verify()
 }
 
 /** Both Downloads and the system document picker consume the same bounded, verified private copy. */
@@ -339,15 +366,18 @@ internal fun workspaceFileActions(
         )
     }
 
-    fun handOff(document: SavedDocument, share: Boolean) {
-        if (!idle() || saved !== document) return
+    fun launchChooser(document: SavedDocument, share: Boolean) {
         val intent = if (share) {
             Intent(Intent.ACTION_SEND).setType(document.mime).putExtra(Intent.EXTRA_STREAM, document.uri)
         } else Intent(Intent.ACTION_VIEW).setDataAndType(document.uri, document.mime)
         intent.clipData = ClipData.newRawUri(null, document.uri)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, if (share) strings.commonShare else strings.commonOpenWith))
+    }
+    fun handOff(document: SavedDocument, share: Boolean) {
+        if (!idle() || saved !== document) return
         try {
-            context.startActivity(Intent.createChooser(intent, if (share) strings.commonShare else strings.commonOpenWith))
+            launchChooser(document, share)
         } catch (_: Exception) {
             notice = strings.viewArtifactOpenFailed
         }
@@ -358,6 +388,44 @@ internal fun workspaceFileActions(
         busy = !idle(),
         notice = notice,
         fraction = fraction,
+        sendFile = if (image != null || !files.canDownload) null else ({ path, expected, share ->
+            if (validWorkspaceFilePath(path)) transfer {
+                saved = null
+                confirmationNotice = null
+                notice = strings.chatDownloading
+                var staged: File? = null
+                var launched = false
+                try {
+                    val document = withContext(Dispatchers.IO) {
+                        val output = newArtifactOutput(context, path.substringAfterLast('/'))
+                        staged = output
+                        writeWorkspaceHandoff(files, path, expected, output, current) { done, total ->
+                            fraction = if (total != null && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
+                        }
+                        SavedDocument(FileProvider.getUriForFile(context, "${context.packageName}.files", output),
+                            Export(path, expected).mime)
+                    }
+                    ensureActive()
+                    if (!current() || !files.canDownload) throw CancellationException()
+                    launchChooser(document, share)
+                    launched = true
+                    notice = null
+                } catch (e: CancellationException) {
+                    notice = strings.commonCancelled
+                    throw e
+                } catch (e: Exception) {
+                    notice = if (e is DshException) strings.downloadFailure(e) else strings.viewArtifactOpenFailed
+                } finally {
+                    fraction = null
+                    if (!launched) staged?.let { output ->
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            output.delete()
+                            output.parentFile?.delete()
+                        }
+                    }
+                }
+            }
+        }),
         download = { path, expected ->
             val eligible = image?.canDownload(path) ?: (files.canDownload && validWorkspaceFilePath(path))
             if (idle() && eligible) transfer {
