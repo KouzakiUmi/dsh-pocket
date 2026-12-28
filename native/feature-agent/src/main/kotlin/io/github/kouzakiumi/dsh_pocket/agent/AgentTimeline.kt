@@ -19,6 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -164,6 +165,9 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
     private data class PermissionCall(val id: String, val prompt: AgentPermissionRequest)
     private val permissionCalls = HashMap<String, PermissionCall>()
+    // A display title can be a filename in place of a command. Keep any different original
+    // input for a permission arriving after the tool, just as for one arriving before it.
+    private val toolInputs = HashMap<String, ToolChatItem>()
     private val questions = LinkedHashMap<String, AgentQuestionRequest>()
     private var title: String? = null
     private var status = "idle"
@@ -177,6 +181,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         turnView = null
         permissions.clear()
         permissionCalls.clear()
+        toolInputs.clear()
         questions.clear()
         title = null
         status = "idle"
@@ -286,8 +291,10 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 if (tool.status != ToolStatus.RUNNING) {
                     tool
                 } else {
-                    val text = (tool.resultText + event.text("text").orEmpty()).takeLast(TOOL_OUTPUT_TAIL)
-                    tool.with(text = text)
+                    markRunning()
+                    val piece = event.text("text").orEmpty().takeLast(TOOL_OUTPUT_TAIL)
+                    val text = tool.resultText.takeLast(TOOL_OUTPUT_TAIL - piece.length) + piece
+                    tool.with(text = text.dropWhile { it.isLowSurrogate() })
                 }
             }
             "tool.result" -> toolResult(event)
@@ -432,7 +439,8 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         val awaiting = permissionCalls.values.any { it.id == callId }
         // ACP can expose the host's MCP tool only as a presentation title.
         val name = event.text("name").orEmpty()
-        val title = (event["presentation"] as? JsonObject)?.text("title")
+        val presentation = event["presentation"] as? JsonObject
+        val title = presentation?.text("title")
         val peer = listOfNotNull(name, title).firstOrNull { it.startsWith("mcp__peers__") }
             ?.removePrefix("mcp__peers__")?.takeIf { it.isNotBlank() }
         val tool = ToolChatItem(
@@ -442,7 +450,10 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             status = if (awaiting) ToolStatus.AWAITING_APPROVAL else ToolStatus.RUNNING,
             seq = ++cursor,
         )
-        rows["tool:$callId"] = tool
+        val shown = tool.presented(presentation)
+        if (shown.name != tool.name || shown.arguments != tool.arguments) toolInputs[callId] = tool
+        else toolInputs.remove(callId)
+        rows["tool:$callId"] = shown
         if (awaiting) for ((id, target) in permissionCalls) {
             if (target.id == callId) permissions[id]?.let { permissions[id] = target.prompt.withToolContext(tool, it) }
         }
@@ -450,7 +461,8 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
 
     private fun toolResult(event: JsonObject) {
         val failed = event.flag("isError") == true
-        val text = (if (failed) event.text("errorText") else null) ?: event.text("text").orEmpty()
+        val view = event["presentation"] as? JsonObject
+        val raw = (if (failed) event.text("errorText") else null) ?: event.text("text").orEmpty()
         updateTool(event.text("callId")) { tool ->
             val status = when {
                 !failed -> ToolStatus.SUCCEEDED
@@ -458,7 +470,9 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 else -> ToolStatus.FAILED
             }
             val images = event.images().ifEmpty { tool.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
-            tool.with(status = status, text = text, images = images)
+            val text = if (failed) raw else view?.resultText(raw) ?: raw
+            val source = if (view?.text("card") == "diff") view else event["structured"] as? JsonObject
+            tool.with(status = status, text = text, images = images, meta = tool.diffMeta(source))
         }
     }
 
@@ -494,7 +508,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         permissions[id] = prompt
         val callId = request.text("callId")?.takeIf(String::isNotBlank) ?: return
         permissionCalls[id] = PermissionCall(callId, prompt)
-        val tool = rows["tool:$callId"] as? ToolChatItem
+        val tool = toolInputs[callId] ?: rows["tool:$callId"] as? ToolChatItem
         if (tool != null) permissions[id] = prompt.withToolContext(tool)
         updateTool(callId) { it.with(status = ToolStatus.AWAITING_APPROVAL) }
     }
@@ -554,16 +568,180 @@ private fun AssistantChatItem.with(
     images = images,
 )
 
+private fun String.toolArguments(): JsonObject? = if (trimEnd().endsWith('}')) {
+    runCatching { Json.parseToJsonElement(this) as? JsonObject }.getOrNull()
+} else null
+
+/** Translate the Host's typed presentation, never guesses from a command or an arbitrary title. */
+private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
+    val title = view?.text("title")?.takeIf(String::isNotBlank)
+    val display = view?.text("displayKey")
+    val diffs = if (view?.text("card") == "diff") view.toolDiffs() else emptyList()
+    val canonical = when {
+        name != "apply_patch" || diffs.isEmpty() -> io.github.kouzakiumi.dsh_pocket.chat.chatToolName(name, display)
+        diffs.singleOrNull()?.let { "oldText" in it && it["oldText"] == null } == true -> "write"
+        else -> "edit"
+    }
+    // Keep incomplete or non-object ACP inputs intact. Never attempt to parse each partial fragment.
+    val args = arguments.toolArguments() ?: return with(name = canonical)
+    val fields = args.toMutableMap()
+    fun first(vararg keys: String) = keys.firstNotNullOfOrNull { args.text(it)?.takeIf(String::isNotBlank) }
+    fun set(key: String, value: String?) {
+        if (value != null && value != args.text(key)) fields[key] = JsonPrimitive(value)
+    }
+    val shell = name == "shell" || name == "user_shell"
+    if (shell && canonical != "bash" && title != null) fields.remove("command")
+    when (canonical) {
+        "bash" -> {
+            val words = args["command"] as? JsonArray
+            val command = first("command", "cmd") ?: words?.takeIf { list ->
+                list.isNotEmpty() && list.all { it is JsonPrimitive && it.isString }
+            }?.joinToString(" ") { (it as JsonPrimitive).content }
+            set("command", if (shell && view?.text("card") == "terminal") title ?: command else command ?: title)
+        }
+        "read", "write", "edit" -> {
+            val path = if (name == "NotebookEdit") first("notebook_path", "file_path") else first("file_path", "path")
+            set("file_path", path ?: diffs.firstOrNull()?.get("path") ?: title)
+            if (canonical == "write" && name == "apply_patch") set("content", diffs.single()["newText"])
+        }
+        "grep", "glob" -> set("pattern", first("pattern", "query") ?: title)
+        "web_fetch" -> set("url", first("url") ?: title)
+        "web_search" -> set("query", first("query") ?: title)
+        "read_image" -> set("path", first("path") ?: title)
+        "skill" -> set("name", first("skill", "name") ?: title)
+        "subagent" -> {
+            set("description", first("description", "nickname") ?: title)
+            set("prompt", first("prompt", "message"))
+        }
+        "ask_user_question" -> (args["questions"] as? JsonArray)?.let { questions ->
+            fields["questions"] = JsonArray(questions.mapIndexed { index, item ->
+                if (item !is JsonObject || "id" in item) item else JsonObject(item + ("id" to JsonPrimitive("q" + index)))
+            })
+        }
+        else -> if (args.isEmpty()) set("description", title)
+    }
+    val meta = when {
+        canonical == "subagent" -> {
+            val action = first("tool")?.takeIf { name == "collab_agent" && it != "spawnAgent" }
+            if (action != null) mapOf("collab" to action) else mapOf("subagentId" to callId)
+        }
+        else -> diffMeta(diffs, canonical, args)
+    }
+    return with(name = canonical, arguments = if (fields == args) arguments else JsonObject(fields).toString(), meta = meta)
+}
+
+private fun JsonObject.resultText(raw: String): String = when (text("card")) {
+    "terminal" -> {
+        val exit = long("exitCode")
+        val signal = text("signal")
+        (text("output") ?: raw) + when {
+            exit != null && exit != 0L -> "\n[exit $exit]"
+            signal != null -> "\n[$signal]"
+            else -> ""
+        }
+    }
+    "read" -> (this["content"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.text("text") }
+        ?.takeIf { it.isNotEmpty() }?.joinToString("") ?: raw
+    "search" -> {
+        val files = this["files"] as? JsonArray
+        val lines = mutableListOf<String>()
+        if (files != null) {
+            for (entry in files) {
+                val file = entry as? JsonObject ?: continue
+                lines.add(file.text("path") ?: continue)
+                for (element in (file["matches"] as? JsonArray).orEmpty()) {
+                    val match = element as? JsonObject ?: continue
+                    val number = match.long("lineNumber")?.toString().orEmpty()
+                    val line = match.text("line") ?: continue
+                    lines.add("  $number: $line")
+                }
+            }
+        } else {
+            for (path in (this["paths"] as? JsonArray).orEmpty()) {
+                if (path is JsonPrimitive && path.isString) lines.add(path.content)
+            }
+        }
+        if (lines.isNotEmpty() && flag("truncated") == true) long("total")?.let { lines.add("… $it") }
+        lines.joinToString("\n").ifEmpty { raw }
+    }
+    else -> raw
+}
+
+private typealias AgentDiff = Map<String, String?>
+// chatFileChanges reads 64 hunks plus one to indicate that the preview is incomplete.
+private const val TOOL_DIFF_LIMIT = 65
+
+/** Claude/ACP send before and after text. Codex sends a unified patch for each updated file. */
+private fun JsonObject.toolDiffs(): List<AgentDiff> = buildList {
+    for (entry in (this@toolDiffs["diffs"] as? JsonArray).orEmpty()) {
+        if (size >= TOOL_DIFF_LIMIT) break
+        val diff = entry as? JsonObject ?: continue
+        val path = diff.text("path")?.takeIf(String::isNotBlank)
+        val patch = diff.text("patch")
+        if (patch == null) {
+            val after = diff.text("newText") ?: continue
+            val values = mutableMapOf("path" to path, "newText" to after)
+            if (diff["oldText"] === JsonNull || diff.text("oldText") != null) values["oldText"] = diff.text("oldText")
+            add(values)
+            continue
+        }
+        val before = mutableListOf<String>()
+        val after = mutableListOf<String>()
+        fun flush() {
+            if (before.isEmpty() && after.isEmpty()) return
+            add(mapOf("path" to path, "oldText" to before.joinToString("\n"), "newText" to after.joinToString("\n")))
+            before.clear()
+            after.clear()
+        }
+        var inHunk = false
+        for (line in patch.lineSequence()) when {
+            line.startsWith("@@") -> {
+                flush()
+                if (size >= TOOL_DIFF_LIMIT) break
+                inHunk = true
+            }
+            !inHunk && (line.startsWith("--- ") || line.startsWith("+++ ")) -> continue
+            line.startsWith('+') -> after.add(line.drop(1))
+            line.startsWith('-') -> before.add(line.drop(1))
+            line.startsWith(' ') -> {
+                val context = line.drop(1)
+                before.add(context)
+                after.add(context)
+            }
+        }
+        flush()
+    }
+}
+
+private fun ToolChatItem.diffMeta(source: JsonObject?): Any? {
+    if (name !in setOf("edit", "write", "apply_patch") || source == null || "diffs" !in source) return meta
+    return diffMeta(source.toolDiffs(), name, arguments.toolArguments())
+}
+
+private fun ToolChatItem.diffMeta(diffs: List<AgentDiff>, tool: String, args: JsonObject?): Any? {
+    if (diffs.isEmpty() || tool !in setOf("edit", "write", "apply_patch")) return meta
+    // For a targeted edit the original snippet is more useful than the Host's whole-file diff.
+    if (tool == "edit" && args?.text("old_string") != null && args.text("new_string") != null) return meta
+    return buildMap<String, Any> {
+        put("diffs", diffs)
+        if (tool == "write" && diffs.all { "oldText" in it && it["oldText"] == null }) put("operation", "create")
+    }
+}
+
 private fun ToolChatItem.with(
     status: ToolStatus = this.status,
     text: String? = null,
     images: List<ImageAttachment> = emptyList(),
+    name: String = this.name,
+    arguments: String = this.arguments,
+    meta: Any? = this.meta,
 ) = ToolChatItem(
     callId = callId,
     name = name,
     arguments = arguments,
     status = status,
     seq = seq,
+    meta = meta,
     resultParts = if (text == null) resultParts else buildList {
         if (text.isNotEmpty()) add(TextPart(text))
         images.forEach { add(ImagePart(it)) }
