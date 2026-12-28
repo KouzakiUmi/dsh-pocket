@@ -56,6 +56,16 @@ class WorkspaceFileClientTest {
         assertEquals(2, host.calls.size)
     }
 
+    @Test fun searchAndWorkspaceUseTheSameRc1VersionFloor() {
+        for (version in listOf(null, "", "0.3.0-rc.4", "0.4.0-alpha.10", "0.4.0-beta.20",
+            "0.4.0-rc.0", "0.4.0-rc", "0.4.0-rc.extra", "0.4.0.1", "0.5.x")) {
+            assertFalse("Unexpected RC1 support for $version", sessionReleaseAtLeast(version))
+        }
+        for (version in listOf("0.4.0-rc.1", "v0.4.0-rc.1+build.2", "0.4.0-rc.10", "0.4.0", "0.5.0-alpha.1")) {
+            assertTrue(version, sessionReleaseAtLeast(version))
+        }
+    }
+
     @Test fun rc1DownloadsPinOneExecutionHostAcrossAllBytesAndVerifyTheSameLocation(): Unit = runBlocking {
         val host = Host(hostVersion = "0.4.0-rc.1") { endpoint, args ->
             if (endpoint == "session/projections") {
