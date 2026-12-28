@@ -65,6 +65,30 @@ class ChatComposerTest {
     private val events = mutableListOf<String>()
     private lateinit var view: View
 
+    @Test fun composerActionsScrollPastAPinnedControlAndKeepBusyPluginWidth() {
+        val busy = mutableStateOf(false)
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                ChatComposerActions(Modifier.width(216.dp), leading = { Text("权限") }) {
+                    ChatComposerAction("后台任务", 0xe0a7) { events += "tasks" }
+                    ChatComposerAction("子代理", 0xe0a3, enabled = false) { events += "agents" }
+                    ChatComposerAction("插件", 0xe0a0, busy = busy.value) { events += "plugin" }
+                }
+            }
+        }
+        val leading = compose.onNodeWithText("权限")
+        val anchor = leading.getUnclippedBoundsInRoot()
+        compose.onNodeWithText("子代理").performScrollTo().assertIsNotEnabled()
+        val plugin = compose.onNodeWithText("插件")
+        plugin.performScrollTo().assertIsDisplayed().performClick()
+        val bounds = plugin.getUnclippedBoundsInRoot()
+        compose.runOnIdle { busy.value = true }
+        plugin.assertIsNotEnabled()
+        assertEquals(bounds, plugin.getUnclippedBoundsInRoot())
+        assertEquals(anchor, leading.assertIsDisplayed().getUnclippedBoundsInRoot())
+        assertEquals(listOf("plugin"), events)
+    }
+
     @Test fun composerRendersPaperAndOutlinedThemePackStyles() {
         val pack = mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(
             io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER,

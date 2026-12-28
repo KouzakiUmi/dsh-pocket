@@ -72,7 +72,7 @@ internal fun ModelPickerBody(
     Column(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val height = maxOf(40.dp, with(LocalDensity.current) { 19.6.sp.toDp() + 14.dp })
-            ModelSearch(query, strings, { interruptClose(); onQueryChange(it) }, Modifier.weight(1f).height(height))
+            ChatModelSearch(query, strings, { interruptClose(); onQueryChange(it) }, Modifier.weight(1f).height(height))
             if (groups.size > 1) {
                 Channels(groups, shown, height, expanded, onOpen = {
                     interruptClose()
@@ -131,7 +131,7 @@ private fun pickerFill(): Color {
 }
 
 @Composable
-private fun ModelSearch(query: String, strings: L10n, onChange: (String) -> Unit, modifier: Modifier) {
+fun ChatModelSearch(query: String, strings: L10n, onChange: (String) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()

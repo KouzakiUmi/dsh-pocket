@@ -172,11 +172,85 @@ class EngineSettingsTest {
         visible("plugin-inventory")
         visible("inventory-tab-1")
         rule.onNodeWithTag("inventory-tab-1").performClick()
-        visible("inventory-row-example")
-        rule.onNodeWithTag("inventory-row-example").performClick()
+        tap("inventory-row-example")
         rule.onNodeWithText("FEATURE_FLAG").assertExists()
         assertTrue(routes.isEmpty())
         assertTrue(first.writes.isEmpty())
+    }
+
+    @Test fun inventorySearchOpensFoldedSystemRowsAndPreservesTheVoiceReturnPath() {
+        first.roster = """{"entries":[{"entryId":"include:voice","moduleName":"dsh-voice-scribe",
+            "enabled":true,"fiberPhase":"active"}]}"""
+        show("plugin-inventory")
+        visible("inventory-refresh")
+        visible("inventory-system")
+        rule.onNodeWithTag("inventory-row-include:voice").assertDoesNotExist()
+        rule.onNodeWithTag("inventory-search").performTextInput("scribe")
+        tap("inventory-row-include:voice")
+        rule.onNodeWithTag("inventory-voice").performScrollTo().performClick()
+        visible("voice-scribe-settings")
+        rule.onNodeWithContentDescription(s.commonBack).performClick()
+        visible("inventory-refresh")
+        rule.onNodeWithTag("inventory-search").assertTextContains("scribe")
+        rule.onNodeWithTag("inventory-search").performTextClearance()
+        rule.onNodeWithTag("inventory-row-include:voice").assertDoesNotExist()
+        assertTrue(first.writes.isEmpty())
+    }
+
+    @Test fun failedRefreshKeepsTheExpandedRosterReadOnlyUntilRetryAndDropsItOnHostSwitch() {
+        first.roster = """{"entries":[{"entryId":"include:kept","moduleName":"kept"}]}"""
+        show("plugin-inventory")
+        visible("inventory-refresh")
+        tap("inventory-system")
+        val row = rule.onNodeWithTag("inventory-row-include:kept")
+        row.assertIsEnabled()
+        first.refuseInventory = true
+        rule.onNodeWithTag("inventory-refresh").performClick()
+        visible("inventory-retry")
+        row.assertIsNotEnabled()
+        first.refuseInventory = false
+        rule.onNodeWithTag("inventory-retry").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasTestTag("inventory-row-include:kept") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.runOnIdle { host.value = EngineHost() }
+        visible("inventory-tab-1")
+        row.assertDoesNotExist()
+        assertTrue(first.writes.isEmpty())
+    }
+
+    @Test fun inventoryOffersBothConfigurationAndVoiceForOneRegisteredRow() {
+        val data = inventoryOf(Json.parseToJsonElement("""{"entries":[
+            {"entryId":"include:voice","moduleName":"dsh-voice-scribe"}]}""").jsonObject,
+            emptyList(), listOf(PluginConfigEntrySummary("voice", configurable = true)), s)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                InventoryDetails(s, data, data.global.single(), dismiss = {},
+                    onSettings = { routes += "settings" }, onVoice = { routes += "voice" })
+            }
+        }
+        rule.onNodeWithTag("inventory-settings").performScrollTo().performClick()
+        rule.onNodeWithTag("inventory-voice").performScrollTo().performClick()
+        assertEquals(listOf("settings", "voice"), routes)
+    }
+
+    @Test fun refreshingAnExpandedLongInventoryKeepsTheVisibleRow() {
+        first.roster = buildJsonObject {
+            putJsonArray("entries") {
+                repeat(80) { index ->
+                    add(buildJsonObject { put("entryId", "item-" + index); put("moduleName", "module-" + index) })
+                }
+            }
+        }.toString()
+        show("plugin-inventory")
+        visible("inventory-refresh")
+        tap("inventory-system")
+        val anchor = "inventory-row-item-52"
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(anchor))
+        val before = rule.onNodeWithTag(anchor).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        rule.onNodeWithTag("inventory-refresh").performClick()
+        visible("inventory-refresh")
+        assertEquals(before, rule.onNodeWithTag(anchor).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test fun directoryOmitsProvidersMcpAndPluginsEntriesWhileKeepingInventory() {
@@ -208,6 +282,8 @@ private class EngineHost : DshCarrier {
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected watch")
     val writes = CopyOnWriteArrayList<JsonObject>()
     @Volatile var offline = false
+    @Volatile var refuseInventory = false
+    var roster = """{"entries":[],"agentPresets":[{"id":"standard","rows":[{"entryId":"example","moduleName":"example","enabled":"conditional","condition":"FEATURE_FLAG"}]}]}"""
     var showGeneral = false
     @Volatile var reject = false
     @Volatile var limit = 2
@@ -245,9 +321,9 @@ private class EngineHost : DshCarrier {
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         if (offline) throw DshTransportException("offline")
         val value = when (endpoint) {
-            "pluginInventory/list" -> Json.parseToJsonElement(
-                """{"entries":[],"agentPresets":[{"id":"standard","rows":[{"entryId":"example","moduleName":"example","enabled":"conditional","condition":"FEATURE_FLAG"}]}]}""",
-            )
+            "pluginInventory/list" -> if (refuseInventory) {
+                return DshRpcResult.Error(DshRemoteException("forbidden", "denied"))
+            } else Json.parseToJsonElement(roster)
             "pluginManager/listBundles" -> JsonArray(emptyList())
             "settings/describe" -> describe()
             "credentials/describe" -> Json.parseToJsonElement(

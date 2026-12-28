@@ -1,15 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -115,20 +111,19 @@ internal fun ComposerExtensions(
     val custom = ui.quickActions.orEmpty().filter { chat != null || it.action?.type != "command" }
     val actions = extensions?.composerActions.orEmpty()
     if (actions.isEmpty() && custom.isEmpty()) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChatComposerActions {
         for (item in custom) {
             val action = item.action ?: continue
-            SuggestionChip(onClick = { invoke?.invoke(action) }, enabled = invoke != null && enabled,
-                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            ChatComposerAction(item.label, hostUiIcon(item.icon), enabled = invoke != null && enabled) {
+                invoke?.invoke(action)
+            }
         }
         for (action in actions) key(action.key) {
-            SuggestionChip(onClick = { action.invoke(draft = draft()) },
-                enabled = enabled && !action.busy, modifier = Modifier.testTag(action.key),
-                label = { Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            ChatComposerAction(action.label, hostUiIcon(action.icon), Modifier.testTag(action.key),
+                enabled = enabled, busy = action.busy) { action.invoke(draft = draft()) }
         }
         if (plugins != null && !ui.hides("pluginCapsule") && actions.isNotEmpty()) {
-            SuggestionChip(onClick = plugins, label = { Text(strings.hubPlugins) })
+            ChatComposerAction(strings.hubPlugins, 0xe0a0, onClick = plugins)
         }
     }
 }

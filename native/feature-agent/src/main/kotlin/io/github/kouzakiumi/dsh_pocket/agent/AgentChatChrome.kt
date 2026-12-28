@@ -18,9 +18,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -99,30 +103,48 @@ internal fun AgentChat.header(strings: L10n, backend: String, narrow: Boolean): 
 
 @Composable
 internal fun AgentOverviewRows(
-    chat: AgentChat, backend: String, strings: L10n, onControls: () -> Unit, onHandoff: (() -> Unit)?,
+    chat: AgentChat, strings: L10n, onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?,
     hostLabel: String? = null,
 ) {
-    val header = chat.header(strings, narrow = false, backend = backend)
     val connected = chat.connection == AgentConnection.Connected
+    val caps = chat.capabilities
+    val model = listOfNotNull(
+        caps.models.firstOrNull { it.id == caps.model }?.label ?: caps.model,
+        caps.efforts.firstOrNull { it.id == caps.effort }?.label ?: caps.effort,
+    ).joinToString(" · ")
+    val transfer = connected && chat.key != null && onHandoff != null
+    if (!chat.hasModelPicker && model.isBlank() && !chat.showsMode && hostLabel.isNullOrBlank() &&
+        chat.cwd.isBlank() && !transfer) return
     DshSheetGroup {
-        DshSettingsRow(header.title, subtitle = header.subtitle, leading = { AgentMark(chat.backendId, backend) })
-        if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel)
-        if (chat.cwd.isNotBlank()) DshSettingsRow(strings.engineFieldCwd, subtitle = chat.cwd)
-        val caps = chat.capabilities
-        val model = listOfNotNull(caps.model, caps.effort).joinToString(" · ")
         if (chat.hasModelPicker || model.isNotBlank()) {
-            DshSettingsRow(strings.agentControlModel, subtitle = model.ifBlank { null },
-                onClick = onControls.takeIf { connected && chat.hasModelPicker })
+            DshSettingsRow(strings.agentControlModel, Modifier.testTag("agent-overview-model"),
+                subtitle = model.ifBlank { null }, leading = { ChatGlyph(0xe077, size = 18) },
+                onClick = if (connected && chat.hasModelPicker) ({ onControls(false) }) else null)
         }
         if (chat.showsMode) {
-            DshSettingsRow(strings.agentControlMode,
-                subtitle = caps.modes.firstOrNull { it.id == caps.mode }?.label ?: caps.mode,
-                danger = isBypassMode(caps.mode), onClick = onControls.takeIf { connected && caps.modes.isNotEmpty() })
+            val risky = isBypassMode(caps.mode)
+            DshSettingsRow(strings.agentControlMode, Modifier.testTag("agent-overview-mode"),
+                subtitle = caps.mode?.let { chat.modeLabel(strings, it) },
+                leading = { ChatGlyph(if (risky) 0xe082 else 0xe083, size = 18,
+                    color = if (risky) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurface) },
+                danger = risky, onClick = if (connected && caps.modes.isNotEmpty()) ({ onControls(true) }) else null)
         }
-        if (connected && chat.key != null && onHandoff != null) {
+        if (transfer) {
             DshSettingsRow(strings.agentHandoffTitle, Modifier.testTag(AgentHandoffTags.Open),
                 enabled = !chat.sending && !chat.configuring, onClick = onHandoff)
         }
+        if (chat.cwd.isNotBlank()) {
+            var expanded by remember(chat.activity.attachment, chat.cwd, hostLabel) { mutableStateOf(false) }
+            val summary = listOfNotNull(hostLabel?.takeIf { it.isNotBlank() }, chat.folder ?: chat.cwd).joinToString(" · ")
+            AgentFoldRow(strings.engineFieldCwd, summary, expanded, "agent-overview-location") { expanded = !expanded }
+            if (expanded) SelectionContainer {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                    if (!hostLabel.isNullOrBlank()) Text(strings.remoteHost + " · " + hostLabel,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(chat.cwd, Modifier.testTag("agent-overview-directory"), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel)
     }
 }
 
@@ -244,8 +266,7 @@ internal fun AgentWelcome(
                         AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
                     }
                 } else if (chat.capabilities.modes.isNotEmpty()) {
-                    val mode = chat.capabilities.modes.firstOrNull { it.id == chat.capabilities.mode }?.label
-                        ?: strings.commonDefault
+                    val mode = chat.capabilities.mode?.let { chat.modeLabel(strings, it) } ?: strings.commonDefault
                     val tag = if (chat.hasModelPicker) AgentControlTags.Mode else AgentControlTags.Open
                     WelcomeOption(tag, 0xe083, mode, strings.agentControlModeSemantics(mode),
                         strings.viewNewChatChange, onControls)
@@ -271,7 +292,7 @@ private fun WelcomeOption(
     tag: String, icon: Int, label: String, description: String, hint: String?, open: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(DshShapeTokens.radiusSm)
+    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(DshThemeTokens.style.cardShape())
         .testTag(tag).semantics { contentDescription = description }
         .clickable(role = Role.Button, onClickLabel = hint, onClick = open)
         .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

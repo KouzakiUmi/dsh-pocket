@@ -44,6 +44,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeShell
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheetTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -55,6 +56,11 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModeBypass
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresLoadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
@@ -117,6 +123,7 @@ class AgentScreenTest {
                         activity = host.controller.activity,
                         onOpenDrawer = onOpenDrawer,
                         controls = AgentControlActions(
+                            onOpen = { events += "open-controls" },
                             onRefresh = { events += "refresh" },
                             onModel = { events += "model:$it" },
                             onEffort = { events += "effort:$it" },
@@ -657,11 +664,64 @@ class AgentScreenTest {
             ),
         )
         compose.onNodeWithTag(AgentControlTags.Open).performClick()
+        compose.onNodeWithTag(AgentControlTags.model("m1")).assertIsSelected()
         compose.onNodeWithTag(AgentControlTags.model("m2")).performScrollTo().performClick()
+        compose.onNodeWithTag(AgentControlTags.Modes).performClick()
         compose.onNodeWithTag(AgentControlTags.mode("bypassPermissions")).performScrollTo().performClick()
-        assertEquals(listOf("refresh", "model:m2"), recorded())
+        assertEquals(listOf("open-controls", "model:m2"), recorded())
         compose.onNodeWithText(strings.riskFullAccessAction).performClick()
         assertEquals("mode:bypassPermissions:true", recorded().last())
+    }
+
+    @Test fun compactWarningOpensPermissionsAndShowsTheCorrectFailureAndReadRetryInPlace() {
+        val caps = AgentSessionCapabilities(
+            models = listOf(AgentOption("m", "Model")), model = "m",
+            modes = listOf(AgentOption("default", "Default"), AgentOption("bypassPermissions", "Bypass permissions")),
+            mode = "bypassPermissions",
+        )
+        show(AgentUiState(chat = chat().copy(capabilities = caps)))
+        compose.onNodeWithTag("agent-mode-quick-reset").assertHeightIsEqualTo(32.dp)
+        compose.onNodeWithContentDescription(strings.agentControlModeSemantics(strings.agentModeBypass))
+            .assertHeightIsEqualTo(32.dp).performClick()
+        compose.onNodeWithTag(AgentControlTags.Modes).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.mode("bypassPermissions")).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.mode("default")).assertTextContains(strings.commonDefault)
+        compose.onNodeWithTag(AgentControlTags.model("m")).assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(notice = AgentNotice.ConfigUnconfirmed("claude", AgentSetting.MODE)) }
+        compose.onNodeWithText(strings.agentControlMode + " · " + strings.hostCardUnconfirmed).assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(notice = AgentNotice.ConfigReadFailed) }
+        compose.onNodeWithText(strings.featuresLoadFailed).assertIsDisplayed()
+        compose.onNodeWithTag(AgentActivityTags.Retry).performClick()
+        assertEquals(listOf("open-controls", "refresh"), recorded())
+    }
+
+    @Test fun modelQueryMatchesAnIdOutsideTheViewportAndEffortOnlyExpandsOnRequest() {
+        val caps = AgentSessionCapabilities(
+            models = (1..80).map { AgentOption("model-$it", "Option $it") }, model = "model-1",
+            efforts = listOf(AgentOption("high", "High")), effort = "high",
+        )
+        show(AgentUiState(chat = chat().copy(capabilities = caps)))
+        compose.onNodeWithTag(AgentControlTags.Open).performClick()
+        compose.onNodeWithTag(AgentControlTags.model("model-1")).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.effort("high")).assertDoesNotExist()
+        compose.onNodeWithTag(AgentControlTags.Efforts).performClick()
+        compose.onNodeWithTag(AgentControlTags.effort("high")).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.Efforts).performClick()
+        compose.onNodeWithTag(ChatModelSheetTags.Search).performTextInput("MODEL-80")
+        compose.onNodeWithTag(AgentControlTags.model("model-1")).assertDoesNotExist()
+        compose.onNodeWithTag(AgentControlTags.model("model-80")).performClick()
+        assertEquals(listOf("open-controls", "model:model-80"), recorded())
+    }
+
+    @Test fun overviewKeepsTheFullHostPathBehindItsFolderSummary() {
+        val directory = "/work/my-project"
+        show(AgentUiState(chat = chat().copy(cwd = directory)))
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
+        compose.onNodeWithTag("agent-overview-location").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-overview-directory").assertTextContains(directory)
+        compose.onNodeWithTag("agent-overview-location").performClick()
+        compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
     }
 
     @Test fun nonQueueingAcpOffersOnlyInterruptWhileTheAgentIsBusy() {

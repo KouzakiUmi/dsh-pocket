@@ -1,22 +1,26 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,13 +30,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSearch
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
@@ -45,6 +57,10 @@ object AgentControlTags {
     const val Open = "agent-controls"
     const val Mode = "agent-controls-mode"
     const val Dialog = "agent-controls-dialog"
+    const val Modes = "agent-controls-permissions"
+    const val Models = "agent-controls-models"
+    const val Refresh = "agent-controls-refresh"
+    const val Efforts = "agent-controls-efforts"
     const val SetDefault = "agent-controls-mode-default"
     fun model(id: String) = "agent-model-$id"
     fun effort(id: String?) = "agent-effort-${id ?: "default"}"
@@ -80,6 +96,22 @@ internal val AgentChat.hasModelPicker: Boolean
 internal val AgentChat.showsMode: Boolean
     get() = capabilities.modes.isNotEmpty() || !capabilities.mode.isNullOrBlank()
 
+/** Translate built-in labels only. A backend can give the same mode a distinct meaning and name. */
+internal fun AgentChat.modeLabel(strings: L10n, id: String): String {
+    val label = capabilities.modes.firstOrNull { it.id == id }?.label?.trim()?.takeIf { it.isNotBlank() }
+    if (label != null && label != id) {
+        if (id == "default" && label.equals("Default", ignoreCase = true)) return strings.commonDefault
+        if (isBypassMode(id) && label.equals("Bypass permissions", ignoreCase = true)) return strings.agentModeBypass
+        return label
+    }
+    return when (id) {
+        "default" -> strings.commonDefault
+        "auto" -> strings.agentModeAuto
+        "full-access", "danger-full-access", "full_access" -> strings.agentModeFullAccess
+        else -> if (isBypassMode(id)) strings.agentModeBypass else id
+    }
+}
+
 /** Model and mode have separate entry points. Both use the same verified readback and risk prompt. */
 @Composable
 internal fun AgentControlChip(
@@ -91,13 +123,7 @@ internal fun AgentControlChip(
 
     fun label(options: List<AgentOption>, id: String?) = id?.let { options.firstOrNull { it.id == id }?.label ?: id }
     val summary = if (mode) {
-        val id = capabilities.mode ?: chat.safeDefaultMode
-        capabilities.modes.firstOrNull { it.id == id }?.label ?: when (id) {
-            "default" -> strings.commonDefault
-            "auto" -> strings.agentModeAuto
-            "full-access", "danger-full-access", "full_access" -> strings.agentModeFullAccess
-            else -> if (isBypassMode(id)) strings.agentModeBypass else id
-        }
+        chat.modeLabel(strings, capabilities.mode ?: chat.safeDefaultMode)
     } else listOfNotNull(
         label(capabilities.models, capabilities.model),
         label(capabilities.efforts, capabilities.effort),
@@ -105,22 +131,21 @@ internal fun AgentControlChip(
     val tag = if (mode && (chat.hasModelPicker || channelAvailable)) AgentControlTags.Mode else AgentControlTags.Open
     val connected = chat.connection == AgentConnection.Connected
     if (mode && isBypassMode(capabilities.mode) && onReset != null) {
-        val colors = DshThemeTokens.colors
-        val foreground = colors.onWarningContainer
-        Surface(color = colors.warningContainer, shape = CircleShape) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onOpen, Modifier.weight(1f, fill = false).testTag(tag),
-                    enabled = connected, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    ChatGlyph(0xe082, size = 16, color = foreground)
-                    Text(summary, Modifier.padding(start = 4.dp), color = foreground,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onReset, Modifier.size(36.dp).testTag("agent-mode-quick-reset"),
-                    enabled = connected && !chat.configuring && !chat.sending) {
-                    Surface(color = foreground.copy(alpha = 0.14f), shape = CircleShape) {
-                        ChatGlyph(0xe002, strings.agentControlModeResetBypass, size = 17, color = foreground)
-                    }
-                }
+        val warning = DshThemeTokens.colors.warning
+        val shape = DshThemeTokens.style.cardShape()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f, fill = false).heightIn(min = 32.dp).clip(shape).testTag(tag)
+                .semantics { contentDescription = strings.agentControlModeSemantics(summary) }
+                .clickable(enabled = connected, role = Role.Button, onClick = onOpen)
+                .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChatGlyph(0xe082, size = 16, color = warning)
+                Text(summary, Modifier.padding(start = 4.dp), color = warning,
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(32.dp).clip(shape).testTag("agent-mode-quick-reset")
+                .clickable(enabled = connected && !chat.configuring && !chat.sending && !chat.stopping,
+                    role = Role.Button, onClick = onReset), contentAlignment = Alignment.Center) {
+                ChatGlyph(0xe002, strings.agentControlModeResetBypass, size = 16, color = warning)
             }
         }
         return
@@ -146,108 +171,140 @@ internal fun AgentControlChip(
 
 private class RiskyMode(val mode: String, val confirmed: (String, Boolean) -> Unit)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsDialog(
     chat: AgentChat, strings: L10n, actions: AgentControlActions,
     channel: String? = null, onChannel: (() -> Unit)? = null, onSettings: (() -> Unit)? = null,
-    backend: String = chat.backendId, onClose: () -> Unit,
+    backend: String = chat.backendId, permissionsFirst: Boolean = false,
+    feedback: @Composable () -> Unit = {}, onClose: () -> Unit,
 ) {
     val capabilities = chat.capabilities
     val choice = chat.modeDefault
     val enabled = !chat.configuring && !chat.sending && !chat.stopping && choice?.saving != true
+    val hasModels = chat.hasModelPicker || onChannel != null
+    var permissions by remember(chat.activity.attachment, permissionsFirst) { mutableStateOf(permissionsFirst) }
+    val showMode = chat.showsMode && (!hasModels || permissions)
+    var query by remember(chat.activity.attachment) { mutableStateOf("") }
+    var efforts by remember(chat.activity.attachment) { mutableStateOf(false) }
+    val models = remember(capabilities.models, query) {
+        val term = query.trim()
+        capabilities.models.filter { term.isEmpty() || it.label.contains(term, true) || it.id.contains(term, true) }
+    }
     var risky by remember(chat.draftKey, chat.activity.attachment, chat.activity.inputTurn,
-        chat.timeline.composerQuestion?.ticket, capabilities, enabled, choice) {
+        chat.timeline.composerQuestion?.ticket, capabilities, enabled, choice, showMode) {
         mutableStateOf<RiskyMode?>(null)
     }
 
-    AlertDialog(
-        onDismissRequest = onClose,
-        modifier = Modifier.testTag(AgentControlTags.Dialog),
-        confirmButton = { TextButton(onClose) { Text(strings.commonClose) } },
-        dismissButton = {
-            TextButton(actions.onRefresh, enabled = enabled) { Text(strings.sessionModelRefresh) }
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+    DshBottomSheet(onClose, modifier = Modifier.testTag(AgentControlTags.Dialog)) {
+        Row(Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (hasModels && chat.showsMode) {
+                SecondaryTabRow(selectedTabIndex = if (showMode) 1 else 0, modifier = Modifier.weight(1f),
+                    containerColor = Color.Transparent) {
+                    Tab(!showMode, { permissions = false }, Modifier.testTag(AgentControlTags.Models),
+                        text = { Text(strings.agentControlModel, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    Tab(showMode, { permissions = true }, Modifier.testTag(AgentControlTags.Modes),
+                        text = { Text(strings.agentControlMode, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                }
+            } else {
+                Text(if (showMode) strings.agentControlMode else strings.agentControlModel,
+                    Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            }
+            IconButton(actions.onRefresh, Modifier.testTag(AgentControlTags.Refresh), enabled = enabled) {
                 if (chat.configuring || choice?.saving == true) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-                if (onChannel != null) {
-                    Section(strings.channelCurrent)
-                    TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled) {
-                        Text(channel ?: strings.channelOfficial)
-                        ChatGlyph(0xe007, size = 14)
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else ChatGlyph(0xe024, strings.pluginsRefresh, size = 20)
+            }
+            IconButton(onClose) { ChatGlyph(0xe002, strings.commonClose, size = 20) }
+        }
+        feedback()
+        if (!showMode && (capabilities.models.size > 1 || query.isNotEmpty())) {
+            val height = maxOf(40.dp, with(LocalDensity.current) { 20.sp.toDp() + 14.dp })
+            ChatModelSearch(query, strings, { query = it },
+                Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).padding(top = 8.dp).height(height))
+        }
+        androidx.compose.runtime.key(showMode, query) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = DshSheetGutter, vertical = 8.dp)) {
+                if (!showMode) {
+                    if (onChannel != null) item {
+                        TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled) {
+                            Text(strings.channelCurrent, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(channel ?: strings.channelOfficial, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            ChatGlyph(0xe007, size = 14)
+                        }
                     }
-                }
-                if (capabilities.models.isNotEmpty()) {
-                    Section(strings.agentControlModel)
-                    for (option in capabilities.models) {
-                        Choice(
-                            option.label,
-                            option.description,
-                            option.id == capabilities.model,
-                            enabled,
-                            AgentControlTags.model(option.id),
-                        ) { actions.onModel(option.id) }
-                    }
-                }
-                if (capabilities.efforts.isNotEmpty()) {
-                    Section(strings.viewModelEffort)
-                    Choice(
-                        strings.commonDefault,
-                        null,
-                        capabilities.effort == null,
-                        enabled,
-                        AgentControlTags.effort(null),
-                    ) { actions.onEffort(null) }
-                    for (option in capabilities.efforts) {
-                        Choice(
-                            option.label,
-                            option.description,
-                            option.id == capabilities.effort,
-                            enabled,
-                            AgentControlTags.effort(option.id),
-                        ) { actions.onEffort(option.id) }
-                    }
-                }
-                if (chat.showsMode) {
-                    Section(strings.agentControlMode)
-                    if (capabilities.syntheticBypass && isBypassMode(capabilities.mode)) {
-                        Text(strings.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (choice?.unreadable == true) {
-                        Text(strings.featuresLoadFailed, color = DshThemeTokens.colors.danger)
-                    } else if (choice != null) {
-                        val mode = choice.mode
-                        val label = if (mode == null) strings.agentSettingsDefaultChoice(backend)
-                            else capabilities.modes.firstOrNull { it.id == mode }?.label ?: mode
-                        Text(strings.nearbyNewChatDefault(label), style = MaterialTheme.typography.bodySmall)
-                        if (choice.saveFailed) Text(strings.commonSaveFailedRetry, color = DshThemeTokens.colors.danger)
-                        val active = chat.currentMode
-                        if (active != null && active != mode && chat.connection == AgentConnection.Connected) {
-                            val bypass = isBypassMode(active)
-                            TextButton({
-                                if (bypass) risky = RiskyMode(active, actions.onDefaultMode)
-                                else actions.onDefaultMode(active, false)
-                            }, Modifier.testTag(AgentControlTags.SetDefault), enabled = enabled) {
-                                Text(strings.nearbySetAsDefault, color = if (bypass && enabled) DshThemeTokens.colors.danger
-                                    else androidx.compose.material3.LocalContentColor.current)
+                    if (capabilities.efforts.isNotEmpty() && query.isBlank()) {
+                        val current = capabilities.efforts.firstOrNull { it.id == capabilities.effort }?.label
+                            ?: capabilities.effort ?: strings.commonDefault
+                        item {
+                            AgentFoldRow(strings.viewModelEffort, current, efforts, AgentControlTags.Efforts) { efforts = !efforts }
+                        }
+                        if (efforts) {
+                            item {
+                                Choice(strings.commonDefault, null, capabilities.effort == null, enabled,
+                                    AgentControlTags.effort(null)) { actions.onEffort(null) }
+                            }
+                            items(capabilities.efforts) { option ->
+                                Choice(option.label, option.description, option.id == capabilities.effort, enabled,
+                                    AgentControlTags.effort(option.id)) { actions.onEffort(option.id) }
                             }
                         }
                     }
-                    for (option in capabilities.modes) {
+                    if (query.isNotBlank() && models.isEmpty()) item {
+                        Text(strings.engineProviderNoMatchingModels, Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    items(models) { option ->
+                        Choice(option.label, option.description, option.id == capabilities.model, enabled,
+                            AgentControlTags.model(option.id)) { actions.onModel(option.id) }
+                    }
+                } else {
+                    item {
+                        if (capabilities.modes.isEmpty() && isBypassMode(capabilities.mode)) {
+                            TextButton({ actions.onMode(chat.safeDefaultMode, false) }, enabled = enabled) {
+                                Text(strings.agentControlModeResetBypass)
+                            }
+                        }
+                        if (capabilities.syntheticBypass && isBypassMode(capabilities.mode)) {
+                            Text(strings.agentControlModeSyntheticNote, Modifier.padding(vertical = 6.dp),
+                                color = DshThemeTokens.colors.warning, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (choice?.unreadable == true) {
+                            Text(strings.featuresLoadFailed, color = DshThemeTokens.colors.danger)
+                        } else if (choice != null) {
+                            val mode = choice.mode
+                            val label = if (mode == null) strings.agentSettingsDefaultChoice(backend)
+                                else chat.modeLabel(strings, mode)
+                            Text(strings.nearbyNewChatDefault(label), Modifier.padding(vertical = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium)
+                            if (choice.saveFailed) Text(strings.commonSaveFailedRetry, color = DshThemeTokens.colors.danger)
+                            val active = chat.currentMode
+                            if (active != null && active != mode && chat.connection == AgentConnection.Connected) {
+                                val bypass = isBypassMode(active)
+                                TextButton({
+                                    if (bypass) risky = RiskyMode(active, actions.onDefaultMode)
+                                    else actions.onDefaultMode(active, false)
+                                }, Modifier.testTag(AgentControlTags.SetDefault), enabled = enabled) {
+                                    Text(strings.nearbySetAsDefault, color = if (bypass && enabled) DshThemeTokens.colors.danger
+                                        else androidx.compose.material3.LocalContentColor.current)
+                                }
+                            }
+                        }
+                    }
+                    items(capabilities.modes) { option ->
                         val description = option.description?.takeIf { it.isNotBlank() }
                         Choice(
-                            option.label,
+                            chat.modeLabel(strings, option.id),
                             // The phone's missing sandbox outranks the backend's own words.
                             if (chat.backendId == "codex" && option.id == "auto") {
                                 strings.agentControlModeCodexPhone
-                            } else {
-                                description ?: agentModeHint(strings, chat.backendId, option.id)
-                            },
-                            option.id == chat.currentMode,
-                            enabled,
-                            AgentControlTags.mode(option.id),
+                            } else description ?: agentModeHint(strings, chat.backendId, option.id),
+                            option.id == chat.currentMode, enabled, AgentControlTags.mode(option.id),
+                            warning = isBypassMode(option.id),
                         ) {
                             if (isBypassMode(option.id) && option.id != capabilities.mode) {
                                 risky = RiskyMode(option.id, actions.onMode)
@@ -257,14 +314,15 @@ internal fun ControlsDialog(
                         }
                     }
                 }
-                if (onSettings != null) TextButton(onSettings,
-                    Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled) {
-                    Text(strings.agentSettingsTitle)
-                    ChatGlyph(0xe008, size = 14)
+                if (onSettings != null) item {
+                    TextButton(onSettings, Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled) {
+                        Text(strings.agentSettingsTitle)
+                        ChatGlyph(0xe008, size = 14)
+                    }
                 }
             }
-        },
-    )
+        }
+    }
 
     val pending = risky ?: return
     AlertDialog(
@@ -287,12 +345,16 @@ internal fun ControlsDialog(
 }
 
 @Composable
-private fun Section(title: String) {
-    Text(
-        title,
-        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
-        style = MaterialTheme.typography.labelMedium,
-    )
+internal fun AgentFoldRow(title: String, summary: String, expanded: Boolean, tag: String, toggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(DshThemeTokens.style.cardShape())
+        .testTag(tag).clickable(role = Role.Button, onClick = toggle).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+        Text(summary, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ChatGlyph(if (expanded) 0xe008 else 0xe007, size = 16, color = colors.onSurfaceVariant)
+    }
 }
 
 @Composable
@@ -302,20 +364,31 @@ private fun Choice(
     selected: Boolean,
     enabled: Boolean,
     tag: String,
+    warning: Boolean = false,
     onPick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val ink = when {
+        warning -> DshThemeTokens.colors.warning
+        selected -> colors.primary
+        else -> colors.onSurface
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .clip(DshThemeTokens.style.cardShape())
+            .background(if (selected) ink.copy(alpha = .10f) else Color.Transparent)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onPick)
-            .testTag(tag),
+            .testTag(tag).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected, null, enabled = enabled)
-        Column(Modifier.padding(start = 8.dp)) {
-            Text(label)
-            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall)
+        if (warning) ChatGlyph(0xe082, size = 18, color = ink)
+        Column(Modifier.weight(1f).padding(start = if (warning) 6.dp else 0.dp, end = 8.dp)) {
+            Text(label, color = ink, style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+            if (!description.isNullOrBlank()) Text(description, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant)
         }
+        if (selected) ChatGlyph(0xe02f, size = 18, color = ink)
     }
 }
