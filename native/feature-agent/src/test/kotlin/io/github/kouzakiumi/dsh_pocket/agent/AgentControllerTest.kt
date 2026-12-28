@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentWatchException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -653,6 +654,37 @@ class AgentControllerTest {
         assertEquals(2, opens.size)
         assertEquals(opens[0].second, opens[1].second)
         assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aConfirmedCreateWithInterruptedHistoryRetriesOnlyTheWatchAndPreservesTheDraft() {
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
+        replies["open"] = { throw AgentWatchException(confirmed, DshTransportException("interrupted")) }
+        controller.startNew("claude")
+        val draft = chat.draftKey
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.Failed("interrupted"), controller.state.value.notice)
+        assertEquals(0, ops("attach"))
+        replies["attach"] = { throw DshTransportException("still down") }
+        controller.reconnect()
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        replies["attach"] = { attachment(events = "[${message("old")}]") }
+        controller.reconnect()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(draft, chat.draftKey)
+        assertEquals(listOf("old"), texts())
+        assertEquals(listOf("open", "attach", "attach"), sent.map { it.first })
+        assertTrue(sent.drop(1).all { it.second["key"]?.jsonPrimitive?.content == confirmed.key })
+    }
+
+    @Test fun aConfirmedResumeCannotAdoptAnotherProcessOnRetry() {
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "original")
+        replies["open"] = { throw AgentWatchException(confirmed, DshTransportException("lost")) }
+        controller.resume(AgentSessionSummary("s1", "saved", "/work"), "claude")
+        replies["attach"] = { attachment() }
+        controller.reconnect()
+        assertNull(controller.state.value.chat)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(listOf("open", "attach", "detach"), sent.map { it.first })
     }
 
     @Test fun confirmedChannelRestartWaitsForThisVisitsCloseAndNeverSubmitsText() {

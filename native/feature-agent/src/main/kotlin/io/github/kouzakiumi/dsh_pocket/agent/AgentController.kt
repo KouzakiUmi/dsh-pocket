@@ -14,6 +14,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTurnTarget
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentWatchException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import java.util.UUID
@@ -1043,7 +1044,7 @@ class AgentController(
             try {
                 val mode = defaults?.load(chat.backendId)?.mode
                 if (!isActive || owner != generation) return@launch
-                if (defaults != null && (defaults !== modeDefaults || entry?.current?.invoke() == false)) {
+                if ((defaults != null && defaults !== modeDefaults) || entry?.current?.invoke() == false) {
                     buffered = null
                     mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
                     return@launch
@@ -1077,7 +1078,20 @@ class AgentController(
             } catch (error: Exception) {
                 if (owner != generation) return@launch
                 buffered = null
-                retryOpen = { openChat(chat, expected, entry, request) }
+                val opened = (error as? AgentWatchException)?.opened
+                if (opened == null) {
+                    retryOpen = { openChat(chat, expected, entry, request) }
+                } else {
+                    // The Host has committed the create/resume. Only retry the failed read.
+                    if (opened.backendId != chat.backendId || opened.sessionId.isBlank() ||
+                        opened.key != opened.backendId + "/" + opened.sessionId || opened.status == "disposed" ||
+                        (chat.sessionId != null && opened.sessionId != chat.sessionId)) {
+                        mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
+                        return@launch
+                    }
+                    val confirmed = chat.copy(key = opened.key, sessionId = opened.sessionId, instanceId = opened.instanceId)
+                    retryOpen = { openChat(confirmed, opened, entry) { operations.attach(opened.key) } }
+                }
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
             }

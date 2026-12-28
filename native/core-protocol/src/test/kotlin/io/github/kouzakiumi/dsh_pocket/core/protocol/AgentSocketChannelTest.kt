@@ -300,6 +300,34 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun linkLossDuringReplayKeepsTheConfirmedOpenIdentityWithoutReplayingIt(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val opened = Json.parseToJsonElement(
+            """{"key":"agy/s","backendId":"agy","sessionId":"s","instanceId":"i"}""",
+        ).jsonObject
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(opened)) }
+        try {
+            val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { AgentOperations(channel).create("agy") }.exceptionOrNull()
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, buildJsonObject {
+                opened.forEach { (key, value) -> put(key, value) }
+                put("op", "attached")
+                put("replayMore", true)
+                putJsonArray("events") {}
+            })
+            carrier.link.fail()
+            val error = pending.await() as AgentWatchException
+            assertEquals(AgentLiveSession.fromJson(opened), error.opened)
+            assertTrue(error.cause is DshTransportException)
+            assertEquals(listOf("open"), carrier.calls.map { it.op })
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun closeFailsPendingRequestWithoutReplay(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val started = CompletableDeferred<Unit>()

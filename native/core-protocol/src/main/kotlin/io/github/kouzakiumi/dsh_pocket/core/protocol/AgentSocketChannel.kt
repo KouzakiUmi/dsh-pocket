@@ -87,13 +87,16 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         } catch (_: TimeoutCancellationException) {
             operation.current = false
             operation.job?.cancel()
-            operation.watch?.let { removeWatch(it, DshTransportException("agent channel: $op timed out")) }
-            throw DshTransportException("agent channel: $op timed out")
+            val error = DshTransportException("agent channel: $op timed out")
+            operation.watch?.let { removeWatch(it, error) }
+            throw operation.failure(error)
         } catch (cancelled: CancellationException) {
             operation.current = false
             operation.job?.cancel()
             operation.watch?.let { removeWatch(it, cancelled) }
             throw cancelled
+        } catch (error: Exception) {
+            throw operation.failure(error)
         } finally {
             operation.current = false
             synchronized(lock) {
@@ -238,6 +241,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         ensureCurrent(operation)
         if (watchOpened) {
             val opened = AgentLiveSession.fromJson(result)
+            operation.opened = opened.takeIf { it.key.isNotBlank() }
             return attach(opened.key, operation, opened.instanceId)
         }
         return result
@@ -507,8 +511,11 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         var current = true
         val reply = CompletableDeferred<JsonElement?>()
         @Volatile var job: Job? = null
+        @Volatile var opened: AgentLiveSession? = null
         var attachmentKey: String? = null
         var watch: AgentWatch? = null
+
+        fun failure(error: Exception): Exception = opened?.let { AgentWatchException(it, error) } ?: error
     }
 
     private class AgentWatch(val key: String, var instanceId: String?) {
