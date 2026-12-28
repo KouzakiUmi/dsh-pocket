@@ -23,6 +23,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceEnvironment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.isAbsoluteHostDirectory
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -35,6 +36,11 @@ sealed interface WorkspaceEdit {
     val workspace: Workspace? get() = null
 
     data class Add(val path: String) : WorkspaceEdit
+    data class Directories(
+        override val workspace: Workspace,
+        val environment: WorkspaceEnvironment,
+        val paths: List<String> = environment.directories,
+    ) : WorkspaceEdit
     data class Rename(override val workspace: Workspace, val title: String) : WorkspaceEdit
     data class Remove(override val workspace: Workspace) : WorkspaceEdit
     data class Move(override val workspace: Workspace, val up: Boolean) : WorkspaceEdit
@@ -97,6 +103,7 @@ fun WorkspaceManager(
     chatCounts: Map<String, Int> = emptyMap(),
     onNewConversation: ((Workspace) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
+    environments: Map<String, WorkspaceEnvironment> = emptyMap(),
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
@@ -225,6 +232,10 @@ fun WorkspaceManager(
                             start(row)
                         }
                     }
+                    val environment = row.defaultEnvironmentId?.let(environments::get)
+                    if (environment != null) DrawerAction(strings.workspaceDirectories, 0xe089, "workspace-dirs-$id", canEdit) {
+                        edit(WorkspaceEdit.Directories(row, environment))
+                    }
                     if (onImport != null) DrawerAction(strings.dsImportTitle, 0xe02d, "workspace-import-$id", canEdit) {
                         if (current()) importChats?.let { start ->
                             if (initialWorkspace == null) selectedMenu = null
@@ -285,8 +296,11 @@ fun WorkspaceManager(
                 if (editor === pending) editor = null
             }
         } else key(pending) {
+            val stale = pending is WorkspaceEdit.Directories &&
+                environments[pending.environment.environmentId] != pending.environment
             WorkspaceEditDialog(
-                pending, strings, enabled && !busy, error,
+                pending, strings, enabled && !busy && !stale,
+                if (stale && !busy) strings.workspaceDirectoriesChanged else error,
                 onChange = { error = null },
                 onCancel = {
                     if (!busy && editor === pending) {
@@ -390,6 +404,10 @@ private fun WorkspaceEditDialog(
             strings.remoteWorkspaceRemoveTitle(edit.workspace.managerLabel(strings)), strings.remoteWorkspaceRemove,
             "workspace-confirm-remove",
         )
+        is WorkspaceEdit.Directories -> {
+            WorkspaceDirectoriesDialog(edit, strings, enabled, error, onChange, onCancel, onConfirm)
+            return
+        }
         is WorkspaceEdit.Move -> return
     }
     AlertDialog(

@@ -22,6 +22,7 @@ data class WorkspaceSnapshot(
     val archivedIds: Set<String>,
     /** Optional, inert until the drawer starts watching. Retired with this login's access baseline. */
     val autoResume: SessionAutoResume? = null,
+    val environments: Map<String, WorkspaceEnvironment> = emptyMap(),
 )
 
 /**
@@ -140,6 +141,7 @@ private const val DEFAULT_RESUBSCRIBE_DELAY_MS = 500L
 private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
     private var ready = false
     private val rows = LinkedHashMap<String, Workspace>()
+    private val environments = mutableMapOf<String, WorkspaceEnvironment>()
     private var order = emptyList<String>()
     private val removed = HashSet<String>()
     private var pinnedIds = emptyList<String>()
@@ -162,6 +164,13 @@ private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
                 val items = full.arrayValue("items")?.map { Workspace.fromJson(it) } ?: invalidBaseline()
                 if (items.any { it.workspaceId.isBlank() }) invalidBaseline()
                 rows.clear()
+                environments.clear()
+                val seen = hashSetOf<String>()
+                for (row in full.arrayValue("environments").orEmpty()) {
+                    val id = (row as? JsonObject)?.environmentId() ?: continue
+                    val parsed = WorkspaceEnvironment.fromJson(row)
+                    if (seen.add(id) && parsed != null) environments[id] = parsed else environments.remove(id)
+                }
                 for (workspace in items) rows[workspace.workspaceId] = workspace
                 removed.removeAll(rows.keys)
                 order = rows.keys.toList()
@@ -169,6 +178,13 @@ private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
                 archivedIds = full.baselineIds("archivedSessionIds").toSet()
                 ready = true
             }
+            "environment" -> {
+                val row = frame.objectValue("environment") ?: return null
+                val id = row.environmentId() ?: return null
+                val parsed = WorkspaceEnvironment.fromJson(row)
+                if (parsed != null) environments[id] = parsed else environments.remove(id)
+            }
+            "environmentRemoved" -> environments.remove(frame.environmentId() ?: return null)
             "upsert" -> {
                 val workspace = Workspace.fromJson(frame["workspace"])
                 if (workspace.workspaceId.isBlank() || workspace.workspaceId in removed) return null
@@ -198,7 +214,7 @@ private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
                 if (!order.contains(workspace.workspaceId)) add(workspace)
             }
         }
-        return WorkspaceSnapshot(workspaces, pinnedIds.toList(), archivedIds.toSet())
+        return WorkspaceSnapshot(workspaces, pinnedIds.toList(), archivedIds.toSet(), environments = environments.toMap())
     }
 }
 
