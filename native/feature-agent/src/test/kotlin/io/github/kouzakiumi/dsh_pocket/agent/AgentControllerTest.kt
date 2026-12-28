@@ -369,6 +369,23 @@ class AgentControllerTest {
         assertTrue(chat.capabilities.commands.isEmpty())
     }
 
+    @Test fun codexReadsOnceAfterAnUndeclaredInventoryButRespectsAnExplicitEmptyList() {
+        replies["commands"] = { """{"commands":[{"name":"review"}]}""" }
+        open("codex")
+        assertEquals(1, ops("commands"))
+        assertEquals("review", chat.capabilities.commands.single().name)
+        replies["commands"] = { throw DshRemoteException("agent-backends/unsupported", "older host") }
+        open("codex")
+        assertEquals(2, ops("commands"))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertFalse(chat.capabilities.commandsDeclared)
+        replies["open"] = { attachment("codex").replace("\"capabilities\":{}", """"capabilities":{"commands":[]}""") }
+        controller.startNew("codex")
+        assertEquals(2, ops("commands"))
+        assertTrue(chat.capabilities.commandsDeclared)
+        assertTrue(chat.capabilities.commands.isEmpty())
+    }
+
     @Test fun resetRequeriesTheFilteredCommandSourceOnTheReplacementAttachment() {
         open()
         val pending = CompletableDeferred<String>()
