@@ -133,7 +133,10 @@ class AgentScreenTest {
                         onSendAttachments = { _, _, _, _, _ -> events += "files" },
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
                         onAllowForSession = { _, request, confirmed -> events += "session:" + request.requestId + ":" + confirmed },
-                        onAnswer = { id, answers -> events += "answer:$id:${answers?.map { it.selected }}" },
+                        onAnswer = { id, answers ->
+                            val note = answers?.singleOrNull()?.custom
+                            events += "answer:$id:${answers?.map { it.selected }}" + (note?.let { ":$it" } ?: "")
+                        },
                     ),
                     drafts = drafts,
                 )
@@ -571,10 +574,13 @@ class AgentScreenTest {
         show(AgentUiState(chat = chat(AgentTimelineSnapshot(questions = listOf(plan)))))
         compose.onNodeWithText("Alternate").assertExists()
         compose.onNodeWithText("Revise").performScrollTo().performClick()
-        compose.onNodeWithTag("agent-plan-note").performScrollTo().performTextInput("more tests")
+        val note = compose.onNodeWithTag("agent-plan-note").performScrollTo()
+        note.performTextInput("more tests")
+        note.assertTextContains("more tests")
         assertEquals(emptyList<String>(), recorded())
-        compose.onNodeWithText(strings.agentPlanReviewSendNote).performScrollTo().performClick()
-        assertEquals(listOf("answer:q:[[Revise]]"), recorded())
+        compose.onNodeWithText(strings.agentPlanReviewSendNote).performScrollTo()
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(listOf("answer:q:[[Revise]]:more tests"), recorded())
     }
 
     @Test fun replacingAnAuthCardDropsTheInputEvenForTheSameRequestId() {
