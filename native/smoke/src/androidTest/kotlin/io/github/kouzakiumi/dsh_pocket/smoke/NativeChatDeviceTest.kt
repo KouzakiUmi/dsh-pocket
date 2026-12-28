@@ -187,17 +187,17 @@ class NativeChatDeviceTest {
         exercise(port)
     }
 
-    private class AgentPickerHost(private val slashCommands: Boolean = false) {
-        val hostId = if (slashCommands) "slashFixture" else "pickerFixture"
+    private class AgentPickerHost(
+        val hostId: String = "pickerFixture",
+        @Volatile var commands: JSONArray? = null,
+    ) {
         val key = "claude/fixture-session"
         val calls = LinkedBlockingQueue<JSONObject>()
         val status = LinkedBlockingQueue<JSONObject>()
         val opens = LinkedBlockingQueue<JSONObject>()
         val watches = LinkedBlockingQueue<String>()
 
-        private fun commands() = JSONArray().apply {
-            if (slashCommands) put(JSONObject().put("name", "review").put("argumentHint", "<PR>"))
-        }
+        val streams = LinkedBlockingQueue<Pair<WebSocket, String>>()
 
         fun call(request: JSONObject): JSONObject {
             calls.add(request)
@@ -215,7 +215,7 @@ class NativeChatDeviceTest {
                 } else null
                 "settings" -> JSONObject().put("idleMinutes", 10).put("maxLive", 2)
                 "channels" -> JSONObject().put("channels", JSONArray()).put("targets", JSONArray())
-                "commands" -> JSONObject().put("commands", commands())
+                "commands" -> JSONObject().put("commands", commands ?: JSONArray())
                 "inventory" -> JSONObject()
                 "sessions" -> JSONObject().put("sessions", JSONArray()
                     .put(JSONObject().put("id", "fixture-session").put("title", "Old title").put("cwd", "/root/workspace"))
@@ -233,7 +233,7 @@ class NativeChatDeviceTest {
         fun watch(request: JSONObject): JSONObject {
             watches.add(request.getString("key"))
             val capabilities = JSONObject()
-            if (slashCommands) capabilities.put("commands", commands())
+            if (commands != null) capabilities.put("commands", commands)
                 .put("models", JSONObject().put("current", "fixture-a").put("options", JSONArray()
                     .put(JSONObject().put("id", "fixture-a").put("label", "Fixture model"))))
             return JSONObject().put("key", key).put("backendId", "claude").put("sessionId", "fixture-session")
@@ -271,7 +271,10 @@ class NativeChatDeviceTest {
                     "agentBackends/watch" -> {
                         if (agents == null && !hiveEnabled.get()) return
                         val target = frame.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                        if (agents != null && target.has("key")) agents.watch(target) else {
+                        if (agents != null && target.has("key")) {
+                            agents.streams.add(webSocket to frame.getString("streamId"))
+                            agents.watch(target)
+                        } else {
                             if (!hiveEnabled.get()) return
                             hiveWatches[target.getString("node")] = webSocket to frame.getString("streamId")
                             JSONObject().put("node", "phone")
@@ -1439,8 +1442,19 @@ class NativeChatDeviceTest {
         }
     }
 
+    private fun openEmbeddedAgent(host: AgentPickerHost, port: Int) {
+        signIn(port)
+        node("directory-ready").assertExists()
+        enabledNode("new-chat-engine").performScrollTo().performClick()
+        pickMissingAgent(host).performClick()
+        assertEquals("claude", take(host.opens).getString("backend"))
+        assertEquals(host.key, take(host.watches))
+        node("agent-workspace").assertExists()
+    }
+
     @Test fun embeddedAgentPickerOpensModelAndSettingsAndInsertsReviewWithoutSending() {
-        val host = AgentPickerHost(slashCommands = true)
+        val host = AgentPickerHost("slashFixture", JSONArray()
+            .put(JSONObject().put("name", "review").put("argumentHint", "<PR>")))
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         fun enter(command: String) {
             node("composer-field").performTextReplacement(command)
@@ -1449,14 +1463,7 @@ class NativeChatDeviceTest {
         }
         withAgentPickerPrefs(host) { _, _ ->
             withChatHost(0, agents = host) { port ->
-                signIn(port)
-                node("directory-ready").assertExists()
-                enabledNode("new-chat-engine").performScrollTo().performClick()
-                pickMissingAgent(host).performClick()
-                assertEquals("claude", take(host.opens).getString("backend"))
-                assertEquals(host.key, take(host.watches))
-                node("agent-workspace").assertExists()
-
+                openEmbeddedAgent(host, port)
                 enter("/model")
                 node("agent-controls-dialog").assertIsDisplayed()
                 node("agent-model-fixture-a").assertIsSelected()
@@ -1484,6 +1491,37 @@ class NativeChatDeviceTest {
                 compose.waitUntil(10_000) { gone("composer-candidates") }
                 node("composer-field").assert(SemanticsMatcher.expectValue(
                     SemanticsProperties.EditableText, AnnotatedString("/review 17")))
+                node("composer-field").performTextClearance()
+            }
+            assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") })
+            assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+        }
+    }
+
+    @Test fun embeddedAgentDoesNotSendASimilarCommandAfterLiveWithdrawal() {
+        val host = AgentPickerHost("retiredFixture", JSONArray().put(JSONObject().put("name", "rev")))
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        withAgentPickerPrefs(host) { _, _ ->
+            withChatHost(0, agents = host) { port ->
+                openEmbeddedAgent(host, port)
+                node("composer-field").performTextReplacement("/rev")
+                node("composer-candidates").assertIsDisplayed()
+                checkNotNull(device.wait(Until.findObject(By.descStartsWith("/rev")), 5_000L))
+                val (socket, stream) = take(host.streams)
+                val previous = host.calls.count { it.optString("op") == "commands" }
+                host.commands = JSONArray().put(JSONObject().put("name", "review"))
+                val changed = JSONObject().put("op", "events").put("key", host.key)
+                    .put("events", JSONArray().put(JSONObject().put("type", "commands.changed")))
+                assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", stream)
+                    .put("value", changed).toString()))
+
+                // The replacement is visible and would be executable, but was never selected.
+                checkNotNull(device.wait(Until.findObject(By.descStartsWith("/review")), 10_000L))
+                assertTrue(host.calls.count { it.optString("op") == "commands" } > previous)
+                enabledNode("composer-primary").performClick()
+                node("agent-command-error").assertIsDisplayed()
+                node("composer-field").assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("/rev")))
                 node("composer-field").performTextClearance()
             }
             assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") })
