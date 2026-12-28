@@ -22,6 +22,7 @@ import org.json.JSONObject
 @Composable
 internal fun TimelineChanges(
     key: String, tools: List<ToolChatItem>, labels: ChatTimelineLabels, onFileChange: ((ChatFileChange) -> Unit)?,
+    timeline: ChatTimelineState,
 ) {
     // Derive diffs only for turns in the reading window. An older turn's file selection cannot
     // outlive its inputs or be presented while the replacement is still loading.
@@ -31,7 +32,7 @@ internal fun TimelineChanges(
     }
     if (files.isNotEmpty()) Box(Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
         .padding(vertical = 4.dp).testTag("chat-changes-" + key)) {
-        FileChangeCard(key, files, labels, onFileChange)
+        FileChangeCard(key, files, labels, onFileChange, timeline)
     }
 }
 

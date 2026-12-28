@@ -147,7 +147,7 @@ internal fun ColumnScope.ChildTimeline(
     }
     Box(Modifier.fillMaxWidth().weight(1f)) {
         if (items.isEmpty()) Text(strings.chatTimelineChronicleEmpty, Modifier.padding(16.dp))
-        else ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline)
+        else ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline, diffOwner = timeline)
         if (!timeline.pinned) ChatJumpToBottom(timeline, strings, 0, Modifier.align(Alignment.BottomEnd))
     }
 }

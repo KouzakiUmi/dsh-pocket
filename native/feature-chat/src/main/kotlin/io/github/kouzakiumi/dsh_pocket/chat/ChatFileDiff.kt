@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -40,6 +41,22 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 private var diffWrap = true
 
 internal class ChatDiffSelection(val files: List<ChatFileChange>, val index: Int)
+
+/** Standalone transcripts keep their reading position behind the same pager as the main chat. */
+@Composable
+internal fun rememberTimelineDiff(owner: Any, strings: L10n, current: (() -> Boolean)?): (ChatDiffSelection) -> Unit = key(owner) {
+    var selection by remember { mutableStateOf<ChatDiffSelection?>(null) }
+    val active by rememberUpdatedState(current)
+    val scope = rememberCoroutineScope()
+    selection?.let { diff ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { selection = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+            ChatFileDiff(diff.files, diff.index, strings) { selection = null }
+        }
+    }
+    remember { { diff: ChatDiffSelection -> if (scope.isActive && active?.invoke() != false) selection = diff } }
+}
 
 /** A snapshot of the selected tool result. Paths are labels, never read requests. */
 @Composable
