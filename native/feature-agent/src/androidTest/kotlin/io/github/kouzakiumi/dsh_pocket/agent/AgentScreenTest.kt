@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -25,13 +28,19 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyLayout
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyStateSpec
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeroStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
@@ -579,6 +588,38 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
         compose.onNodeWithTag(ChatComposerTags.Field).assertIsFocused().assertTextContains(strings.agentSuggestExplainPrompt)
         assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun compactAgentWelcomeKeepsItsMarkAndMatchesTheHeightOfTheOtherSetupOptions() {
+        val pack = ThemePack("fixture", "Fixture", emptyState = ThemeEmptyStateSpec(
+            layout = ThemeEmptyLayout.compact, heroStyle = ThemeHeroStyle.hidden))
+        val capabilities = AgentSessionCapabilities(mode = "default", modes = listOf(AgentOption("default", "Ask")))
+        var live by mutableStateOf(chat().copy(capabilities = capabilities))
+        val presses = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = true, themePack = pack) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                    Box(Modifier.size(340.dp, 320.dp)) {
+                        AgentWelcome(live, if (live.backendId == "claude") "Claude" else "Demo", strings,
+                            onSuggestion = { presses += it }, onControls = { presses += "mode" }, onResetMode = {},
+                            onPickEngine = {}, onWorkspace = {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("agent-welcome-mark").assertHeightIsEqualTo(34.dp)
+        compose.onNodeWithTag(AgentTags.PickEngine).performScrollTo().assertHeightIsEqualTo(32.dp)
+        compose.onNodeWithTag(AgentTags.Workspace).performScrollTo().assertHeightIsEqualTo(32.dp)
+        compose.onNodeWithContentDescription(strings.agentControlModeSemantics("Ask"))
+            .performScrollTo().assertHeightIsEqualTo(32.dp).performClick()
+        compose.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("mode", strings.agentSuggestExplainPrompt), presses)
+            live = live.copy(backendId = "acp:custom", capabilities = AgentSessionCapabilities(mode = "default"))
+        }
+        compose.onNodeWithTag("agent-welcome-mark").assertDoesNotExist()
+        compose.onNodeWithTag("agent-welcome-initials").performScrollTo().assertHeightIsEqualTo(42.dp)
+        compose.onNodeWithTag(AgentControlTags.Open).assertDoesNotExist()
     }
 
     @Test fun agentWelcomeAppliesTheSuggestionsPreferenceWithoutRemovingItsTips() {
