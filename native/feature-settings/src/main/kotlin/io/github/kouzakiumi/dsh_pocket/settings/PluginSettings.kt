@@ -50,8 +50,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsGlyphSearch
@@ -1054,7 +1054,7 @@ private fun PluginNoticeBanner(
         else -> colors.onErrorContainer
     }
     Surface(
-        shape = DshShapeTokens.radiusMd,
+        shape = DshThemeTokens.style.cardShape(),
         color = container,
         modifier = Modifier
             .fillMaxWidth()

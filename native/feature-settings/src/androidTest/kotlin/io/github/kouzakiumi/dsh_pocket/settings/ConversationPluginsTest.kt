@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -114,7 +116,10 @@ class ConversationPluginsTest {
         compose.onNodeWithText("body-chat").assertExists()
         compose.runOnIdle { panes.value = ConversationPlugins(listOf(chat, tab)) }
         compose.onNodeWithTag("pane-native|tools|chat").assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assertHeightIsAtLeast(36.dp)
         compose.onNodeWithTag("pane-native|tools|tab").performClick()
+        compose.onNodeWithTag("pane-native|tools|tab").assertIsSelected()
         compose.onNodeWithText("body-tab").assertExists()
         compose.onNodeWithText("body-chat").assertDoesNotExist()
         compose.runOnIdle { panes.value = ConversationPlugins(listOf(chat)) }

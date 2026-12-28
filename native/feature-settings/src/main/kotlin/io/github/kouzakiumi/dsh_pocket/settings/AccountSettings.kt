@@ -20,7 +20,7 @@ private class SignOutCheck(val view: AccountView, val profileId: String?, val ru
 /** Only the display text and composable escape the settings module, never the account ID or URL. */
 class SettingsAccountOverview internal constructor(private val profile: AccountProfile) {
     val label get() = profile.name ?: profile.contact
-    @Composable fun Avatar() = AccountAvatar(profile, 40)
+    @Composable fun Avatar() = AccountAvatar(profile, DshSettingsMetrics.iconSlot.value.toInt())
 }
 
 /** Keep the read above the lazy list. A new login, credential change or return from the
@@ -361,7 +361,7 @@ fun AccountSettings(
                     DshSettingsSection {
                         DshSettingsRow(name, subtitle = if (!loading && profile == null) s.engineAccountProfileUnavailable
                             else profile?.contact?.takeUnless { it == name } ?: s.commonSignedIn,
-                            leading = { AccountAvatar(profile, 48) },
+                            leading = { AccountAvatar(profile, DshSettingsMetrics.iconSlot.value.toInt()) },
                             modifier = Modifier.testTag("account-profile"))
                     }
                 }
