@@ -299,6 +299,39 @@ class AgentActivityScreenTest {
         assertEquals(1, calls("cancel").size)
     }
 
+    @Test fun aDirectoryTargetWithoutOauthOrModelsCanManageChannelsWithoutOpeningAnotherChat() {
+        val controller = host.controller
+        val opened = mutableListOf<String>()
+        var route by mutableStateOf<String?>("Work")
+        var activePicker: AgentChannelActions? = null
+        host.replies["list"] = {
+            """{"backends":[{"id":"claude","label":"Claude","installed":true}]}"""
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {}.copy(
+                    inventoryActions = AgentInventoryActions(
+                        channelLabel = { route }, channels = { opened += "manage" }),
+                    channelPicker = { activePicker = it },
+                ))
+            }
+        }
+        compose.runOnIdle { host.open("", ""); controller.refresh() }
+        click(AgentControlTags.Open)
+        node("agent-route-claude").assertTextContains("Work").performScrollTo().performClick()
+        compose.runOnIdle {
+            val picker = checkNotNull(activePicker)
+            assertEquals("claude", picker.backend)
+            picker.manage()
+            picker.manage()
+            route = null
+        }
+        node(AgentControlTags.Open).assertDoesNotExist()
+        assertEquals(listOf("manage"), opened)
+        assertEquals(1, calls("open").size)
+    }
+
     @Test fun welcomeOpensTheEnginePickerOrOrdinaryLoginWithoutReplacingTheDraft() {
         val controller = host.controller
         var current = true

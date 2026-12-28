@@ -86,6 +86,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.rememberWorkspaceReplyImages
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentModeDefaults
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
+import io.github.kouzakiumi.dsh_pocket.agent.AgentChannelPicker
 import io.github.kouzakiumi.dsh_pocket.agent.AgentDrawerBinding
 import io.github.kouzakiumi.dsh_pocket.agent.AgentQuickLink
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -777,17 +778,7 @@ private fun HostDestinations(
                         if (current()) nav.navigate(ProviderSettingsPage)
                     }),
                     onBackendChannels = { if (current()) nav.navigate(AgentChannelsPage(it)) },
-                    channelPicker = { route ->
-                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(agentHost, strings, route.backend,
-                            current = { current() && route.current() }, onSwitched = route.switched,
-                            onDismiss = route.dismiss, onRestart = route.restart, onLogin = route.login,
-                            onManage = {
-                                if (current() && route.current()) {
-                                    route.dismiss()
-                                    nav.navigate(AgentChannelsPage(route.backend))
-                                }
-                            })
-                    },
+                    channelPicker = hostChannelPicker(agentHost, strings, ::current),
                     checklist = { rows, running ->
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },
@@ -2473,6 +2464,12 @@ internal class EmbeddedAgentStore : androidx.lifecycle.ViewModel() {
     }
 }
 
+private fun hostChannelPicker(host: DshCarrier, strings: L10n, current: () -> Boolean): AgentChannelPicker = { route ->
+    io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(host, strings, route.backend,
+        current = { current() && route.current() }, onSwitched = route.switched,
+        onDismiss = route.dismiss, onRestart = route.restart, onLogin = route.login, onManage = route.manage)
+}
+
 @Composable
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
@@ -2513,6 +2510,7 @@ private fun EmbeddedAgentSurface(
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,
             onBackendChannels = { if (current()) openRoute(AgentChannelsPage(it)) },
+            channelPicker = hostChannelPicker(agentHost, strings, current),
             onBackendSettings = { row -> if (current()) openRoute(SelectedBackend(row, details = true)) },
             onProviders = if (model.agentOnly || model.safeMode) null else ({ if (current()) openRoute(ProviderSettingsPage) }),
             newChatCwd = extras.newChatCwd, workspacePicker = extras.workspacePicker,

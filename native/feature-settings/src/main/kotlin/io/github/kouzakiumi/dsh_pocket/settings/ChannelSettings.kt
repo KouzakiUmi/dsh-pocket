@@ -105,7 +105,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
         }
     }
 
-    fun reload() = execute(strings.modelChannelsLoadFailed) { routes.load() }
+    fun reload() = execute(strings.modelChannelsLoadFailed) { routes.loadWhenReady() }
     LaunchedEffect(routes) { reload() }
 
     DshSettingsScaffold(
