@@ -80,11 +80,11 @@ internal fun SettingsSearch(
         listState = list,
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(24.dp)
         // Like Flutter AppPage.hero, the search capsule lives inside the scroll view and
         // scrolls away, instead of squeezing the list into the space left above the IME.
             item(key = "query-field") {
+                val colors = MaterialTheme.colorScheme
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .heightIn(min = 48.dp).background(colors.surfaceContainerLow, shape)
@@ -116,6 +116,7 @@ internal fun SettingsSearch(
             }
             if (query.text.isBlank()) {
                 item(key = "common") {
+                    val colors = MaterialTheme.colorScheme
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         Text(strings.searchCommon, Modifier.padding(start = 12.dp, bottom = 8.dp).semantics { heading() },
                             color = DshThemeTokens.colors.textTertiary, style = MaterialTheme.typography.labelLarge)
@@ -136,6 +137,7 @@ internal fun SettingsSearch(
                     }
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
+                    val colors = MaterialTheme.colorScheme
                     DshSettingsSection(title = strings.searchRecent) {
                         recent.forEachIndexed { index, text ->
                             if (index != 0) DshSettingsDivider(indented = true)

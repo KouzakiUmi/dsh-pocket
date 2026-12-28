@@ -84,7 +84,8 @@ class AppearanceSettingsTest {
             DshTheme(darkTheme = false) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     ChoiceRow("ui", strings.hubSettingsUiFont, strings, UiFontPreference.SYSTEM,
-                        UiFontPreference.entries, false, { option -> option.name }) { chosenUi = it }
+                        UiFontPreference.entries, false, { option -> option.name },
+                        sampleFamily = { androidx.compose.ui.text.font.FontFamily.Default }) { chosenUi = it }
                     ChoiceRow("language", strings.engineLanguageTitle, strings, AppLanguagePreference.EN,
                         AppLanguagePreference.entries, false, { option -> option.name }) { }
                 }

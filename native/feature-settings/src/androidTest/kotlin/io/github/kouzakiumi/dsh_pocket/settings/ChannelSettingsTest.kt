@@ -30,7 +30,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -545,6 +544,32 @@ class ChannelSettingsTest {
         assertTrue(channel.requests.none { it.op == "channel-remove" })
     }
 
+    @Test fun editorGroupsFieldsIntoFlutterSixSections() {
+        show(FakeAgentChannel(hasChannel = false))
+        tap("channel-add")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("channel-group-basic").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("channel-group-basic").assertIsDisplayed()
+        compose.onNodeWithTag("channel-preset-custom").assertExists()
+        compose.onNodeWithTag("channel-name").assertExists()
+        compose.onNodeWithTag("channel-note").assertExists()
+
+        for (tag in listOf("channel-group-endpoints", "channel-group-models", "channel-group-advanced", "channel-group-users")) {
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("channel-group-actions").assertExists()
+        compose.onNodeWithTag("channel-group-endpoints").performScrollTo()
+        compose.onNodeWithTag("channel-endpoint-openai").assertExists()
+        compose.onNodeWithTag("channel-secret").assertExists()
+        compose.onNodeWithTag("channel-group-models").performScrollTo()
+        compose.onNodeWithTag("channel-models").assertExists()
+        compose.onNodeWithTag("channel-probe").assertExists()
+        compose.onNodeWithTag("channel-advanced").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("channel-auth-bearer").performScrollTo().assertExists()
+        compose.onNodeWithText(strings.engineProviderBasicInfo).assertExists()
+    }
+
     private fun show(channel: AgentChannel) {
         val routes = ModelRoutes(channel)
         compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, strings) {} } }
@@ -754,29 +779,4 @@ private fun JsonObject.stringSet(key: String): Set<String> = stringList(key).toS
 
 private fun JsonObject.stringMap(): Map<String, String> = mapValues { (_, value) ->
     (value as? JsonPrimitive)?.contentOrNull.orEmpty()
-
-    @Test fun editorGroupsFieldsIntoFlutterSixSections() {
-        show(FakeAgentChannel(hasChannel = false))
-        tap("channel-add")
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("channel-group-basic").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithTag("channel-group-basic").assertIsDisplayed()
-        compose.onNodeWithTag("channel-preset-custom").assertExists()
-        compose.onNodeWithTag("channel-name").assertExists()
-        compose.onNodeWithTag("channel-note").assertExists()
-
-        for (tag in listOf("channel-group-endpoints", "channel-group-models", "channel-group-advanced", "channel-group-users", "channel-group-actions")) {
-            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
-        }
-        compose.onNodeWithTag("channel-group-endpoints").performScrollTo()
-        compose.onNodeWithTag("channel-endpoint-openai").assertExists()
-        compose.onNodeWithTag("channel-secret").assertExists()
-        compose.onNodeWithTag("channel-group-models").performScrollTo()
-        compose.onNodeWithTag("channel-models").assertExists()
-        compose.onNodeWithTag("channel-probe").assertExists()
-        compose.onNodeWithTag("channel-advanced").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithTag("channel-auth-bearer").performScrollTo().assertExists()
-        compose.onNodeWithText(strings.engineProviderBasicInfo).assertExists()
-    }
 }

@@ -146,10 +146,10 @@ class WebHomeTest {
 
     @Test fun keyboardOnlyMovesTheDocumentAndDoesNotTurnATabletIntoAPhone() {
         assertEquals(WebViewport(WebChrome.Desktop, 280, 20f, 24f), webViewport(1100f, 600f, true, 20f, 24f, 280f))
-        assertEquals(WebViewport(WebChrome.Compact, 281, 20f, 24f), webViewport(1100f, 600f, true, 20f, 24f, 281f))
+        assertEquals(WebViewport(WebChrome.Desktop, 281, 20f, 24f), webViewport(1100f, 600f, true, 20f, 24f, 281f))
         assertEquals(WebViewport(WebChrome.Drawer, 0, 18f, 12f), webViewport(1100f, 449f, true, 18f, 12f, 0f))
-        assertEquals(WebViewport(WebChrome.Drawer, 264, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 264f))
-        assertEquals(WebViewport(WebChrome.Compact, 265, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Drawer, 214, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 214f))
+        assertEquals(WebViewport(WebChrome.Compact, 215, 26f, 24f), webViewport(411f, 540f, true, 26f, 24f, 215f))
         assertEquals(WebViewport(WebChrome.Seat, 265, 26f, 24f), webViewport(411f, 540f, false, 26f, 24f, 265f))
         assertEquals(WebViewport(WebChrome.Bar, 265, 26f, 24f), webViewport(830f, 540f, false, 26f, 24f, 265f))
         assertTrue(WebChrome.Seat.layout().contains("--dsh-app-inset-top:45px"))
@@ -173,7 +173,7 @@ class WebHomeTest {
         // Typing lifts #root by the raw keyboard height from the full-bleed bottom (not minus gesture).
         val typing = webViewport(411f, 890f, true, 26f, 24f, 312f)
         assertEquals(312, typing.keyboard)
-        assertTrue(typing.layout().contains(":root #root,:root body>[class*=\"_overlay\"]{bottom:312px!important}"))
+        assertTrue(typing.layout().contains(":root #root,:root body>[class*=\\\"_overlay\\\"]{bottom:312px!important}"))
 
         // Desktop mode keeps #root full bleed vertically and gives the frame its status/band/bottom vars.
         val desktop = WebViewport(WebChrome.Desktop, 0, status = 20f, bottom = 24f).layout().replace(Regex("\\s+"), " ")

@@ -156,9 +156,10 @@ internal fun AppearanceChoices(
     if (failed) Text(strings.commonSaveFailedRetry)
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun <T> ChoiceRow(tag: String, title: String, strings: L10n, current: T, values: List<T>,
-                          saving: Boolean, label: (T) -> String, sampleFamily: ((T) -> FontFamily)? = null, choose: (T) -> Unit) {
+                          saving: Boolean, label: (T) -> String, sampleFamily: ((T) -> FontFamily?)? = null, choose: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val focus = when (tag) {
         "ui" -> settingFocus("hubSettingsUiFont")

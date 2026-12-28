@@ -20,8 +20,6 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -229,7 +227,7 @@ class ChatHomeShellTest {
         // Alignment(0, -0.4) places child top at 30% of the free vertical space.
         val expectedTop = slot.top + (slot.height - general.height) * 0.3f
         org.junit.Assert.assertEquals(expectedTop.toDouble(), general.top.toDouble(), 2.0)
-        compose.runOnIdle { filter = ChatHomeFilter.Running }
+        compose.runOnIdle { filter = ChatHomeFilter.Running; home.filter = ChatHomeFilter.Running }
         compose.waitForIdle()
         val slotAfter = tag(ChatHomeTags.SessionList).fetchSemanticsNode().boundsInRoot
         val filtered = tag(ChatHomeTags.EmptyContent).fetchSemanticsNode().boundsInRoot
@@ -545,8 +543,9 @@ class ChatHomeShellTest {
     @Test fun webSwitchRemainsSeparateFromAgentManagement() {
         compose.setContent { Shell(host = true, web = true) }
         openDrawer()
-        tag(ChatHomeTags.WebSwitch).assertIsDisplayed().performClick()
         tag(ChatHomeTags.Agents).assertIsDisplayed()
+        tag(ChatHomeTags.WebSwitch).assertIsDisplayed().performClick()
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         assertEquals(listOf("web"), recorded())
     }
 

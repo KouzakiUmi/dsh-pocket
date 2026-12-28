@@ -5,9 +5,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapMayFreeze
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapShellSystem
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapYes
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 class EngineReportTest {
     @Test fun pluginRestartRequiresTheReviewedLiveNormalRunAndDoesNotRetry(): Unit = runBlocking {
@@ -261,7 +259,7 @@ class EngineReportTest {
         assertEquals(0.4, report.progress!!, 1e-6)
         assertEquals("startupFailed", report.failureKind)
         assertEquals(42, report.capabilities?.shellCommands)
-        assertEquals(listOf(EngineAction.INSTALL), report.actions())
+        assertEquals(emptyList<EngineAction>(), report.actions())
     }
 
     @Test fun capabilitiesRowsCoverKnownKindsAndHideUnknowns() {

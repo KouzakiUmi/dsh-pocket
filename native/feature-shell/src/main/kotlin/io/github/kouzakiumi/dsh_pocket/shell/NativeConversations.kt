@@ -624,6 +624,8 @@ private fun HostDestinations(
                     ChatListContent(
                         visits = shell.visits, updates = shell.updates, botAlerts = botAlerts, memberBack = memberBack,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
+                        webHome = options.webHome,
+                        onSwitchWeb = { shell.change { interfaceMode(!options.webHome) } },
                         reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
                         onSettings = {
@@ -1377,7 +1379,7 @@ private fun ChatListContent(
     visits: VisitJournal, updates: PocketUpdates, botAlerts: BotAlerts?, memberBack: (() -> Unit)?,
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
-    simple: Boolean, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
+    simple: Boolean, webHome: Boolean, onSwitchWeb: () -> Unit, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
         else MaterialTheme.colorScheme.surface) {
@@ -1602,6 +1604,7 @@ private fun ChatListContent(
         // In-place external agent engine selection (agent_backend_state.dart key format). No inner
         // route is pushed; Back with the drawer open closes the drawer, Back to root chat stays put.
         val engineAppContext = LocalContext.current.applicationContext
+        val carrier = model.carrier
         val enginePrefs = remember { FlutterSharedPrefsStore(engineAppContext) }
         val hostKey = model.chatView?.hostId
         val enginePrefKey = remember(hostKey, model.hostKind) {
@@ -1622,8 +1625,8 @@ private fun ChatListContent(
         var liveAgentSessions by remember(carrier) {
             mutableStateOf(emptyList<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>())
         }
-        LaunchedEffect(agentSocket, engineDrawerShown) {
-            if (agentSocket == null || !engineDrawerShown) {
+        LaunchedEffect(agentSocket, engineDrawerShown, carrier) {
+            if (agentSocket == null || !engineDrawerShown || carrier == null) {
                 liveAgentSessions = emptyList()
                 return@LaunchedEffect
             }
@@ -1669,8 +1672,8 @@ private fun ChatListContent(
             onSwitchHost = { switchingHost = true }, onOpenLibrary = { navigate(LibraryRoute()) },
             onCalendar = { calendar = true }, todayPending = visits.value?.lit == false,
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
-            webMode = options.webHome,
-            onSwitchWeb = { model.change { interfaceMode(!options.webHome) } },
+            webMode = webHome,
+            onSwitchWeb = onSwitchWeb,
             onHostDetails = when {
                 model.managedLocal -> onEngine
                 model.remoteHost -> ({ networkDetails = true })

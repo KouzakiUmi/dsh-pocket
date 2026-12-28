@@ -32,6 +32,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference as Mode
+import kotlin.math.roundToInt
 
 /** Fixed 56dp top row with a centred 120dp step bar and optional leading key above
  * one scrolling column. Works with large text and a visible keyboard. */

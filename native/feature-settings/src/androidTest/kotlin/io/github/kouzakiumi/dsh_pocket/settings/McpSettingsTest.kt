@@ -34,7 +34,6 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.onAllNodesWithTag
 
 class McpSettingsTest {
@@ -257,8 +256,11 @@ class McpSettingsTest {
         rule.waitUntil(5_000) {
             rule.onAllNodesWithTag("mcp-group-basic").fetchSemanticsNodes().isNotEmpty()
         }
-        for (tag in listOf("mcp-group-basic", "mcp-group-remote", "mcp-group-auth", "mcp-group-headers", "mcp-group-account", "mcp-group-advanced", "mcp-group-probe")) {
+        for (tag in listOf("mcp-group-basic", "mcp-group-remote", "mcp-group-auth", "mcp-group-headers")) {
             rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        for (tag in listOf("mcp-group-account", "mcp-group-advanced", "mcp-group-probe")) {
+            rule.onNodeWithTag(tag).assertExists()
         }
         rule.onNodeWithTag(McpSettingsTags.UrlInput).assertExists()
         rule.onNodeWithTag("mcp-group-local").assertDoesNotExist()

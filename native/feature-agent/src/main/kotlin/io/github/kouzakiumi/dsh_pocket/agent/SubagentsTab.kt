@@ -138,9 +138,13 @@ internal fun SubagentSections(
         if (nodes.isNotEmpty()) item(key = "subagent-tree") {
             DshSettingsSection(Modifier.testTag("subagent-tree"), title = strings.botsSubagentCount(nodes.size.toLong())) {
                 nodes.forEach { node ->
-                    SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
-                        enabled = onOpenSubagent != null) {
-                        if (live && current()) latest.visited(node)?.let { onOpenSubagent?.invoke(it) }
+                    key(node.id, node.parent, node.mode) {
+                        var rowLive by remember { mutableStateOf(true) }
+                        DisposableEffect(Unit) { onDispose { rowLive = false } }
+                        SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
+                            enabled = onOpenSubagent != null) {
+                            if (rowLive && live && current()) latest.visited(node)?.let { onOpenSubagent?.invoke(it) }
+                        }
                     }
                 }
             }

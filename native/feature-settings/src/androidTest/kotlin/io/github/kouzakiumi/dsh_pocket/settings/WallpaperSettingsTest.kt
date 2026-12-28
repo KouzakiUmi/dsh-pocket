@@ -11,7 +11,6 @@ import org.junit.Rule
 import org.junit.Test
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.onNodeWithText
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleTitle

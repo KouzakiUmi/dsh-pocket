@@ -210,7 +210,7 @@ internal fun engineDetailText(report: EngineReport, strings: L10n, liveProgress:
     }
 }
 
-private val heroNumberUnitRegex = Regex(r"^([0-9][0-9.,:]*)(\s*)([^0-9\s.,:+\-].*)$")
+private val heroNumberUnitRegex = Regex("""^([0-9][0-9.,:]*)(\s*)([^0-9\s.,:+\-].*)$""")
 
 /** Flutter PageHero HeroStat regex: versions like 0.2.1-rc.2 or prefixed v0.2.1 stay whole. */
 internal fun heroNumberUnit(value: String): Pair<String, String>? {
@@ -568,7 +568,7 @@ internal fun EngineStatus(
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(heroTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
-                                overflow = TextOverflow.ellipsis, color = MaterialTheme.colorScheme.onSurface,
+                                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.semantics { heading() }.testTag("engine-hero-title"))
                             Spacer(Modifier.height(2.dp))
                             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = heroSubColor,
@@ -666,7 +666,7 @@ internal fun EngineStatus(
                     showChevron = false, onClick = ::refresh)
             }
         }
-        val current = report ?: return@DshSettingsScaffold
+        if (current == null) return@DshSettingsScaffold
         val capRows = (capabilities ?: current.capabilities)?.rows(strings).orEmpty()
         if (capRows.isNotEmpty()) item(key = "engine-capabilities") {
             DshSettingsSection(modifier = Modifier.testTag("engine-capabilities")) {

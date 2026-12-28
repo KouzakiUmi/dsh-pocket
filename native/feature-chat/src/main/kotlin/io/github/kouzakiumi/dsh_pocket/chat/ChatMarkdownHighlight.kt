@@ -101,7 +101,7 @@ private val grammars: Map<String, CodeGrammar> = mapOf(
             "abstract", "as", "assert", "asserts", "async", "await", "break", "case", "catch", "class",
             "const", "continue", "debugger", "declare", "default", "delete", "do", "else", "enum",
             "export", "extends", "finally", "for", "from", "function", "get", "if", "implements",
-            "import", "in", "instanceof", "is", "keyof", "let", "module", "namespace", "new", "of",
+            "import", "in", "instanceof", "interface", "is", "keyof", "let", "module", "namespace", "new", "of",
             "override", "private", "protected", "public", "readonly", "return", "satisfies", "set",
             "static", "super", "switch", "this", "throw", "try", "type", "typeof", "using", "var",
             "void", "while", "with", "yield",

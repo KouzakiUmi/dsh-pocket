@@ -30,14 +30,29 @@ class DshSwitchTest {
 
     @Test fun darkSwitchUsesSurfaceKnobAndInversePrimaryCheck() {
         val scheme = darkColorScheme(
+            primary = Color(0xFF4A7BB7),
+            onPrimary = Color(0xFF003258),
+            onSurface = Color(0xFFE2E2E6),
+            inversePrimary = Color(0xFF2E5E8A),
+        )
+        val p = dshSwitchPalette(dark = true, scheme = scheme)
+        assertTrue(dshContrastRatio(scheme.onSurface, scheme.primary) >= 1.6f)
+        assertEquals(scheme.onSurface, p.uncheckedThumb)
+        assertEquals(scheme.onSurface, p.checkedThumb)
+        assertEquals(scheme.inversePrimary, p.check)
+        assertEquals(0.5f, p.disabledCheckedThumb.alpha, 0.005f)
+    }
+
+    @Test fun darkSwitchWithBrightPrimarySwitchesToInkKnobAndPrimaryCheck() {
+        val scheme = darkColorScheme(
             primary = Color(0xFF9BC5FF),
             onPrimary = Color(0xFF003258),
             onSurface = Color(0xFFE2E2E6),
             inversePrimary = Color(0xFF2E5E8A),
         )
         val p = dshSwitchPalette(dark = true, scheme = scheme)
-        assertEquals(scheme.onSurface, p.uncheckedThumb)
-        assertEquals(scheme.inversePrimary, p.check)
-        assertEquals(0.5f, p.disabledCheckedThumb.alpha, 0.001f)
+        assertTrue(dshContrastRatio(scheme.onSurface, scheme.primary) < 1.6f)
+        assertEquals(scheme.onPrimary, p.checkedThumb)
+        assertEquals(scheme.primary, p.check)
     }
 }

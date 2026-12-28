@@ -19,7 +19,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -301,17 +300,19 @@ class DshThemeAndComponentsTest {
 
     @Test
     fun settingsScaffoldShowsLargeTitleThenRevealsCompactTitleOnScroll() {
+        val listState = androidx.compose.foundation.lazy.LazyListState()
         rule.setContent {
             DshTheme(darkTheme = false) {
-                DshSettingsScaffold(title = "Appearance") {
+                DshSettingsScaffold(title = "Appearance", listState = listState) {
                     item { DshSettingsSection { DshSettingsRow("Theme pack") } }
-                    item { DshSettingsSection { DshSettingsRow("Glass blur") } }
+                    items(25) { idx -> DshSettingsSection { DshSettingsRow("Row $idx") } }
                 }
             }
         }
         rule.onNodeWithText("Appearance").assertIsDisplayed()
         rule.onNodeWithTag("dsh-settings-compact-title").assertDoesNotExist()
-        rule.onNodeWithText("Theme pack").performScrollTo()
+        rule.runOnIdle { listState.requestScrollToItem(2) }
+        rule.waitForIdle()
         rule.onNodeWithTag("dsh-settings-compact-title").assertIsDisplayed()
     }
 

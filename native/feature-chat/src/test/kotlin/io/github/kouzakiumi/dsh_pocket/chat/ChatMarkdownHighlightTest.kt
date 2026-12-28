@@ -201,7 +201,7 @@ class ChatMarkdownHighlightTest {
         stream.render("val a = 12", "kotlin", null, false, closed = false, nowMs = expiry + 10L)
         stream.render("val a = 12", "kotlin", null, false, closed = false, nowMs = expiry + 20L)
         assertEquals("val a = 12", stream.shown.text)
-        assertEquals(12, stream.shown.length)
+        assertEquals("val a = 12".length, stream.shown.length)
     }
 
     @Test fun closingFenceDuringCooldownHighlightsImmediately() {

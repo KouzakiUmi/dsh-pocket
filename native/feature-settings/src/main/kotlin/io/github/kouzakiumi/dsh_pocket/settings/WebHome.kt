@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -128,15 +129,15 @@ internal fun WebViewport.layout(): String {
     val stage = "body>$lightbox,body>[data-document-portal]>$lightbox"
     val edges = "top:var(--dsh-app-inset-top)!important;bottom:var(--dsh-app-inset-bottom)!important;" +
         "left:var(--dsh-app-inset-left)!important;right:var(--dsh-app-inset-right)!important;height:auto!important"
-    val css = """:root{--dsh-app-inset-top:${webPx(layerTop)}px;--dsh-app-inset-bottom:${webPx(gesture)}px;
-        --dsh-app-inset-left:${webPx(left)}px;--dsh-app-inset-right:${webPx(right)}px;
-        --dsh-app-lead:${webPx(lead)}px;--dsh-app-lead-h:${webPx(leadHeight)}px;
-        --dsh-app-status:${webPx(statusVar)}px;--dsh-app-band:${webPx(band)}px;--dsh-app-frame-bottom:${webPx(frameBottom)}px;}
-        #root{position:fixed!important;top:${webPx(rootTop)}px!important;bottom:${webPx(rootBottom)}px!important;
-            left:${webPx(left)}px!important;right:${webPx(right)}px!important;
-            height:auto!important;min-height:0!important;margin:0!important}
-        html,body{overflow:hidden!important;overscroll-behavior:none!important}
-        $dialog{$edges}
+    val css = ":root{--dsh-app-inset-top:${webPx(layerTop)}px;--dsh-app-inset-bottom:${webPx(gesture)}px;" +
+        "--dsh-app-inset-left:${webPx(left)}px;--dsh-app-inset-right:${webPx(right)}px;" +
+        "--dsh-app-lead:${webPx(lead)}px;--dsh-app-lead-h:${webPx(leadHeight)}px;" +
+        "--dsh-app-status:${webPx(statusVar)}px;--dsh-app-band:${webPx(band)}px;--dsh-app-frame-bottom:${webPx(frameBottom)}px;}" +
+        "#root{position:fixed!important;top:${webPx(rootTop)}px!important;bottom:${webPx(rootBottom)}px!important;" +
+        "left:${webPx(left)}px!important;right:${webPx(right)}px!important;" +
+        "height:auto!important;min-height:0!important;margin:0!important}" +
+        "html,body{overflow:hidden!important;overscroll-behavior:none!important}" +
+        "$dialog{$edges}" + """
         [data-dsh-app-modal],$stage{$edges}
         $dialog>[role="dialog"]{max-height:100%}
         [data-dsh-app-modal]>[role="dialog"]{max-height:100%}
@@ -580,10 +581,11 @@ internal fun WebPage(
     // Only the platform-view bottom edge follows the IME animation target.
     val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val status = safe.getTop(density) / density.density
     val bottom = safe.getBottom(density) / density.density
-    val left = safe.getLeft(density) / density.density
-    val right = safe.getRight(density) / density.density
+    val left = safe.getLeft(density, layoutDirection) / density.density
+    val right = safe.getRight(density, layoutDirection) / density.density
     // MirroredSideInsets in Flutter mirrors max(left, right) onto both sides.
     val side = maxOf(left, right)
     val keyboard = (WindowInsets.imeAnimationTarget.getBottom(density) / density.density).coerceAtLeast(0f)

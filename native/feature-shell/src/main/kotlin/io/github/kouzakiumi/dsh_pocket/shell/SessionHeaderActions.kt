@@ -71,7 +71,7 @@ internal fun SessionHeaderAgents(
     }
     DisposableEffect(bridge) {
         onDispose {
-            if (bridge != null && bridge.composerBanners === currentBanners.value) {
+            if (bridge != null && bridge.composerBanners === currentBanners) {
                 bridge.composerBanners = null
             }
         }
