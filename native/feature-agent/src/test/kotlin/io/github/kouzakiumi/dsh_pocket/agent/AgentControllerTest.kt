@@ -186,6 +186,37 @@ class AgentControllerTest {
         assertEquals(0, ops("api-key-remove"))
     }
 
+    @Test fun piEndpointEditsPreserveValidPicksAndOnlyRetireTheDeletedProvidersChoices(): Unit = runBlocking {
+        val key = "agent_defaults.ssh.office.acp:pi"
+        val other = "agent_defaults.local.local.acp:pi"
+        val original = """{"model":"dsh-go-id/a","effort":"high","mode":"ask","images":true,
+            "models":[{"id":"dsh-go-id/a"},{"id":"dsh-go-id/b"},{"id":"dsh-go-id2/f"}]}"""
+        val records = mutableMapOf(key to original, other to original)
+        val defaults = AgentModeDefaults("ssh.office", records::get, { k, v -> records[k] = v; true }, Dispatchers.Unconfined)
+        fun prefs() = Json.parseToJsonElement(records.getValue(key)).jsonObject
+        fun endpoint(models: String) = """{"backend":"acp:pi","keys":[{"id":"id","name":"work","model":"$models"}]}"""
+        replies["api-keys"] = { endpoint("a,b") }
+        replies["api-key-save"] = { endpoint("a,c") }
+        replies["api-key-remove"] = { """{"backend":"acp:pi","keys":[]}""" }
+        val store = AgentKeyStore(channel, "acp:pi", defaults) { true }
+        val saved = store.save(store.load(), "work", "https://example.org/v1", "test", "a,c", "openai-responses")
+        assertEquals("dsh-go-id/a", prefs()["model"]!!.jsonPrimitive.content)
+        assertNull(prefs()["effort"])
+        assertEquals(Json.parseToJsonElement("""[{"id":"dsh-go-id/a"},{"id":"dsh-go-id2/f"}]"""), prefs()["models"])
+        store.remove(saved, saved.rows.single())
+        assertNull(prefs()["model"])
+        assertEquals("ask", prefs()["mode"]!!.jsonPrimitive.content)
+        assertEquals("true", prefs()["images"]!!.jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement("""[{"id":"dsh-go-id2/f"}]"""), prefs()["models"])
+        assertEquals(original, records[other])
+        records[key] = original
+        assertFalse(defaults.reconcilePi("dsh-go-id", emptySet(), emptySet()) { false })
+        assertEquals(original, records[key])
+        assertTrue(defaults.reconcilePi("dsh-go-id2", emptySet(), emptySet()) { true })
+        assertEquals("high", prefs()["effort"]!!.jsonPrimitive.content)
+        assertEquals("dsh-go-id/a", prefs()["model"]!!.jsonPrimitive.content)
+    }
+
     @Test fun apiKeyTargetRulesAndPiModelRequirementsAreEnforcedBeforeSaving() = runBlocking {
         val pi = AgentKeyStore(channel, "acp:pi") { true }
         replies["api-keys"] = { """{"backend":"acp:pi","keys":[]}""" }

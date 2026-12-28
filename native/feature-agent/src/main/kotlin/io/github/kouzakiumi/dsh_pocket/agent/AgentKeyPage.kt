@@ -22,23 +22,24 @@ import kotlinx.coroutines.*
 
 @Composable
 fun AgentKeyPage(
-    channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean, back: () -> Unit,
+    channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean,
+    defaults: AgentModeDefaults? = null, back: () -> Unit,
 ) {
     // Do not reuse a dialog, draft or read result after navigation to another Host or backend.
-    key(channel, backend) {
+    key(channel, backend, defaults) {
         val active by rememberUpdatedState(current)
-        AgentKeyList(channel, backend, s, current = { active() }, back = back)
+        AgentKeyList(channel, backend, s, defaults, current = { active() }, back = back)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentKeyList(
-    channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean, back: () -> Unit,
+    channel: AgentChannel, backend: String, s: L10n, defaults: AgentModeDefaults?, current: () -> Boolean, back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    val store = remember(channel, backend) { AgentKeyStore(channel, backend) { scope.isActive && current() } }
+    val store = remember(channel, backend) { AgentKeyStore(channel, backend, defaults) { scope.isActive && current() } }
     val endpoint = backend == "acp:pi"
     val backendName = when (backend) {
         "claude" -> "Claude Code"

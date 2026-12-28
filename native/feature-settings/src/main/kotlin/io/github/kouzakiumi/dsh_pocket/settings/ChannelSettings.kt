@@ -47,11 +47,13 @@ fun ChannelSettings(carrier: DshCarrier, strings: L10n, backend: String?, onBack
 fun ChannelSettings(
     carrier: DshCarrier, strings: L10n, backend: String?, onBack: () -> Unit,
     engine: DshCarrier?, localKeys: SecretStore? = null, workOnly: Boolean = false,
+    piModelsChanged: (suspend (String, Set<String>, Set<String>) -> Unit)? = null,
     current: () -> Boolean = { true }, onConfigurationChanged: () -> Unit = {},
 ) {
     key(EngineOwner(carrier), backend, engine?.let(::EngineOwner), localKeys, workOnly) {
         val live by rememberUpdatedState(current)
         val changed by rememberUpdatedState(onConfigurationChanged)
+        val piChanged by rememberUpdatedState(piModelsChanged)
         val context = LocalContext.current.applicationContext
         val channel = remember { AgentSocketChannel(carrier) }
         DisposableEffect(channel) {
@@ -62,7 +64,9 @@ fun ChannelSettings(
                 listOf("settings/describe", "settings/mutate", "credentials/describe", "credentials/set").all(host::allowsEndpoint)
             }?.let { ChannelProviders(it, localKeys?.let(::DeviceProviderKeys), workOnly, { live() }, { changed() }) }
             val issuer = if (localKeys != null && engine != null) LocalChannelCredentials(context.filesDir) else null
-            ModelRoutes(channel, issuer, links, current = { live() })
+            ModelRoutes(channel, issuer, links, piModelsChanged = { provider, offered, offOnly ->
+                piChanged?.invoke(provider, offered, offOnly)
+            }, current = { live() })
         }
         ModelRouteList(routes, strings, backend, onBack)
     }

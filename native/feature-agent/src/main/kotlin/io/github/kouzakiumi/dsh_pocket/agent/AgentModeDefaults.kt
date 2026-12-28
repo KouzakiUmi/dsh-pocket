@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -68,6 +69,40 @@ class AgentModeDefaults internal constructor(
                 false
             }
         }
+
+    /** Hive also consumes the model and reasoning fields of this exact host's Pi record. */
+    suspend fun reconcilePi(
+        provider: String, retained: Set<String>, offOnly: Set<String>, current: () -> Boolean,
+    ): Boolean = serial.withLock {
+        val backend = "acp:pi"
+        if (!supports(backend) || !current() || provider.isBlank() || '/' in provider) return@withLock false
+        try {
+            val latest = withContext(io) { record(backend) }
+            fun JsonObject.id(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun unavailable(id: String?) = id != null && id.startsWith("$provider/") && id !in retained
+            val choice = latest.id("model")
+            val next = latest.toMutableMap()
+            if (unavailable(choice)) next.remove("model")
+            if (unavailable(choice) || (choice != null && choice.startsWith("$provider/") &&
+                    choice in offOnly && latest.id("effort") != "off")) {
+                next.remove("effort")
+                next.remove("efforts")
+            }
+            (latest["models"] as? JsonArray)?.let { rows ->
+                next["models"] = JsonArray(rows.filterNot { unavailable((it as? JsonObject)?.id("id")) })
+            }
+            if (next == latest) return@withLock true
+            if (!current()) return@withLock false
+            withContext(io) {
+                record(backend) == latest && write("agent_defaults.$hostKey.$backend", JsonObject(next).toString())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Never overwrite unreadable preferences or turn a local failure into another Host write.
+            false
+        }
+    }
 
     private companion object {
         // A new route can open another conversation before the previous preference commit returns.

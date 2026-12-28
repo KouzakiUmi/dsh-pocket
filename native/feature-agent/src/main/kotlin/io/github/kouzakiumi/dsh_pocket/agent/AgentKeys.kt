@@ -58,6 +58,7 @@ internal class AgentKeys(data: JsonObject) {
         val id = row.text("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         AgentKeyRow(id, row.text("name")?.takeIf { it.isNotBlank() } ?: id, row)
     }
+    val complete = (data["keys"] as? JsonArray)?.size == rows.size && rows.distinctBy { it.id }.size == rows.size
     fun owns(row: AgentKeyRow) = rows.singleOrNull { it.id == row.id } === row
     val activeRow get() = rows.singleOrNull { it.id == active }
     fun hasActiveKey() = activeRow != null
@@ -65,7 +66,8 @@ internal class AgentKeys(data: JsonObject) {
 
 /** Backend-scoped API keys are managed only by the authenticated Host. */
 internal class AgentKeyStore(
-    private val channel: AgentChannel, private val backend: String, private val current: () -> Boolean,
+    private val channel: AgentChannel, private val backend: String,
+    private val defaults: AgentModeDefaults? = null, private val current: () -> Boolean,
 ) {
     private var snapshot: AgentKeys? = null
     private var busy = false
@@ -94,7 +96,11 @@ internal class AgentKeyStore(
 
     suspend fun remove(keys: AgentKeys, row: AgentKeyRow): AgentKeys {
         check(snapshot === keys && keys.owns(row))
-        return request("api-key-remove") { put("keyId", row.id) }
+        val result = request("api-key-remove") { put("keyId", row.id) }
+        if (backend == "acp:pi" && result.complete && result.rows.none { it.id == row.id }) {
+            defaults?.reconcilePi("dsh-go-${row.id}", emptySet(), emptySet()) { snapshot === result && current() }
+        }
+        return result
     }
 
     suspend fun save(
@@ -112,7 +118,7 @@ internal class AgentKeyStore(
         if (endpoint) require(model.split(',').any { it.isNotBlank() } && api in endpointProtocols)
         val label = agentKeyName(name, base, keyOnly)
         require(label.isNotEmpty())
-        return request("api-key-save") {
+        val result = request("api-key-save") {
             put("name", label)
             put("key", key)
             if (!keyOnly) {
@@ -121,5 +127,16 @@ internal class AgentKeyStore(
                 if (endpoint) put("api", api)
             }
         }
+        if (endpoint && keys.complete && result.complete) {
+            fun ids(raw: String) = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            val saved = result.rows.singleOrNull { it.name == label && ids(it.model) == ids(model) }
+            val previous = keys.rows.singleOrNull { it.id == saved?.id }
+            if (saved != null && previous != null) {
+                val provider = "dsh-go-${saved.id}"
+                val keep = ids(saved.model).mapTo(mutableSetOf()) { "$provider/$it" }
+                defaults?.reconcilePi(provider, keep, keep) { snapshot === result && current() }
+            }
+        }
+        return result
     }
 }
