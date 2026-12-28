@@ -273,6 +273,8 @@ data class AgentSessionCapabilities(
     val rewind: Boolean = false,
     /** False while the backend has yet to report its command list or a read failed. */
     val commandsDeclared: Boolean = commands.isNotEmpty(),
+    /** Only an explicit pending response permits a follow-up read on open. Older Hosts may omit the inventory. */
+    val commandsPending: Boolean = false,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {
@@ -295,6 +297,7 @@ data class AgentSessionCapabilities(
                 efforts = effort.agentArray("levels").map { AgentOption.fromJson(it) },
                 commands = commands.orEmpty(),
                 commandsDeclared = commands != null,
+                commandsPending = map.agentBoolean("commandsDeclared") == false,
                 compact = flag("compact"),
                 init = flag("init"),
                 context = flag("context"),
