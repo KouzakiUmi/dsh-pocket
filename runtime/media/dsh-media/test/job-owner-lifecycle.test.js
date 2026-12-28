@@ -55,7 +55,7 @@ async function fixture(t, generate = async () => value) {
     const session = legacySession ? Session.create(id)
       : Session.fromData(await ctx.sessionData.create(id), { mode: 'create' });
     const agent = { id: session.id, session, ctx: ownerCtx };
-    if (legacySession) {
+    if (typeof ownerCtx.agents.register !== 'function') {
       const detach = ctx.agents.enter(agent, undefined);
       ownerCtx.effect(() => detach);
     } else await ownerCtx.agents.register(agent);

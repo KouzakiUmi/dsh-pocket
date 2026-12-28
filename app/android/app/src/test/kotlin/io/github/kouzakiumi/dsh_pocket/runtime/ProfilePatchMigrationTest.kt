@@ -111,6 +111,22 @@ class ProfilePatchMigrationTest {
         )
     }
 
+    @Test fun keepsPtcLimitsWhenRemovingLegacyExecutionModes() {
+        val before = """
+            - id: ptc-runtime
+              config:
+                executionMode: vm-script
+                scriptPersistence: true
+                replScoped: false
+                timeoutMs: 5000
+        """.trimIndent() + "\n"
+
+        val result = ProfilePatchMigration.migrateText(before)
+        assertEquals(listOf("ptc-runtime.executionMode", "ptc-runtime.scriptPersistence", "ptc-runtime.replScoped"), result.removed)
+        assertEquals("- id: ptc-runtime\n  config:\n    timeoutMs: 5000\n", result.text)
+        assertFalse(ProfilePatchMigration.migrateText(result.text).changed)
+    }
+
     @Test fun stripsToolsAndSessionControllerDeprecatedKeys() {
         val before = """
             - id: tools

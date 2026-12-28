@@ -176,7 +176,7 @@ for (const mode of ['shim', 'direct']) {
     assert.equal(await readFile(f.manifestPath, 'utf8'), '{broken');
   });
 
-  test(`${mode}: strips removed 0.2.x z.never config keys while keeping user settings and !!js tags`, async t => {
+  test(`${mode}: strips removed profile keys while keeping user settings and !!js tags`, async t => {
     const f = await fixture(t, mode, { dsh: { profile: { bundles: [...PROFILE_TEMPLATES.web.bundles, bundle] } } });
     const webPatch = join(dirname(f.manifestPath), 'cordis.patch.yml');
     const homePatch = join(dirname(dirname(dirname(f.manifestPath))), 'cordis.patch.yml');
@@ -190,6 +190,12 @@ for (const mode of ['shim', 'direct']) {
       '  config:',
       '    agents: []',
       '    maxParallelToolCalls: 20',
+      '- id: ptc-runtime',
+      '  config:',
+      '    executionMode: per-call',
+      '    scriptPersistence: false',
+      '    replScoped: false',
+      '    maxPendingCalls: 32',
       '- id: tools',
       '  config:',
       '    mode: native',
@@ -202,6 +208,8 @@ for (const mode of ['shim', 'direct']) {
     assert.match(afterWeb, /# keep user comment/);
     assert.match(afterWeb, /!!js/);
     assert.match(afterWeb, /maxParallelToolCalls: 20/);
+    assert.match(afterWeb, /maxPendingCalls: 32/);
+    assert.doesNotMatch(afterWeb, /executionMode|scriptPersistence|replScoped/);
     assert.doesNotMatch(afterWeb, /\bagents:/);
     assert.doesNotMatch(afterWeb, /\bmode: native/);
     assert.equal((await stat(webPatch)).mode & 0o777, 0o640);

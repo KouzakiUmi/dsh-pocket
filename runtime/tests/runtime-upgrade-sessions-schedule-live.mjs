@@ -1,5 +1,5 @@
-// Actual released rc1/0.3 npm implementations and temporary on-disk data.
-// DSH_OLD_PREFIX=<0.2.2-rc.1> DSH_PREFIX=<patched 0.3.0-rc.1> node --test runtime/tests/runtime-upgrade-sessions-schedule-live.mjs
+// Actual released 0.2, 0.3 and 0.4 npm implementations and temporary on-disk data.
+// DSH_OLD_PREFIX=<0.2.2-rc.1, 0.3.0-rc.2 or 0.3.0-rc.4> DSH_PREFIX=<patched 0.4.0-rc.1> node --test runtime/tests/runtime-upgrade-sessions-schedule-live.mjs
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,8 +10,16 @@ import test from 'node:test';
 if (!process.env.DSH_OLD_PREFIX || !process.env.DSH_PREFIX) throw Error('Set DSH_OLD_PREFIX and DSH_PREFIX to isolated patched release prefixes');
 const loadFrom = prefix => name => import(pathToFileURL(join(resolve(prefix), 'node_modules/@deepseek-ai', name, 'lib/index.js')));
 const oldLoad = loadFrom(process.env.DSH_OLD_PREFIX), newLoad = loadFrom(process.env.DSH_PREFIX);
-for (const [prefix, version] of [[process.env.DSH_OLD_PREFIX, '0.2.2-rc.1'], [process.env.DSH_PREFIX, '0.3.0-rc.1']]) {
-  assert.equal(JSON.parse(await readFile(join(resolve(prefix), 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version, version);
+const version = async prefix => JSON.parse(await readFile(join(resolve(prefix), 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version;
+const oldVersion = await version(process.env.DSH_OLD_PREFIX);
+assert.ok(['0.2.2-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(oldVersion));
+assert.equal(await version(process.env.DSH_PREFIX), '0.4.0-rc.1');
+
+async function createOldSession(ctx, id) {
+  if (oldVersion === '0.2.2-rc.1') return (await oldLoad('dsh-session')).Session.create(id);
+  const { installMemorySessions, createSession } = await import('./fixtures/session-fixture.mjs');
+  await installMemorySessions(ctx, oldLoad);
+  return createSession(ctx, id);
 }
 
 async function openRuntime(load, root, compression = 'none') {
@@ -40,26 +48,33 @@ function scheduleService(runtime, domain, agent) {
     agents: new Map([[agent.id, agent]]),
     sessionPersistence: runtime.ctx.sessionPersistence,
     sessionController: { resolveAgent: async () => ({ agent }) },
-    get() {},
+    get(name) {
+      if (name !== 'userQuestions') return;
+      return { async ask({ purpose, questions: [question] }) {
+        assert.equal(purpose, 'schedule-authorization');
+        assert.match(question.question, /Persisted by previous kernel schedule/);
+        assert.equal(question.options[0].label, '授权 / Authorize');
+        return { answers: [{ id: question.id, selected: [question.options[0].label] }] };
+      } };
+    },
   };
   Object.defineProperty(service, 'ctx', { value: ctx });
   Object.assign(service, {
-    chain: Promise.resolve(), stopping: false,
+    chain: Promise.resolve(), stopping: false, dshGoAuthorizationAbort: new AbortController(),
     getDomain: async () => domain, emitChanged() {}, queueNotification() {},
     runtime: { requestDrive() {}, deliveryFloorEnd() {}, isExecutionActive() { return false; } },
   });
   return service;
 }
 
-test('actual rc1 session and schedule continue on 0.3 SessionData and remain readable for ordinary v4/v2 rollback', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-rc1-to-030-'));
+test(`0.4 continues ${oldVersion} sessions and schedules, with rollback for v4 events but not v3 schedules`, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-rc1-to-040-'));
   const opened = [];
   t.after(async () => { for (const runtime of opened.reverse()) await runtime.close(); await rm(root, { recursive: true, force: true }); });
   const old = await openRuntime(oldLoad, root); opened.push(old);
-  const { Session } = await oldLoad('dsh-session');
   const { createUserMessage: oldMessage } = await oldLoad('dsh-llm');
-  const session = Session.create('upgrade-session');
-  session.append('user/message', oldMessage({ content: [{ type: 'text', text: 'Persisted by actual rc1' }], source: { kind: 'user', rpcId: 'old-request' } }), { surfaceOp: 'append' });
+  const session = await createOldSession(old.ctx, 'upgrade-session');
+  session.append('user/message', oldMessage({ content: [{ type: 'text', text: 'Persisted by previous kernel' }], source: { kind: 'user', rpcId: 'old-request' } }), { surfaceOp: 'append' });
   session.append('model/selection', { provider: 'test-provider', model: 'old-model' });
   const writer = await old.ctx.sessionPersistence.create(session.header);
   await writer.append(session.snapshotEvents());
@@ -67,7 +82,7 @@ test('actual rc1 session and schedule continue on 0.3 SessionData and remain rea
   const domain = await old.facility.open(old.scheduleDomain);
   const agent = { id: session.id, options: {}, session };
   const service = scheduleService(old, domain, agent);
-  const original = await service.create({ title: 'Upgrade task', prompt: 'Persisted by actual rc1 schedule',
+  const original = await service.create({ title: 'Upgrade task', prompt: 'Persisted by previous kernel schedule',
     timing: { kind: 'every', every_seconds: 3600 }, target: { kind: 'session', sessionId: session.id },
   }, session.id, new AbortController().signal);
   const originalTask = structuredClone(domain.table('tasks').get(original.id));
@@ -90,9 +105,9 @@ test('actual rc1 session and schedule continue on 0.3 SessionData and remain rea
   assert.equal(await readFile(schedulePath, 'utf8'), oldSchedule, 'read-only opening does not rewrite the old schedule');
   assert.deepEqual(await readFile(sessionPath), oldSession, 'read-only opening does not rewrite the old session');
   const upgradedService = scheduleService(current, upgradedDomain, agent);
-  const updated = await upgradedService.remoteEdit({ id: original.id, action: 'update', patch: { prompt: 'Continued by actual 0.3 schedule' } }, new AbortController().signal);
-  assert.equal(updated.prompt, 'Continued by actual 0.3 schedule');
-  assert.equal(JSON.parse(await readFile(schedulePath, 'utf8')).unit.version, 2);
+  const updated = await upgradedService.remoteEdit({ id: original.id, action: 'update', patch: { prompt: 'Continued by actual 0.4 schedule' } }, new AbortController().signal);
+  assert.equal(updated.prompt, 'Continued by actual 0.4 schedule');
+  assert.equal(JSON.parse(await readFile(schedulePath, 'utf8')).unit.version, 3);
   const { Session: CurrentSession } = await newLoad('dsh-session-store');
   const { PersistedSessionDataService } = await newLoad('dsh-session-data-persisted');
   const { SessionProjectionRegistry } = await newLoad('dsh-session-projection');
@@ -108,7 +123,7 @@ test('actual rc1 session and schedule continue on 0.3 SessionData and remain rea
     resumed.append('model/selection', { provider: 'test-provider', model: 'new-model' });
     const { createUserMessage } = await newLoad('dsh-llm');
     resumed.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'Continued by actual 0.3' }], source: { kind: 'user', rpcId: 'new-request' },
+      content: [{ type: 'text', text: 'Continued by actual 0.4' }], source: { kind: 'user', rpcId: 'new-request' },
     }), { surfaceOp: 'append' });
     assert.equal(projection.stateOf(resumed).pending.model, 'new-model');
     await data.flush();
@@ -119,9 +134,12 @@ test('actual rc1 session and schedule continue on 0.3 SessionData and remain rea
   const rollback = await openRuntime(oldLoad, root); opened.push(rollback);
   const rollbackReader = await rollback.ctx.sessionPersistence.open(session.id, 'read');
   const rollbackSession = await rollbackReader.read(); await rollbackReader.close();
-  assert.deepEqual(rollbackSession.events, expected, 'ordinary v4 events written through SessionData remain readable by rc1');
-  const rollbackDomain = await rollback.facility.open(rollback.scheduleDomain);
-  assert.equal(rollbackDomain.table('tasks').get(original.id).record.prompt, 'Continued by actual 0.3 schedule');
+  assert.deepEqual(rollbackSession.events, expected, 'ordinary v4 events written through SessionData remain readable by the previous kernel');
+  await assert.rejects(rollback.facility.open(rollback.scheduleDomain), { code: 'version-mismatch' });
+  await rollback.close();
+  const reopened = await openRuntime(newLoad, root); opened.push(reopened);
+  const latest = await reopened.facility.open(reopened.scheduleDomain);
+  assert.equal(latest.table('tasks').get(original.id).record.prompt, updated.prompt);
 });
 
 for (const compression of ['none', 'zstd']) {
@@ -134,9 +152,8 @@ for (const compression of ['none', 'zstd']) {
     });
     const old = await openRuntime(oldLoad, root, compression);
     t.after(() => old.close());
-    const { Session } = await oldLoad('dsh-session');
     const { createUserMessage } = await oldLoad('dsh-llm');
-    const session = Session.create(`old-${compression}`);
+    const session = await createOldSession(old.ctx, `old-${compression}`);
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Old JSONL history' }], source: { kind: 'user', rpcId: 'old' },
     }), { surfaceOp: 'append' });

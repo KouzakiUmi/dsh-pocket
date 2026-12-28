@@ -49,7 +49,7 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
     for (const [name, config] of [
       ['dsh-subprocess-local', {}], ['dsh-sandbox-local', {}],
       ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root }],
-      ['dsh-ptc-runtime-node', { executionMode: 'per-call' }], ['dsh-tool-registry-ptc', {}],
+      ['dsh-ptc-runtime-node', {}], ['dsh-tool-registry-ptc', {}],
     ]) {
       const plugin = await load(name);
       await ctx.plugin(plugin.default ?? plugin, config).await();
@@ -145,6 +145,8 @@ test('a completed phone turn with its actual goal and final answer requests a dr
     [tool('mcp__phone__tap')],
     [{ type: 'text', text: finalAnswer }],
   ] });
+  const seen = [];
+  f.ctx.on('llm/stream', (request, next) => { seen.push(request.sessionId); return next(); });
   await f.send(goal);
   await until(() => f.calls.some(call => call.op === 'finish'));
   const finishes = f.calls.filter(call => call.op === 'finish');
@@ -162,6 +164,9 @@ test('a completed phone turn with its actual goal and final answer requests a dr
   const auxiliary = f.requests.filter(request => request.sessionId === undefined);
   assert.equal(main.length, 2);
   assert.equal(auxiliary.length, 1);
+  assert.deepEqual(seen, [f.agent.session.id, f.agent.session.id]);
+  assert.equal(auxiliary[0].tools, undefined);
+  assert.equal(auxiliary[0].maxTokens, 3000);
   assert.deepEqual(JSON.parse(auxiliary[0].messages[0].content[0].text), { goal, finalAnswer });
   assert.equal(f.calls.filter(call => call.op === 'finish').length, 1);
   assert(!JSON.stringify(f.calls).includes(goal));

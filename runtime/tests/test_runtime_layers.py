@@ -179,7 +179,7 @@ class LayerPackaging(unittest.TestCase):
             path.write_text(relative)
         (packages / 'dsh-cua-macos').symlink_to('dsh-office-kit')
         dependencies = {'@deepseek-ai/' + name: '0.4.0-rc.1' for name in desktop | {'dsh-cua-macos'}}
-        kept_dependencies = {'@deepseek-ai/dsh-office-kit': '0.4.0-rc.1', '@deepseek-ai/dsh-cua': '0.4.0-rc.1'}
+        kept_dependencies = {'@deepseek-ai/dsh-office-kit': '0.4.0-rc.1'}
         manifest = packages / 'dsh/package.json'
         manifest.parent.mkdir()
         manifest.write_text(json.dumps({'dependencies': {**dependencies, **kept_dependencies}}))
