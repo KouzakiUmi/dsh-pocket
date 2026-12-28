@@ -62,6 +62,7 @@ private fun WorktreeAction.label(s: L10n) = when (this) {
     WorktreeAction.Leave -> s.worktreeLeave
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorktreeSheet(client: WorktreeClient, s: L10n, close: () -> Unit) {
     val host = client.host
