@@ -836,6 +836,8 @@ class AgentScreenTest {
         compose.runOnIdle { state = state.copy(chat = chat().copy(cwd = "/work/project")) }
         compose.onNodeWithTag("chat-title-pill").performClick()
         compose.onNodeWithTag(AgentTags.Details).assertExists()
+        compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
+        compose.onNodeWithTag("agent-overview-location").performScrollTo().performClick()
         compose.onNodeWithText("/work/project").assertExists()
     }
 
