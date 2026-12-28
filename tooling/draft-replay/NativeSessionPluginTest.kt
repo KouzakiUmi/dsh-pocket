@@ -351,10 +351,11 @@ class NativeSessionPluginTest {
                 }
                 val result = call("history", request)
                 val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals("/api/session/page", http.path)
+                assertEquals("/api/session/events", http.path)
                 assertEquals("127.0.0.1:8080", http.getHeader("Host"))
                 assertEquals("dsh-auth-test=temporary", http.getHeader("Cookie"))
                 val body = JSONObject(http.body.readUtf8())
+                assertEquals("session/events", body.getString("method"))
                 val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                 assertEquals("a", wire.getJSONObject("address").getString("sessionId"))
                 if (lookup) {
@@ -597,13 +598,24 @@ class NativeSessionPluginTest {
             return MockResponse().setBody(reply.toString())
         }
 
-        fun read(args: Map<String, Any?>, seqs: List<Int>, more: Boolean = false): Result {
+        fun read(args: Map<String, Any?>, seqs: List<Int>, more: Boolean = false, legacy: Boolean = false): Result {
             val result = call("history", args)
             val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-            assertEquals("/api/session/page", http.path)
+            assertEquals("/api/session/events", http.path)
             assertEquals("127.0.0.1:8080", http.getHeader("Host"))
             assertEquals("dsh-auth-test=temporary", http.getHeader("Cookie"))
             val body = JSONObject(http.body.readUtf8())
+            assertEquals("session/events", body.getString("method"))
+            if (legacy) {
+                server.enqueue(MockResponse().setResponseCode(404))
+                val fallback = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/api/session/page", fallback.path)
+                assertEquals(http.getHeader("Cookie"), fallback.getHeader("Cookie"))
+                val old = JSONObject(fallback.body.readUtf8())
+                assertEquals("session/page", old.getString("method"))
+                assertEquals(body.getString("rpcId"), old.getString("rpcId"))
+                assertEquals(body.getJSONObject("payload").toString(), old.getJSONObject("payload").toString())
+            }
             val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
             if (args["receiptLookup"] == true) {
                 assertEquals(setOf("address", "throughSeq", "beforeSeq", "maxMessages"), wire.keys().asSequence().toSet())
@@ -651,7 +663,7 @@ class NativeSessionPluginTest {
         assertEquals("history_unavailable", future.code)
         for ((before, through) in listOf(1 to 0, 4 to 3)) {
             val args = receipt + mapOf("beforeSeq" to before, "throughSeq" to through)
-            assertEquals(1, read(args, emptyList()).successes)
+            assertEquals(1, read(args, emptyList(), legacy = before == 1).successes)
         }
         assertEquals(1, read(page + ("receiptLookup" to false), emptyList()).successes)
     }
