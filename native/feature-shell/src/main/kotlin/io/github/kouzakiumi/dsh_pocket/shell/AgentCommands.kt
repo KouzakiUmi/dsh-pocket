@@ -192,8 +192,9 @@ internal class AgentCommandPalette(
         }
         val commands = withAgentAlias(strings, catalog, query)
         // Identical rows in the next session must not inherit a pending click or keyboard selection.
-        androidx.compose.runtime.key(field, chat.draftKey, chat.activity.attachment, chat.activity.inputTurn, chat.activity.visit, commands) {
-            val listing = rememberCoroutineScope()
+        androidx.compose.runtime.key(field, chat.draftKey, chat.activity.attachment, chat.activity.inputTurn, chat.activity.visit) {
+            // Preserve the selected command on a live catalog update, but retire the old callbacks.
+            val listing = androidx.compose.runtime.key(commands) { rememberCoroutineScope() }
             ComposerCandidates(picker, model, null, field, strings, query, commands, true,
                 agentCurrent = { listing.isActive && active() && current() }) { name ->
                 val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates

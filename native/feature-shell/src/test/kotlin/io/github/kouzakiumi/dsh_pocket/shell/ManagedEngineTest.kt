@@ -412,6 +412,7 @@ class ManagedEngineTest {
         assertFalse(model.firstLogin)
         val original = checkNotNull(model.carrier)
         val firstId = model.loginIdentity
+        val originalHints = checkNotNull(model.agentCommandInventory)
         model.foreground(false)
         assertTrue(model.agentOnly)
         assertNull(model.localOrigin)
@@ -421,15 +422,18 @@ class ManagedEngineTest {
         assertTrue(model.loginFailed)
         assertSame(original, model.carrier)
         assertEquals(firstId, model.loginIdentity)
+        assertSame(originalHints, model.agentCommandInventory)
         assertTrue(model.connectRemote(original) { login() })
         settled(2)
         assertFalse(model.loginFailed)
         assertNotSame(original, model.carrier)
         assertNotEquals(firstId, model.loginIdentity)
+        assertNotSame(originalHints, checkNotNull(model.agentCommandInventory))
         assertFalse(model.connectRemote(original) { error("late completion") })
         model.disconnect()
         settled(3)
         assertFalse(model.connected)
+        assertNull(model.agentCommandInventory)
         assertFalse(model.firstLogin)
     }
 
