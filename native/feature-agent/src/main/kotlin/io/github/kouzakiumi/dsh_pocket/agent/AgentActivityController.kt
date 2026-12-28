@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHandoff
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSubagentPage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -259,8 +260,13 @@ class AgentActivityController internal constructor(
             it.timeline.usage.revision == shown.timeline.usage.revision
     }) { operations.contextUsage(it, full = true) }
 
-    internal suspend fun inventory(shown: AgentChat): AgentInventory? = read(shown, { true }) {
-        AgentInventory(it, shown.activity.attachment, operations.inventory(it))
+    internal suspend fun inventory(shown: AgentChat): AgentInventory? = read(shown, {
+        it.activity.attachment === shown.activity.attachment
+    }) { key ->
+        val data = readWhenReady({ current(shown)?.activity?.attachment === shown.activity.attachment }) {
+            operations.inventory(key)
+        }
+        AgentInventory(key, shown.activity.attachment, data)
     }
 
     internal suspend fun server(
