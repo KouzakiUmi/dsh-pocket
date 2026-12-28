@@ -186,10 +186,54 @@ class NativeChatDeviceTest {
         exercise(port)
     }
 
+    private class AgentPickerHost {
+        val hostId = "pickerFixture"
+        val key = "claude/fixture-session"
+        val calls = LinkedBlockingQueue<JSONObject>()
+        val status = LinkedBlockingQueue<JSONObject>()
+        val opens = LinkedBlockingQueue<JSONObject>()
+        val watches = LinkedBlockingQueue<String>()
+
+        fun call(request: JSONObject): JSONObject {
+            calls.add(request)
+            val result = when (request.getString("op")) {
+                // Keep reporting missing even on the fresh probe just before opening. Only
+                // an explicit Use anyway on the active login page can authorize this open.
+                "list" -> JSONObject().put("backends", JSONArray()
+                    .put(JSONObject().put("id", "codex").put("label", "Fixture Codex")
+                        .put("installed", true).put("auth", "ok"))
+                    .put(JSONObject().put("id", "claude").put("label", "Fixture Claude")
+                        .put("installed", true).put("auth", "missing"))).put("live", JSONArray())
+                "auth" -> if (request.optString("action") == "status") {
+                    status.add(request)
+                    JSONObject().put("backend", "claude").put("auth", "missing").put("login", true)
+                } else null
+                "settings" -> JSONObject().put("idleMinutes", 10).put("maxLive", 2)
+                "channels" -> JSONObject().put("channels", JSONArray()).put("targets", JSONArray())
+                "commands" -> JSONObject().put("commands", JSONArray())
+                "open" -> {
+                    opens.add(request)
+                    JSONObject().put("key", key)
+                }
+                else -> null
+            }
+            return if (result != null) JSONObject().put("ok", true).put("result", result)
+            else JSONObject().put("ok", false).put("error", JSONObject().put("code", "unsupported"))
+        }
+
+        fun watch(request: JSONObject): JSONObject {
+            watches.add(request.getString("key"))
+            return JSONObject().put("key", key).put("backendId", "claude").put("sessionId", "fixture-session")
+                .put("cwd", "/root/workspace").put("status", "idle").put("title", "Controlled chat")
+                .put("capabilities", JSONObject()).put("events", JSONArray())
+        }
+    }
+
     private fun withChatHost(
         expectedConnections: Int,
         refuseFirstDecision: Boolean = false,
         restore: RestoreHost? = null,
+        agents: AgentPickerHost? = null,
         exercise: (Int) -> Unit,
     ) {
         val app = compose.activity.application
@@ -212,10 +256,13 @@ class NativeChatDeviceTest {
                         JSONObject().put("type", "ready").put("clientId", "device-test-$connection")
                     }
                     "agentBackends/watch" -> {
-                        if (!hiveEnabled.get()) return
-                        val node = frame.getJSONObject("payload").getJSONObject("args").getJSONObject("request").getString("node")
-                        hiveWatches[node] = webSocket to frame.getString("streamId")
-                        JSONObject().put("node", "phone")
+                        if (agents == null && !hiveEnabled.get()) return
+                        val target = frame.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                        if (agents != null && target.has("key")) agents.watch(target) else {
+                            if (!hiveEnabled.get()) return
+                            hiveWatches[target.getString("node")] = webSocket to frame.getString("streamId")
+                            JSONObject().put("node", "phone")
+                        }
                     }
                     "session/control" -> {
                         controlStreams.add(frame.getString("streamId"))
@@ -311,9 +358,9 @@ class NativeChatDeviceTest {
                             JSONObject().put("values", JSONObject().put("modelSelection", JSONObject().put("next", host.picks[id])))
                         }
                         "/api/deviceHub/list" -> {
-                            if (restore == null || request.method != "POST") return MockResponse().setResponseCode(404)
-                            restore.identities.add(rpc)
-                            JSONObject().put("hostId", "fixtureA").put("currentDeviceId", "phone")
+                            if ((restore == null && agents == null) || request.method != "POST") return MockResponse().setResponseCode(404)
+                            restore?.identities?.add(rpc)
+                            JSONObject().put("hostId", agents?.hostId ?: "fixtureA").put("currentDeviceId", "phone")
                                 .put("pollIntervalMs", 15_000).put("devices", JSONArray())
                         }
                         "/api/session/create" -> {
@@ -329,8 +376,11 @@ class NativeChatDeviceTest {
                             else JSONArray()
                         "/api/agentBackends/call" -> {
                             val agentRequest = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                            if (!hiveEnabled.get() || agentRequest.optString("op") != "frames") return MockResponse().setResponseCode(404)
-                            hiveFrames(agentRequest)
+                            when {
+                                hiveEnabled.get() && agentRequest.optString("op") == "frames" -> hiveFrames(agentRequest)
+                                agents != null -> agents.call(agentRequest)
+                                else -> return MockResponse().setResponseCode(404)
+                            }
                         }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .apply { if (hiveEnabled.get()) put(JSONObject().put("sessionId", "member")) }
@@ -1180,6 +1230,95 @@ class NativeChatDeviceTest {
             node("composer-field").assertIsDisplayed()
             assertEquals("member", take(selectedSessions))
             assertTrue(prompts.isEmpty())
+        }
+    }
+
+    @Test fun liveEnginePickRequiresCurrentLoginConsentAndReturnsToTheUnsentDshDraft() {
+        val host = AgentPickerHost()
+        val prefs = compose.activity.application.getSharedPreferences("FlutterSharedPreferences", 0)
+        val engine = "flutter.agent_backend.local.engine-" + host.hostId
+        val known = "flutter.agent_known.local.engine-" + host.hostId
+        val drafts = "flutter.chat_drafts_v2.local:engine-" + host.hostId
+        val saved = listOf(engine, known, drafts).associateWith { prefs.getString(it, null) }
+        val draft = "keep in DSH only"
+        fun assertDraft(text: String) {
+            node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text)))
+        }
+        fun openHostPicker() {
+            if (gone("home-sidebar")) node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-host").performClick()
+            enabledNode("switcher-agents").performScrollTo().performClick()
+        }
+        fun pickMissing(): SemanticsNodeInteraction {
+            val refreshes = host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") }
+            node("switcher-dsh").assertIsSelected()
+            enabledNode("switcher-agent-claude").assert(hasText("Fixture Claude")).assertIsNotSelected()
+                .performScrollTo().assertIsDisplayed().performClick()
+            node("agent-login-page").assertIsDisplayed()
+            assertEquals("claude", take(host.status).getString("backend"))
+            assertTrue(host.calls.count { it.optString("op") == "list" && it.optBoolean("refresh") } > refreshes)
+            val tag = "agent-sign-in-use-anyway"
+            compose.waitUntil(10_000) {
+                runCatching {
+                    compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("agent-login-page")))
+                        .performScrollToNode(hasTestTag(tag))
+                }.isSuccess
+            }
+            return enabledNode(tag).performScrollTo().assertIsDisplayed()
+        }
+        try {
+            check(prefs.edit().remove(engine).remove(drafts)
+                .putString(known, """[{"id":"claude","label":"Cached Claude"}]""").commit())
+            withChatHost(0, agents = host) { port ->
+                signIn(port)
+                node("directory-ready").assertExists()
+                node("composer-field").performTextReplacement(draft)
+                enabledNode("new-chat-engine").performScrollTo().assertIsDisplayed().performClick()
+                node("chat-engine-sheet").assertIsDisplayed()
+                val stale = checkNotNull(pickMissing().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { gone("agent-login-page") && gone("chat-engine-sheet") }
+                node("new-chat-engine").assertExists()
+                assertDraft(draft)
+                assertFalse(prefs.contains(engine))
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+
+                openHostPicker()
+                val use = checkNotNull(pickMissing().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+                compose.runOnIdle { stale() }
+                compose.waitForIdle()
+                node("agent-sign-in-use-anyway").assertIsEnabled()
+                assertFalse(prefs.contains(engine))
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+                compose.runOnIdle { use(); use() }
+                val opened = take(host.opens)
+                assertEquals("claude", opened.getString("backend"))
+                assertEquals("create", opened.getJSONObject("target").getString("kind"))
+                assertFalse(opened.getJSONObject("target").has("sessionId"))
+                assertEquals(host.key, take(host.watches))
+                node("agent-workspace").assertExists()
+                assertDraft("")
+                compose.waitUntil(10_000) { prefs.getString(engine, null) == "claude" }
+
+                openHostPicker()
+                enabledNode("switcher-agent-claude").assertIsSelected()
+                enabledNode("switcher-dsh").assertIsNotSelected().performScrollTo().assertIsDisplayed().performClick()
+                compose.waitUntil(10_000) { gone("host-switcher") && !prefs.contains(engine) }
+                if (!gone("home-sidebar")) {
+                    compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    compose.waitUntil(10_000) { gone("home-sidebar") }
+                }
+                node("new-chat-engine").assertExists()
+                assertDraft(draft)
+                node("composer-field").performTextClearance()
+            }
+            assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+            assertTrue(host.calls.none { it.optString("op") == "submit" || it.has("text") ||
+                (it.optString("op") == "auth" && it.optString("action") != "status") })
+        } finally {
+            val editor = prefs.edit()
+            saved.forEach { (key, value) -> editor.putString(key, value) }
+            check(editor.commit())
         }
     }
 
