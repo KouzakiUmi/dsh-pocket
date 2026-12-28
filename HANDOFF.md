@@ -1,5 +1,17 @@
 # 2.3.29 · Android 原生版本
 
+## 2026-12-28 14:39（UTC+8）接续检查点
+
+当前进度以本节为准。目标是先修复 2.3.29 发布阻塞并验证公开产物，再持续按 Flutter 2.3.25（`147aa2cb0`）复查页面、动作、分区和历史补丁。用户已授权推送与发布，没有授权手机安装、清数据或改其他项目。手机只做轻量检查，重型验证交给 CI。用户要求不重复已完成的本机测试。接续时先检查当前 Git 和 GitHub 状态，每轮在 100 轮或上下文用满前刷新本节。
+
+- 已刷新并按 SHA 对比全部远端分支，origin 68、upstream 2787，均与服务端一致。已检查 13 个本地分支、12 个工作树及全分支功能、符号、文件与测试历史。保留原有七个其他工作树，尤其是 pocket-hive-disable 的修改和 pocket-release-220 的两份日志。所有 GitHub 查询均指定 `--repo KouzakiUmi/dsh-pocket`。
+- 正式版仍是 2.3.28+12280436。远端 main 为 `cc99d6da7`，[发布运行 52231864600](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52231864600) 的 chat、smoke、settings 失败，未签名发布。接续时本地 main 另有 `53c2940a3`（插件列表滚动隔离）、`f018859a4`（聊天时间线移出布局阶段，涉及两处设备失败），待 CI 验证。根目录临时 .patch 已通过反向应用检查，与主线时间线改动相符，不加入提交。
+- 集成负责人负责验收以下尚未合入项。分支均以 `codex/2.3.29-` 开头，工作树路径用 `git worktree list` 核实。engine-motion 的 `fe0b27cac`、`d8a07b3b6` 负责抽屉胶囊和状态环，parity-audit 的 `afe41d3d7`、`6b4125263` 负责欢迎动效、建议偏好和两种设置返回。均为独有补丁，逐项审核、合并并保留测试。workspace 和 release 暂无独有提交，三个嵌套工作树仅有未跟踪的 TASK.txt。不要将临时文件或工作树一并提交。
+- 先核准选择器 36dp、引擎拒绝保存与重置、MCP 风险确认、计划删除和 WebHome 键盘布局。保留设备回归断言，核对 `tooling/check_native_results.py` 和 `.github/workflows/pocket.yml`，再更新发布说明、推送 main，跟踪签名、APK、metadata 与 delta。完整日志曾保存到 `$env:TEMP/pocket-52231864600.log`。
+- 后续由集成负责人跟进工作区全页入口及返回、Agent 缺登录时的选择路径、UnknownResults 来源、插件首次滚动及 Flutter 补丁对照。Android 12+ 实时玻璃与小米 15 高刷手势待真机验收。详见[对照矩阵](docs/design/native-flutter-logic-parity-2026-12-28.md)。
+
+## 以前的本地验证记录（截至 a43b5b20f 后的离线检查，不代表当前发布状态）
+
 以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。此前正式渠道已发布 [2.3.28+12280436](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.28%2B12280436)（CI 运行 `52167612471` 全部通过）。当前 `origin/main` 位于 `a43b5b20f`（CI 运行 `52207389512` 因编译与测试问题失败）；本地 `main` 在此基础上修复了全部 `2.3.29` 原生编译/单测/模拟器 UI 问题（`f39349d47`），并移植了上游 `#4556`（`8d197d8a9`）Android 本机引擎运行时稳定性修复（`2c7e7e3ad`）。完整的差异矩阵与剩余问题见[原生对照记录](docs/design/native-flutter-logic-parity-2026-12-28.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留旧版本交接。
 
 本轮**尚未推送 `origin/main`、未触发 `2.3.29` 发布、未安装 APK 到真机**。继 `f39349d47`（修复 2.3.29 CI 问题）、`2c7e7e3ad`（上游 `#4556`）与 `03fe20342`（既有 Pocket Flutter 补丁复核与 5 项 UI/逻辑对齐）之后，本轮进一步完成 4 项主题与会话渲染修复（G2 连续曲率 `SquircleShape`、`dshGlassSurface` 顶缘高光 + API 31+ 局部实时模糊 + 壁纸下 `outlined` 顶栏底托、共享 `ChatChromeFrame` 的 `DstIn` 反向透明渐隐消除壁纸/主题包纯色遮罩带、以及 `AgentScreen` 迁移至统一悬浮框架与 `.chatBackdrop()`）。Windows 本机最新离线验证通过 4 个受影响模块 JVM 单测 753/753（`core-design` 20、`feature-chat` 272、`feature-agent` 117、`feature-shell` 344）、`tooling/test_check_native_results.py`，以及 Android 11 模拟器 `DshParity26` Compose UI 测试 163/163（`DshThemeAndComponentsTest` 13/13、`ChatScreenTest`+`ChatComposerTest`+`ChatHomeShellTest`+`ChatMarkdownTest` 99/99、`AgentScreenTest`+`AgentActivityScreenTest` 43/43、`AppearanceSettingsTest`+`ThemeStudioSheetTest` 8/8）。此前补丁/UI 对齐轮、全量 15 模块与 `app/android` 运行时单测均已记录。手机宿主禁跑重型验证。API 31+ 实时局部毛玻璃观感、完整 Linux CI、签名、Release 资产、更新元数据及真机核验（含小米 15 高刷上滑手势）均待推送后 CI 与真机完成。
