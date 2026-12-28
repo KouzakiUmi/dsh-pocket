@@ -2,7 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -103,6 +108,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -160,6 +166,97 @@ class AgentScreenTest {
     }
 
     private fun recorded() = compose.runOnIdle { events.toList() }
+
+    private class TestPalette : AgentPalette {
+        var last: (() -> Unit)? = null
+        override fun key(event: androidx.compose.ui.input.key.KeyEvent) = false
+        override fun pick() = false
+        override fun destination(chat: AgentChat, name: String, current: () -> Boolean) = Unit
+        override fun resolve(chat: AgentChat, backend: AgentBackendInfo?, name: String) = when (name.lowercase()) {
+            "channel", "login", "model" -> AgentCommandKind.App
+            "review" -> AgentCommandKind.Argument
+            "init" -> AgentCommandKind.Unsupported
+            else -> AgentCommandKind.Unknown
+        }
+        @Composable override fun Candidates(
+            chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
+            current: () -> Boolean, run: (String, Boolean) -> Unit,
+        ) {
+            val name = if (query.startsWith("ch")) "channel" else "review"
+            val pick = { if (current()) run(name, name == "channel") }
+            androidx.compose.runtime.SideEffect { last = pick }
+            TextButton(pick, Modifier.testTag("slash-choice")) { Text("/" + name) }
+        }
+    }
+
+    private fun commandScreen(palette: TestPalette, authorized: () -> Boolean = { true }) {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val controller = host.controller
+                val live by controller.state.collectAsState()
+                AgentScreen(live, strings, controller.actions(enabled = { authorized() }) {}.copy(
+                    palette = palette,
+                    controls = AgentControlActions(onOpen = { events += "model" }),
+                    inventoryActions = AgentInventoryActions(channelLabel = { "route" }, channels = {}),
+                    channelPicker = { Text("picker", Modifier.testTag("slash-channel")) },
+                    onSend = { text, images ->
+                        events += "send:$text"
+                        if (text == "/login") controller.send(text, images)
+                    },
+                ))
+            }
+        }
+        compose.runOnIdle { host.open("", """"auth":{"login":true}""") }
+    }
+
+    @Test fun slashPicksFocusArgumentsAndDoNotCrossAnAuthorizationOrDraftChange() {
+        var authorized = true
+        val palette = TestPalette()
+        commandScreen(palette) { authorized }
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("/")
+        val choice = compose.onNodeWithTag("slash-choice")
+        choice.assertExists()
+        val stale = compose.runOnIdle { checkNotNull(palette.last) }
+        field.performTextReplacement("/re")
+        compose.runOnIdle { stale(); authorized = false }
+        choice.performClick()
+        field.assertTextContains("/re")
+        compose.runOnIdle { authorized = true }
+        choice.performClick()
+        field.assertIsFocused().assertTextContains("/review ")
+        field.performTextInput("PR 37")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        assertEquals(listOf("send:/review PR 37"), recorded())
+        field.performTextReplacement("/ch")
+        choice.performClick()
+        compose.onNodeWithTag("slash-channel").assertExists()
+        assertEquals(listOf("send:/review PR 37"), recorded())
+    }
+
+    @Test fun typedAppCommandsWithKeyboardSpacesStayLocalAndUnsupportedActionsKeepTheirDraft() {
+        commandScreen(TestPalette())
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        val send = compose.onNodeWithTag(ChatComposerTags.Primary)
+        field.performTextReplacement("/")
+        send.performClick()
+        field.assertTextContains("/")
+        field.performTextReplacement("/init")
+        send.performClick()
+        compose.onNodeWithTag("agent-command-error").assertExists()
+        field.assertTextContains("/init")
+        assertTrue(recorded().isEmpty())
+        field.performTextReplacement("/LOGIN ")
+        send.performClick()
+        compose.runOnIdle {
+            assertEquals(1, host.requests.count { it.first == "auth" })
+            assertEquals(0, host.requests.count { it.first == "submit" })
+        }
+        field.performTextReplacement("/model ")
+        send.performClick()
+        assertEquals(listOf("send:/login", "model"), recorded())
+    }
+
     private fun chat(timeline: AgentTimelineSnapshot = AgentTimelineSnapshot()) =
         AgentChat("claude", id = 1, key = "claude/s1", connection = AgentConnection.Connected, timeline = timeline)
 

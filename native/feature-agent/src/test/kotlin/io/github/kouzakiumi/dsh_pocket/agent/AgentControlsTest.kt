@@ -24,6 +24,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentControlsTest {
+    @Test fun slashPicksKeepSuffixesAndExplicitAppCommandsNeverFallThroughToThePrompt() {
+        assertEquals(SlashDisposition.Ignore, slashDisposition("", AgentCommandKind.Unknown, false))
+        assertEquals(SlashDisposition.Execute, slashDisposition("model ", AgentCommandKind.App, false))
+        assertEquals(SlashDisposition.Reject, slashDisposition("model other", AgentCommandKind.App, false))
+        assertEquals(SlashDisposition.Reject, slashDisposition("model", AgentCommandKind.Unsupported, false))
+        assertEquals(SlashDisposition.Insert, slashDisposition("mo old", AgentCommandKind.App, true))
+        assertEquals(SlashDisposition.Insert, slashDisposition("review", AgentCommandKind.Argument, true))
+        assertEquals(SlashDisposition.Prompt, slashDisposition("review PR 37", AgentCommandKind.Argument, false))
+        assertEquals(SlashDisposition.Prompt, slashDisposition("tmp/example", AgentCommandKind.Unknown, false))
+        assertEquals(SlashDisposition.Insert, slashDisposition("reviewXYZ", AgentCommandKind.Vendor, true, true))
+        assertEquals("/review viewXYZ", agentCompletion("/reviewXYZ", 3, "review", false).text)
+        assertEquals("/review existing draft", agentCompletion("/existing draft", 1, "review", false).text)
+        val known = agentCompletion("  /model  后续内容", 5, "review", true)
+        assertEquals("  /review  后续内容", known.text)
+        assertEquals(10, known.caret)
+    }
+
     private val sent = mutableListOf<String>()
     private val replies = mutableMapOf<String, suspend () -> String>()
     private val pushes = MutableSharedFlow<AgentPush>(extraBufferCapacity = 64)
