@@ -574,7 +574,9 @@ class ChatTimelineTest {
         val viewport = list.fetchSemanticsNode()
         val density = viewport.layoutInfo.density
         val header = rule.onNodeWithTag("chat_item-tcmd-tool")
-        header.performClick()
+        // Android performClick injects a touch. Its RenderThread ripple can still tint the
+        // transparent header during capture. Exercise physical hit targets after sampling.
+        header.performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { current = command(true) }
         rule.onNodeWithTag("chat_item-tcmd-tool-details").assertExists()
         rule.runOnIdle { timeline.listState.requestScrollToItem(0, with(density) { 128.dp.roundToPx() }) }
@@ -584,8 +586,10 @@ class ChatTimelineTest {
         val pixels = list.captureToImage().toPixelMap()
         // Sample the empty space between the 24 dp icon and its text, then the card below it.
         val x = (title.left - viewport.boundsInRoot.left).toInt() + with(density) { 28.dp.roundToPx() }
+        val bottom = (title.bottom - top).toInt()
         assertEquals(Color.Magenta.toArgb(), pixels[x, (title.center.y - top).toInt()].toArgb())
-        assertEquals(Color.Cyan.toArgb(), pixels[x, (title.bottom - top).toInt() + 4].toArgb())
+        assertEquals(Color.Magenta.toArgb(), pixels[x, bottom - 1].toArgb())
+        assertEquals(Color.Cyan.toArgb(), pixels[x, bottom + 4].toArgb())
         header.performTouchInput { click(center) }
         header.assertIsDisplayed()
         rule.onNodeWithTag("chat_item-tcmd-tool-details").assertDoesNotExist()
