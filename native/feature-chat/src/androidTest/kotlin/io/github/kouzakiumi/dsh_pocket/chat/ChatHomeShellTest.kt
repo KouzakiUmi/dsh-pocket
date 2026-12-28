@@ -611,9 +611,24 @@ class ChatHomeShellTest {
     @Test fun workspaceSelectorKeepsTheOriginalCompactHeight() {
         compose.setContent { Shell() }
         openDrawer()
-        val bounds = tag(ChatHomeTags.Workspace).fetchSemanticsNode().boundsInRoot
-        val density = compose.activity.resources.displayMetrics.density
-        assertEquals(36f, bounds.height / density, 0.5f)
+        assertWorkspaceSelectorHeight()
+    }
+
+    @Test fun shortDrawerKeepsTheWorkspaceSelectorVisibleBesideViewOptions() {
+        height = 400
+        val actions = drawerActions()
+        compose.setContent { Shell(host = true, actions = actions) }
+        openDrawer()
+        tag("home-view-options").assertIsDisplayed()
+        assertWorkspaceSelectorHeight()
+    }
+
+    private fun assertWorkspaceSelectorHeight() {
+        val selector = tag(ChatHomeTags.Workspace).assertIsDisplayed().assertHeightIsEqualTo(36.dp)
+        // ForcedSize can change the drawer's density. Check the clipped height in that same layout.
+        val node = selector.fetchSemanticsNode()
+        val visibleHeight = with(node.layoutInfo.density) { node.boundsInRoot.height.toDp() }
+        assertEquals(36f, visibleHeight.value, 0.5f)
     }
 
     @Test fun filtersKeepTheirSelectionWhenRequestsClearAndOnlyCountVisibleRows() {
