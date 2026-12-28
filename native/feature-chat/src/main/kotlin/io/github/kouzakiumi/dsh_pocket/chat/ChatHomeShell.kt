@@ -996,7 +996,7 @@ private fun SearchField(
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .heightIn(min = 48.dp)
-            .background(colors.surfaceContainerHigh, DshShapeTokens.radiusMd)
+            .background(colors.surfaceContainerHigh, DshThemeTokens.style.cardShape())
             .padding(start = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

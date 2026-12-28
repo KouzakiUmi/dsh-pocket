@@ -115,7 +115,7 @@ private fun WelcomeHero(spec: ThemeEmptyStateSpec, hidden: Boolean) {
         spec.heroStyle == ThemeHeroStyle.glyph && mark != null ->
             Text(mark, color = primary, fontSize = ((if (compact) 32 else 40) * scale).sp)
         spec.heroStyle == ThemeHeroStyle.seal && mark != null -> Box(Modifier.rotate(-6f)
-            .size(((if (compact) 44 else 56) * scale).dp).background(primary, DshShapeTokens.radiusSm),
+            .size(((if (compact) 44 else 56) * scale).dp).background(primary, MaterialTheme.shapes.small),
             contentAlignment = Alignment.Center) {
             Text(mark, color = MaterialTheme.colorScheme.onPrimary, textAlign = TextAlign.Center,
                 fontSize = (16 * scale).sp)
@@ -331,7 +331,7 @@ private fun WelcomeSuggestions(
                             shape = shape, color = fill, border = border,
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(34.dp).background(badge, DshShapeTokens.radiusSm),
+                                Box(Modifier.size(34.dp).background(badge, MaterialTheme.shapes.small),
                                     contentAlignment = Alignment.Center) {
                                     ChatGlyph(item.icon, size = 18, color = tint)
                                 }
