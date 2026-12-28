@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
@@ -323,27 +325,7 @@ internal fun PluginSettingsContent(
         is PluginScreenPage.Config -> state.configSummaries[page.entryId]?.label?.resolve(locale) ?: page.entryId
     }
 
-    DshSettingsScaffold(
-        title = pageTitle,
-        modifier = modifier.testTag(PluginSettingsTags.Root),
-        onNavigateBack = onBack,
-        backContentDescription = strings.commonBack,
-        actions = {
-            if (state.page == PluginScreenPage.List) AskGuideButton(GuideTopic.Plugins,
-                strings.askAiTooltip, enabled = state.busyKeys.isEmpty())
-            if (state.page == PluginScreenPage.List && state.capabilities.canManagePlugins) {
-                TextButton(
-                    onClick = onRefresh,
-                    enabled = !state.loading,
-                    modifier = Modifier.testTag(PluginSettingsTags.Refresh),
-                ) {
-                    Text(strings.pluginsRefresh)
-                }
-            }
-        },
-        contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
-        listState = scroll,
-    ) {
+    val body: LazyListScope.() -> Unit = {
         if (state.noticeKind != PluginNoticeKind.None) {
             item(key = "notice") {
                 PluginNoticeBanner(
@@ -389,10 +371,11 @@ internal fun PluginSettingsContent(
                             } else {
                                 null
                             },
-                            shape = DshShapeTokens.radiusMd,
+                            leadingIcon = { DshGlyph(0xe03a, size = 20) },
+                            shape = DshThemeTokens.style.cardShape(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = DshSpace.gutter)
+                                .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
                                 .testTag(PluginSettingsTags.Search),
                         )
                     }
@@ -474,41 +457,33 @@ internal fun PluginSettingsContent(
                                 }
                             } else {
                                 for ((installed, rows) in bundles.groupBy { it.group == BundleGroup.Installed }) {
-                                    item(key = if (installed) "installed" else "official") {
-                                        DshSettingsSection(title = if (installed) strings.commonInstalled else strings.pluginsDshOfficial) {
-                                            rows.forEachIndexed { index, bundle ->
-                                                if (index > 0) DshSettingsDivider()
-                                                BundleListRow(
-                                                    bundle = bundle,
-                                                    locale = locale,
-                                                    canToggle = state.capabilities.canToggleBundles &&
-                                                        bundle.readOnlyReason == null && bundle.availability != "missing",
-                                                    busy = "bundle:${bundle.name}" in state.busyKeys,
-                                                    onClick = { onOpenDetail(bundle.name) },
-                                                    onToggle = { enabled -> onToggleBundle(bundle.name, enabled) },
-                                                )
-                                            }
-                                        }
+                                    pluginGroup(if (installed) "installed" else "official",
+                                        if (installed) strings.commonInstalled else strings.pluginsDshOfficial,
+                                        rows, { it.name }) { bundle ->
+                                        BundleListRow(
+                                            bundle = bundle,
+                                            locale = locale,
+                                            canToggle = state.capabilities.canToggleBundles &&
+                                                bundle.readOnlyReason == null && bundle.availability != "missing",
+                                            busy = "bundle:${bundle.name}" in state.busyKeys,
+                                            onClick = { onOpenDetail(bundle.name) },
+                                            onToggle = { enabled -> onToggleBundle(bundle.name, enabled) },
+                                        )
                                     }
                                 }
                                 if (plugins.isNotEmpty()) {
-                                    item(key = "plugins") {
-                                        DshSettingsSection(title = strings.pluginsDetailsTitle) {
-                                            plugins.forEachIndexed { index, entry ->
-                                                if (index > 0) DshSettingsDivider()
-                                                val cfg = state.configSummaries[entry.entryId]
-                                                PluginEntryListRow(
-                                                    entry = entry,
-                                                    locale = locale,
-                                                    canToggle = state.capabilities.canTogglePlugins && entry.readOnlyReason == null,
-                                                    canConfigure = state.capabilities.canConfigure && cfg?.configurable == true,
-                                                    busy = "plugin:${entry.entryId}" in state.busyKeys,
-                                                    strings = strings,
-                                                    onToggle = { enabled -> onTogglePlugin(entry.entryId, enabled) },
-                                                    onConfigure = { onOpenConfig(entry.entryId) },
-                                                )
-                                            }
-                                        }
+                                    pluginGroup("plugins", strings.pluginsDetailsTitle, plugins, { it.entryId }) { entry ->
+                                        val cfg = state.configSummaries[entry.entryId]
+                                        PluginEntryListRow(
+                                            entry = entry,
+                                            locale = locale,
+                                            canToggle = state.capabilities.canTogglePlugins && entry.readOnlyReason == null,
+                                            canConfigure = state.capabilities.canConfigure && cfg?.configurable == true,
+                                            busy = "plugin:${entry.entryId}" in state.busyKeys,
+                                            strings = strings,
+                                            onToggle = { enabled -> onTogglePlugin(entry.entryId, enabled) },
+                                            onConfigure = { onOpenConfig(entry.entryId) },
+                                        )
                                     }
                                 }
                             }
@@ -547,10 +522,11 @@ internal fun PluginSettingsContent(
                         }
                     }
                     item(key = "detail-info") {
-                        DshSettingsSection(title = strings.pluginsDetailsTitle) {
-                            if (!canToggleDetail) DshSettingsRow(bundle.name, subtitle = bundle.summary(locale),
-                                leading = { PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon, 40) })
-                            DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
+                        DshSettingsSection(Modifier.padding(vertical = DshSpace.sm), title = strings.pluginsDetailsTitle) {
+                            if (canToggleDetail) DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
+                            else DshSettingsRow(strings.pluginsInstalledVersion, subtitle = bundle.summary(locale),
+                                value = bundle.version ?: "—",
+                                leading = { PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon) })
                             DshSettingsDivider()
                             DetailRow(strings.pluginsSource, bundle.source ?: bundle.availability)
                             if (bundle.readOnlyReason != null) {
@@ -597,43 +573,38 @@ internal fun PluginSettingsContent(
                         }
                     }
                     if (bundle.rows.isNotEmpty()) {
-                        item(key = "detail-rows") {
-                            DshSettingsSection(title = strings.pluginsTitle) {
-                                bundle.rows.forEachIndexed { index, row ->
-                                    if (index > 0) DshSettingsDivider()
-                                    val entryId = row.entryId
-                                    val cfg = entryId?.let { state.configSummaries[it] }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                                        verticalAlignment = Alignment.CenterVertically,
+                        pluginGroup("detail-rows", strings.pluginsTitle, bundle.rows, { it.rowId }) { row ->
+                            val entryId = row.entryId
+                            val cfg = entryId?.let { state.configSummaries[it] }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.meta?.title?.resolve(locale) ?: row.moduleName.ifBlank { row.rowId },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    row.meta?.description?.resolve(locale)?.let { desc ->
+                                        Text(
+                                            text = desc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (entryId != null && state.capabilities.canConfigure && cfg?.configurable == true) {
+                                    TextButton(
+                                        onClick = { onOpenConfig(entryId) },
+                                        modifier = Modifier.testTag(PluginSettingsTags.configureButton(entryId)),
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = row.meta?.title?.resolve(locale) ?: row.moduleName.ifBlank { row.rowId },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            row.meta?.description?.resolve(locale)?.let { desc ->
-                                                Text(
-                                                    text = desc,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                        if (entryId != null && state.capabilities.canConfigure && cfg?.configurable == true) {
-                                            TextButton(
-                                                onClick = { onOpenConfig(entryId) },
-                                                modifier = Modifier.testTag(PluginSettingsTags.configureButton(entryId)),
-                                            ) {
-                                                Text(strings.pluginsDetailsTitle)
-                                            }
-                                        }
+                                        Text(strings.pluginsDetailsTitle)
                                     }
                                 }
                             }
@@ -750,6 +721,62 @@ internal fun PluginSettingsContent(
                         }
                     }
                 }
+            }
+        }
+    }
+    // The app bar and lazy slot table belong to a single page. Keep the list state outside
+    // this key so Back restores its scroll offset while a new detail starts at its title.
+    key(scroll) {
+        DshSettingsScaffold(
+            title = pageTitle,
+            modifier = modifier.testTag(PluginSettingsTags.Root),
+            onNavigateBack = onBack,
+            backContentDescription = strings.commonBack,
+            actions = {
+                if (state.page == PluginScreenPage.List) AskGuideButton(GuideTopic.Plugins,
+                    strings.askAiTooltip, enabled = state.busyKeys.isEmpty())
+                if (state.page == PluginScreenPage.List && state.capabilities.canManagePlugins) {
+                    TextButton(
+                        onClick = onRefresh,
+                        enabled = !state.loading,
+                        modifier = Modifier.testTag(PluginSettingsTags.Refresh),
+                    ) {
+                        Text(strings.pluginsRefresh)
+                    }
+                }
+            },
+            contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+            listState = scroll,
+            itemSpacing = if (state.page is PluginScreenPage.Config) DshSettingsMetrics.groupGap else 0.dp,
+            content = body,
+        )
+    }
+}
+
+// A single lazy item containing the entire installed catalogue both preloads every icon and
+// makes the last row a descendant of a much taller scroll target. Keep the grouped outline.
+private fun <T> LazyListScope.pluginGroup(
+    group: String, title: String, rows: List<T>, id: (T) -> String, row: @Composable (T) -> Unit,
+) {
+    val counts = rows.groupingBy(id).eachCount()
+    item("heading:$group") {
+        Text(title, Modifier.padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.labelLarge, color = DshThemeTokens.colors.textTertiary)
+    }
+    itemsIndexed(rows, key = { index, entry ->
+        val name = id(entry)
+        "$group|${if (counts[name] == 1) -1 else index}|$name"
+    }, contentType = { _, _ -> group }) { index, entry ->
+        val style = DshThemeTokens.style
+        val surfaces = DshThemeTokens.surfaces
+        val top = if (index == 0) style.groupRadius else 0f
+        val bottom = if (index == rows.lastIndex) style.groupRadius else 0f
+        Surface(Modifier.fillMaxWidth().padding(horizontal = DshSettingsMetrics.inset),
+            color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+            shape = DshShapeTokens.cornerShape(top, top, bottom, bottom, style.shapes.cornerStyle)) {
+            Column {
+                if (index > 0) DshSettingsDivider()
+                row(entry)
             }
         }
     }

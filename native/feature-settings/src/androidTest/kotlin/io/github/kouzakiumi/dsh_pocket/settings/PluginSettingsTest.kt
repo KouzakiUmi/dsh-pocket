@@ -308,11 +308,15 @@ class PluginSettingsTest {
         rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}) } }
         val lastBundle = PluginSettingsTags.bundleRow("bundle-40")
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(lastBundle))
-        rule.onNodeWithTag(lastBundle).assertIsDisplayed().performClick()
+        val row = rule.onNodeWithTag(lastBundle).performScrollTo().assertIsDisplayed()
+        val before = row.getUnclippedBoundsInRoot()
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-1")).assertDoesNotExist()
+        row.performClick()
+        rule.onNodeWithTag(lastBundle).assertDoesNotExist()
         rule.onNodeWithTag("dsh-settings-large-title").assertIsDisplayed()
         rule.onNodeWithText("bundle-40").assertIsDisplayed()
         rule.onNodeWithContentDescription(en.commonBack).performClick()
-        rule.onNodeWithTag(lastBundle).assertIsDisplayed()
+        assertEquals(before, rule.onNodeWithTag(lastBundle).assertIsDisplayed().getUnclippedBoundsInRoot())
     }
 
     @Test
