@@ -269,7 +269,7 @@ class WebHomePageTest {
                 const bounds = () => [root.getBoundingClientRect().bottom, layer.getBoundingClientRect().top,
                     layer.getBoundingClientRect().bottom, document.documentElement.hasAttribute("data-dsh-app-compact")];
                 await frame();
-                const seat=bounds();
+                const seat=bounds(), viewport=innerHeight;
                 const portal=document.createElement("div");
                 portal.setAttribute("data-document-portal","");
                 document.body.appendChild(portal);
@@ -280,17 +280,28 @@ class WebHomePageTest {
                 ${WebChrome.Drawer.layout()}
                 await frame();
                 const drawer=bounds();
+                ${WebViewport(WebChrome.Compact, keyboard = 96, status = 26f, bottom = 24f).layout()}
+                await frame();
+                const insetCompact=bounds();
+                ${WebViewport(WebChrome.Drawer, status = 26f, bottom = 24f).layout()}
+                await frame();
+                const insetDrawer=bounds();
                 layer.firstElementChild.setAttribute("role","menu");
                 await frame();
                 const menu=bounds();
                 // Rectangles use fractional CSS pixels at the emulator's non-integer density.
                 const at = (value,expected) => Math.abs(value-expected)<1;
-                const bottom=seat[0];
-                const ok=bottom>120 && at(seat[1],45) && at(seat[2],bottom) && !seat[3]
-                    && at(compact[0],bottom-96) && at(compact[1],0) && at(compact[2],bottom-96) && compact[3]
-                    && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3] && at(menu[1],9);
+                const matches = (rect,top,bottom,isCompact) => at(rect[0],bottom) && at(rect[1],top)
+                    && at(rect[2],bottom) && rect[3]===isCompact;
+                // The IME covers the gesture area. Both offsets start at the full viewport edge.
+                const keyboardTop=viewport-96;
+                const ok=seat[0]>120 && innerHeight===viewport && matches(seat,45,viewport-12,false)
+                    && matches(compact,0,keyboardTop,true) && matches(drawer,56,viewport-12,false)
+                    && matches(insetCompact,26,keyboardTop,true) && matches(insetDrawer,82,viewport-24,false)
+                    && at(menu[1],9);
                 const style=document.getElementById("dsh-app-insets");
-                document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,menu,innerHeight,devicePixelRatio,
+                document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,insetCompact,insetDrawer,
+                    menu,viewport,innerHeight,devicePixelRatio,
                     getComputedStyle(root).position,getComputedStyle(layer).position,style?.sheet?.cssRules?.length,
                     style?.textContent?.slice(0,60),document.compatMode]);
             })().catch(e=>document.title="unsafe "+e.name);
