@@ -3,6 +3,9 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
+import io.github.kouzakiumi.dsh_pocket.chat.DetailPresentation
+import io.github.kouzakiumi.dsh_pocket.chat.detailPresentation
+import io.github.kouzakiumi.dsh_pocket.chat.panelWidth
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.TurnRecovery
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -73,6 +76,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatChromeFrame
+import io.github.kouzakiumi.dsh_pocket.chat.DetailPresentation
+import io.github.kouzakiumi.dsh_pocket.chat.detailPresentation
+import io.github.kouzakiumi.dsh_pocket.chat.panelWidth
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSecondLook
@@ -229,7 +235,7 @@ fun AgentScreen(
     val history = state.history
     val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
     if (chat != null) {
-        Box(modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier.fillMaxSize()) {
             key(drafts, chat.draftKey) {
                 ChatPage(chat, backendName(chat.backendId), state, strings, actions, drafts ?: remember { AgentDrafts() })
                 if (history != null) DshBottomSheet(
@@ -533,7 +539,7 @@ private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScre
 private class AgentSendMenu(val turn: AgentWorkId, val text: String, val images: List<String>, val quote: String?)
 
 @Composable
-private fun ChatPage(
+private fun BoxWithConstraintsScope.ChatPage(
     chat: AgentChat, backend: String, page: AgentUiState, strings: L10n, actions: AgentScreenActions, drafts: AgentDrafts,
 ) {
     val notice = page.notice
@@ -686,7 +692,12 @@ private fun ChatPage(
     val canChoose = welcome && chat.canChooseWorkspace && !images.busy && actions.onWorkspace != null && pickerDirectory != null
     var pickingDirectory by remember(chat.activity.attachment, canChoose) { mutableStateOf(false) }
     val config = LocalConfiguration.current
-    val narrow = config.screenWidthDp < 540
+    var details by remember(chat.activity.attachment) { mutableStateOf(false) }
+    val pane = remember(chat.activity.attachment) { mutableStateOf(AgentPane.Info) }
+    val presentation = detailPresentation(maxWidth.value, maxHeight.value)
+    val beside = details && presentation == DetailPresentation.Panel
+    val detailWidth = if (beside) panelWidth(maxWidth.value).dp else 0.dp
+    val narrow = maxWidth - detailWidth < 540.dp
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     val typingLandscape = keyboard > 0.dp && config.screenHeightDp < 480
     val modelInHeader = !typingLandscape && (!narrow || welcome)
@@ -696,7 +707,6 @@ private fun ChatPage(
             runCatching { uris.openUri(url) }
         }
     }
-    var details by remember { mutableStateOf(false) }
     var handoff by remember(chat.activity.visit) { mutableStateOf<AgentWorkId?>(null) }
     handoff?.let { owner ->
         key(owner) {
@@ -759,13 +769,6 @@ private fun ChatPage(
                 }
             })) { controls = false }
     }
-    if (details) AgentDetails(chat, backend, strings, ::openControls, onActivity = {
-        details = false
-        actions.activity.open(chat, it)
-    }, onHandoff = if (actions.onHandoff != null) ({
-        details = false
-        handoff = AgentWorkId()
-    }) else null, onDismiss = { details = false })
     val modelPicker: (@Composable () -> Unit)? = if (chat.hasModelPicker || routes) ({
         AgentControlChip(chat, strings, mode = false, channelAvailable = routes, onOpen = ::openControls)
     }) else null
@@ -795,7 +798,7 @@ private fun ChatPage(
         handoff == null && !choosingChannel && !reviewing && !goalEditor && sharing == null && inventory == null
     val slide = rememberAgentSlide(chat, slideEnabled)
     ChatChromeFrame(
-        modifier = AgentSlideGesture(slide, slideEnabled),
+        modifier = Modifier.padding(end = detailWidth).then(AgentSlideGesture(slide, slideEnabled)),
         timelineState = timeline,
         veiled = veiled,
         hideHeader = typingLandscape,
@@ -811,7 +814,7 @@ private fun ChatPage(
                 onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
                 onOpenDrawer = actions.onOpenDrawer,
                 menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
-                onTitle = { details = true },
+                onTitle = { details = !beside },
                 modelPicker = if (modelInHeader) modelPicker else null,
                 headerActions = actions.hive?.let { button -> { button(chat.key) } },
             )
@@ -1007,8 +1010,17 @@ private fun ChatPage(
             }
         },
     )
-    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls,
-        if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() }))
+    val transfer: (() -> Unit)? = if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() })
+    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane)
+    if (details) {
+        // A lane or usage action opens the activity surface hosted by the composer.
+        if (chat.activity.panel != null || page.history != null) {
+            LaunchedEffect(chat.activity.panel, page.history) { details = false }
+        } else {
+            AgentDetails(presentation, Modifier.align(Alignment.CenterEnd).width(detailWidth),
+                chat, backend, strings, actions, ::openControls, transfer, pane) { details = false }
+        }
+    }
     if (pickingDirectory && pickerDirectory != null) {
         pickerDirectory(chat.cwd.ifBlank { null }, { path ->
             if (pickingDirectory && actions.ownsComposer(chat) && !images.busy) {

@@ -919,6 +919,72 @@ class AgentScreenTest {
     }
 
     @OptIn(ExperimentalTestApi::class)
+    @Test fun wideTitleOpensFullDetailsBesideTheDraftWithoutSwipeAndRemembersOnlyThisAttachment() {
+        val log = AgentTimelineSnapshot(plans = listOf(AgentPlan("plan", "# Current plan", null)),
+            usage = AgentUsage(used = 100, max = 200))
+        // The forced tablet surface runs inside a phone window. Keep the phone IME
+        // from covering that surface while verifying the layout and draft.
+        state = AgentUiState(chat = chat(log).copy(initialDraft = "unsent"))
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1300.dp, 840.dp))) {
+                DshTheme(darkTheme = true) {
+                    ChatHomeShell(emptyList(), ChatHomeLabels.from(strings), onOpenSession = {},
+                        onNewSession = {}, onOpenSettings = {}, engineChosenId = "claude") { open ->
+                        AgentScreen(state, strings, AgentScreenActions(AgentControlActions(),
+                            host.controller.activity, onOpenDrawer = open, quickPanelEnabled = false))
+                    }
+                }
+            }
+        }
+        val title = compose.onNodeWithTag("chat-title-pill")
+        val details = compose.onNodeWithTag(AgentTags.Details)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.assertIsDisplayed().assertTextContains("unsent")
+        title.performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("home-sidebar").assertIsDisplayed()
+        val bounds = details.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        check(field.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= bounds.left + 1f)
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-progress").performClick()
+        compose.onNodeWithTag("agent-plan-plan").assertIsDisplayed()
+        title.performSemanticsAction(SemanticsActions.OnClick)
+        details.assertDoesNotExist()
+        field.assertTextContains("unsent")
+        title.performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("agent-pane-progress").assertIsSelected()
+        compose.runOnIdle { state = state.copy(chat = chat(log).copy(id = 2, key = "claude/s2")) }
+        details.assertDoesNotExist()
+        title.performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("agent-pane-info").assertIsSelected()
+        compose.onNodeWithTag("agent-pane-close").performClick()
+        details.assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun mediumTitleShowsDetailsWhenSwipeIsOffAndAStaleTabReturnsToInfo() {
+        val log = AgentTimelineSnapshot(plans = listOf(AgentPlan("plan", "Review", null)),
+            usage = AgentUsage(used = 100, max = 200))
+        state = AgentUiState(chat = chat(log))
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(650.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    AgentScreen(state, strings, AgentScreenActions(AgentControlActions(),
+                        host.controller.activity, quickPanelEnabled = false))
+                }
+            }
+        }
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag(AgentTags.Details).assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-progress").performClick()
+        compose.onNodeWithTag("agent-plan-plan").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(timeline = log.copy(plans = emptyList()))) }
+        compose.onNodeWithTag("agent-pane-info").assertIsSelected()
+        compose.onNodeWithTag("agent-pane-progress").assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-close").performClick()
+        compose.onNodeWithTag(AgentTags.Details).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test fun agentQuickPanelSurvivesClosingOvershootAndReversalWithoutOpeningDrawer() {
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 800.dp))) {

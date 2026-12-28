@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +48,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSuggestion
 import io.github.kouzakiumi.dsh_pocket.chat.ChatWelcomeContent
-import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshPalette
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
@@ -100,30 +96,6 @@ internal fun AgentChat.header(strings: L10n, backend: String, narrow: Boolean): 
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AgentDetails(
-    chat: AgentChat,
-    backend: String,
-    strings: L10n,
-    onControls: () -> Unit,
-    onActivity: (AgentPanel) -> Unit,
-    onHandoff: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
-    val connected = chat.connection == AgentConnection.Connected
-    DshBottomSheet(
-        title = strings.hubSessionDetails,
-        modifier = Modifier.testTag(AgentTags.Details),
-        closeContentDescription = strings.commonClose,
-        onDismissRequest = onDismiss,
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            AgentOverviewRows(chat, backend, strings, onControls, onHandoff)
-            if (connected) AgentActivityButtons(chat, strings, onActivity)
-        }
-    }
-}
 
 @Composable
 internal fun AgentOverviewRows(

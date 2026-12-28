@@ -19,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -161,7 +164,7 @@ internal fun AgentSlideGesture(slide: AgentPanelSlide, enabled: Boolean): Modifi
 @Composable
 internal fun AgentConversationPanel(
     slide: AgentPanelSlide, chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: () -> Unit, onHandoff: (() -> Unit)?,
+    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>,
 ) {
     if (!slide.visible && !slide.overlayDragging) return
     if (slide.visible) BackHandler { slide.close() }
@@ -182,18 +185,48 @@ internal fun AgentConversationPanel(
                 shape = DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
                 color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
             ) {
-                AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, slide::close)
+                AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close)
             }
         }
     }
 }
 
-private enum class AgentPane { Info, Progress, Lanes, Changes, Usage }
+internal enum class AgentPane { Info, Progress, Lanes, Changes, Usage }
 
+/** Title and /status remain available without swipe gestures, including on a permanent sidebar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AgentDetails(
+    presentation: DetailPresentation, panelModifier: Modifier,
+    chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
+    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, close: () -> Unit,
+) {
+    val content: @Composable () -> Unit = {
+        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, true, close)
+    }
+    val surface = DshThemeTokens.surfaces.sheet.fallbackFill
+    when (presentation) {
+        DetailPresentation.Page -> Dialog(onDismissRequest = close,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize().testTag(AgentTags.Details), color = surface, content = content)
+        }
+        DetailPresentation.Sheet -> ModalBottomSheet(onDismissRequest = close,
+            modifier = Modifier.testTag(AgentTags.Details), containerColor = surface,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) { content() }
+        DetailPresentation.Panel -> {
+            BackHandler(onBack = close)
+            Surface(panelModifier.fillMaxHeight().testTag(AgentTags.Details), color = surface) {
+                Box { content(); VerticalDivider(Modifier.align(Alignment.CenterStart)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentPanelContent(
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: () -> Unit, onHandoff: (() -> Unit)?, close: () -> Unit,
+    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, full: Boolean, close: () -> Unit,
 ) {
     val log = chat.timeline
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
@@ -210,8 +243,11 @@ private fun AgentPanelContent(
             add(AgentPane.Usage to strings.activityUsage)
         }
     }
-    var selected by remember(chat.activity.attachment) { mutableStateOf(AgentPane.Info) }
+    // Pane selection belongs to this attachment, not the lifetime of the overlay.
+    var selected by pane
     val active = selected.takeIf { choice -> panes.any { it.first == choice } } ?: AgentPane.Info
+    if (selected != active) SideEffect { selected = active }
+    val links = if (full) emptyList() else actions.quickLinks
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
@@ -228,20 +264,23 @@ private fun AgentPanelContent(
             AgentMark(chat.backendId, backend)
             Text(backend, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
+            if (!full) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
                 ChatGlyph(0xe0ae, strings.agentBackendHistory)
             }
-            if (started) IconButton({ command { actions.onNew(chat.backendId) } }, Modifier.testTag("agent-pane-new-chat"),
+            if (!full && started) IconButton({ command { actions.onNew(chat.backendId) } }, Modifier.testTag("agent-pane-new-chat"),
                 enabled = !chat.configuring && !chat.stopping && !chat.sending && chat.connection == AgentConnection.Connected) {
                 ChatGlyph(0xe03f, strings.commonNewChat)
             }
             IconButton(close, Modifier.testTag("agent-pane-close")) { ChatGlyph(0xe002, strings.commonClose) }
         }
-        if (panes.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            panes.forEach { (pane, title) ->
-                FilterChip(selected = pane == active, onClick = { selected = pane }, label = { Text(title) },
-                    modifier = Modifier.testTag("agent-pane-" + pane.name.lowercase()))
+        if (panes.size > 1) SecondaryScrollableTabRow(
+            selectedTabIndex = panes.indexOfFirst { it.first == active }, edgePadding = 0.dp,
+            containerColor = Color.Transparent, minTabWidth = 64.dp,
+        ) {
+            panes.forEach { (option, title) ->
+                Tab(selected = option == active, onClick = { selected = option },
+                    text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("agent-pane-" + option.name.lowercase()))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
@@ -250,8 +289,13 @@ private fun AgentPanelContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     AgentOverviewRows(chat, backend, strings, { command(onControls) },
                         onHandoff?.let { transfer -> { command(transfer) } }, actions.hostLabel)
-                    if (!started && actions.quickLinks.isNotEmpty()) DshSheetGroup {
-                        actions.quickLinks.forEach { link ->
+                    if (full && chat.connection == AgentConnection.Connected) {
+                        AgentActivityButtons(chat, strings) { panel ->
+                            leavePanel { actions.activity.open(chat, panel) }
+                        }
+                    }
+                    if (!started && links.isNotEmpty()) DshSheetGroup {
+                        links.forEach { link ->
                             DshSettingsRow(link.label, Modifier.testTag("agent-link-" + link.id),
                                 leading = { ChatGlyph(link.icon) }, onClick = { leavePanel(link.open) })
                         }
@@ -284,11 +328,11 @@ private fun AgentPanelContent(
                 })
             }
         }
-        if (started && actions.quickLinks.isNotEmpty()) Row(
+        if (started && links.isNotEmpty()) Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            actions.quickLinks.forEach { link ->
+            links.forEach { link ->
                 AssistChip(onClick = { leavePanel(link.open) }, label = { Text(link.label) },
                     leadingIcon = { ChatGlyph(link.icon, size = 16) }, modifier = Modifier.testTag("agent-link-" + link.id))
             }

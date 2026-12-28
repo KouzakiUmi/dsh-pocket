@@ -684,9 +684,14 @@ class AgentActivityScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("session-change-src/app.kt").fetchSemanticsNodes().isNotEmpty() }
         node("session-change-src/app.kt").assertTextContains(strings.hubSessionTurn(2L), substring = true)
 
+        node("agent-pane-close").performClick()
+        node("chat-title-pill").performClick()
+        node(AgentTags.Details).assertIsDisplayed()
+        node("session-change-src/app.kt").assertIsDisplayed()
         node("agent-pane-usage").performScrollTo().performClick()
         node("agent-usage-open-full").performScrollTo().performClick()
         node("agent-quick-panel").assertDoesNotExist()
+        node(AgentTags.Details).assertDoesNotExist()
         node(AgentActivityTags.Panel).assertIsDisplayed()
         node(AgentActivityTags.Compact).assertExists()
     }

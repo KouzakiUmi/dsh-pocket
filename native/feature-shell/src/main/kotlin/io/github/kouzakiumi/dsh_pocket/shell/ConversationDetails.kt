@@ -29,18 +29,6 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
-
-internal enum class DetailPresentation { Page, Sheet, Panel }
-
-// adaptive_layout.dart. The containing row has already reserved the sidebar and system insets.
-internal fun detailPresentation(width: Float, height: Float): DetailPresentation = when {
-    height < 480 || width < 600 -> DetailPresentation.Page
-    width < 840 -> DetailPresentation.Sheet
-    else -> DetailPresentation.Panel
-}
-
-internal fun panelWidth(width: Float) = ((width * .3f / 4).roundToInt() * 4).coerceIn(360, 420)
 
 internal enum class DetailTab {
     Trajectory, Changes, Files, Progress, Context, Subagents, Jobs, Plugins;
