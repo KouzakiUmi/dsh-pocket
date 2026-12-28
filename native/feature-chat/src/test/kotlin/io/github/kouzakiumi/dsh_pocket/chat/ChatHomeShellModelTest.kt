@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveWaiting
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
@@ -40,13 +42,32 @@ class ChatHomeShellModelTest {
         val rows = agentDrawerRows(source, history)
         assertEquals(listOf("busy", "here", "idle"), rows.map { it.session.id })
         assertEquals(listOf(true, false, false), rows.map { it.running })
+        assertEquals(listOf(source.strings.agentLiveWaiting, null, null), rows.map { it.pending })
         assertTrue(rows[0].session === busy)
         assertEquals(source.current, rows.single { it.current }.session)
 
         val new = source.copy(current = AgentSessionSummary("new", "", "/project"), running = true)
         assertEquals(AgentDrawerRow(checkNotNull(new.current), true, true), agentDrawerRows(new, history).first())
+        val asking = new.copy(pending = source.strings.activityWaitingAnswer)
+        assertEquals(source.strings.activityWaitingAnswer, agentDrawerRows(asking, history).first().pending)
         assertTrue(agentDrawerRows(new.copy(workspace = "/other"), history).isEmpty())
         assertTrue(agentDrawerRows(new.copy(workspace = null), history).any { it.session.id == "outside" })
+    }
+
+    @Test fun drawerTitlesDisambiguateBlankOrDuplicateLabelsWithoutChangingSessionAddresses() {
+        val saved = listOf(AgentSessionSummary("one", " ", "/project", now),
+            AgentSessionSummary("two", "", "/project", now))
+        val source = ChatAgentDrawerSource(
+            Any(), "claude", "/project", L10n.of(L10nLocale.En), active = { true }, load = { saved },
+            onResume = {}, onNew = {},
+            live = listOf(AgentLiveSession("claude/two", "claude", "two", "/other", "running")),
+        )
+        val rows = agentDrawerRows(source, saved)
+        assertTrue(rows.all { !it.running && it.pending == null })
+        assertTrue(rows[0].session === saved[0] && rows[1].session === saved[1])
+        assertEquals(listOf("#1  Untitled", "#2  Untitled"),
+            agentSessionTitles(rows.map { it.session.title }, "Untitled"))
+        assertEquals(listOf("#2  A", "#3  A", "#1  A"), agentSessionTitles(listOf("A", " A ", "#1  A"), "Untitled"))
     }
 
     @Test fun flutterFoldersStayCompatibleAndUndoOnlyTouchesTheSelectedAssignments() {

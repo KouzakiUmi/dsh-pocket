@@ -483,6 +483,19 @@ class AgentControllerTest {
         assertEquals(0, ops("close"))
     }
 
+    @Test fun historyDistinguishesAnUnsupportedHostFromTemporaryReadFailure() {
+        replies["sessions"] = { throw DshRemoteException("agent-backends/unsupported", "no history") }
+        controller.openHistory("claude")
+        val unavailable = checkNotNull(controller.state.value.history)
+        assertTrue(unavailable.unsupported)
+        assertFalse(unavailable.loading || unavailable.failed)
+        replies["sessions"] = { throw DshRemoteException("agent-backends/failed", "offline") }
+        controller.openHistory("claude")
+        val retryable = checkNotNull(controller.state.value.history)
+        assertTrue(retryable.failed)
+        assertFalse(retryable.loading || retryable.unsupported)
+    }
+
     @Test fun historyScopesTheHostQueryRejectsLateResultsAndAllowsAllFolders() {
         controller.newChatCwd = { "/work/" }
         val rows = """{"sessions":[{"id":"a","cwd":"/work"},{"id":"b","cwd":"/other"},{"id":"c","cwd":"/worker"}]}"""

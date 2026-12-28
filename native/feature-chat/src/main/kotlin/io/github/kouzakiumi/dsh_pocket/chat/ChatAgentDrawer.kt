@@ -10,7 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -56,16 +56,37 @@ data class ChatAgentDrawerSource(
     val live: List<AgentLiveSession> = emptyList(),
     val retryDetection: (() -> Unit)? = null,
     val sameVisit: () -> Boolean = { true },
+    val pending: String? = null,
 )
 
-internal data class AgentDrawerRow(val session: AgentSessionSummary, val current: Boolean, val running: Boolean)
+internal data class AgentDrawerRow(
+    val session: AgentSessionSummary,
+    val current: Boolean,
+    val running: Boolean,
+    val pending: String? = null,
+)
+
+/** Keep disambiguators visible even for truncated names. Never use a display name as a resume address. */
+fun agentSessionTitles(names: List<String?>, untitled: String): List<String> {
+    val titles = names.map { it?.trim().orEmpty().ifEmpty { untitled } }
+    val counts = titles.groupingBy { it }.eachCount()
+    val seen = mutableMapOf<String, Int>()
+    return titles.map { title ->
+        if (counts[title] == 1) title else {
+            var number = (seen[title] ?: 0) + 1
+            while ("#$number  $title" in counts) number++
+            seen[title] = number
+            "#$number  $title"
+        }
+    }
+}
 
 private fun String.inFolder(folder: String?): Boolean = folder == null ||
     (isNotBlank() && trimEnd('/', '\\') == folder.trimEnd('/', '\\'))
 
 internal fun agentDrawerRows(source: ChatAgentDrawerSource, history: List<AgentSessionSummary>): List<AgentDrawerRow> {
-    val busy = source.live.filter { it.backendId == source.backendId &&
-        (it.status == "running" || it.status == "requires-action") }.mapTo(mutableSetOf()) { it.sessionId }
+    val live = source.live.filter { it.backendId == source.backendId && it.cwd.inFolder(source.workspace) }
+        .groupBy { it.sessionId }.mapValues { (_, rows) -> chatEngineTone(rows.map { it.status }) }
     // A saved id is also the resume address. Don't turn an ambiguous result into a choice.
     val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(source.workspace) }
         .groupBy { it.id }.values.mapNotNullTo(mutableListOf()) { it.singleOrNull() }
@@ -75,7 +96,7 @@ internal fun agentDrawerRows(source: ChatAgentDrawerSource, history: List<AgentS
         if (saved != null || current.cwd.inFolder(source.workspace)) {
             if (saved != null) rows.remove(saved)
             rows.add(current.copy(
-                title = current.title.ifEmpty { saved?.title.orEmpty() },
+                title = current.title.ifBlank { saved?.title.orEmpty() },
                 cwd = saved?.cwd ?: current.cwd,
                 updatedAt = listOfNotNull(current.updatedAt, saved?.updatedAt).maxOrNull(),
                 model = saved?.model ?: current.model,
@@ -85,7 +106,13 @@ internal fun agentDrawerRows(source: ChatAgentDrawerSource, history: List<AgentS
     return rows.sortedByDescending { it.updatedAt ?: if (it.id == current?.id) Instant.MAX else Instant.MIN }
         .map { session ->
             val selected = session.id == current?.id
-            AgentDrawerRow(session, selected, if (selected) source.running else session.id in busy)
+            val tone = live[session.id]
+            AgentDrawerRow(session, selected, if (selected) source.running else tone != null,
+                pending = when {
+                    selected -> source.pending
+                    tone == ChatEngineTone.Warn -> source.strings.agentLiveWaiting
+                    else -> null
+                })
         }
 }
 
@@ -143,6 +170,7 @@ internal class AgentDrawerList(
     val source: ChatAgentDrawerSource, val cache: AgentDrawerCache, val rows: List<AgentDrawerRow>,
 ) {
     private val page = cache.page
+    val titles = agentSessionTitles(rows.map { it.session.title }, source.strings.commonUntitledChat)
     val canOpen: Boolean get() = cache.active && source.retryDetection == null
     private fun current() = canOpen && source.active() && source.sameVisit()
 
@@ -222,8 +250,10 @@ internal fun AgentSessionList(
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = DshThemeTokens.colors.textTertiary)
             }
-            if (list != null) items(rows, key = { "agent-session-" + it.session.id }) { row ->
-                key(cache?.page) { AgentSessionTile(row, list.source) { if (list.open(row)) closeDrawer() } }
+            if (list != null) itemsIndexed(rows, key = { _, row -> "agent-session-" + row.session.id }) { index, row ->
+                key(cache?.page) {
+                    AgentSessionTile(row, list.titles[index], list.source) { if (list.open(row)) closeDrawer() }
+                }
             }
         }
     }
@@ -253,7 +283,7 @@ private fun AgentSessionSkeleton(label: String) {
 }
 
 @Composable
-private fun AgentSessionTile(row: AgentDrawerRow, source: ChatAgentDrawerSource, onClick: () -> Unit) {
+private fun AgentSessionTile(row: AgentDrawerRow, title: String, source: ChatAgentDrawerSource, onClick: () -> Unit) {
     val session = row.session
     val detail = listOfNotNull(
         session.updatedAt?.takeIf { it > Instant.EPOCH }?.let { sessionWhen(it.toEpochMilli(), source.strings) },
@@ -262,19 +292,24 @@ private fun AgentSessionTile(row: AgentDrawerRow, source: ChatAgentDrawerSource,
         },
     ).joinToString(" · ")
     val fill = MaterialTheme.colorScheme.primary.copy(alpha = if (DshThemeTokens.isDark) .18f else .09f)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).heightIn(min = if (detail.isEmpty()) 44.dp else 56.dp)
-        .clip(MaterialTheme.shapes.medium).then(if (row.current) Modifier.background(fill) else Modifier)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).heightIn(min = if (detail.isEmpty()) 48.dp else 56.dp)
+        .clip(DshThemeTokens.style.cardShape()).then(if (row.current) Modifier.background(fill) else Modifier)
         .clickable(role = Role.Button, onClick = onClick).testTag("home-agent-session-" + session.id)
         .semantics { selected = row.current }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(session.title.ifEmpty { source.strings.commonNewChat }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        ChatGlyph(0xe0b3, size = 20,
+            color = if (row.current) MaterialTheme.colorScheme.primary else DshThemeTokens.colors.textTertiary)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp,
                     fontWeight = if (row.current) FontWeight.SemiBold else FontWeight.Normal))
             if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
         }
-        if (row.running) ChatStatusDot(true, MaterialTheme.colorScheme.primary,
+        if (row.pending != null) {
+            Spacer(Modifier.width(8.dp))
+            ChatGlyph(0xe082, row.pending, size = 18, color = DshThemeTokens.colors.warning)
+        } else if (row.running) ChatStatusDot(true, MaterialTheme.colorScheme.primary,
             Modifier.padding(start = 10.dp).size(7.dp).semantics { contentDescription = source.strings.shellCurrentlyRunning })
     }
 }

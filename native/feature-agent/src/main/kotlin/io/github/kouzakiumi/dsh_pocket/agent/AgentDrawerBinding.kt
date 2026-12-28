@@ -10,6 +10,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -39,13 +41,19 @@ class AgentDrawerBinding(internal val backendId: String, private val workspace: 
         val owner = remember(this, controller, channel, detection, unavailable) { Any() }
         val visit = chat?.id
         val running = chat?.timeline?.running == true
+        val pending = when {
+            chat == null -> null
+            chat.timeline.permissions.isNotEmpty() -> strings.activityWaitingApproval
+            chat.timeline.questions.isNotEmpty() -> strings.activityWaitingAnswer
+            else -> null
+        }
         val turn = chat?.timeline?.turns?.lastOrNull()
         val summary = chat?.sessionId?.takeIf { it.isNotBlank() }?.let { id ->
             AgentSessionSummary(id, chat.title.orEmpty(), chat.cwd, turn?.let { Instant.ofEpochMilli(it.end ?: it.start) })
         }
         // Publishing the whole chat or a fresh callback on every frame would invalidate the
         // enclosing shell and, in turn, compose this route again. Only project drawer fields.
-        val entry = remember(owner, visit, summary, running) {
+        val entry = remember(owner, visit, summary, running, pending, strings.locale) {
             fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
                 latest.detection == detection && (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
@@ -62,7 +70,7 @@ class AgentDrawerBinding(internal val backendId: String, private val workspace: 
                         controller.resume(row, backendId)
                 },
                 onNew = { if (owns() && !unavailable && sameVisit()) controller.startNew(backendId) },
-                current = summary, running = running,
+                current = summary, running = running, pending = pending,
                 retryDetection = if (!unavailable) null else ({
                     if (owns() && !controller.state.value.loading) controller.refresh()
                 }),

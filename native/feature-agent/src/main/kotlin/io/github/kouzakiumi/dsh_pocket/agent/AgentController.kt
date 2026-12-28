@@ -80,6 +80,7 @@ data class AgentHistory(
     val sessions: List<AgentSessionSummary> = emptyList(),
     val workspace: String? = null,
     val allFolders: Boolean = true,
+    val unsupported: Boolean = false,
 )
 
 data class AgentChat(
@@ -334,6 +335,7 @@ class AgentController(
                     val prior = target.live
                     if (prior == null) {
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
+                        // loginInSession describes /login support, not this visit's explicit consent.
                         if (backend == null || !backend.installed || backend.unchecked ||
                             (backend.signInMissing && !target.fromLogin)) {
                             notice(AgentNotice.SessionChanged)
@@ -421,8 +423,9 @@ class AgentController(
                 })
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                query.copy(loading = false, failed = true)
+            } catch (error: Exception) {
+                val unsupported = (error as? DshRemoteException)?.code == "agent-backends/unsupported"
+                query.copy(loading = false, failed = !unsupported, unsupported = unsupported)
             }
             if (read == historyRead) {
                 mutable.update { if (it.history == query) it.copy(history = history) else it }

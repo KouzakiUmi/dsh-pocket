@@ -59,7 +59,7 @@ class AgentListPageTest {
         show(AgentUiState(live = rows))
         node(AgentTags.live("codex/6")).assertTextContains("#1", substring = true)
             .assertTextContains("project-6", substring = true)
-        node(AgentTags.live("codex/9")).assertTextContains(strings.activityWaitingApproval)
+        node(AgentTags.live("codex/9")).assertTextContains(strings.agentLiveWaiting)
             .assertTextContains("#4", substring = true).performClick()
         node(AgentTags.live("codex/1")).assertDoesNotExist()
         node("agent-list-sessions").performClick()
@@ -115,6 +115,15 @@ class AgentListPageTest {
         node(AgentTags.saved("s24")).assertTextContains("#24", substring = true).performClick()
         node(AgentTags.HistoryWorkspace).performClick()
         assertEquals(listOf("resume:codex/s24", "filter:false"), events)
+    }
+
+    @Test fun unsupportedHistoryExplainsTheUnavailableFeatureWithoutRetryOrScopeControls() {
+        show(AgentUiState(history = AgentHistory("codex", loading = false, unsupported = true,
+            workspace = "/repo", allFolders = false)))
+        compose.onNodeWithText(strings.agentBackendHistoryUnsupported).assertIsDisplayed()
+        node(AgentActivityTags.Retry).assertDoesNotExist()
+        node(AgentTags.HistoryWorkspace).assertDoesNotExist()
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test fun ambiguousHistoryOffersRetryInsteadOfAnUnsafeResume() {
