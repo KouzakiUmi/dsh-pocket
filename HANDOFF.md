@@ -1,8 +1,16 @@
 # 2.3.29 · Android 原生版本
 
-## 2026-12-28 15:27（UTC+8）正式发布完成，继续核对原生迁移
+## 2026-12-28 15:53（UTC+8）用户实测问题与第二轮集成
 
 当前进度以本节为准。
+
+- 上一节的正式发布结果不变。用户反馈 Android Agent 界面割裂、遗留 dsh-tui 提示、跨后端工具识别、代码显示、折叠和左滑菜单不对，运行环境选项重复、日志滚动带动整页，以及小米桌面上滑缩小后停住突切（Unified Router 插件页截图，期望遵循系统缩小淡出）。本轮只修改 Pocket，未触碰路由插件项目、手机或数据。手机只做轻量检查，重型验证交给 CI。
+- CI 52247180451 暴露 WorkspaceManager 和 AgentBackendSettings 内联 key 的 return@key 导致 D8 和 JVM 非法方法名，分别于 `a30d9e24e`、`892e13989` 修复。`46c3ece3e` 合入 `5c0696e47` 的工具与整轮吸顶，`0b1820edf` 合入 `e52a3ba9b` 空态，`7c8e104f3` 合入 `5d2bc9a2a` smoke。`892e13989` 接通登录选择的单次标准 open 和空态按钮，`055c44de2` 合入 `ad245f29b` 提示本地化，`970e73cf9` 合入 `5187c9367` 真实回合与折叠，`024a3a137` 合入 `7e3fd5155` 的 Claude、Codex、ACP 工具识别。已推隔离验证分支，[CI 52251616175](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52251616175) 待验证。
+- 我负责 Agent 右侧跟手会话面板，原生 NativeConversations 的 openChatPanel 目前错误地沿用 DSH 会话，参考 `147aa2cb0` home_shell.dart、quick_panel.dart、agent_conversation_panel.dart。compact 在 engine-motion 负责运行环境与独立日志滚动，settings 在 workspace 查 Launcher 和生命周期，webhome 在 release 做代码结果和子轨迹。剩余核对含停滞提示行内停止、主题、其他组件清单和真机边界。四树合入、CI 问题跟踪与清理仍由我负责。
+
+## 2026-12-28 15:27（UTC+8）正式发布完成，继续核对原生迁移
+
+
 
 - [2.3.29+12281449 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.29%2B12281449) 于 15:21 发布。标签和 origin/main 均为 `511077964`，正文与该提交 RELEASE_NOTES.md 一致，[发布 CI 52242137352](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52242137352) 成功，包括签名及两个更新作业。唯一 arm64 APK 为 400861308 字节，SHA-256 `f6c00db00ba7ecd4eb37c90cd4e2eb6641a2597c6d5bb95bd5db0d2fc2572a2d`。已复核两份清单的摘要，差分清单包含上一正式版 2.3.28+12280436，目标摘要与本版一致。没有安装或清数据。
 - 以下改动只在本地 main 和 [独立 CI 52247180451](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52247180451) 的 `ci/pocket-2329-parity`，尚未发布。工作区与插件见上一节，`0297b1f6f` 保留 Web 偏好和工作区首发草稿并按登录记录引擎，`c6ca62dbb` 合入 `55208dfd5`、`77e9aefa7` 的登录选择，`150cddcb7` 合入 `af9ee28a6` 的设备回归，`e52ef6440` 合入 `867f6d2aa` 的主机和新建聊天实时引擎选择器。待 CI 验证，不重复推送 main。
