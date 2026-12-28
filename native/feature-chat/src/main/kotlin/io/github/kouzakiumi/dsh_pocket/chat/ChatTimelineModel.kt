@@ -126,15 +126,22 @@ internal fun ToolChatItem.childId(): String? = when (name) {
 /** Best-effort one-line tool summary without interpreting tool output. */
 fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
     val args = tool.arguments.toJsonObjectOrNull()
-    val detail = args?.nonBlankString("command")
-        ?: args?.nonBlankString("file_path")
-        ?: args?.nonBlankString("path")
+    val path = args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
+    val file = path?.replace('\\', '/')?.trimEnd('/')?.let { full ->
+        val name = full.substringAfterLast('/')
+        val parent = full.substringBeforeLast('/', "")
+        if (parent.isEmpty()) name else "$name · $parent"
+    }
+    val detail = file?.takeIf { chatToolName(tool.name) in FILE_TOOLS || chatToolName(tool.name) in setOf("read", "read_image") }
+        ?: args?.nonBlankString("command")
         ?: args?.nonBlankString("pattern")
         ?: args?.nonBlankString("description")
         ?: args?.nonBlankString("query")
         ?: args?.nonBlankString("url")
-        ?: tool.arguments.takeIf { it.isNotBlank() }?.take(SUMMARY_LIMIT)?.replace('\n', ' ')
-    return ChatToolSummary(tool.name, detail?.take(SUMMARY_LIMIT))
+        ?: args?.nonBlankString("title")
+        ?: args?.nonBlankString("name")
+        ?: file
+    return ChatToolSummary(tool.name, detail?.take(SUMMARY_LIMIT)?.lineSequence()?.firstOrNull())
 }
 
 /** Rows start with the unified diff marker. A preview never becomes a patch. */
@@ -265,8 +272,8 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
             if (code == "policy" && error.field("text") == "output") "policy-output" else code)
     }
     val items = when (val raw = media.field("items")) {
-        is JSONArray -> List(minOf(raw.length(), MAX_FILE_ROWS)) { raw.opt(it) }
-        is List<*> -> raw.take(MAX_FILE_ROWS)
+        is JSONArray -> List(minOf(raw.length(), MAX_MEDIA_ROWS)) { raw.opt(it) }
+        is List<*> -> raw.take(MAX_MEDIA_ROWS)
         else -> return null
     }
     val root = workspaceRoot(cwd)
@@ -345,7 +352,7 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
     fun add(path: String, before: String?, after: String?) {
         if (path.length > 4096) return
         val key = path.patchName()
-        if (key !in grouped && grouped.size >= MAX_FILE_ROWS) return
+        if (key !in grouped && grouped.size >= MAX_DIFF_HUNKS) return
         val action = patchOperations[key]?.operation ?: operation
         val created = action == "create" || action == "Add File"
         val deleted = action == "delete" || action == "Delete File"
@@ -582,7 +589,7 @@ fun chatPatchPaths(input: String): List<String> = parsePatchFiles(input).map { i
 private fun parsePatchFiles(input: String): List<PatchFile> = REGEX_PATCH_PATH.findAll(input)
     .map { PatchFile(it.groupValues[1], it.groupValues[2].trim()) }
     .filter { it.path.isNotEmpty() }
-    .take(MAX_FILE_ROWS)
+    .take(MAX_DIFF_HUNKS)
     .toList()
 
 private fun Any?.operation(): String? = when (this) {
@@ -596,6 +603,6 @@ private const val MAX_DIFF_LINES = 400
 private const val MAX_DIFF_CHARS = 65_536
 private const val MAX_DIFF_LINE_CHARS = 1024
 private const val MAX_DIFF_HUNKS = 64
-private const val MAX_FILE_ROWS = 20
+private const val MAX_MEDIA_ROWS = 20
 private val FILE_TOOLS = setOf("edit", "write", "apply_patch", "str_replace_editor")
 private val REGEX_PATCH_PATH = Regex("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): (.+)$")

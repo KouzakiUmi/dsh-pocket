@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,11 +40,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -76,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -87,6 +90,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeCodeHeaderStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeadingStyle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDockSpread
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCollapse
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsLineCount
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMermaidChart
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatPreview
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
@@ -397,7 +403,7 @@ private fun MarkdownBlockList(
                             modifier = Modifier
                                 .width(3.dp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(2.dp))
+                                .clip(DshShapeTokens.cornerShape(style.scaleRadius(2f), style = style.shapes.cornerStyle))
                                 .background(style.rule ?: scheme.outlineVariant),
                         )
                         Spacer(modifier = Modifier.width(DshSpace.md))
@@ -602,6 +608,11 @@ private fun AnnotatedString.Builder.appendInlines(
     }
 }
 
+private const val CODE_PREVIEW_LINES = 5
+private const val CODE_AUTO_PREVIEW_THRESHOLD = 32
+
+private enum class CodeDisclosure { Preview, Open, Closed }
+
 @Composable
 internal fun MarkdownCodeBlock(
     block: MarkdownBlock.CodeBlock,
@@ -612,7 +623,24 @@ internal fun MarkdownCodeBlock(
     val style = DshThemeTokens.style
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    var wrap by remember { mutableStateOf(false) }
+    // Decide once. Growing or closing a live fence must not fold content under the reader.
+    val lineCount = remember(block.code) {
+        block.code.count { it == '\n' } + if (block.code.endsWith('\n')) 0 else 1
+    }
+    var disclosure by rememberSaveable(block.language, firstLine) {
+        mutableStateOf(if (block.closed && lineCount > CODE_AUTO_PREVIEW_THRESHOLD) {
+            CodeDisclosure.Preview
+        } else CodeDisclosure.Open)
+    }
+    val expanded = disclosure == CodeDisclosure.Open
+    val displayedCode = remember(block.code, disclosure) {
+        when (disclosure) {
+            CodeDisclosure.Open -> block.code
+            CodeDisclosure.Closed -> ""
+            CodeDisclosure.Preview -> block.code.lineSequence().take(CODE_PREVIEW_LINES).joinToString("\n")
+        }
+    }
+    var wrap by rememberSaveable { mutableStateOf(false) }
     var copies by remember(block.code) { mutableIntStateOf(0) }
     val copied = copies > 0
     if (copied) LaunchedEffect(copies) {
@@ -636,7 +664,7 @@ internal fun MarkdownCodeBlock(
         // Read the tick so cooldown settlement recomposes; prefix reuse happens synchronously in render.
         cooldownTick
         stream.render(
-            block.code, block.language, style.syntax, syntaxDark, block.closed,
+            displayedCode, block.language, style.syntax, syntaxDark, block.closed,
             System.nanoTime() / 1_000_000L,
         )
     }
@@ -686,36 +714,56 @@ internal fun MarkdownCodeBlock(
         border = BorderStroke(boxBorderWidth, boxBorderColor),
         tonalElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {
+            val beforeToggle = rememberTimelineBlockToggle()
+            val toggleLabel = if (expanded) labels.strings?.commonCollapse else labels.strings?.chatDockSpread
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerFill)
-                    .heightIn(min = 38.dp)
-                    .padding(start = DshSpace.md, end = DshSpace.xs),
+                    .heightIn(min = 40.dp)
+                    .testTag("markdown_code_header")
+                    .padding(end = DshSpace.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (block.isMermaid) ChatGlyph(0xe09c, size = 14, color = colors.textTertiary)
-                Text(
-                    text = if (block.isMermaid) labels.strings?.chatMermaidChart ?: block.language
-                        else block.language.ifBlank { "text" },
-                    style = codeTextStyle.copy(fontSize = 12.sp, color = colors.textTertiary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Row(
+                    Modifier.weight(1f).heightIn(min = 40.dp).testTag("markdown_code_toggle")
+                        .clickable(role = Role.Button, onClickLabel = toggleLabel) {
+                            feedback.emit(DshBeat.Tick)
+                            beforeToggle(expanded)
+                            disclosure = if (expanded) CodeDisclosure.Closed else CodeDisclosure.Open
+                        }.padding(start = DshSpace.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(DshIcons.ChevronRight, toggleLabel, Modifier.size(16.dp).rotate(if (expanded) 90f else 0f),
+                        tint = colors.textTertiary)
+                    if (block.isMermaid) ChatGlyph(0xe09c, size = 14, color = colors.textTertiary)
+                    Text(
+                        text = if (block.isMermaid) labels.strings?.chatMermaidChart ?: block.language
+                            else block.language.ifBlank { "text" },
+                        style = codeTextStyle.copy(fontSize = 12.sp, color = colors.textTertiary),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!expanded && labels.strings != null) {
+                        Text(labels.strings.pluginsLineCount(lineCount.toLong()), color = colors.textTertiary,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 if (preview != null) {
-                    TextButton(onClick = { preview(block.code) }, modifier = Modifier.testTag("markdown_mermaid_preview")) {
+                    TextButton(onClick = { preview(block.code) }, shape = style.pillShape(36f),
+                        modifier = Modifier.testTag("markdown_mermaid_preview")) {
                         ChatGlyph(0xe02e, size = 18, color = colors.textTertiary)
                         Text(checkNotNull(labels.strings).chatPreview, Modifier.padding(start = 4.dp),
                             style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
                     }
-                } else IconButton(
+                } else if (disclosure != CodeDisclosure.Closed) IconButton(
                     onClick = {
                         feedback.emit(DshBeat.Tap)
                         wrap = !wrap
                     },
-                    modifier = Modifier.size(36.dp).testTag("markdown_code_wrap"),
+                    modifier = Modifier.size(36.dp).clip(style.pillShape(36f)).testTag("markdown_code_wrap"),
                 ) {
                     Icon(
                         imageVector = MarkdownIcons.WrapText,
@@ -731,6 +779,7 @@ internal fun MarkdownCodeBlock(
                         feedback.emit(DshBeat.Tap)
                         copies++
                     },
+                    shape = style.pillShape(36f),
                     modifier = Modifier.testTag("markdown_code_copy"),
                 ) {
                     Icon(
@@ -744,6 +793,8 @@ internal fun MarkdownCodeBlock(
                         style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
+        }, body = {
+            if (disclosure == CodeDisclosure.Closed) return@TimelinePinnedBlock
             val codeModifier = if (wrap) {
                 Modifier.fillMaxWidth().padding(DshSpace.md)
             } else {
@@ -752,7 +803,7 @@ internal fun MarkdownCodeBlock(
                     .horizontalScroll(rememberScrollState())
                     .padding(DshSpace.md)
             }
-            if (diff) ChatCodeDiff(block.code, wrap, codeTextStyle) else {
+            if (diff) ChatCodeDiff(displayedCode, wrap, codeTextStyle) else {
                 // Add the source positions after highlighting. Copy still gets block.code,
                 // and a wrapped continuation never acquires an extra line number.
                 val lines = remember(highlighted, firstLine, colors.lineNumberFg) {
@@ -764,7 +815,7 @@ internal fun MarkdownCodeBlock(
                     modifier = if (firstLine == null) codeModifier else codeModifier.testTag("markdown_numbered_code"),
                 )
             }
-        }
+        })
     }
 }
 
@@ -813,11 +864,12 @@ private fun MarkdownAlertBlock(
         )
     }
 
+    val style = DshThemeTokens.style
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("markdown_alert_${alert.kind.name}"),
-        shape = DshShapeTokens.radiusSm,
+        shape = DshShapeTokens.cornerShape(style.scaleRadius(DshShapeTokens.sm.value), style = style.shapes.cornerStyle),
         color = fill,
         tonalElevation = 0.dp,
     ) {
@@ -885,7 +937,7 @@ private fun MarkdownTableBlock(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = DshShapeTokens.radiusSm,
+        shape = DshShapeTokens.cornerShape(style.scaleRadius(DshShapeTokens.sm.value), style = style.shapes.cornerStyle),
         color = Color.Transparent,
         border = BorderStroke(borderWidth, scheme.outlineVariant),
         tonalElevation = 0.dp,
@@ -981,7 +1033,7 @@ private fun MarkdownImageBlock(
                 if (link) Modifier.testTag("markdown_image_link").clickable { onLink(url) }
                 else Modifier.testTag("markdown_image_blocked"),
             ),
-            shape = DshShapeTokens.radiusMd,
+            shape = style.cardShape(),
             color = colors.codeWellBg,
             border = BorderStroke(style.borderWidth, colors.codeWellBorder),
             tonalElevation = 0.dp,
@@ -1012,7 +1064,7 @@ private fun MarkdownImageBlock(
                     model = image,
                     contentDescription = description,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.matchParentSize().clip(DshShapeTokens.radiusMd)
+                    modifier = Modifier.matchParentSize().clip(style.cardShape())
                         .testTag("markdown_image")
                         .combinedClickable(onClick = onImage, onLongClick = onHold),
                 )

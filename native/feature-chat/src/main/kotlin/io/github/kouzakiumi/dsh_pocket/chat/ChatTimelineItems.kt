@@ -73,7 +73,6 @@ internal fun ChatTimelineItem(
     item: ChatItem,
     peerQuestions: Map<String, String>,
     itemKey: String,
-    topGapPx: Int,
     timeline: ChatTimelineState,
     showActions: Boolean,
     labels: ChatTimelineLabels,
@@ -144,7 +143,6 @@ internal fun ChatTimelineItem(
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
-                topGapPx = topGapPx,
                 groupedEdit = groupedEdit,
                 pluginCard = pluginCard,
                 brokenCard = brokenCard,
@@ -327,7 +325,7 @@ private fun AssistantMessage(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!hideReasoning && item.reasoning.isNotBlank() && !LocalHostUiConfig.current.hides("reasoningDetails")) {
             ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
-                timeline, onLink, onImage)
+                onLink, onImage)
         } else if (!hasText && item.streaming) {
             Text(labels.visualStrings?.chatReplying ?: labels.streaming, style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -417,23 +415,24 @@ private fun ProcessCard(
     streaming: Boolean,
     active: Boolean,
     labels: ChatTimelineLabels,
-    timeline: ChatTimelineState,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
     // The saved reader uses a three-line live preview and folds when the turn settles.
     var expanded by rememberSaveable(itemKey, streaming) { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth()) {
+    TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {
+        val beforeToggle = rememberTimelineBlockToggle()
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
                 .clickable {
-                    if (!expanded) timeline.holdExpansion()
+                    beforeToggle(expanded)
                     expanded = !expanded
                 }.testTag("$TIMELINE_ITEM_TAG-$itemKey-thinking"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TimelineGlyph(0xe053, muted)
             ChatShimmerText(
                 if (active) labels.visualStrings?.chatThinkingActive ?: labels.thinking else labels.thinking,
                 active = active, style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 1,
@@ -444,8 +443,9 @@ private fun ProcessCard(
                     color = DshThemeTokens.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(DshIcons.ChevronRight, if (expanded) labels.collapse else labels.expand,
-                Modifier.size(16.dp).rotate(if (expanded) -90f else 90f), tint = muted)
+                Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = muted)
         }
+    }, body = {
         ReasoningBody(content, active, expanded, labels.visualStrings) { display ->
             BoundedMessage(display, labels) {
                 ChatMarkdown(labels = labels.markdown, text = display, modifier = Modifier.fillMaxWidth(),
@@ -462,13 +462,12 @@ private fun ProcessCard(
                     style = style, color = muted)
             }
         }
-    }
+    })
 }
 
 @Composable
 private fun ToolMessage(
     item: ToolChatItem,
-    topGapPx: Int,
     groupedEdit: Boolean,
     pluginCard: ChatPluginToolCard?,
     brokenCard: Boolean,
@@ -537,16 +536,17 @@ private fun ToolMessage(
         replies.isNotEmpty() -> null
         media != null && language != null -> media.description(language)
         pluginCard?.title != null && (!expanded || cardOutside) -> pluginCard.title
-        else -> summary.detail?.takeUnless { it == "{}" }
+        else -> summary.detail
     }
     Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface) {
-        TimelineToolBlock(timeline.listState, itemKey, expanded, topGapPx, header = {
+        TimelinePinnedBlock(expanded, spacing = 6.dp, header = {
+            val beforeToggle = rememberTimelineBlockToggle()
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
                     .clickable {
                         if (child != null && children?.open?.invoke(child) == true) return@clickable
-                        if (expanded) timeline.holdCollapsedHeader(itemKey, topGapPx) else timeline.holdExpansion()
+                        beforeToggle(expanded)
                         manual = !expanded
                         onTool?.invoke(item)
                     }
@@ -559,11 +559,11 @@ private fun ToolMessage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(Modifier.size(24.dp).background(fill, RoundedCornerShape(7.dp)),
-                    contentAlignment = Alignment.Center) { ChatGlyph(icon, size = 15, color = ink) }
+                TimelineGlyph(icon, ink, fill)
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ChatShimmerText(text = heading?.label ?: summary.title.ifBlank { labels.tool },
+                    val title = heading?.label ?: summary.title
+                    ChatShimmerText(text = title.takeUnless { it.isBlank() || it == "other" } ?: labels.tool,
                         active = status == ToolStatus.RUNNING, color = muted,
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!detail.isNullOrBlank()) {
@@ -582,7 +582,8 @@ private fun ToolMessage(
                     Text("-" + changes.sumOf { it.removed!!.toLong() }, style = MaterialTheme.typography.labelSmall,
                         color = DshThemeTokens.colors.danger)
                 }
-                if (child != null) Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp), tint = muted)
+                Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (child == null && expanded) 90f else 0f),
+                    tint = muted)
             }
         }) {
             media?.files?.forEach { path ->
@@ -742,26 +743,30 @@ private fun NoticeMessage(
         labels.visualStrings != null) TurnAction(labels.visualStrings.chatSubagent, true) { children.open(child) }
         else labels.turnAction?.invoke(item)
     val ink = if (isError) colors.danger else colors.textTertiary
-    Column(Modifier.fillMaxWidth()) {
+    TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {
+        val beforeToggle = rememberTimelineBlockToggle()
         Row(Modifier.fillMaxWidth().clickable(enabled = details != null || onNotice != null) {
-            if (details != null) expanded = !expanded
+            if (details != null) {
+                beforeToggle(expanded)
+                expanded = !expanded
+            }
             onNotice?.invoke(item)
         }.testTag("$TIMELINE_ITEM_TAG-$itemKey-notice").padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp).then(if (isError) Modifier.background(ink.copy(alpha = .1f),
-                RoundedCornerShape(8.dp)) else Modifier), contentAlignment = Alignment.Center) {
-                ChatGlyph(item.glyph, labels.notice, if (isError) 14 else 16, ink)
-            }
+            TimelineGlyph(item.glyph, ink, description = labels.notice)
             Column(Modifier.weight(1f)) {
                 BoundedMessage(summary, labels) {
                     Text(summary, style = MaterialTheme.typography.bodySmall, color = ink)
                 }
             }
+            if (details != null) Icon(DshIcons.ChevronRight, if (expanded) labels.collapse else labels.expand,
+                Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = ink)
             if (action != null) androidx.compose.material3.TextButton(
                 onClick = action.invoke, enabled = action.enabled,
                 modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-recover")
             ) { Text(action.label) }
         }
+    }, body = {
         if (expanded && details != null) {
             Column(Modifier.padding(start = 32.dp, top = 4.dp)) {
                 BoundedMessage(details, labels) {
@@ -771,7 +776,7 @@ private fun NoticeMessage(
                 }
             }
         }
-    }
+    })
 }
 
 internal val LocalDiffSelection = androidx.compose.runtime.compositionLocalOf<((ChatDiffSelection) -> Unit)?> { null }
@@ -805,21 +810,23 @@ internal fun FileChangeCard(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = DshShapeTokens.radiusLg,
+        shape = DshThemeTokens.style.groupShape(),
+        border = androidx.compose.foundation.BorderStroke(DshThemeTokens.style.borderWidth, surfaces.card.hairline),
         color = surfaces.card.effectiveFill(surfaces.blurEnabled),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column {
+        TimelinePinnedBlock(expanded && group, header = {
+            val beforeToggle = rememberTimelineBlockToggle()
             val toggle = if (!group) Modifier else Modifier
                 .testTag("$TIMELINE_ITEM_TAG-$itemKey-changes-toggle")
                 .clickable(onClickLabel = if (expanded) labels.collapse else labels.expand) {
-                    if (!expanded) timeline?.holdExpansion()
+                    beforeToggle(expanded)
                     disclosure = !expanded
                 }
             Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (group) 48.dp else 36.dp)
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChatGlyph(0xe091, size = 17, color = colors.textTertiary)
+                TimelineGlyph(0xe091, colors.textTertiary)
                 Text(s?.chatChangedFiles(changes.size.toLong()) ?: labels.changedFiles,
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 if (totals != null) {
@@ -829,7 +836,8 @@ internal fun FileChangeCard(
                 if (group) Icon(DshIcons.ChevronRight, null, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
                     tint = colors.textTertiary)
             }
-            if (!expanded) return@Column
+        }, body = {
+            if (!expanded) return@TimelinePinnedBlock
             var limit by rememberSaveable(itemKey) { androidx.compose.runtime.mutableIntStateOf(3) }
             val shown = changes.take(if (select == null) limit else 3)
             shown.forEachIndexed { index, change ->
@@ -858,14 +866,14 @@ internal fun FileChangeCard(
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-file-$index-${change.path.hashCode()}")
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChatGlyph(0xe04c, size = 16, color = colors.textTertiary)
+                    TimelineGlyph(0xe04c, colors.textTertiary)
                     Column(Modifier.weight(1f)) {
                         Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (dir.isEmpty()) operation else "$operation · $dir",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    val counts = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                    val counts = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.labelMedium)
                     change.added?.let { Text("+$it", style = counts, color = colors.diffAddFg) }
                     change.removed?.let { Text("−$it", style = counts, color = colors.diffDelFg) }
                     if (canOpen) Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp), tint = colors.textTertiary)
@@ -873,18 +881,20 @@ internal fun FileChangeCard(
             }
             val more = (changes.size - shown.size).toLong()
             if (s != null && select != null) {
-                TextButton(onClick = { open(0) }, modifier = Modifier.fillMaxWidth()
+                TextButton(onClick = { open(0) }, shape = DshThemeTokens.style.pillShape(40f), modifier = Modifier.fillMaxWidth()
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-view-changes")
                     .semantics { contentDescription = if (more > 0) s.chatViewMoreChanges(more) else s.chatViewChanges }) {
                     Text(s.chatViewChanges)
                     if (more > 0) Text(s.chatMoreFiles(more), Modifier.padding(start = 8.dp))
                 }
             } else if (more > 0) {
-                TextButton({ timeline?.holdExpansion(); limit += 10 }, Modifier.fillMaxWidth()) {
+                TextButton({ timeline?.holdExpansion(); limit += 10 },
+                    modifier = Modifier.fillMaxWidth().testTag("$TIMELINE_ITEM_TAG-$itemKey-more-files"),
+                    shape = DshThemeTokens.style.pillShape(40f)) {
                     Text(s?.chatMoreFiles(more) ?: labels.expand)
                 }
             }
-        }
+        })
     }
 }
 
