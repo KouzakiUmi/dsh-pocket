@@ -63,6 +63,23 @@ class ChatTimelineModelTest {
         assertNull(proposed.codePreview("skipped", chatFileChanges(proposed)))
     }
 
+    @Test fun savedAndLiveLaneSequencesAreIndependentEvenWhenBothStartAtOne() {
+        fun call(id: String, seq: Int) = ToolChatItem(id, "read", "{}", ToolStatus.SUCCEEDED, seq = seq)
+        val savedRows = listOf(call("saved1", 2), call("saved2", 3))
+        val all = savedRows + call("live", 2)
+        val keys = chatTimelineKeys(all)
+        val done = SessionTurn(1, 1, 4, 10, 20, "completed", emptyList())
+        val open = SessionTurn(1, 1, null, 30, null, null, emptyList())
+        val saved = ChatTurnLayout(savedRows, listOf(done), running = false, foldCompletedTurns = true)
+        val rows = timelineRows(all, keys, listOf(open), true, true, emptySet(), saved = saved)
+        assertEquals(listOf("fold:turn:1:tsaved1", "tlive"), rows.keys)
+        assertEquals(listOf(0, 0, 1), rows.sourceToRow.toList())
+        val partial = ChatTurnLayout(savedRows, emptyList(), running = false, foldCompletedTurns = true)
+        val unresolved = timelineRows(all, keys, emptyList(), true, true, emptySet(), saved = partial)
+        assertEquals(keys, unresolved.keys)
+        assertTrue(unresolved.rows.none { it.disclosure != null })
+    }
+
     @Test fun agentProjectionDropsOnlyEmptyPlaceholdersAndKeepsTheAnimatingDraft() {
         val draft = AssistantChatItem("draft", "", "", streaming = true)
         val blank = AssistantChatItem("blank", "  ", "\n")

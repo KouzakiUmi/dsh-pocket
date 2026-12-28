@@ -12,6 +12,8 @@ class ChatTurnLayout internal constructor(
     internal val turns: List<SessionTurn>,
     internal val running: Boolean,
     internal val foldCompletedTurns: Boolean,
+    /** A resumed child has an independent saved transcript before its live events. */
+    internal val saved: ChatTurnLayout? = null,
 ) {
     /** Resolve recovery against the original messages before inserting presentation-only commands. */
     fun withCommandNotices(display: List<ChatItem>): ChatTurnLayout =
@@ -48,14 +50,20 @@ internal fun agentDisplayItems(items: List<ChatItem>, fluid: Boolean): List<Chat
 }
 
 @Composable
-fun rememberAgentTurnLayout(items: List<ChatItem>, turns: List<AgentTurnBoundary>, running: Boolean): ChatTurnLayout {
+fun rememberAgentTurnLayout(
+    items: List<ChatItem>, turns: List<AgentTurnBoundary>, running: Boolean, saved: ChatTurnLayout? = null,
+): ChatTurnLayout {
     val fluid = currentChatMotion().fluid
     val fold = LocalChatPreferences.current.foldCompletedTurns
     val display = remember(items, fluid) { agentDisplayItems(items, fluid) }
     val traces = remember(turns) {
         turns.map { SessionTurn(it.turn, it.startSeq, it.endSeq, it.start, it.end, it.reason, emptyList()) }
     }
-    return remember(display, traces, running, fold) { ChatTurnLayout(display, traces, running, fold) }
+    return remember(display, traces, running, fold, saved) {
+        if (saved == null || saved.items.isEmpty()) ChatTurnLayout(display, traces, running, fold)
+        else if (display.isEmpty()) saved
+        else ChatTurnLayout(saved.items + display, traces, running, fold, saved)
+    }
 }
 
 internal sealed interface TimelineDisclosure {
@@ -184,6 +192,7 @@ internal fun timelineRows(
     cards: Map<ToolChatItem, ChatPluginToolCard?> = emptyMap(),
     withHistory: Boolean = false,
     slices: Map<Int, List<ReplySlice>> = emptyMap(),
+    saved: ChatTurnLayout? = null,
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
@@ -355,9 +364,14 @@ internal fun timelineRows(
     var cursor = 0
     while (cursor < items.size) {
         val first = cursor
-        val turn = turns.owner(items[first])
+        // Both child transcripts number their own events from one. Split even if the
+        // adjoining pages have no known turn so calls cannot group across the seam.
+        val prefix = saved?.takeIf { first < it.items.size }
+        val traces = prefix?.turns ?: turns
+        val limit = prefix?.items?.size ?: items.size
+        val turn = traces.owner(items[first])
         var end = first + 1
-        while (end < items.size && turns.owner(items[end]) === turn) end++
+        while (end < limit && traces.owner(items[end]) === turn) end++
         collectTalks(first, end, turn != null)
         mergeEdits = turn?.endSeq != null
         while (cursor < end) {

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentTurnBoundary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
@@ -56,6 +57,7 @@ data class AgentLane(
     val items: List<ChatItem> = emptyList(),
     val ref: AgentWorkId = AgentWorkId(),
     val control: AgentWorkId = ref,
+    val turns: List<AgentTurnBoundary> = emptyList(),
 ) {
     val live get() = status == "running"
     val name get() = description.trim().ifEmpty { kind ?: agentId ?: callId }
@@ -149,7 +151,8 @@ internal class AgentActivityLog {
 
         fun snapshot(): AgentLane {
             if (dirty) {
-                lane = lane.copy(items = timeline.snapshot().items)
+                val snapshot = timeline.snapshot()
+                lane = lane.copy(items = snapshot.items, turns = snapshot.turns)
                 dirty = false
             }
             return lane
