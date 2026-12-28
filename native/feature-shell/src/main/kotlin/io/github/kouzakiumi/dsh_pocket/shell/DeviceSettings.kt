@@ -480,19 +480,31 @@ internal class OptimisticSwitch(initial: Boolean) {
     private var inFlight = false
     private var inFlightTarget = initial
     private var target by mutableStateOf(initial)
+    private var queued = false
 
     fun userToggle(next: Boolean, saving: Boolean): Boolean? {
         displayed = next
         target = next
-        if (inFlight || saving) return null
+        if (inFlight || saving) {
+            queued = true
+            return null
+        }
         inFlight = true
         inFlightTarget = next
+        queued = false
         return next
     }
 
     fun settled(persisted: Boolean, saving: Boolean): Boolean? {
         if (saving) return null
         if (!inFlight) {
+            if (queued && target != persisted) {
+                inFlight = true
+                inFlightTarget = target
+                queued = false
+                return target
+            }
+            queued = false
             if (target != persisted) {
                 target = persisted
                 displayed = persisted
@@ -503,16 +515,19 @@ internal class OptimisticSwitch(initial: Boolean) {
         when {
             target == persisted -> {
                 displayed = persisted
+                queued = false
             }
-            target != inFlightTarget -> {
+            queued || target != inFlightTarget -> {
                 inFlight = true
                 inFlightTarget = target
+                queued = false
                 return target
             }
             else -> {
                 // The write for this exact target failed to persist; show the real stored value.
                 displayed = persisted
                 target = persisted
+                queued = false
             }
         }
         return null

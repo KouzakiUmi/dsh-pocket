@@ -61,4 +61,25 @@ class OptimisticSwitchTest {
         assertNull(s.settled(persisted = true, saving = false))
         assertEquals(true, s.displayed)
     }
+
+    @Test fun tapDuringExternalWriteIsQueuedAndFlushedWhenThatWriteSettles() {
+        val s = OptimisticSwitch(false)
+        assertNull(s.userToggle(true, saving = true))
+        assertEquals(true, s.displayed)
+        // The unrelated write finishes without changing this preference.
+        assertEquals(true, s.settled(persisted = false, saving = false))
+        assertNull(s.settled(persisted = true, saving = false))
+        assertEquals(true, s.displayed)
+    }
+
+    @Test fun failedWriteRetriesWhenALaterTapReaffirmsTheSameTarget() {
+        val s = OptimisticSwitch(false)
+        assertEquals(true, s.userToggle(true, saving = false))
+        assertNull(s.userToggle(false, saving = true))
+        assertNull(s.userToggle(true, saving = true))
+        // The first write failed, but the person's latest tap still asks for true.
+        assertEquals(true, s.settled(persisted = false, saving = false))
+        assertNull(s.settled(persisted = true, saving = false))
+        assertEquals(true, s.displayed)
+    }
 }

@@ -557,3 +557,25 @@ internal fun ChannelSettingsForm(
         }
     }
 }
+
+/** Shared titled group inside the channel, MCP, provider-model, and voice forms. */
+@Composable
+internal fun FormGroupSection(
+    title: String?,
+    tag: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        content()
+    }
+}
