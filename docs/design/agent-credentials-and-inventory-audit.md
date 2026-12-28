@@ -44,5 +44,5 @@
 - `.github/workflows/pocket.yml` 原生单测和设备任务通过 `tooling/check_native_results.py` 校验结果。相关类还包括 `AgentOperationsTest`、`AgentLoginTest`、`AgentControllerTest`、`AgentCommandsTest`、`PluginInventoryTest`、`AgentSettingsTest`、`AgentCustomPageTest`、`ChatComposerTest`、`ChatRequestCardTest`、`ThemeStudioSheetTest`。测试接线与测试结果分开记录。
 - 集成负责人在 Windows 的 Android 11 与 Android 17 环境复现了等值后端替换时旧点击仍触发登录的问题。`42130c6ff4` 保留原断言后，两端复测旧点击、渠道管理单次打开及 API 编辑状态隔离三项通过。`ChannelSettingsTest.scopedPickerShowsManagementWithoutSwitchingAndConfirmsOnlyTheNamedBackend` 也在两端通过。加入 `843eab2674` 后，Android 17 复测登录、渠道与 Key 的六项用例通过。此记录只覆盖所述子集。
 - 终端补丁在 `AgentScreenTest.terminalLoginNeedsATapAndLosesAccessWithTheHost` 和 `TerminalControllerTest.agentLoginOnlyPrefillsThePermittedTerminalOnceWithoutSubmitting` 补了点击、权限撤回和单次预填检查。未触碰真实终端或登录凭据。
-- 尚需使用不同版本的真实宿主与个人选择的测试账号确认渠道变更后新会话生效、现有会话保持、账号切换和权限撤回。Flutter 的 `resetModels` 与原生 `AgentModeDefaults` 保存的内容不同，当前原生回到设置后刷新宿主列表，仍需验证修改或删除 Pi 端点后是否残留已不可选的默认模型。未用真实凭据执行写入或注销。
+- 复查发现 `HivePreferences.peerDefaults` 会把 Pi 默认模型与推理强度带到新会话。主线 `8fc962a2f2` 已对接端点编辑、删除确认和同主机偏好校正，详见 [RC1 工作区与设置核查](dsh-040-workspace.md)。新增回归使用模拟响应和内存偏好。仍需在隔离测试宿主验证新会话、现有会话保持、账号切换和权限撤回，未用真实凭据执行写入或注销。
 - 手机只做轻量检查，重型验证交给 CI。各分批提交执行了 `git diff --cached --check`。未报告通过的回归待 CI 验证。
