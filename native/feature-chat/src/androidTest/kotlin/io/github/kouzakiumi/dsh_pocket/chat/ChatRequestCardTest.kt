@@ -19,6 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.AskGuide
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalAskGuide
 import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
@@ -187,6 +188,7 @@ class ChatRequestCardTest {
     @Test
     fun approvalCardEmitsExplicitOutcomesAndRespectsEnabled() {
         val outcomes = mutableListOf<HostOutcome>()
+        var pack by mutableStateOf(ThemePack.PAPER)
         var enabled by mutableStateOf(true)
         var busyReset by mutableStateOf(0)
         val req = pending(
@@ -204,7 +206,7 @@ class ChatRequestCardTest {
         )
 
         rule.setContent {
-            DshTheme(darkTheme = false) {
+            DshTheme(darkTheme = pack == ThemePack.TERMINAL_NOIR, themePack = pack) {
                 ChatRequestCard(
                     request = req,
                     strings = L10n.of(L10nLocale.En),
@@ -216,7 +218,9 @@ class ChatRequestCardTest {
         }
 
         rule.onNodeWithTag("chat_request_approval_card").assertIsDisplayed()
-        rule.onNodeWithTag("chat_request_allow_once").performClick()
+        rule.onNodeWithTag("chat_request_allow_once").assertHeightIsAtLeast(44.dp).performClick()
+        rule.runOnIdle { pack = ThemePack.TERMINAL_NOIR }
+        rule.onNodeWithTag("chat_request_reject").assertHeightIsAtLeast(44.dp)
         // Local busy mutual exclusion: one tap disables all outcomes and shows one busy indicator.
         rule.onNodeWithTag("chat_request_busy").assertIsDisplayed()
         rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()

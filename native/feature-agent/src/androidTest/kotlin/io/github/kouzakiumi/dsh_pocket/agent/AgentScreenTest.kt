@@ -65,6 +65,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresLoadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlGoalBudget
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
@@ -196,6 +197,26 @@ class AgentScreenTest {
         process.assertDoesNotExist()
         group.assertExists()
         compose.onNodeWithText("Agent answer").assertExists()
+    }
+
+    @Test fun anExpandedGoalSurvivesAThemeChangeAndWaitsForARealBudgetReading() {
+        var pack by mutableStateOf(ThemePack.PAPER)
+        var goal by mutableStateOf(AgentGoal("finish", "active", budget = 100L))
+        val actions = AgentScreenActions(AgentControlActions(), host.controller.activity)
+        val current = chat()
+        compose.setContent {
+            DshTheme(darkTheme = pack == ThemePack.TERMINAL_NOIR, themePack = pack) {
+                AgentGoalStrip(current, goal, strings, actions) {}
+            }
+        }
+        compose.onNodeWithTag("agent-goal").performClick()
+        val budget = compose.onNodeWithText(strings.agentControlGoalBudget("0", "100"))
+        budget.assertDoesNotExist()
+        compose.runOnIdle {
+            pack = ThemePack.TERMINAL_NOIR
+            goal = goal.copy(used = 0L)
+        }
+        budget.assertExists()
     }
 
     @Test fun blockedGoalOpensItsReasonAndOffersContinueInsteadOfPause() {

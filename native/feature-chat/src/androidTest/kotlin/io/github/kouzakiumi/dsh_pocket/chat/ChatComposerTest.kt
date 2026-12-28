@@ -100,12 +100,19 @@ class ChatComposerTest {
                     labels = labels,
                     onSend = {},
                     onStop = {},
+                    quote = "context",
+                    onRemoveQuote = { events += "quote" },
+                    attachments = listOf(ChatComposerAttachment("a", "memo.txt")),
+                    onRemoveAttachment = { events += it },
                 )
             }
         }
         compose.onNodeWithTag(ChatComposerTags.Root).assertIsDisplayed()
         compose.runOnIdle { pack.value = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR }
         compose.onNodeWithTag(ChatComposerTags.Root).assertIsDisplayed()
+        compose.onNodeWithContentDescription(labels.removeQuote).assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription(labels.removeAttachment("memo.txt")).assertIsDisplayed().performClick()
+        assertEquals(listOf("quote", "a"), events)
     }
 
     @Test fun plusPresentsCallAndGenerationAsIndependentTilesAndChecksOwnershipOnPick() {

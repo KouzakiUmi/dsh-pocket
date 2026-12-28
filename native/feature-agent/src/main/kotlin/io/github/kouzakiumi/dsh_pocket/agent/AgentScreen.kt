@@ -995,7 +995,8 @@ private fun PermissionCard(
             request.detail?.takeIf(String::isNotBlank)?.let { detail ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = DshShapeTokens.radiusSm, color = colors.codeWellBg,
+                    shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
+                    color = colors.codeWellBg,
                     border = BorderStroke(style.borderWidth, colors.codeWellBorder),
                 ) {
                     SelectionContainer(Modifier.heightIn(max = 148.dp).verticalScroll(rememberScrollState())) {
@@ -1020,25 +1021,28 @@ private fun PermissionCard(
             val once = choices.filter { it.first == AgentPermissionDecision.ALLOW_ONCE }
             if (reject.size == 1 && once.size == 1) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton({ respond(reject.single()) }, Modifier.weight(1f), enabled = enabled) {
+                    OutlinedButton({ respond(reject.single()) }, Modifier.weight(1f), enabled = enabled,
+                        shape = style.cardShape()) {
                         Text(strings.chatDecline)
                     }
-                    Button({ respond(once.single()) }, Modifier.weight(1f), enabled = enabled) {
+                    Button({ respond(once.single()) }, Modifier.weight(1f), enabled = enabled, shape = style.cardShape()) {
                         Text(strings.chatAllowOnce)
                     }
                 }
             } else {
                 // A backend can offer multiple choices of one kind, each with its own scope.
-                for (choice in reject) OutlinedButton({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled) {
+                for (choice in reject) OutlinedButton({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled,
+                    shape = style.cardShape()) {
                     Text(if (reject.size > 1) option(choice) ?: strings.chatDecline else strings.chatDecline)
                 }
-                for (choice in once) Button({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled) {
+                for (choice in once) Button({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled,
+                    shape = style.cardShape()) {
                     Text(if (once.size > 1) option(choice) ?: strings.chatAllowOnce else strings.chatAllowOnce)
                 }
             }
             for (choice in choices.filter { it.first == AgentPermissionDecision.ALLOW_ALWAYS }) {
                 FilledTonalButton({ respond(choice) }, Modifier.fillMaxWidth().testTag("approval-allow-always"),
-                    enabled = enabled) {
+                    enabled = enabled, shape = style.cardShape()) {
                     Text(formatAllowAlwaysLabel(strings, option(choice)))
                 }
             }
@@ -1050,11 +1054,12 @@ private fun PermissionCard(
                     mutableStateOf(false)
                 }
                 TextButton({ confirm = true }, Modifier.align(Alignment.CenterHorizontally)
-                    .testTag("approval-allow-session"), enabled = ready) {
+                    .testTag("approval-allow-session"), enabled = ready, shape = style.pillShape(40f)) {
                     Text(strings.chatAllowSessionBypass, color = if (ready) DshThemeTokens.colors.warning else Color.Unspecified)
                 }
                 if (confirm) AlertDialog(
                     onDismissRequest = { confirm = false },
+                    shape = style.groupShape(),
                     title = { Text(strings.riskAllowForChatTitle) },
                     text = {
                         Column {
@@ -1089,7 +1094,8 @@ private fun QuestionCard(
     var selected by remember { mutableStateOf(List(request.questions.size) { emptyList<String>() }) }
     var custom by remember { mutableStateOf(List(request.questions.size) { "" }) }
     val complete = request.questions.indices.all { selected[it].isNotEmpty() || custom[it].isNotBlank() }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = DshThemeTokens.style.cardShape()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             request.questions.forEachIndexed { index, item ->
                 item.header?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
@@ -1129,6 +1135,7 @@ private fun QuestionCard(
                 if (request.allowsFreeText || item.options.isEmpty()) {
                     OutlinedTextField(
                         value = custom[index],
+                        shape = MaterialTheme.shapes.small,
                         onValueChange = { text ->
                             custom = custom.mapIndexed { i, old -> if (i == index) text else old }
                         },
@@ -1148,6 +1155,7 @@ private fun QuestionCard(
                         )
                     },
                     enabled = enabled && complete,
+                    shape = MaterialTheme.shapes.medium,
                 ) { Text(strings.chatSubmit) }
                 TextButton({ answer(null) }, enabled = enabled) {
                     Text(strings.commonCancel)
