@@ -103,9 +103,9 @@ internal fun SessionEmpty(icon: Int, title: String, hint: String, modifier: Modi
 
 /** Agent tools share the file grouping, patch viewer and raw-copy path with the main timeline. */
 @Composable
-fun AgentChangesTab(tools: List<ToolChatItem>, strings: L10n) {
-    val files by produceState<List<SessionChange>?>(null, tools) {
-        value = withContext(Dispatchers.Default) { sessionChanges(tools, emptyList()) }
+fun AgentChangesTab(tools: List<ToolChatItem>, strings: L10n, turns: List<AgentTurnBoundary> = emptyList()) {
+    val files by produceState<List<SessionChange>?>(null, tools, turns) {
+        value = withContext(Dispatchers.Default) { agentSessionChanges(tools, turns) }
     }
     val rows = files
     if (rows == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

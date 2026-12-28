@@ -112,7 +112,7 @@ internal fun AgentUsagePanel(
                     Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
                 }
                 if (openDetails != null && (chat.capabilities.context || chat.capabilities.compact)) {
-                    TextButton(openDetails) { Text(strings.shellPanelOpenFull) }
+                    TextButton(openDetails, Modifier.testTag("agent-usage-open-full")) { Text(strings.shellPanelOpenFull) }
                 } else if (chat.capabilities.compact) {
                     TextButton(
                         { actions.ask(chat, AgentAction.Compact(usage.revision, chat.capabilities.model)) },

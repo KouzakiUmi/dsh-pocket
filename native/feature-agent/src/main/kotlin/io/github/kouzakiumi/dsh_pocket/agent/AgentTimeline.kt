@@ -123,6 +123,14 @@ data class AgentQuestionRequest(
     val ticket: AgentWorkId = AgentWorkId(),
 )
 
+/** A plan the agent put up for approval; [open] while its review card still waits. */
+data class AgentPlan(
+    val id: String,
+    val text: String,
+    val time: Long?,
+    val open: Boolean = true,
+)
+
 /** An immutable view of one session's log. */
 data class AgentTimelineSnapshot(
     val items: List<ChatItem> = emptyList(),
@@ -137,6 +145,7 @@ data class AgentTimelineSnapshot(
     val goal: AgentGoal? = null,
     val todos: List<NativeProgressTodo> = emptyList(),
     val turns: List<AgentTurnBoundary> = emptyList(),
+    val plans: List<AgentPlan> = emptyList(),
     /** The exact warning still owned by this transcript, never just its reusable row id. */
     internal val stall: NoticeChatItem? = null,
 ) {
@@ -171,6 +180,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     // input for a permission arriving after the tool, just as for one arriving before it.
     private val toolInputs = HashMap<String, ToolChatItem>()
     private val questions = LinkedHashMap<String, AgentQuestionRequest>()
+    private val plans = LinkedHashMap<String, AgentPlan>()
     private var title: String? = null
     private var status = "idle"
     private var cursor = 0
@@ -188,6 +198,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         permissionCalls.clear()
         toolInputs.clear()
         questions.clear()
+        plans.clear()
         title = null
         status = "idle"
         cursor = 0
@@ -231,6 +242,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         queue = activity?.queue.orEmpty(),
         goal = activity?.goal,
         todos = activity?.todos.orEmpty(),
+        plans = plans.values.toList(),
     )
 
     internal fun applyOne(event: JsonObject) {
@@ -325,8 +337,12 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                     }
                 }
             }
-            "question.request" -> question(event["request"] as? JsonObject ?: return)
-            "question.settled" -> questions.remove(event.text("requestId"))
+            "question.request" -> question(event["request"] as? JsonObject ?: return, event.long("time"))
+            "question.settled" -> {
+                val id = event.text("requestId")
+                questions.remove(id)
+                if (id != null) plans[id]?.let { plans[id] = it.copy(open = false) }
+            }
             "notice" -> {
                 val level = event.text("level")
                 if (level == "error" || level == "warning" || level == "info") {
@@ -527,7 +543,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         updateTool(callId) { it.with(status = ToolStatus.AWAITING_APPROVAL) }
     }
 
-    private fun question(request: JsonObject) {
+    private fun question(request: JsonObject, at: Long?) {
         val id = request.text("requestId")?.takeIf { it.isNotEmpty() } ?: return
         val raw = (request["questions"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         if (raw.isEmpty()) return
@@ -539,6 +555,10 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 (option as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
             }
             AgentPlanReview(intent.text("approve") ?: firstOption?.text("label"), others, intent.text("decline"))
+        }
+        if (plan != null) {
+            val detail = first.text("detail").orEmpty()
+            if (detail.isNotBlank()) plans[id] = AgentPlan(id, detail, plans[id]?.time ?: at, open = true)
         }
         questions[id] = AgentQuestionRequest(
             requestId = id,

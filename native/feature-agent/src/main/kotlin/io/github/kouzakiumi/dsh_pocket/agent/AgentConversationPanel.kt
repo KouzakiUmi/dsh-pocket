@@ -32,6 +32,11 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -43,6 +48,14 @@ data class AgentQuickLink(val id: String, val label: String, val icon: Int, val 
 
 internal fun agentPanelTarget(progress: Float, velocityDp: Float): Boolean =
     if (abs(velocityDp) >= 50f) velocityDp > 0 else progress >= .5f
+
+private val planHeadingPrefix = Regex("^#+\\s*")
+
+internal fun agentPlanTitle(text: String, fallback: String): String =
+    text.lineSequence()
+        .map { it.trim().replaceFirst(planHeadingPrefix, "").trim() }
+        .firstOrNull { it.isNotEmpty() }
+        ?: fallback
 
 private val glide = CubicBezierEasing(.32f, .72f, 0f, 1f)
 
@@ -189,11 +202,13 @@ private fun AgentPanelContent(
     val usage = log.usage
     val panes = buildList {
         add(AgentPane.Info to strings.shellPanelOverview)
-        if (log.goal != null || log.todos.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
+        if (log.goal != null || log.todos.isNotEmpty() || log.plans.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
         if (log.lanes.isNotEmpty()) add(AgentPane.Lanes to strings.hubTabSubagents)
         if (changed) add(AgentPane.Changes to strings.hubTabChanges)
         if (usage.max != null || usage.used != null || usage.last != null || usage.cost != null ||
-            usage.limits.isNotEmpty() || (started && chat.capabilities.context)) add(AgentPane.Usage to strings.activityUsage)
+            usage.limits.isNotEmpty() || (started && (chat.capabilities.context || chat.capabilities.compact))) {
+            add(AgentPane.Usage to strings.activityUsage)
+        }
     }
     var selected by remember(chat.activity.attachment) { mutableStateOf(AgentPane.Info) }
     val active = selected.takeIf { choice -> panes.any { it.first == choice } } ?: AgentPane.Info
@@ -242,17 +257,30 @@ private fun AgentPanelContent(
                         }
                     }
                 }
-                AgentPane.Progress -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    log.goal?.let { goal -> DshSheetGroup { DshSettingsRow(goal.objective, subtitle = goal.blocked) } }
-                    val checklist = actions.checklist
-                    if (checklist != null) checklist(log.todos, log.running)
-                    else log.todos.forEach { Text(it.content) }
+                AgentPane.Progress -> {
+                    val plans = remember(log.plans) { log.plans.asReversed() }
+                    val clock = remember(strings) {
+                        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+                            .withLocale(Locale.forLanguageTag(strings.locale.tag))
+                            .withZone(ZoneId.systemDefault())
+                    }
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        log.goal?.let { goal -> DshSheetGroup { DshSettingsRow(goal.objective, subtitle = goal.blocked) } }
+                        if (log.todos.isNotEmpty()) {
+                            val checklist = actions.checklist
+                            if (checklist != null) checklist(log.todos, log.running)
+                            else log.todos.forEach { Text(it.content) }
+                        }
+                        plans.forEachIndexed { index, plan ->
+                            key(plan.id) { AgentPlanCard(plan, latest = index == 0, strings, clock) }
+                        }
+                    }
                 }
                 AgentPane.Lanes -> AgentLanes(chat, strings, actions.activity)
-                AgentPane.Changes -> AgentChangesTab(tools, strings)
+                AgentPane.Changes -> AgentChangesTab(tools, strings, log.turns)
                 AgentPane.Usage -> AgentUsagePanel(chat, strings, actions.activity, openDetails = {
-                    command { actions.activity.open(chat, AgentPanel.Usage) }
+                    leavePanel { actions.activity.open(chat, AgentPanel.Usage) }
                 })
             }
         }
@@ -263,6 +291,44 @@ private fun AgentPanelContent(
             actions.quickLinks.forEach { link ->
                 AssistChip(onClick = { leavePanel(link.open) }, label = { Text(link.label) },
                     leadingIcon = { ChatGlyph(link.icon, size = 16) }, modifier = Modifier.testTag("agent-link-" + link.id))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentPlanCard(plan: AgentPlan, latest: Boolean, strings: L10n, clock: DateTimeFormatter) {
+    var shown by remember(plan.id) { mutableStateOf(latest) }
+    var expanded by remember(plan.id) { mutableStateOf(false) }
+    val subtitle = listOfNotNull(
+        if (plan.open) strings.agentPlanOpen else null,
+        plan.time?.takeIf { it > 0 }?.let { clock.format(Instant.ofEpochMilli(it)) },
+    ).joinToString(" · ").ifBlank { null }
+    DshSheetGroup(title = if (latest) strings.agentPlansTitle else null) {
+        DshSettingsRow(
+            title = agentPlanTitle(plan.text, strings.agentPlansTitle),
+            modifier = Modifier.testTag("agent-plan-" + plan.id),
+            subtitle = subtitle,
+            leading = { ChatGlyph(0xe0a6) },
+            trailing = { ChatGlyph(if (shown) 0xe008 else 0xe007, size = 18) },
+            showChevron = false,
+            onClick = { shown = !shown },
+        )
+        if (shown) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (expanded) ChatMarkdown(plan.text, Modifier.fillMaxWidth())
+                else Text(
+                    plan.text,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton({ expanded = !expanded }, Modifier.testTag("agent-plan-expand-" + plan.id)) {
+                    Text(if (expanded) strings.agentPlanReviewCollapse else strings.agentPlanReviewExpand)
+                }
             }
         }
     }

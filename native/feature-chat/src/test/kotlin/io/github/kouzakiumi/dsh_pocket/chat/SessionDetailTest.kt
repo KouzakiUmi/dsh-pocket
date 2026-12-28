@@ -166,4 +166,31 @@ class SessionDetailTest {
         val groups = sessionSpanGroups(listOf(span, span, span, span.copy(step = 2), span.copy(end = null)))
         assertEquals(listOf(3, 1, 1), groups.map { it.size })
     }
+
+    @Test fun agentSessionChangesAttributesEachFileToItsLatestTurnBoundary() {
+        fun edit(seq: Int, id: String, path: String) = ToolChatItem(
+            id, "edit", """{"file_path":"$path","old_string":"a","new_string":"b"}""",
+            ToolStatus.SUCCEEDED, seq = seq,
+        )
+        val turns = listOf(
+            AgentTurnBoundary(turn = 1, startSeq = 2, start = 100L, endSeq = 5, end = 200L, reason = "completed"),
+            AgentTurnBoundary(turn = 2, startSeq = 10, start = 300L, endSeq = null, end = null),
+            AgentTurnBoundary(turn = 3, startSeq = 15, start = 400L, endSeq = null, end = null),
+        )
+        val tools = listOf(
+            edit(1, "pre", "before.kt"),
+            edit(3, "t1", "repeat.kt"),
+            edit(7, "gap", "between.kt"),
+            edit(12, "t2", "unclosed.kt"),
+            edit(16, "t3a", "repeat.kt"),
+            edit(18, "t3b", "running.kt"),
+        )
+        val byPath = agentSessionChanges(tools, turns).associateBy { it.change.path }
+        assertNull(byPath.getValue("before.kt").lastTurn)
+        assertNull(byPath.getValue("between.kt").lastTurn)
+        assertEquals(2, byPath.getValue("unclosed.kt").lastTurn)
+        assertEquals(2, byPath.getValue("repeat.kt").edits)
+        assertEquals(3, byPath.getValue("repeat.kt").lastTurn)
+        assertEquals(3, byPath.getValue("running.kt").lastTurn)
+    }
 }

@@ -1,12 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -17,8 +21,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -610,6 +618,66 @@ class AgentActivityScreenTest {
         assertEquals("missing", (calls("submit").single()["input"] as JsonObject).text("text"))
         click(AgentActivityTags.Queue)
         node(AgentActivityTags.resend("x")).assertDoesNotExist()
+    }
+
+    @Test fun quickPanelShowsPlansChangeTurnsAndOpensFullUsageSheet() {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                    val controller = host.controller
+                    val state by controller.state.collectAsState()
+                    AgentScreen(state, strings, controller.actions {})
+                }
+            }
+        }
+        compose.runOnIdle {
+            host.open("", """"context":true,"compact":true""")
+            host.emit("""{"type":"turn.start","turn":1}""")
+            host.emit(
+                """{"type":"question.request","time":1000,"request":{"requestId":"req-old",
+                    "questions":[{"question":"Old?","detail":"# Old Plan\nStep 1",
+                    "intent":{"kind":"plan-review","approve":"Go"}}]}}""",
+            )
+            host.emit("""{"type":"question.settled","requestId":"req-old"}""")
+            host.emit("""{"type":"turn.end","turn":1,"reason":{"kind":"completed"}}""")
+            host.emit("""{"type":"turn.start","turn":2}""")
+            host.emit(
+                """{"type":"tool.call","callId":"e1","name":"edit",
+                    "argsJson":"{\"file_path\":\"src/app.kt\",\"old_string\":\"a\",\"new_string\":\"b\"}"}""",
+            )
+            host.emit("""{"type":"tool.result","callId":"e1","text":"ok"}""")
+            host.emit(
+                """{"type":"question.request","time":2000,"request":{"requestId":"req-new",
+                    "questions":[{"question":"New?","detail":"# New Plan\nLine 1\nLine 2",
+                    "intent":{"kind":"plan-review","approve":"Go"}}]}}""",
+            )
+            host.emit("""{"type":"context.usage","used":1200,"max":10000}""")
+        }
+        node("chat_timeline").assertIsDisplayed().performTouchInput {
+            swipe(Offset(width * .86f, height * .25f), Offset(width * .14f, height * .25f), durationMillis = 300L)
+        }
+        node("agent-quick-panel").assertIsDisplayed()
+
+        node("agent-pane-progress").performScrollTo().performClick()
+        node("agent-plan-req-new").performScrollTo().assertIsDisplayed()
+            .assertTextContains("New Plan", substring = true)
+            .assertTextContains(strings.agentPlanOpen, substring = true)
+        node("agent-plan-expand-req-new").assertExists()
+        node("agent-plan-req-old").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Old Plan", substring = true)
+        node("agent-plan-expand-req-old").assertDoesNotExist()
+        node("agent-plan-req-old").performClick()
+        node("agent-plan-expand-req-old").assertExists()
+
+        node("agent-pane-changes").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("session-change-src/app.kt").fetchSemanticsNodes().isNotEmpty() }
+        node("session-change-src/app.kt").assertTextContains(strings.hubSessionTurn(2L), substring = true)
+
+        node("agent-pane-usage").performScrollTo().performClick()
+        node("agent-usage-open-full").performScrollTo().performClick()
+        node("agent-quick-panel").assertDoesNotExist()
+        node(AgentActivityTags.Panel).assertIsDisplayed()
+        node(AgentActivityTags.Compact).assertExists()
     }
 }
 

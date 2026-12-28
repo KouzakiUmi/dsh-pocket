@@ -64,9 +64,24 @@ fun sessionChangedPaths(tools: List<ToolChatItem>) = buildSet {
     }
 }
 
+internal fun agentTurnForSeq(seq: Int, turns: List<AgentTurnBoundary>): Int? {
+    for (index in turns.indices) {
+        val turn = turns[index]
+        val nextStart = turns.getOrNull(index + 1)?.startSeq
+        if (seq >= turn.startSeq && (turn.endSeq == null || seq <= turn.endSeq) &&
+            (nextStart == null || seq < nextStart)
+        ) return turn.turn
+    }
+    return null
+}
+
 /** Keep each invocation's supplied hunks in order, including repeated edits of the same file.
  * A missing before/after pair never becomes a claim of zero changed lines. */
-internal fun sessionChanges(tools: List<ToolChatItem>, turns: List<SessionTurn>): List<SessionChange> {
+internal fun sessionChanges(
+    tools: List<ToolChatItem>,
+    turns: List<SessionTurn>,
+    turnOf: ((ToolChatItem) -> Int?)? = null,
+): List<SessionChange> {
     val dispatches = buildMap<Pair<String, Int>, Int> {
         for (turn in turns) for (span in turn.spans) {
             if (span.kind == SpanKind.Tool && span.callId != null) put(span.callId to span.seq, turn.turn)
@@ -76,7 +91,8 @@ internal fun sessionChanges(tools: List<ToolChatItem>, turns: List<SessionTurn>)
     val positions = SessionFilePositions()
     for (tool in tools) {
         val callSeq = tool.callSeq
-        val lastTurn = if (callSeq != null) dispatches[tool.callId to callSeq]
+        val lastTurn = if (turnOf != null) turnOf(tool)
+            else if (callSeq != null) dispatches[tool.callId to callSeq]
             else dispatches.entries.singleOrNull { it.key.first == tool.callId }?.value
         for (change in positions.apply(tool)) {
             val path = change.path.sessionPath()
@@ -94,3 +110,6 @@ internal fun sessionChanges(tools: List<ToolChatItem>, turns: List<SessionTurn>)
         SessionChange(change, edits.size, edits.last().second)
     }
 }
+
+internal fun agentSessionChanges(tools: List<ToolChatItem>, turns: List<AgentTurnBoundary>): List<SessionChange> =
+    sessionChanges(tools, emptyList()) { agentTurnForSeq(it.seq, turns) }

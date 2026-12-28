@@ -576,6 +576,30 @@ class AgentTimelineTest {
         assertTrue(timeline.snapshot().questions.isEmpty())
     }
 
+    @Test fun planReviewStaysOnRecordAfterSettlementAndResetsWithSession() {
+        apply(
+            """{"type":"question.request","time":1000,"request":{"requestId":"p1",
+                "questions":[{"question":"Approve?","detail":"# Heading\nBody",
+                "intent":{"kind":"plan-review","approve":"Go","decline":"Revise"}}]}}""",
+            """{"type":"question.request","time":2000,"request":{"requestId":"p1",
+                "questions":[{"question":"Approve?","detail":"# Heading\nUpdated",
+                "intent":{"kind":"plan-review","approve":"Go"}}]}}""",
+            """{"type":"question.request","time":3000,"request":{"requestId":"p-blank",
+                "questions":[{"question":"Approve?","detail":"   \n  ",
+                "intent":{"kind":"plan-review","approve":"Go"}}]}}""",
+        )
+        val pending = timeline.snapshot().plans.single()
+        assertEquals(AgentPlan("p1", "# Heading\nUpdated", 1000L, open = true), pending)
+        apply("""{"type":"question.settled","requestId":"p1"}""")
+        val settled = timeline.snapshot()
+        assertTrue(settled.questions.isEmpty())
+        assertEquals(AgentPlan("p1", "# Heading\nUpdated", 1000L, open = false), settled.plans.single())
+        assertEquals("Heading", agentPlanTitle("# Heading\nBody", "Plans"))
+        assertEquals("Plans", agentPlanTitle("   \n##   ", "Plans"))
+        apply("""{"type":"session.reset"}""")
+        assertTrue(timeline.snapshot().plans.isEmpty())
+    }
+
     @Test fun onlyUnderstoodGrantsAreOfferedAndRefusalIsAlwaysThere() {
         fun request(vararg kinds: String) = AgentPermissionRequest(
             "r",
