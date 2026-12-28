@@ -41,6 +41,6 @@ dependencies {
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.runner)
     androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.compose.test)
+    androidTestImplementation(libs.bundles.compose.test)
     debugImplementation(libs.compose.testManifest)
 }

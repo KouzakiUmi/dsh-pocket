@@ -29,3 +29,8 @@ json = "org.json:json:20240303"
 androidx-runner = "androidx.test:runner:1.6.2"
 androidx-uiautomator = "androidx.test.uiautomator:uiautomator:2.3.0"
 androidx-junit = "androidx.test.ext:junit:1.2.1"
+# The older Espresso brought in by Compose calls InputManager.getInstance(), removed on API 37.
+androidx-espresso = "androidx.test.espresso:espresso-core:3.7.0"
+
+[bundles]
+compose-test = ["compose-test", "androidx-espresso"]

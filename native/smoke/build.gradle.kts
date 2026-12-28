@@ -35,7 +35,7 @@ dependencies {
     androidTestImplementation(libs.androidx.runner)
     androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.compose.test)
+    androidTestImplementation(libs.bundles.compose.test)
 }
 
 // Robolectric resolves the instrumented platform outside Gradle's repository list.
