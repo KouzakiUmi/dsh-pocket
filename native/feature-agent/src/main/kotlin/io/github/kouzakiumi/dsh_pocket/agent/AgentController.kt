@@ -216,7 +216,14 @@ class AgentController(
         set(value) {
             if (field === value) return
             field = value
-            mutable.update { it.copy(chat = it.chat?.copy(modeDefault = null)) }
+            mutable.update { page ->
+                page.copy(chat = page.chat?.let { chat ->
+                    val caps = chat.capabilities
+                    chat.copy(modeDefault = null, capabilities = if (caps.commandsDeclared) caps else
+                        caps.copy(commands = emptyList()))
+                })
+            }
+            syncCommands(generation, publish = false)
         }
     /** The route may correlate its own text with a subsequent authoritative user.message. */
     internal var onAcceptedText: ((key: String, requestId: String, text: String) -> Unit)? = null
@@ -230,6 +237,7 @@ class AgentController(
     /** Bumped whenever the open conversation changes. */
     private var generation = 0
     private var commandRead = 0L
+    private var commandHints: Job? = null
 
     /** Pushes that arrive while an attachment is on its way; the key may not be known yet. */
     private var buffered: MutableList<AgentPush>? = null
@@ -485,6 +493,7 @@ class AgentController(
 
     fun leaveChat() {
         val key = mutable.value.chat?.key
+        commandHints?.cancel()
         generation++
         configRequest = null
         retryOpen = null
@@ -1001,7 +1010,14 @@ class AgentController(
                 val (change, problem) = request(key, chat)
                 if (token !== configRequest || owner != generation ||
                     mutable.value.chat?.activity?.attachment !== chat.activity.attachment) return@launch
-                updateChat(owner) { it.copy(capabilities = pushedConfig(change(it.capabilities))) }
+                updateChat(owner) {
+                    val previous = it.capabilities
+                    val next = pushedConfig(change(previous))
+                    it.copy(capabilities = if (next.commandsDeclared) next else
+                        next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared))
+                }
+                syncCommands(owner, publish = mutable.value.chat?.capabilities?.commands != chat.capabilities.commands ||
+                    mutable.value.chat?.capabilities?.commandsDeclared != chat.capabilities.commandsDeclared)
                 // A concurrent watch event supersedes the immediate readback in both the
                 // displayed value and the verdict. A refusal still belongs to this action.
                 val final = mutable.value.chat ?: return@launch
@@ -1075,6 +1091,7 @@ class AgentController(
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
+        commandHints?.cancel()
         val owner = ++generation
         retryOpen = null
         configRequest = null
@@ -1207,6 +1224,10 @@ class AgentController(
                 timeline = snapshot,
             )
         }
+        syncCommands(owner)
+        if (!attachment.capabilities.commandsDeclared && attachment.events.commandInventoryChanged()) {
+            mutable.value.chat?.let { refreshCommands(owner, it) }
+        }
         early.forEach(::receive)
     }
 
@@ -1311,9 +1332,6 @@ class AgentController(
                 }
                 // A full log replays old switches; only live ones describe the present.
                 if (!push.reset) push.events.forEach { configEvent(owner, it) }
-                if (!push.reset && push.events.any { it.text("parentCallId") == null && it.text("type") == "commands.changed" }) {
-                    refreshCommands(owner, chat)
-                }
                 val snapshot = timeline.snapshot()
                 val becameIdle = chat.timeline.running && !snapshot.running && push.events.none { event ->
                     event.text("parentCallId") == null && event.text("type") == "turn.start"
@@ -1338,9 +1356,14 @@ class AgentController(
                         },
                     )
                 }
+                // A reset replaces the attachment ticket above. Bind the new read to
+                // that ticket, never replay unfiltered command names from the log.
+                if (reset) syncCommands(owner, publish = false)
+                if (push.events.commandInventoryChanged()) mutable.value.chat?.let { refreshCommands(owner, it) }
             }
             is AgentPush.Closed -> {
                 if (push.key != chat.key) return
+                commandHints?.cancel()
                 turn = null
                 configRequest = null
                 reattach?.cancel()
@@ -1357,12 +1380,43 @@ class AgentController(
         }
     }
 
+    private fun List<JsonObject>.commandInventoryChanged() =
+        any { it.text("parentCallId") == null && it.text("type") == "commands.changed" }
+
+    private fun syncCommands(owner: Int, publish: Boolean = true) {
+        commandHints?.cancel()
+        val defaults = modeDefaults ?: return
+        val chat = mutable.value.chat ?: return
+        if (owner != generation || chat.connection != AgentConnection.Connected ||
+            chat.sessionId.isNullOrBlank() || chat.key != chat.backendId + "/" + chat.sessionId) return
+        val slot = defaults.commands(chat.backendId) ?: return
+        if (chat.capabilities.commandsDeclared) {
+            if (publish) slot.value = chat.capabilities.commands.take(200).map {
+                // Preserve only what a picker needs to insert a command. Host descriptions
+                // and argument examples can include paths from the previous workspace.
+                it.copy(description = null, argumentHint = if (it.argumentHint.isNullOrBlank()) null else "…")
+            }
+            return
+        }
+        commandHints = scope.launch {
+            slot.collect { commands ->
+                if (owner != generation || defaults !== modeDefaults) return@collect
+                updateChat(owner) { live ->
+                    if (live.activity.attachment !== chat.activity.attachment ||
+                        live.connection != AgentConnection.Connected || live.capabilities.commandsDeclared) live
+                    else live.copy(capabilities = live.capabilities.copy(commands = commands, commandsDeclared = false))
+                }
+            }
+        }
+    }
+
     /** A backend can publish the command inventory after attaching, or change it mid-chat. */
     private fun refreshCommands(owner: Int, chat: AgentChat) {
         val key = chat.key ?: return
         val read = ++commandRead
-        fun current() = owner == generation && read == commandRead &&
-            mutable.value.chat?.activity?.attachment === chat.activity.attachment
+        fun current() = owner == generation && read == commandRead && mutable.value.chat?.let {
+            it.activity.attachment === chat.activity.attachment && it.connection == AgentConnection.Connected && it.key == key
+        } == true
         scope.launch {
             if (!current()) return@launch
             val rows = try {
@@ -1372,7 +1426,10 @@ class AgentController(
             } catch (_: Exception) {
                 return@launch // Keep the last inventory from this attachment.
             }
-            if (current()) changeCapabilities(owner) { it.copy(commands = rows) }
+            if (current()) {
+                changeCapabilities(owner) { it.copy(commands = rows, commandsDeclared = true) }
+                syncCommands(owner)
+            }
         }
     }
 
