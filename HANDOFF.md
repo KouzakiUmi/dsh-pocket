@@ -1,5 +1,13 @@
 # 2.3.29 · Android 原生版本
 
+## 2026-12-28 15:27（UTC+8）正式发布完成，继续核对原生迁移
+
+当前进度以本节为准。
+
+- [2.3.29+12281449 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.29%2B12281449) 于 15:21 发布。标签和 origin/main 均为 `511077964`，正文与该提交 RELEASE_NOTES.md 一致，[发布 CI 52242137352](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52242137352) 成功，包括签名及两个更新作业。唯一 arm64 APK 为 400861308 字节，SHA-256 `f6c00db00ba7ecd4eb37c90cd4e2eb6641a2597c6d5bb95bd5db0d2fc2572a2d`。已复核两份清单的摘要，差分清单包含上一正式版 2.3.28+12280436，目标摘要与本版一致。没有安装或清数据。
+- 以下改动只在本地 main 和 [独立 CI 52247180451](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52247180451) 的 `ci/pocket-2329-parity`，尚未发布。工作区与插件见上一节，`0297b1f6f` 保留 Web 偏好和工作区首发草稿并按登录记录引擎，`c6ca62dbb` 合入 `55208dfd5`、`77e9aefa7` 的登录选择，`150cddcb7` 合入 `af9ee28a6` 的设备回归，`e52ef6440` 合入 `867f6d2aa` 的主机和新建聊天实时引擎选择器。待 CI 验证，不重复推送 main。
+- 我负责集成、Agent 明确选择后的一次标准打开、追踪 CI 和完整组件核对。compact 在 engine-motion 补空聊天选择与登录入口，settings 在 workspace 补真实宿主跳转回归，webhome 在 release 补 Flutter `91583c198`、`5daaa8654`、`d93098207` 的工具与整轮过程吸顶。先比对 2.3.25 `147aa2cb0` 页面、逻辑和补丁，再核对 UI、主题和动效。全分支已重新刷新，origin 69、upstream 2787 个分支与服务端一致。四棵任务树待全部合入 main 并核实后清理，其余现场保留。手机只做轻量检查，重型验证交给 CI。下一次在上下文用满或 100 轮前刷新交接。
+
 ## 2026-12-28 15:04（UTC+8）本地主线更新
 
 - 发布与后续迁移分开。远端 main 在 `511077964`，[运行 52242137352](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52242137352) 平台 UI 已通过，其他作业运行中。发布状态、正文、APK 和两个侧件仍需核实。发布若受阻，在 parity-audit 树从该提交修复并更新说明，单独推送该树至 origin/main，再合回本地主线。不要把本地下列新增内容混入 2.3.29。
