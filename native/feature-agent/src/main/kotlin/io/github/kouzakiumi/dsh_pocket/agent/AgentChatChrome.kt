@@ -1,12 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +28,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +52,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSuggestion
 import io.github.kouzakiumi.dsh_pocket.chat.ChatWelcomeContent
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshPalette
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -137,6 +149,50 @@ internal fun agentMarkName(id: String, label: String) = chatAgentMarkName(id, la
 @Composable
 internal fun AgentMark(id: String, label: String, size: Int = 30) = ChatAgentMark(id, label, size)
 
+@Composable
+private fun AgentWelcomeMark(id: String, label: String, compact: Boolean) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val dark = DshThemeTokens.isDark
+    val size = if (compact) 34 else 44
+    if (agentMarkName(id, label) == null) {
+        val side = size + 8
+        val scheme = MaterialTheme.colorScheme
+        val shape = DshShapeTokens.cornerShape(style.scaleRadius(side * .3f), style = style.shapes.cornerStyle)
+        val fill = when {
+            style.pack != null -> surfaces.pill.fill
+            dark -> Color.White.copy(alpha = .07f)
+            else -> scheme.onSurface.copy(alpha = .05f)
+        }
+        val rim = when {
+            style.pack != null -> surfaces.card.hairline
+            dark -> Color.White.copy(alpha = .08f)
+            else -> scheme.onSurface.copy(alpha = .06f)
+        }
+        Box(Modifier.size(side.dp).background(fill, shape).border(.5.dp, rim, shape).testTag("agent-welcome-initials")) {
+            Box(Modifier.clearAndSetSemantics { }) {
+                ChatAgentMark(id, label, side, tint = scheme.onSurfaceVariant)
+            }
+        }
+    } else {
+        Box(Modifier.size(size.dp).testTag("agent-welcome-mark")) {
+            // Tint the mark's alpha mask, keeping the real image and its transparent edges intact.
+            // Android before 12 cannot blur this layer, so avoid displaying a hard duplicate.
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val ink = Color.Black.copy(alpha = if (dark) .45f else .16f)
+                Box(Modifier.offset(y = (size * .06f).dp)
+                    .blur((size * .09f).dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent { drawContent(); drawRect(ink, blendMode = BlendMode.SrcIn) }) {
+                    AgentMark(id, label, size)
+                }
+            }
+            AgentMark(id, label, size)
+        }
+    }
+    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentWelcome(
@@ -151,13 +207,15 @@ internal fun AgentWelcome(
     onSignIn: (() -> Unit)? = null,
 ) {
     val layout = DshThemeTokens.style.emptyState.layout
-    val suggestions = remember(strings) {
+    val colors = DshThemeTokens.colors
+    val violet = if (DshThemeTokens.isDark) DshPalette.duskLift else DshPalette.dusk
+    val suggestions = remember(strings, colors, violet) {
         with(strings) {
             listOf(
-                ChatSuggestion(0xe01c, Color(0xff139e90), agentSuggestExplain, agentSuggestExplainHint, agentSuggestExplainPrompt),
-                ChatSuggestion(0xe0dc, Color(0xffc28822), agentSuggestFix, agentSuggestFixHint, agentSuggestFixPrompt),
-                ChatSuggestion(0xe02a, Color(0xff8865cf), agentSuggestTests, agentSuggestTestsHint, agentSuggestTestsPrompt),
-                ChatSuggestion(0xe091, Color(0xff468bd9), agentSuggestChanges, agentSuggestChangesHint, agentSuggestChangesPrompt),
+                ChatSuggestion(0xe01c, colors.success, agentSuggestExplain, agentSuggestExplainHint, agentSuggestExplainPrompt),
+                ChatSuggestion(0xe0dc, colors.warning, agentSuggestFix, agentSuggestFixHint, agentSuggestFixPrompt),
+                ChatSuggestion(0xe02a, violet, agentSuggestTests, agentSuggestTestsHint, agentSuggestTestsPrompt),
+                ChatSuggestion(0xe091, colors.info, agentSuggestChanges, agentSuggestChangesHint, agentSuggestChangesPrompt),
             )
         }
     }
@@ -184,10 +242,8 @@ internal fun AgentWelcome(
     ChatWelcomeContent(
         ready = chat.connection == AgentConnection.Connected && !chat.sending,
         title = backend, subtitle = subtitle, suggestions = suggestions, tips = tips,
-        hero = {
-            val size = if (layout == ThemeEmptyLayout.compact) 34 else 44
-            AgentMark(chat.backendId, backend, if (agentMarkName(chat.backendId, backend) == null) size + 8 else size)
-        },
+        hero = { AgentWelcomeMark(chat.backendId, backend, layout == ThemeEmptyLayout.compact) },
+        alwaysShowHero = true,
         onSuggestion = onSuggestion,
         options = {
             val alignment = if (layout == ThemeEmptyLayout.editorial) Alignment.Start else Alignment.CenterHorizontally
@@ -200,8 +256,17 @@ internal fun AgentWelcome(
                     WelcomeOption(AgentTags.WelcomeSignIn, 0xe0b9, strings.commonSignIn,
                         strings.agentLoginTitle(backend), null, onSignIn)
                 }
-                if (chat.showsMode) Box(Modifier.widthIn(max = 190.dp)) {
-                    AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
+                if (isBypassMode(chat.capabilities.mode)) {
+                    // Keep the warning and the one-tap reset, including on older Hosts without a mode inventory.
+                    Box(Modifier.widthIn(max = 190.dp)) {
+                        AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
+                    }
+                } else if (chat.capabilities.modes.isNotEmpty()) {
+                    val mode = chat.capabilities.modes.firstOrNull { it.id == chat.capabilities.mode }?.label
+                        ?: strings.commonDefault
+                    val tag = if (chat.hasModelPicker) AgentControlTags.Mode else AgentControlTags.Open
+                    WelcomeOption(tag, 0xe083, mode, strings.agentControlModeSemantics(mode),
+                        strings.viewNewChatChange, onControls)
                 }
                 if (onWorkspace != null) {
                     val folder = chat.folder ?: chat.cwd.ifBlank { strings.viewEmptyHostDefaultDirectory }

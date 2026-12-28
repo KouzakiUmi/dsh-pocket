@@ -151,6 +151,13 @@ class AgentActivityController internal constructor(
             chat.timeline.composerQuestion?.ticket === shown.timeline.composerQuestion?.ticket
     }
 
+    internal fun ownsStall(shown: AgentChat): Boolean {
+        val warning = shown.timeline.stall ?: return false
+        val chat = current(shown) ?: return false
+        return ownsComposer(shown) && chat.activity.panel == null && chat.timeline.running && !chat.stopping &&
+            shown.timeline.running && !shown.stopping && chat.timeline.stall === warning
+    }
+
     internal fun canRunCommand(shown: AgentChat): Boolean {
         val chat = current(shown) ?: return false
         return chat.capabilities == shown.capabilities && chat.activity.panel == null &&

@@ -137,6 +137,7 @@ class ChatScreenTest {
         org.junit.Assert.assertEquals(first.width, last.width, 1f)
         rule.runOnIdle { long = true }
         rule.onNodeWithText("Hint").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Title, " + "X".repeat(300)).assertExists()
         rule.onNodeWithTag("chat-suggest-2").assertExists()
     }
 

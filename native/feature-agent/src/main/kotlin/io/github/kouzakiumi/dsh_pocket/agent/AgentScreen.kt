@@ -94,6 +94,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.settledReply
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSendMenu
 import io.github.kouzakiumi.dsh_pocket.chat.chatScrollEdges
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
+import io.github.kouzakiumi.dsh_pocket.chat.TurnAction
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatTurnLayout
@@ -814,8 +815,23 @@ private fun ChatPage(
                         LocalChatSecondLook provides review,
                         LocalChatTurnLayout provides turnLayout,
                     ) {
+                        val labels = remember(strings) { buildChatTimelineLabels(strings) }
+                        val stall = log.stall
+                        val liveLabels = if (stall != null && log.running && !chat.stopping && chat.key != null &&
+                            chat.connection == AgentConnection.Connected && page.history == null && chat.activity.panel == null) {
+                            val visit = key(chat.activity.attachment, chat.activity.inputTurn, stall) { rememberCoroutineScope() }
+                            labels.copy(turnAction = { row ->
+                                var used = false
+                                if (row !== stall) null else TurnAction(strings.chatStopGenerating, true) {
+                                    if (!used && visit.isActive && actions.ownsComposer(chat) && actions.activity.ownsStall(chat)) {
+                                        used = true
+                                        actions.onStop()
+                                    }
+                                }
+                            })
+                        } else labels
                         ChatTimeline(
-                            turnLayout.items, remember(strings) { buildChatTimelineLabels(strings) },
+                            turnLayout.items, liveLabels,
                             Modifier.fillMaxSize().chatScrollEdges(timeline),
                             state = timeline,
                             contentPadding = contentPadding,

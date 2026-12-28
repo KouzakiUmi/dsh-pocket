@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -144,6 +146,7 @@ fun ChatWelcomeContent(
     subtitle: String,
     hero: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    alwaysShowHero: Boolean = false,
     options: @Composable ColumnScope.() -> Unit = {},
 ) {
     val style = DshThemeTokens.style
@@ -165,7 +168,7 @@ fun ChatWelcomeContent(
             horizontalAlignment = if (editorial) Alignment.Start else Alignment.CenterHorizontally,
         ) {
             var order = 0
-            if (height >= 360.dp) {
+            if (alwaysShowHero || height >= 360.dp) {
                 Column(
                     Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -318,7 +321,13 @@ private fun WelcomeSuggestions(
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight()
                                 .listEntrance(firstIndex + index, firstAppearance, animate, fluid)
-                                .testTag("chat-suggest-$index"),
+                                .testTag("chat-suggest-$index")
+                                .semantics {
+                                    // Preserve the full hint for screen readers even when the grid hides it.
+                                    if (!showDetail && item.detail.isNotEmpty()) {
+                                        contentDescription = item.title + ", " + item.detail
+                                    }
+                                },
                             shape = shape, color = fill, border = border,
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
