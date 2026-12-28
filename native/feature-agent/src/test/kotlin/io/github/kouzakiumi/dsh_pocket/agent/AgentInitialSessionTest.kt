@@ -109,6 +109,20 @@ class AgentInitialSessionTest {
         assertEquals(listOf("open"), calls.map { it.first }.filter { it != "list" })
     }
 
+    @Test fun inSessionLoginCapabilityDoesNotConsentToAnInitialOpen() {
+        list = { """{"backends":[{"id":"codex","installed":true,"auth":"missing","loginInSession":true}]}""" }
+        val unconfirmed = controller()
+        AgentRouteEntry().enter(unconfirmed, null, AgentEntryTarget("codex") { true }) {}
+        assertNull(unconfirmed.state.value.chat)
+        assertTrue(calls.all { it.first == "list" })
+        val confirmed = controller()
+        val target = AgentEntryTarget("codex", fromLogin = true) { true }
+        entry.enter(confirmed, null, target) {}
+        entry.enter(confirmed, null, target) {}
+        assertEquals("codex", confirmed.state.value.chat?.backendId)
+        assertEquals(listOf("open"), calls.map { it.first }.filterNot { it == "list" })
+    }
+
     @Test fun explicitLoginChoiceOnlyAttemptsOneOrdinaryOpenForAnInstalledAgent() {
         val missing = """{"backends":[{"id":"codex","installed":true,"auth":"missing"}]}"""
         val target = AgentEntryTarget("codex", fromLogin = true) { true }

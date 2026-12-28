@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatStatusDot
+import io.github.kouzakiumi.dsh_pocket.chat.agentSessionTitles
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -39,20 +40,6 @@ private const val HISTORY_SEARCH = 10
 // Same host signal as feature-settings' detectionTimedOut. An expired probe cannot confirm absence.
 private val AgentBackendInfo.probeTimedOut: Boolean
     get() = !installed && hint?.trim() == "detection timed out"
-
-/** Keep the short discriminator at the start, where even a very long duplicate title cannot hide it. */
-private fun sessionTitles(names: List<String?>, untitled: String): List<String> {
-    val titles = names.map { it?.trim().orEmpty().ifEmpty { untitled } }
-    val counts = titles.groupingBy { it }.eachCount()
-    val seen = mutableMapOf<String, Int>()
-    return titles.map { title ->
-        if (counts[title] == 1) title else {
-            val number = (seen[title] ?: 0) + 1
-            seen[title] = number
-            "#$number  $title"
-        }
-    }
-}
 
 private fun folder(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
     .ifBlank { path }
@@ -80,7 +67,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
             when (it.status) { "requires-action" -> 0; "running" -> 1; else -> 2 }
         }.thenByDescending { it.lastActive ?: it.startedAt })
     }
-    val titles = remember(live, strings) { sessionTitles(live.map { it.title }, strings.commonUntitledChat) }
+    val titles = remember(live, strings) { agentSessionTitles(live.map { it.title }, strings.commonUntitledChat) }
     var allLive by remember { mutableStateOf(false) }
     var allReady by remember { mutableStateOf(false) }
     var showMissing by remember { mutableStateOf(false) }
@@ -104,7 +91,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                 val colors = DshThemeTokens.colors
                 val (status, tint) = when (row.status) {
                     "running" -> strings.commonRunning to colors.success
-                    "requires-action" -> strings.activityWaitingApproval to colors.warning
+                    "requires-action" -> strings.agentLiveWaiting to colors.warning
                     else -> strings.agentLiveIdle to colors.textTertiary
                 }
                 val visit = key(state.detection) { rememberCoroutineScope() }
@@ -295,6 +282,10 @@ private fun SessionLine(
 
 @Composable
 internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
+    if (history.unsupported) {
+        Text(strings.agentBackendHistoryUnsupported, Modifier.padding(16.dp))
+        return
+    }
     val filter = actions.onFilterHistory?.takeIf { history.workspace != null }
     val visit = key(history) { rememberCoroutineScope() }
     // A saved row needs a unique ID both for its lazy key and for Host resume.
@@ -338,7 +329,7 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
             var query by remember { mutableStateOf("") }
             val list = rememberLazyListState()
             val titles = remember(history.sessions, strings) {
-                sessionTitles(history.sessions.map { it.title }, strings.commonUntitledChat)
+                agentSessionTitles(history.sessions.map { it.title }, strings.commonUntitledChat)
             }
             val matches = remember(history.sessions, query, titles) {
                 val term = query.trim()
