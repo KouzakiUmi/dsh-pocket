@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -207,6 +208,33 @@ class AgentSocketChannelTest {
             assertEquals(listOf("user.message", "mode.changed", "commands.changed"), snapshot.events.map { it.string("type") })
             assertEquals("live", (next.await() as AgentPush.Events).events.single().string("type"))
         } finally {
+            channel.close()
+        }
+    }
+
+    @Test(timeout = 30_000) fun shippingBridgeReplaysOverFourMiBAndThenDeliversTheLiveDelta(): Unit = runBlocking {
+        val fixture = "runtime/tests/fixtures/native-agent-replay.mjs"
+        val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .first { it.resolve(fixture).isFile }
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val process = ProcessBuilder("node", fixture).directory(root).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        try {
+            val live = async(start = CoroutineStart.UNDISPATCHED) { channel.pushes.first() }
+            val pending = async(start = CoroutineStart.UNDISPATCHED) { AgentOperations(channel).attach("agy/large") }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(stream.payload.toString()) }
+            process.inputStream.bufferedReader(Charsets.UTF_8).forEachLine {
+                carrier.link.emit(stream.id, Json.parseToJsonElement(it).jsonObject)
+            }
+            assertEquals(0, process.waitFor())
+            val snapshot = pending.await()
+            assertEquals("process1", snapshot.session.instanceId)
+            assertEquals(listOf("session.ready", "tool.result", "mode.changed"), snapshot.events.map { it.string("type") })
+            assertTrue(snapshot.events[1].string("text") == "历史🌟".repeat(440000))
+            assertEquals("live", (live.await() as AgentPush.Events).events.single().string("text"))
+        } finally {
+            process.destroyForcibly()
             channel.close()
         }
     }

@@ -301,11 +301,33 @@ private fun Header(
     HorizontalDivider()
 }
 
+/** Localize connection failures only. Tool output and messages may quote the same diagnostics. */
+internal fun agentFailureText(message: String, strings: L10n): String = when (message) {
+    "agent watch exceeded its buffered byte limit; attach again to reconcile" -> when (strings.locale) {
+        L10nLocale.Zh -> "会话接收缓冲区已满，请重试。若每次打开都失败，请确认主机端已更新。"
+        L10nLocale.En -> "The session buffer filled up. Retry the connection. If this keeps happening, check for a host update."
+        L10nLocale.Ja -> "会話の受信バッファがいっぱいです。再接続してください。繰り返す場合はホストの更新を確認してください。"
+        L10nLocale.Ko -> "대화 수신 버퍼가 가득 찼습니다. 다시 연결하세요. 계속되면 호스트 업데이트를 확인하세요."
+        L10nLocale.Ru -> "Буфер сеанса заполнен. Повторите подключение. Если ошибка повторяется, проверьте обновления хоста."
+        L10nLocale.Es -> "El búfer de la sesión está lleno. Vuelve a conectarte. Si el problema persiste, comprueba si hay actualizaciones del host."
+    }
+    "an agent history event exceeds 16 MiB", "agent history exceeds 64 MiB",
+    "Agent history event exceeds 16 MiB", "Agent history exceeds 20,000 events or 64 MiB" -> when (strings.locale) {
+        L10nLocale.Zh -> "历史过大，无法完整载入。单条上限为 16 MiB，整段上限为 64 MiB 或 2 万条。可新建会话继续。"
+        L10nLocale.En -> "History is too large to load. The limits are 16 MiB per event and 64 MiB or 20,000 events in total. You can start a new chat."
+        L10nLocale.Ja -> "履歴が大きすぎます。上限は 1 件 16 MiB、全体で 64 MiB または 2 万件です。新しい会話を開始できます。"
+        L10nLocale.Ko -> "기록이 너무 큽니다. 한 건당 16 MiB, 전체 64 MiB 또는 2만 건까지 불러올 수 있습니다. 새 대화를 시작할 수 있습니다."
+        L10nLocale.Ru -> "История слишком велика. Предел — 16 МиБ на событие, всего 64 МиБ или 20 000 событий. Можно начать новый чат."
+        L10nLocale.Es -> "El historial es demasiado grande. El límite es de 16 MiB por evento y de 64 MiB o 20 000 eventos en total. Puedes iniciar otro chat."
+    }
+    else -> agentHostPrompt(message, strings).ifBlank { strings.chatReadFailed }
+}
+
 @Composable
 private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit, onRetry: (() -> Unit)? = null) {
     if (notice == null) return
     val text = when (notice) {
-        is AgentNotice.Failed -> agentHostPrompt(notice.message, strings).ifBlank { strings.chatReadFailed }
+        is AgentNotice.Failed -> agentFailureText(notice.message, strings)
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge

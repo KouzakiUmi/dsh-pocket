@@ -174,6 +174,17 @@ class AgentTimelineTest {
         assertEquals("模型长时间无响应，可按 Esc 中断", (timeline.snapshot().items.single() as NoticeChatItem).text)
     }
 
+    @Test fun watchFailuresSuggestRecoveryOnlyInTheErrorBar() {
+        val overflow = "agent watch exceeded its buffered byte limit; attach again to reconcile"
+        for (locale in L10nLocale.entries) {
+            val strings = L10n.of(locale)
+            assertTrue(agentFailureText(overflow, strings) != overflow)
+            assertTrue("64" in agentFailureText("an agent history event exceeds 16 MiB", strings))
+            assertEquals(overflow, agentHostPrompt(overflow, strings))
+            assertEquals("output: $overflow", agentFailureText("output: $overflow", strings))
+        }
+    }
+
     @Test fun onlyAdapterPromptsAreLocalizedAndUserCommandAndToolTextAreNeverRewritten() {
         val raw = "Claude CLI 2.1.350 is not validated with this dsh-tui (validated: 2.1.346); continuing"
         val missing = "未安装 Claude Agent SDK：在 dsh-tui 安装目录运行 pnpm add @anthropic-ai/claude-agent-sdk@0.3.346"
