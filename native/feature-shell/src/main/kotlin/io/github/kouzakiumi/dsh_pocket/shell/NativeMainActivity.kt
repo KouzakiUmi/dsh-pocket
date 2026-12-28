@@ -555,7 +555,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     val chat = if (managed) remember(entry) {
                         runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
                     } else null
-                    if (engine != null) CompositionLocalProvider(LocalSettingFocus provides route.focus) {
+                    if (engine != null) CompositionLocalProvider(
+                        LocalSettingFocus provides route.focus,
+                        LocalChatPreferences provides options.chat,
+                    ) {
                         EngineStatus(engine, strings,
                             sessionOwner = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
                             onReset = ::showChat,

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,6 +35,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
@@ -220,36 +223,39 @@ internal fun heroNumberUnit(value: String): Pair<String, String>? {
     return m.groupValues[1] to (m.groupValues[2] + m.groupValues[3])
 }
 
-@Composable
-private fun engineRingMotionEnabled(): Boolean =
-    runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+private val EngineStandardEasing = CubicBezierEasing(.2f, 0f, 0f, 1f)
 
 @Composable
 private fun EngineRing(tone: EngineRingTone, diameter: Dp = 56.dp, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
-    val ringColor = when (tone) {
+    val targetColor = when (tone) {
         EngineRingTone.Ok, EngineRingTone.Busy -> scheme.primary
         EngineRingTone.Warn -> colors.warning
         EngineRingTone.Error -> colors.danger
         EngineRingTone.Idle -> scheme.outline
     }
-    val motion = engineRingMotionEnabled() && (tone == EngineRingTone.Busy || tone == EngineRingTone.Ok)
-    val spin: Float
-    val breath: Float
-    if (motion) {
-        val transition = rememberInfiniteTransition(label = "engineRing")
-        spin = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "spin").value
-        breath = transition.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath").value
-    } else {
-        spin = 0f
-        breath = 1f
-    }
+    val motion = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val animatedColor = if (motion) animateColorAsState(
+        targetColor, tween(240, easing = EngineStandardEasing), label = "engineRingColor",
+    ) else null
+    val spin = if (motion && tone == EngineRingTone.Busy) {
+        rememberInfiniteTransition(label = "engineRingBusy").animateFloat(
+            0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "rotation",
+        )
+    } else null
+    val breath = if (motion && tone == EngineRingTone.Ok) {
+        rememberInfiniteTransition(label = "engineRingOk").animateFloat(
+            1f, .55f, infiniteRepeatable(tween(2400, easing = EngineStandardEasing), RepeatMode.Reverse),
+            label = "breath",
+        )
+    } else null
     val strokeWidth = 2.5.dp
     val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { strokeWidth.toPx() }
     val iconSize = (diameter.value * 0.43f).roundToInt()
     Box(modifier.size(diameter), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
+            val ringColor = animatedColor?.value ?: targetColor
             val inset = strokePx / 2f
             val arcSize = Size(size.width - strokePx, size.height - strokePx)
             drawArc(
@@ -258,10 +264,10 @@ private fun EngineRing(tone: EngineRingTone, diameter: Dp = 56.dp, modifier: Mod
             )
             when (tone) {
                 EngineRingTone.Ok -> drawArc(
-                    color = ringColor.copy(alpha = breath), startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                    color = ringColor.copy(alpha = ringColor.alpha * (breath?.value ?: 1f)), startAngle = -90f, sweepAngle = 360f, useCenter = false,
                     topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
                 )
-                EngineRingTone.Busy -> rotate(spin) {
+                EngineRingTone.Busy -> rotate(spin?.value ?: 0f) {
                     drawArc(
                         color = ringColor, startAngle = -90f, sweepAngle = 90f, useCenter = false,
                         topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
@@ -274,7 +280,8 @@ private fun EngineRing(tone: EngineRingTone, diameter: Dp = 56.dp, modifier: Mod
                 EngineRingTone.Idle -> Unit
             }
         }
-        DshGlyph(0xe077, size = iconSize, color = ringColor)
+        DshGlyph(0xe077, size = iconSize,
+            color = if (tone == EngineRingTone.Idle) colors.textTertiary else animatedColor?.value ?: targetColor)
     }
 }
 
@@ -566,7 +573,7 @@ internal fun EngineStatus(
                 val heroSubColor = if (tone == EngineRingTone.Error) DshThemeTokens.colors.danger else DshThemeTokens.colors.textTertiary
                 Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 4.dp, end = 24.dp, bottom = 20.dp).testTag("engine-hero")) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        EngineRing(tone = tone)
+                        EngineRing(tone = tone, modifier = Modifier.testTag("engine-hero-ring"))
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(heroTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
