@@ -24,6 +24,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.sessionReleaseAtLeast
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
 private fun QueuedPrompt.attachmentNames(strings: L10n): List<String> = message.parts.mapNotNull {
@@ -114,6 +116,15 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         frame.inbox.filterNot { queued -> recovery.any { it.source.id == queued.id } }
     }
     val first = queue.firstOrNull()
+    // Capabilities belong to one live registration, including reconnects on the same carrier.
+    val carrier = model.carrier
+    var resume by remember(actions, carrier) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(actions, carrier, queue.isNotEmpty()) {
+        if (resume != null || carrier == null || queue.isEmpty() || !chat.owns(actions)) return@LaunchedEffect
+        val supported = carrier.allowsEndpoint("session/resumeQueue") &&
+            sessionReleaseAtLeast(carrier.hostVersion ?: (carrier as? HttpWsCarrier)?.sessionRelease())
+        if (model.owns(carrier) && chat.owns(actions)) resume = supported
+    }
     val held = recovery.firstOrNull()
     val enabled = !chat.busy && !chat.stopping
     val selectedState = remember { mutableStateOf<QueuedPrompt?>(null) }
@@ -151,8 +162,8 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         ChatPendingPromptHandlers(
             onSendNow = { id ->
                 val item = latestQueue.firstOrNull { it.id == id } ?: return@ChatPendingPromptHandlers
-                if (!chat.busy && !chat.stopping && item.canReissue(latestImages)) {
-                    model.sendQueuedNow(chat, actions, item, latestImages, latestStrings) {
+                if (!chat.busy && !chat.stopping && item.canSendQueued(resume, latestImages)) {
+                    model.sendQueuedNow(chat, actions, item, latestImages, latestStrings, resume == true) {
                         canReturnPrompt(
                             chat.draft, quoteState.value ?: chat.restoredQuote,
                             availableState.value(), chat.retry != null,
@@ -189,7 +200,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                 text = withoutAppNotes(item.text),
                 attachments = item.attachmentNames(strings),
                 steering = item.steering,
-                canSendNow = item.canReissue(images),
+                canSendNow = item.canSendQueued(resume, images),
             )
         }
         val recoverySources = recovery.map { row ->
@@ -317,11 +328,11 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                     Text(label(item), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     Text(remember(item, strings) { item.preview(strings) }, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        if (item.canReissue(images)) TextButton(enabled = enabled,
+                        if (item.canSendQueued(resume, images)) TextButton(enabled = enabled,
                             modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
                                 if (!showQueue) return@TextButton
                                 showQueue = false
-                                model.sendQueuedNow(chat, actions, item, images, strings, ::readyToRestore)
+                                model.sendQueuedNow(chat, actions, item, images, strings, resume == true, ::readyToRestore)
                             }) { Text(if (frame.running) strings.chatSendNow else strings.commonSend) }
                         if (remember(item) { item.canEditText }) TextButton(enabled = enabled, onClick = {
                             selected = item
