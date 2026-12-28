@@ -122,7 +122,7 @@ object FontResolver {
     ): FontDescriptor = when (role) {
         "system" -> FontDescriptor.SystemSans
         "serif" -> FontDescriptor.Serif
-        "mono", "monospace" -> FontDescriptor.SystemMono
+        "mono", "monospace" -> FontDescriptor.Named(FAMILY_JETBRAINS_MONO)
         "JetBrainsMono" -> FontDescriptor.Named(FAMILY_JETBRAINS_MONO)
         else -> {
             if (pack != null && ThemeTypographySpec.isCustomFontAsset(role)) {
@@ -210,7 +210,7 @@ object FontResolver {
         val headerRole = pack?.components?.headerTitleFont ?: ThemeHeaderTitleFont.ui
         return when (headerRole) {
             ThemeHeaderTitleFont.ui -> ResolvedTextRole(
-                descriptor = explicitUiDescriptor(config.uiFont) ?: FontDescriptor.SystemSans,
+                descriptor = resolveUi(config, pack, loadedFonts),
             )
             ThemeHeaderTitleFont.heading -> ResolvedTextRole(
                 descriptor = resolveUi(config, pack, loadedFonts, roleOverride = pack?.typography?.headingFont),

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
@@ -288,6 +289,22 @@ class DshThemeAndComponentsTest {
         rule.onNodeWithText("Paper & Ink").performClick()
         rule.waitForIdle()
         assertFalse(sheetVisible)
+    }
+
+    @Test
+    fun settingsScaffoldShowsLargeTitleThenRevealsCompactTitleOnScroll() {
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshSettingsScaffold(title = "Appearance") {
+                    item { DshSettingsSection { DshSettingsRow("Theme pack") } }
+                    item { DshSettingsSection { DshSettingsRow("Glass blur") } }
+                }
+            }
+        }
+        rule.onNodeWithText("Appearance").assertIsDisplayed()
+        rule.onNodeWithTag("dsh-settings-compact-title").assertDoesNotExist()
+        rule.onNodeWithText("Theme pack").performScrollTo()
+        rule.onNodeWithTag("dsh-settings-compact-title").assertIsDisplayed()
     }
 
     @Test

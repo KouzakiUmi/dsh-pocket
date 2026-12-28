@@ -47,6 +47,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDefaultWorkspace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerEarlier
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerThisWeek
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerToday
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.webSwitchToNative
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.webSwitchToWeb
 
 /** Every string the home shell shows or announces. */
 @Immutable
@@ -84,6 +86,8 @@ data class ChatHomeLabels(
     val addWorkspace: String,
     val noResults: String,
     val manageAgents: String,
+    val switchToWeb: String,
+    val switchToNative: String,
     val close: String,
     val brand: String,
     val features: String,
@@ -134,6 +138,8 @@ data class ChatHomeLabels(
             addWorkspace = l10n.remoteWorkspaceAdd,
             noResults = l10n.botsNoResults,
             manageAgents = l10n.agentsManage,
+            switchToWeb = l10n.webSwitchToWeb,
+            switchToNative = l10n.webSwitchToNative,
             close = l10n.commonClose,
             brand = l10n.desktopWindowTrayTip,
             features = l10n.hubSettingsAllFeatures,

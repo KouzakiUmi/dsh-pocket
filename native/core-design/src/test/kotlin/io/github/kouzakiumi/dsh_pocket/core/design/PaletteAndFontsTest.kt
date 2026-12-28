@@ -129,6 +129,42 @@ class PaletteAndFontsTest {
     }
 
     @Test
+    fun headerUiAndMonoTextRolesUseThePackFamilyWhileCodeKeepsItsOwnRole() {
+        val pack = fontTestPack(ui = "mono", reading = "mono", heading = "mono", code = "mono")
+            .copy(components = ThemeComponentSpec(headerTitleFont = ThemeHeaderTitleFont.ui))
+        val follow = FontConfig()
+        val expected = FontDescriptor.Named(FontResolver.FAMILY_JETBRAINS_MONO)
+
+        assertEquals(expected, FontResolver.resolveUi(follow, pack))
+        assertEquals(expected, FontResolver.resolveReading(follow, pack).descriptor)
+        assertEquals(expected, FontResolver.resolveHeading(follow, pack).descriptor)
+        assertEquals(expected, FontResolver.resolveHeaderTitle(follow, pack).descriptor)
+        assertEquals(FontDescriptor.SystemMono, FontResolver.resolveCode(follow, pack).descriptor)
+    }
+
+    @Test
+    fun themeRuleStaysUnsetUnlessThePackProvidesOne() {
+        val outline = 0xFF777777.toInt()
+        val rule = 0xFF123456.toInt()
+        val pack = fontTestPack().copy(
+            palette = ThemePaletteSpec(
+                light = ThemeColorOverrides(outlineVariant = outline),
+                dark = ThemeColorOverrides(outlineVariant = outline),
+            ),
+        )
+
+        assertNull(DshThemeStyle.build(pack, darkTheme = false).rule)
+        assertNull(DshThemeStyle.build(pack, darkTheme = true).rule)
+        assertEquals(
+            Color(rule),
+            DshThemeStyle.build(
+                pack.copy(palette = pack.palette.copy(light = ThemeColorOverrides(rule = rule))),
+                darkTheme = false,
+            ).rule,
+        )
+    }
+
+    @Test
     fun explicitUserFontChoicesOverridePackFamiliesWhileKeepingPackMetrics() {
         val pack = fontTestPack(ui = "ui.ttf")
         val loaded = mapOf("ui.ttf" to "PackUiCustom", "code.ttf" to "PackCodeCustom")

@@ -58,6 +58,15 @@ class PluginControlsTest {
         assertEquals(json("""{"$":"data.other"}"""), chart.displayValues(data)["series"])
         assertTrue("options" in pluginComponents.split(","))
     }
+
+    @Test fun optionsKeepTheFullContractLimit() {
+        val choices = JsonArray((1..24).map {
+            JsonObject(mapOf("label" to JsonPrimitive("Item $it"), "value" to JsonPrimitive("$it")))
+        })
+        val node = pluginTree(json("""{"type":"options","id":"pick","options":{"$":"data.choices"}}"""), s)
+        assertEquals(24, node.displayValues(json("""{"choices":$choices}""")).pluginOptions().size)
+    }
+
     private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},
         "children":[{"type":"textField","bind":"data.name","label":"Name","required":true,"onChange":"changed"},
             {"type":"number","bind":"data.count","label":"Count","min":1,"max":10},

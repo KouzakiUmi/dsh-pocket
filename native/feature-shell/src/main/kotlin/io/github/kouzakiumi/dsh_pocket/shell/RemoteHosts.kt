@@ -263,7 +263,7 @@ private fun RemoteDirectoryPage(
         var located by androidx.compose.runtime.saveable.rememberSaveable(focus) { mutableStateOf(false) }
         LaunchedEffect(focus, visible, loading, account.busy) {
             if (located || focus == null || !visible || loading || account.busy) return@LaunchedEffect
-            val computersIndex = 1 + listOf(model.remoteHost, account.signedIn).count { it }
+            val computersIndex = 2 + listOf(model.remoteHost, account.signedIn).count { it }
             val offset = when (focus) {
                 "computerPairEntry" -> 0
                 "remoteAddSshHost" -> 1

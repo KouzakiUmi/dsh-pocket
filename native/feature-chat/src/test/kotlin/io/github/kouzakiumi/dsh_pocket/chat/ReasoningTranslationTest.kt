@@ -60,4 +60,29 @@ class ReasoningTranslationTest {
         try { translator.translate(limits, "beta"); fail() } catch (_: CancellationException) { }
         assertEquals(2, calls)
     }
+
+    @Test fun missingTranslationEndpointIsAbsentRatherThanAFailure(): Unit = runBlocking {
+        val host = object : DshCarrier {
+            override val kind = "test"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no link")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                throw DshHttpException(404, "missing")
+        }
+        assertNull(ReasoningTranslator(host, "s", "zh-Hans", { true }, {}).limits())
+    }
+
+    @Test fun translationServerFailureStillPropagates(): Unit = runBlocking {
+        val host = object : DshCarrier {
+            override val kind = "test"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no link")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                throw DshHttpException(500, "failed")
+        }
+        try {
+            ReasoningTranslator(host, "s", "zh-Hans", { true }, {}).limits()
+            fail()
+        } catch (error: DshHttpException) {
+            assertEquals(500, error.statusCode)
+        }
+    }
 }

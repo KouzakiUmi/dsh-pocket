@@ -2,8 +2,6 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -12,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.chat.rememberDelegationRows
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
@@ -118,19 +117,25 @@ fun SubagentsTab(
         return
     }
     val delegations = rememberDelegationRows(frame, calls, strings)
-    LazyColumn(Modifier.fillMaxSize().testTag("session-subagents")) {
+    LazyColumn(Modifier.fillMaxSize().testTag("session-subagents"),
+        verticalArrangement = Arrangement.spacedBy(24.dp)) {
         if (nodes.isEmpty() && calls.isEmpty()) item {
             FeatureEmptyView(FeatureKind.subagents, strings.hubSessionNoSubagents, Modifier.padding(vertical = 24.dp))
         }
-        items(nodes, key = { it.id }) { node ->
-            SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id)) {
-                if (current() && nodes.visited(node) != null) preview = node
+        if (nodes.isNotEmpty()) item(key = "subagent-tree") {
+            DshSettingsSection(title = strings.botsSubagentCount(nodes.size.toLong())) {
+                nodes.forEach { node ->
+                    SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id)) {
+                        if (current() && nodes.visited(node) != null) preview = node
+                    }
+                }
             }
         }
-        if (nodes.isNotEmpty() && calls.isNotEmpty()) item {
-            Text(strings.hubSessionDelegations, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+        if (calls.isNotEmpty()) item(key = "subagent-delegations") {
+            DshSettingsSection(title = if (nodes.isEmpty()) null else strings.hubSessionDelegations) {
+                delegations()
+            }
         }
-        delegations()
     }
 }
 

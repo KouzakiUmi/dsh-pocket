@@ -33,6 +33,15 @@ internal data class PluginHandlers(
     val insert: (String) -> Unit, val command: (String) -> Unit, val open: (String) -> Unit,
 )
 
+internal fun ConversationPlugins?.effectPanel(
+    pkg: String, effect: PluginEffect, fallback: ConversationPanelEntry?,
+): ConversationPanelEntry? {
+    val requested = effect.panel ?: return fallback
+    return this?.let { catalog ->
+        (catalog.panels + catalog.pluginPanels).firstOrNull { it.pkg == pkg && it.id == requested }
+    }
+}
+
 /** Owned by one login, chat and locale. No callbacks survive a change of owner. */
 internal class PluginRuntime(
     val host: PresetHost, val scope: PaneScope, val web: PluginWebHost, val strings: L10n,
@@ -127,6 +136,7 @@ internal class PluginRuntime(
     ) {
         fun fresh() = tapped != null && System.nanoTime() - tapped in 0L..3_000_000_000L
         var authorised = false
+        var deferred = false
         val catalog = panes.value
         val foreground = media.foreground
         val response = stream.invoke(current) { connection ->
@@ -135,11 +145,18 @@ internal class PluginRuntime(
             val sameWelcome = stream.owner(connection)
             val result = web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = authorised), current)
             authorised = authorised && fresh()
+            deferred = result["pending"] != null
             val effects = result["effects"].pluginEffects()
             val job = currentCoroutineContext().job
             fun visible() = job.isActive && current() && catalog != null &&
                 panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
                 (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
+            for (raw in effects) {
+                currentCoroutineContext().ensureActive()
+                if (!current()) throw CancellationException()
+                val effect = raw.asPluginEffect(authorised) ?: continue
+                apply(call.pkg, effect, panel)
+            }
             // Keep this exact socket subscribed throughout the OS picker, including when the
             // last UI observer stops in the background. A deferred or static action has no picker.
             if (connection != null && connected()) {
@@ -169,11 +186,10 @@ internal class PluginRuntime(
             }
             result
         }
-        val deferred = response.field("t") == "done"
-        for (raw in response["effects"].pluginEffects()) {
+        if (deferred) for (raw in response["effects"].pluginEffects()) {
             currentCoroutineContext().ensureActive()
             if (!current()) return
-            val effect = raw.asPluginEffect(authorised && (deferred || fresh()), deferred = deferred) ?: continue
+            val effect = raw.asPluginEffect(authorised, deferred = true) ?: continue
             apply(call.pkg, effect, panel)
         }
     }
@@ -207,9 +223,8 @@ internal class PluginRuntime(
                 }
             }
             "patch", "refresh" -> {
-                val id = effect.panel ?: target?.id ?: return
-                val scoped = target?.sessionScoped ?: false
-                listeners.keys.filter { it.pkg == pkg && it.id == id && it.sessionScoped == scoped }.forEach { key ->
+                val resolved = effectPanel(panes.value, pkg, effect, target) ?: return
+                listeners.keys.filter { it.pkg == pkg && it.id == resolved.id && it.sessionScoped == resolved.sessionScoped }.forEach { key ->
                     listeners[key]?.toList()?.forEach { it(effect) }
                 }
             }

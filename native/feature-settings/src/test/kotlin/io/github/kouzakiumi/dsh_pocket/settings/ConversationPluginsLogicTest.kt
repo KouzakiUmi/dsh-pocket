@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.chat.parseHostUiConfig
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -133,6 +135,15 @@ class ConversationPluginsLogicTest {
         assertTrue(runCatching { panel.copy(pkg = "other?x").bridgePath() }.isFailure)
         assertTrue(runCatching { panelQuery("en", "bad\nrequest") }.isFailure)
         assertEquals("2.3.25", panelQuery("en", version = "2.3.25-beta.1+2")["app"])
+    }
+
+    @Test fun documentDefaultsMissingIdentityToTheRequestedPanel() {
+        val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Tools", true, true, false)
+        val response = json("""{"v":1,"view":{"type":"text","text":"ok"},"data":{}}""")
+        assertEquals("ok", panel.document(response).view.field("text"))
+        assertTrue(runCatching {
+            panel.document(JsonObject(response + ("pkg" to JsonPrimitive("other"))))
+        }.isFailure)
     }
 
     @Test fun localBridgeRequiresBothAnAnonymousDenialAndASignedGuardReport(): Unit = runBlocking {

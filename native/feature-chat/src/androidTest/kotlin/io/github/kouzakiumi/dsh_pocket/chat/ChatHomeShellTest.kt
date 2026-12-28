@@ -88,6 +88,7 @@ class ChatHomeShellTest {
         onSelect: ((String?) -> Unit)? = null,
         onWorkspaceLongPress: ((Workspace) -> Unit)? = null,
         host: Boolean = false,
+        web: Boolean = false,
         pending: Set<String> = emptySet(),
         unread: Set<String>? = null,
         current: String? = "a",
@@ -124,6 +125,8 @@ class ChatHomeShellTest {
                     onOpenLibrary = if (host) ({ events += "library" }) else null,
                     onOpenFeatures = if (host) ({ events += "features" }) else null,
                     onOpenAgents = if (host) ({ events += "agents" }) else null,
+                    webMode = web,
+                    onSwitchWeb = if (web) ({ events += "web" }) else null,
                     onSettingsSearch = if (host) ({ events += "search-settings" }) else null,
                     status = status,
                     onRetry = { events += "retry" },
@@ -447,6 +450,22 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.Settings).performClick()
         assertEquals(listOf("library", "agents", "details", "features", "switch", "search-settings", "settings"),
             recorded())
+    }
+
+    @Test fun webSwitchRemainsSeparateFromAgentManagement() {
+        compose.setContent { Shell(host = true, web = true) }
+        openDrawer()
+        tag(ChatHomeTags.WebSwitch).assertIsDisplayed().performClick()
+        tag(ChatHomeTags.Agents).assertIsDisplayed()
+        assertEquals(listOf("web"), recorded())
+    }
+
+    @Test fun workspaceSelectorKeepsTheOriginalCompactHeight() {
+        compose.setContent { Shell() }
+        openDrawer()
+        val bounds = tag(ChatHomeTags.Workspace).fetchSemanticsNode().boundsInRoot
+        val density = compose.activity.resources.displayMetrics.density
+        assertEquals(36f, bounds.height / density, 0.5f)
     }
 
     @Test fun filtersKeepTheirSelectionWhenRequestsClearAndOnlyCountVisibleRows() {

@@ -154,7 +154,7 @@ internal fun JsonObject.pluginOptions(): List<PluginOption> =
         val item = raw as? JsonObject
         val text = (item?.get("label") ?: raw).panelText(80)?.trim()?.ifEmpty { null } ?: return@mapNotNull null
         PluginOption(text, item?.field("value")?.pluginCut(200) ?: text, item?.get("description").panelText(200))
-    }.distinctBy { it.value }.take(8).toList()
+    }.distinctBy { it.value }.take(24).toList()
 
 @Composable
 private fun PluginChoices(node: ControlNode, drafts: PluginDrafts) {

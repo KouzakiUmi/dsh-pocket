@@ -16,7 +16,8 @@ internal data class PluginDocument(
 )
 
 internal fun ConversationPanelEntry.document(response: JsonObject): PluginDocument {
-    check(response["v"].presetNumber() == 1L && response.field("pkg") == pkg && response.field("id") == id)
+    check(response["v"].presetNumber() == 1L &&
+        (response.field("pkg") ?: pkg) == pkg && (response.field("id") ?: id) == id)
     val view = response.getValue("view").jsonObject
     check(view.toString().toByteArray().size <= 32_768)
     return PluginDocument(view, response["data"] ?: JsonNull, response.field("rev"), response.flag("live"))

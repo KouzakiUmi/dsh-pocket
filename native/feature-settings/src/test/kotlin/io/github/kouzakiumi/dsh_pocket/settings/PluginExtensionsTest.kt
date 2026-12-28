@@ -156,6 +156,17 @@ class PluginExtensionsTest {
         assertEquals("refresh", json("""{"refresh":"summary"}""").fileCallbackEffect()?.type)
     }
 
+    @Test fun namedDataEffectsUseTheTargetPanelsOwnScope() {
+        val source = ConversationPanelEntry("tools", "source", "Source", "Tools", true, true, false)
+        val target = ConversationPanelEntry("tools", "target", "Target", "Tools", false, true, false)
+        val catalog = ConversationPlugins(panels = listOf(source, target))
+        val effect = checkNotNull(json("""{"patch":{"count":1},"id":"target"}""").asPluginEffect(true))
+
+        assertEquals(target, catalog.effectPanel("tools", effect, source))
+        assertNull(catalog.effectPanel("other", effect, source))
+        assertEquals(source, catalog.effectPanel("tools", effect.copy(panel = null), source))
+    }
+
     @Test fun surfacePreferencesShareFlutterKeysAndPreserveOtherHosts() {
         val raw = """{"ssh:1|tools":["future"],"ssh:2|tools":["message.actions"]}"""
         val changed = updatePluginSurface(raw, "ssh:1", "tools", "composer.actions", false)

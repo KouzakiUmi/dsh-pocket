@@ -1578,6 +1578,8 @@ private fun ChatListContent(
             onSwitchHost = { switchingHost = true }, onOpenLibrary = { navigate(LibraryRoute()) },
             onCalendar = { calendar = true }, todayPending = visits.value?.lit == false,
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
+            webMode = options.webHome,
+            onSwitchWeb = { model.change { interfaceMode(!options.webHome) } },
             onHostDetails = when {
                 model.managedLocal -> onEngine
                 model.remoteHost -> ({ networkDetails = true })

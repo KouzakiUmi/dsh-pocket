@@ -32,19 +32,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Shared geometry metrics matching `SettingsMetrics` in Flutter. */
 object DshSettingsMetrics {
@@ -75,11 +81,19 @@ fun DshSettingsScaffold(
     bottomBar: @Composable () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    showLargeTitle: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
     val surfaces = DshThemeTokens.surfaces
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val density = LocalDensity.current.density
+    val compactTitleAlpha by remember(listState, density) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / (96f * density)).coerceIn(0f, 1f)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize().dshBackdrop()) {
         LocalDshBackdropOverlay.current?.invoke()
@@ -92,11 +106,14 @@ fun DshSettingsScaffold(
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(
+                        if (compactTitleAlpha > 0.01f) Text(
                             text = title,
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().alpha(compactTitleAlpha)
+                                .testTag("dsh-settings-compact-title"),
                         )
                     },
                     navigationIcon = {
@@ -118,6 +135,7 @@ fun DshSettingsScaffold(
                         actionIconContentColor = scheme.onSurfaceVariant,
                     ),
                     scrollBehavior = scrollBehavior,
+                    expandedHeight = 56.dp,
                 )
             },
             bottomBar = bottomBar,
@@ -135,8 +153,17 @@ fun DshSettingsScaffold(
                         .fillMaxWidth(),
                     contentPadding = contentPadding,
                     verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
-                    content = content,
-                )
+                ) {
+                    if (showLargeTitle) item(key = "dsh-settings-large-title") {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.headlineLarge,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp)
+                                .semantics { heading() },
+                        )
+                    }
+                    content()
+                }
             }
         }
     }
@@ -163,7 +190,7 @@ fun DshSettingsSection(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.textTertiary,
-                modifier = Modifier.padding(start = DshSpace.xs, bottom = DshSpace.sm),
+                modifier = Modifier.padding(start = DshSpace.sm, bottom = DshSpace.sm),
             )
         }
         Surface(
@@ -181,7 +208,7 @@ fun DshSettingsSection(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textTertiary,
-                modifier = Modifier.padding(start = DshSpace.xs, top = DshSpace.sm),
+                modifier = Modifier.padding(start = DshSpace.sm, top = DshSpace.sm),
             )
         }
     }
@@ -291,7 +318,7 @@ fun DshSettingsRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
                 color = if (danger) colors.danger else scheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

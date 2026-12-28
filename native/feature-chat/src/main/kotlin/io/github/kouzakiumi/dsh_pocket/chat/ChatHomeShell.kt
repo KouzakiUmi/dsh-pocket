@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
@@ -162,6 +163,7 @@ object ChatHomeTags {
     const val Library = "home-library"
     const val Host = "home-host"
     const val Agents = "home-agents"
+    const val WebSwitch = "home-web-switch"
     const val HostDetails = "home-host-details"
     const val Features = "home-features"
     const val AddWorkspace = "home-add-workspace"
@@ -210,6 +212,8 @@ fun ChatHomeShell(
     onSwitchHost: (() -> Unit)? = null,
     onOpenLibrary: (() -> Unit)? = null,
     onOpenAgents: (() -> Unit)? = null,
+    webMode: Boolean = false,
+    onSwitchWeb: (() -> Unit)? = null,
     onCalendar: (() -> Unit)? = null,
     todayPending: Boolean = false,
     onHostDetails: (() -> Unit)? = null,
@@ -336,6 +340,8 @@ fun ChatHomeShell(
             onSwitchHost = onSwitchHost,
             onOpenLibrary = leave(onOpenLibrary),
             onOpenAgents = leave(onOpenAgents),
+            webMode = webMode,
+            onSwitchWeb = leave(onSwitchWeb),
             onCalendar = onCalendar, todayPending = todayPending,
             onHostDetails = leave(onHostDetails),
             hostKind = hostKind,
@@ -447,6 +453,8 @@ private fun Sidebar(
     onSwitchHost: (() -> Unit)?,
     onOpenLibrary: (() -> Unit)?,
     onOpenAgents: (() -> Unit)?,
+    webMode: Boolean,
+    onSwitchWeb: (() -> Unit)?,
     onCalendar: (() -> Unit)?, todayPending: Boolean,
     onHostDetails: (() -> Unit)?,
     hostKind: String,
@@ -483,7 +491,8 @@ private fun Sidebar(
     }
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
-        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents, onCalendar, todayPending)
+        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents,
+            webMode, onSwitchWeb, onCalendar, todayPending)
         recovery?.invoke()
         if (onOpenLibrary != null) {
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
@@ -507,7 +516,7 @@ private fun Sidebar(
                 else workspace?.drawerTitle(labels.defaultWorkspace) ?: labels.workspace
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).heightIn(min = 36.dp).clip(MaterialTheme.shapes.medium)
+                Modifier.weight(1f, fill = false).height(36.dp).clip(MaterialTheme.shapes.medium)
                     .clickable(role = Role.Button) { pickingWorkspace = true }.testTag(ChatHomeTags.Workspace)
                     .semantics { contentDescription = labels.switchWorkspace(title) }.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -646,12 +655,13 @@ private fun Modifier.drawerPill(height: Float): Modifier {
 
 @Composable
 private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit, onOpenAgents: (() -> Unit)?,
-                        onCalendar: (() -> Unit)?, todayPending: Boolean) {
+                        webMode: Boolean, onSwitchWeb: (() -> Unit)?, onCalendar: (() -> Unit)?, todayPending: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
         val style = MaterialTheme.typography.labelLarge
         val measurer = rememberTextMeasurer()
         val width = measurer.measure(labels.newChat, style, maxLines = 1).size.width
-        val compact = with(LocalDensity.current) { width.toDp() } + 51.dp + (if (onOpenAgents == null) 0.dp else 44.dp) > maxWidth
+        val compact = with(LocalDensity.current) { width.toDp() } + 51.dp +
+            (if (onOpenAgents == null) 0.dp else 44.dp) + (if (onSwitchWeb == null) 0.dp else 44.dp) > maxWidth
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).padding(end = 8.dp).semantics { heading() }
@@ -667,6 +677,13 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
                     .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape))
             }
             val skin = DshThemeTokens.style
+            if (onSwitchWeb != null) {
+                Box(Modifier.size(36.dp).drawerPill(36f).clickable(role = Role.Button, onClick = onSwitchWeb)
+                    .testTag(ChatHomeTags.WebSwitch), contentAlignment = Alignment.Center) {
+                    ChatGlyph(0xe07c, if (webMode) labels.switchToNative else labels.switchToWeb, 22)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             if (onOpenAgents != null) {
                 Box(Modifier.size(36.dp).drawerPill(36f).clickable(role = Role.Button, onClick = onOpenAgents)
                     .testTag(ChatHomeTags.Agents), contentAlignment = Alignment.Center) {

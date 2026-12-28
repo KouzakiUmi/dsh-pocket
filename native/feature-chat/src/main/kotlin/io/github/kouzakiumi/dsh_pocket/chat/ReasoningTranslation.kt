@@ -28,6 +28,10 @@ class ReasoningTranslator(
     internal suspend fun limits(): TranslationLimits? {
         if (!carrier.allowsEndpoint(limitsEndpoint) || !carrier.allowsEndpoint(translateEndpoint)) return null
         val doc = try { request(limitsEndpoint) as? JsonObject ?: return null }
+        catch (error: DshHttpException) {
+            if (error.statusCode == 404) return null
+            throw error
+        }
         catch (error: DshRemoteException) {
             val source = (error.details?.get("endpoint") as? JsonPrimitive)?.content
             if (error.code in setOf("METHOD_NOT_ALLOWED", "gateway/invocation-unavailable", "gateway/lookup-not-found",

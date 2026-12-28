@@ -273,7 +273,7 @@ data class DshThemeStyle(
                 onAssistantBubble = o.onAssistantBubble?.let { Color(it) },
                 link = o.link?.let { Color(it) },
                 heading = o.heading?.let { Color(it) },
-                rule = o.rule?.let { Color(it) } ?: o.outlineVariant?.let { Color(it) },
+                rule = o.rule?.let { Color(it) },
                 userBubbleBorder = o.userBubbleBorder?.let { Color(it) },
                 assistantBorder = o.assistantBorder?.let { Color(it) },
                 composerFill = o.composerFill?.let { Color(it) },
