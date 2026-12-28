@@ -188,13 +188,11 @@ fun WorkspaceManager(
             },
         )
     }
-    if (menu != null) key(menu) {
+    // Never let a retained action or confirmation follow a reused id into a new path.
+    if (menu != null && menu.row !in workspaces && !busy) {
+        LaunchedEffect(menu) { closeMenu(menu) }
+    } else if (menu != null) key(menu) {
         val row = menu.row
-        // Never let a retained action or confirmation follow a reused id into a new path.
-        if (row !in workspaces && !busy) {
-            LaunchedEffect(menu) { closeMenu(menu) }
-            return@key
-        }
         val id = row.workspaceId
         val pinned = id in prefs.pinned
         val group = prefs.groups[id]
