@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -421,6 +422,82 @@ class AgentControllerTest {
         assertTrue(controller.state.value.listFailed)
         assertEquals(detected, controller.state.value.detection)
         assertEquals("codex", controller.state.value.backends.single().id)
+    }
+
+    @Test fun allCreateEntrancesResolveTheLatestFolderWhileResumeUsesOnlyTheSavedFolder() {
+        var folder: String? = "/drawer"
+        controller.newChatCwd = { folder }
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true},{"id":"codex","installed":true}]}""" }
+        replies["open"] = { attachment() }
+        controller.loadList(null, target = AgentEntryTarget("claude") { true })
+        assertEquals("/drawer", chat.cwd)
+        folder = "/project"
+        controller.startNew("claude")
+        folder = "/handoff"
+        replies["open"] = { attachment("codex") }
+        assertTrue(controller.continueInAgent(chat, "codex", "draft"))
+        controller.resume(AgentSessionSummary("s1", "Saved", "/saved"), "codex")
+        assertFalse(chat.canChooseWorkspace)
+        controller.resume(AgentSessionSummary("s1", "Host default", ""), "codex")
+        folder = "  "
+        controller.startNew("codex")
+        val targets = sent.filter { it.first == "open" }.map { it.second.getValue("target").jsonObject }
+        assertEquals(listOf("create", "create", "create", "resume", "resume", "create"), targets.map { it.text("kind") })
+        assertEquals(listOf("/drawer", "/project", "/handoff", "/saved", null, null), targets.map { it.text("cwd") })
+        assertTrue(targets.takeLast(2).none { "cwd" in it })
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun onlyTheSameUnusedAttachmentCanReopenInANewDirectory() {
+        open()
+        val first = chat
+        controller.selectWorkspace(first, "/new")
+        assertEquals(first.draftKey, chat.draftKey)
+        assertEquals("/new", chat.cwd)
+        assertTrue(first.activity.attachment !== chat.activity.attachment)
+        controller.selectWorkspace(first, "/stale")
+        controller.selectWorkspace(chat, "/new")
+        val beforeMessage = chat
+        pushes.tryEmit(events(message("now used")))
+        controller.selectWorkspace(beforeMessage, "/later")
+        assertEquals(2, ops("open"))
+        assertEquals(listOf("now used"), texts())
+        assertEquals(0, ops("close"))
+    }
+
+    @Test fun historyScopesTheHostQueryRejectsLateResultsAndAllowsAllFolders() {
+        controller.newChatCwd = { "/work/" }
+        val rows = """{"sessions":[{"id":"a","cwd":"/work"},{"id":"b","cwd":"/other"},{"id":"c","cwd":"/worker"}]}"""
+        replies["sessions"] = { rows }
+        controller.openHistory("claude")
+        assertEquals("/work/", sent.last().second.text("cwd"))
+        val filtered = checkNotNull(controller.state.value.history)
+        assertEquals(listOf("a"), filtered.sessions.map { it.id })
+        val late = CompletableDeferred<String>()
+        replies["sessions"] = { late.await() }
+        controller.filterHistory(filtered, true)
+        assertFalse("cwd" in sent.last().second)
+        replies["sessions"] = { rows }
+        controller.filterHistory(checkNotNull(controller.state.value.history), false)
+        late.complete(rows)
+        assertEquals(filtered, controller.state.value.history)
+        controller.filterHistory(filtered, true) // stale instance of an identical query
+        assertEquals(3, ops("sessions"))
+        controller.filterHistory(checkNotNull(controller.state.value.history), true)
+        assertEquals(3, controller.state.value.history?.sessions?.size)
+    }
+
+    @Test fun replyActionsRejectAnOldInstanceEvenWhenTheBackendReusesItsKey() {
+        val reply = """{"type":"assistant.message","attemptId":"same","blocks":[{"type":"text","text":"reply"}]}"""
+        replies["open"] = { attachment(events = "[$reply]") }
+        controller.startNew("claude")
+        val shown = chat
+        val item = shown.timeline.items.single() as AssistantChatItem
+        val actions = controller.actions {}
+        assertTrue(actions.ownsReply(shown, item))
+        controller.startNew("claude")
+        assertFalse(actions.ownsReply(shown, item))
+        assertFalse(actions.ownsReply(chat, item))
     }
 
     @Test fun handoffChecksTheLiveVisitAndEligibilityAndNeverSubmitsThePreview() = runBlocking {

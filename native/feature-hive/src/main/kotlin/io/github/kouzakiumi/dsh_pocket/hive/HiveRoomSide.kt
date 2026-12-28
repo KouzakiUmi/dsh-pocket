@@ -244,7 +244,7 @@ private fun HiveRoomSide(
     val span = if (minutes < 60) s.roomSpanMinutes(minutes) else s.roomSpanHours(minutes / 60, minutes % 60)
     Surface(modifier.fillMaxHeight().testTag("hive-side"), tonalElevation = 4.dp) {
         LazyColumn(Modifier.fillMaxSize().systemBarsPadding().testTag("hive-side-list"), contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(HiveSideSpacing)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(view.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -302,10 +302,10 @@ private fun HiveRoomSide(
             if (bursts.isNotEmpty()) item { Text(s.roomChronicleTitle, style = MaterialTheme.typography.titleSmall) }
             val shown = if (all) bursts.size else minOf(8, bursts.size)
             items(shown, key = { "history/" + bursts[it].last().id }) { index ->
-                ChronicleEntry(bursts[index], if (index + 1 < shown) bursts[index + 1] else null, view, s, now)
+                ChronicleEntry(bursts[index], bursts.axis(index, shown), view, s, now)
             }
             if (bursts.size > shown) item {
-                TextButton({ all = true }, Modifier.testTag("hive-chronicle-more")) {
+                TextButton({ all = true }, Modifier.padding(start = 12.dp).testTag("hive-chronicle-more")) {
                     Text(s.roomChronicleMore((bursts.size - shown).toLong()))
                 }
             }

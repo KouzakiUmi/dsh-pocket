@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
@@ -108,34 +109,62 @@ class AgentActivityScreenTest {
     )
     private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
 
-    @Test fun teamMemberPreviewIsReadOnlyAndDoesNotReplaceTheRootSession() {
+    @Test fun teamLeadReturnsToRootWithoutOpeningAChild() {
         val carrier = TestTeamCarrier()
         var closed = 0
         compose.setContent {
             DshTheme(darkTheme = false) {
-                AgentTeamPage(carrier, "root", strings, onBack = { closed++ }, current = { true })
+                AgentTeamPage(carrier, "root", strings, onBack = { closed++ }, current = { true },
+                    onOpenSubagent = { error("lead isn't a child") })
             }
         }
         node("agent-team-disable").assertDoesNotExist()
-        click("agent-team-member-child")
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("a member prompt").assertExists()
-        node(ChatComposerTags.Field).assertDoesNotExist()
-        click(AgentActivityTags.Back)
-        node("agent-team-member-child").assertExists()
-        assertEquals(0, closed)
-        assertEquals(listOf("session/projections", "session/list", "session/follow", "cancel", "close"), carrier.calls.toList())
+        click("agent-team-member-root")
+        assertEquals(1, closed)
+        assertEquals(0, carrier.calls.count { it == "session/follow" })
     }
 
-    @Test fun liveRosterAndTaskChangesLeaveAnOpenMemberPreviewInPlace() {
-        val carrier = TestTeamCarrier(control = true)
+    @Test fun rosterOnlyDispatchesAnAddressAndTheDestinationReturnsToRootNotTheMenu() {
+        val carrier = TestTeamCarrier()
+        var opened by mutableStateOf<SubagentNode?>(null)
+        var menu by mutableStateOf(true)
         compose.setContent {
             DshTheme(darkTheme = false) {
-                AgentTeamPage(carrier, "root", strings, onBack = {}, current = { true })
+                val address = opened
+                when {
+                    menu -> AgentTeamPage(carrier, "root", strings, onBack = { menu = false }, current = { menu },
+                        onOpenSubagent = { opened = it; menu = false })
+                    address != null -> TeamMemberVisit(carrier, "root", address, strings,
+                        current = { opened === address }, drafts = null, back = { opened = null })
+                    else -> androidx.compose.material3.Text("root chat")
+                }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("agent-team-member-child").fetchSemanticsNodes().isNotEmpty() }
         click("agent-team-member-child")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("root", opened?.parent)
+        assertEquals(true, opened?.teamMember)
+        node("agent-team").assertDoesNotExist()
+        node(ChatScreenTags.TopBar).assertExists()
+        compose.onNodeWithText("a member prompt").assertExists()
+        node(ChatComposerTags.Field).assertDoesNotExist()
+        click(ChatScreenTags.Back)
+        compose.onNodeWithText("root chat").assertExists()
+        node("agent-team-conversation").assertDoesNotExist()
+        node("agent-team-member-child").assertDoesNotExist()
+        assertEquals(2, carrier.calls.count { it == "session/projections" })
+        assertEquals(1, carrier.calls.count { it == "session/follow" })
+    }
+
+    @Test fun destinationKeepsTheChildAcrossTaskChangesButLeavesOnRemoval() {
+        val carrier = TestTeamCarrier(control = true)
+        val address = SubagentNode("root", "child", "Review", null, "unknown", 0, false, null, teamMember = true)
+        var active by mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                if (active) TeamMemberVisit(carrier, "root", address, strings, { active }, null) { active = false }
+            }
+        }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle {
             carrier.push("""{"type":"projection","sessionId":"root","seq":2,"changes":[
@@ -144,11 +173,140 @@ class AgentActivityScreenTest {
         }
         compose.onNodeWithText("a member prompt").assertExists()
         assertEquals(1, carrier.calls.count { it == "session/follow" })
-        click(AgentActivityTags.Back)
+        compose.runOnIdle {
+            carrier.push("""{"type":"projection","sessionId":"root","seq":3,"key":"subagentCatalog","value":[]}""")
+        }
+        compose.waitUntil(5_000) { !active }
+        node("agent-team-conversation").assertDoesNotExist()
+        assertEquals(1, carrier.calls.count { it == "session/control" })
+    }
+
+    @Test fun wrongRootNeverStartsATeamOrChildRead() {
+        val carrier = TestTeamCarrier()
+        val address = SubagentNode("other", "child", "Review", null, "continuable", 0, false, null, teamMember = true)
+        var closed = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                TeamMemberVisit(carrier, "root", address, strings, { true }, null) { closed++ }
+            }
+        }
+        compose.runOnIdle { assertEquals(1, closed); assertEquals(emptyList<String>(), carrier.calls.toList()) }
+    }
+
+    @Test fun rosterAndTasksStillRefreshWithoutOpeningAChildReader() {
+        val carrier = TestTeamCarrier(control = true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentTeamPage(carrier, "root", strings, onBack = {}, current = { true }, onOpenSubagent = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("agent-team-member-child").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle {
+            carrier.push("""{"type":"projection","sessionId":"root","seq":2,"changes":[
+                {"key":"subagentCatalog","val":[{"id":"child","mode":"continuable"},{"id":"new","mode":"continuable"}]},
+                {"key":"agentTeam","val":{"enabled":true,"tasks":[{"id":"t1","subject":"new task"}]}}]}""")
+        }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("agent-team-member-new").fetchSemanticsNodes().isNotEmpty() }
         click("agent-team-Tasks")
         compose.onNodeWithText("new task").assertExists()
         assertEquals(1, carrier.calls.count { it == "session/control" })
+        assertEquals(0, carrier.calls.count { it == "session/follow" })
+    }
+
+    @Test fun treeAndDelegationsAreSeparateCardsAndAStaleTapCannotOpenAnotherChild() {
+        val child = SubagentNode("root", "child", "Review", null, "continuable", 0, false, "test")
+        var rows by mutableStateOf(listOf(child))
+        val opened = mutableListOf<SubagentNode>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SubagentSections(rows, strings, { true }, { opened += it }) { androidx.compose.material3.Text("delegated") }
+            }
+        }
+        node("subagent-tree").assertExists()
+        node("subagent-delegations").assertExists()
+        compose.onNodeWithText(strings.hubSessionDelegations).assertExists()
+        val stale = checkNotNull(node("subagent-child").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        click("subagent-child")
+        node("agent-team-conversation").assertDoesNotExist()
+        compose.runOnIdle { rows = listOf(child.copy(mode = "one-shot")) }
+        compose.runOnIdle { stale() }
+        assertEquals(listOf(child), opened)
+        compose.runOnIdle { rows = emptyList() }
+        node("subagent-tree").assertDoesNotExist()
+        node("subagent-delegations").assertExists()
+        compose.onNodeWithText(strings.hubSessionDelegations).assertDoesNotExist()
+    }
+
+    @Test fun workspaceChipReopensTheEmptyChatAndKeepsTheDraftWithoutSending() {
+        val controller = host.controller
+        controller.newChatCwd = { "/old" }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {}.copy(workspacePicker = { cwd, select, _ ->
+                    androidx.compose.material3.TextButton({ select("/project") }) { androidx.compose.material3.Text("from $cwd") }
+                }))
+            }
+        }
+        compose.runOnIdle { host.open("", "") }
+        node(ChatComposerTags.Field).performTextInput("keep draft")
+        node(AgentTags.Workspace).performScrollTo().performClick()
+        compose.onNodeWithText("from /old").performClick()
+        compose.onNodeWithText("project").assertExists()
+        compose.onNodeWithText("keep draft").assertExists()
+        assertEquals(listOf("/old", "/project"), calls("open").map { it.getValue("target").jsonObject.text("cwd") })
+        assertEquals(0, calls("submit").size)
+    }
+
+    @Test fun historyCanShowAllFoldersAndResumesThePickedFoldersSession() {
+        val controller = host.controller
+        controller.newChatCwd = { "/here" }
+        host.replies["sessions"] = { """{"sessions":[{"id":"a","cwd":"/here"},{"id":"b","cwd":"/there"}]}""" }
+        host.replies["open"] = { """{"key":"claude/b","backendId":"claude","sessionId":"b","events":[]}""" }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {})
+            }
+        }
+        compose.runOnIdle { controller.openHistory("claude") }
+        node(AgentTags.saved("a")).assertExists()
+        node(AgentTags.saved("b")).assertDoesNotExist()
+        click(AgentTags.HistoryAll)
+        click(AgentTags.saved("b"))
+        assertEquals("/there", calls("open").single().getValue("target").jsonObject.text("cwd"))
+        node(AgentTags.Workspace).assertDoesNotExist()
+    }
+
+    @Test fun replyMenuTogglesReadingAndSharesOnlyTheAgentTranscript() {
+        val controller = host.controller
+        val speech = mutableListOf<String>()
+        var playing by mutableStateOf(false)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {}.copy(
+                    replyReader = { _, _ -> AgentReplyReader(playing, { speech += it; playing = true },
+                        { speech += "stop"; playing = false }) },
+                    shareReply = { items, _, replyKey, current, close ->
+                        if (current()) androidx.compose.material3.TextButton(close) {
+                            androidx.compose.material3.Text("${items.single().key}/$replyKey")
+                        }
+                    },
+                ))
+            }
+        }
+        compose.runOnIdle { host.open("""{"type":"assistant.message","attemptId":"x","blocks":[{"type":"text","text":"passage"}]}""", "") }
+        repeat(2) {
+            click("chat_item-a:x-more")
+            node("chat_item-a:x-menu-read").performScrollTo().performClick()
+        }
+        assertEquals(listOf("passage", "stop"), speech)
+        click("chat_item-a:x-more")
+        node("chat_item-a:x-menu-share").performScrollTo().performClick()
+        compose.onNodeWithText("a:x/a:x").performClick()
+        node("chat_item-a:x-more").assertExists()
+        assertEquals(0, calls("submit").size)
     }
 
     @Test fun handoffStartsOnlyAfterReviewAndOpensAnEditableUnsentDraft() {

@@ -145,6 +145,26 @@ class AgentTimelineTest {
         assertEquals("child", request.getValue("address").jsonObject.text("childSessionId"))
     }
 
+    @Test fun teamUsesTheDirectoryCatalogForBothNamesAndModesAndRechecksTheOpenedAddress() {
+        val root = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary("root", java.time.Instant.EPOCH,
+            false, false, true, projections = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections(0,
+                Json.parseToJsonElement("""{"subagentCatalog":[{"id":"child","mode":"continuable"}]}""").jsonObject))
+        val child = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary("child", java.time.Instant.EPOCH,
+            false, false, true, parentSessionId = "root", origin = "subagent")
+        val values = Json.parseToJsonElement("""{"agentTeam":{"enabled":true}}""").jsonObject
+        val board = checkNotNull(teamBoard("root", values, mapOf("root" to root, "child" to child)))
+        assertEquals(null, board.address(board.members.first()))
+        val member = board.members.last()
+        val address = checkNotNull(board.address(member))
+        assertEquals("continuable", address.mode)
+        assertEquals(member, board.visited(address))
+        assertEquals(null, board.copy(enabled = false).visited(address))
+        assertEquals(null, board.copy(members = listOf(member.copy(phase = "failed"))).visited(address))
+        assertEquals(null, board.visited(address.copy(parent = "other")))
+        assertEquals(null, board.visited(address.copy(mode = "one-shot")))
+        assertEquals(null, board.visited(address.copy(teamMember = false)))
+    }
+
     @Test fun teamInboxRejectsTheWrongParentAndFiltersOrdinaryPrompts() {
         val frame = Json.parseToJsonElement("""{"type":"snapshot","header":{"id":"child","origin":"subagent","parentSession":"root"},
             "records":[{"event":{"seq":1,"type":"user/message","data":{"role":"user","source":{"kind":"user"},

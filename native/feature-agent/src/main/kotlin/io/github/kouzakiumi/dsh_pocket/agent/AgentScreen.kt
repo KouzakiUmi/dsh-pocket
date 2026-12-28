@@ -29,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +84,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatRequestLogic
 import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
+import io.github.kouzakiumi.dsh_pocket.chat.ChatReplyMenu
+import io.github.kouzakiumi.dsh_pocket.chat.settledReply
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSendMenu
 import io.github.kouzakiumi.dsh_pocket.chat.chatScrollEdges
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
@@ -175,6 +178,12 @@ data class AgentScreenActions(
     val onChannels: (() -> Unit)? = null,
     val channelEntry: (@Composable (() -> Unit) -> Unit)? = null,
     val onProviders: (() -> Unit)? = null,
+    val onFilterHistory: ((AgentHistory, Boolean) -> Unit)? = null,
+    val workspacePicker: AgentWorkspacePicker? = null,
+    val onWorkspace: ((AgentChat, String?) -> Unit)? = null,
+    val shareReply: AgentShareReply? = null,
+    val replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
+    val ownsReply: (AgentChat, AssistantChatItem) -> Boolean = { _, _ -> false },
 )
 
 object AgentTags {
@@ -182,6 +191,9 @@ object AgentTags {
     const val Notice = "agent-notice"
     const val Requests = "agent-requests"
     const val Details = "agent-details"
+    const val Workspace = "agent-workspace"
+    const val HistoryWorkspace = "agent-history-workspace"
+    const val HistoryAll = "agent-history-all"
     fun backend(id: String) = "agent-backend-$id"
     fun newChat(id: String) = "agent-new-$id"
     fun history(id: String) = "agent-history-$id"
@@ -437,9 +449,22 @@ private fun SessionLine(title: String, detail: String, tag: String, onClick: () 
 
 @Composable
 private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
+    val filter = actions.onFilterHistory?.takeIf { history.workspace != null }
+    if (filter != null) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(history.allFolders, { if (!history.allFolders) filter(history, true) },
+                label = { Text(strings.remoteWorkspaceAllChats) }, modifier = Modifier.testTag(AgentTags.HistoryAll))
+            FilterChip(!history.allFolders, { if (history.allFolders) filter(history, false) },
+                label = { Text(history.workspace.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.widthIn(max = 260.dp).testTag(AgentTags.HistoryWorkspace))
+        }
+    }
     when {
         history.loading -> Loading()
-        history.failed -> AgentReadError(strings.agentBackendHistoryFailed, strings) { actions.onHistory(history.backendId) }
+        history.failed -> AgentReadError(strings.agentBackendHistoryFailed, strings) {
+            if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
+        }
         history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
         else -> LazyColumn(Modifier.fillMaxSize()) {
             items(history.sessions, key = { it.id }) { session ->
@@ -556,6 +581,18 @@ private fun ChatPage(
     }
 
     val log = chat.timeline
+    var sharing by remember(chat.activity.attachment) { mutableStateOf<AssistantChatItem?>(null) }
+    val selected = sharing
+    val share = actions.shareReply
+    if (selected != null && share != null) {
+        if (log.items.any { it === selected }) {
+            share(log.items, chat.title?.ifBlank { null } ?: backend, selected.key,
+                { sharing === selected && actions.ownsReply(chat, selected) },
+                { if (sharing === selected) sharing = null })
+            return
+        }
+        LaunchedEffect(selected) { sharing = null }
+    }
     var inventory by remember(chat.activity.attachment) { mutableStateOf<InventoryPart?>(null) }
     val section = inventory
     if (section != null) {
@@ -594,6 +631,17 @@ private fun ChatPage(
     }
     val welcome = log.items.isEmpty() && !log.running && pending == 0 && log.queue.isEmpty() &&
         !chat.awaitingHistory && chat.connection != AgentConnection.Ended
+    val pickerDirectory = actions.workspacePicker
+    val canChoose = welcome && chat.canChooseWorkspace && !images.busy && actions.onWorkspace != null && pickerDirectory != null
+    var pickingDirectory by remember(chat.activity.attachment, canChoose) { mutableStateOf(false) }
+    if (pickingDirectory && pickerDirectory != null) {
+        pickerDirectory(chat.cwd.ifBlank { null }, { path ->
+            if (pickingDirectory && actions.ownsComposer(chat) && !images.busy) {
+                pickingDirectory = false
+                actions.onWorkspace?.invoke(chat, path)
+            }
+        }, { pickingDirectory = false })
+    }
     val config = LocalConfiguration.current
     val narrow = config.screenWidthDp < 540
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
@@ -700,13 +748,15 @@ private fun ChatPage(
                 welcome -> AgentWelcome(chat, backend, strings, onSuggestion = {
                     draft.setTextAndPlaceCursorAtEnd(it)
                     focus.requestFocus()
-                }, onControls = ::openControls, onResetMode = ::resetMode)
+                }, onControls = ::openControls, onResetMode = ::resetMode,
+                    onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }))
                 log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
                 else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
                     ChatTimeline(
                         log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
                         state = timeline,
                         peerSelf = chat.backendId,
+                        replyMenu = agentReplyMenu(chat, actions) { sharing = it },
                         reader = ChatReaderSource(
                             owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
                             running = log.running, agent = true,
@@ -846,6 +896,35 @@ private fun ChatPage(
             onReceiveImages = if (takesImages) ({ if (actions.ownsComposer(chat)) images.receive(it) }) else null,
         )
     }
+}
+
+/** Share only the selected Agent transcript. A rendered row, unlike its id or
+ * attempt key, cannot be reused by a later visit after a reset or reconnect. */
+@Composable
+private fun agentReplyMenu(
+    chat: AgentChat, actions: AgentScreenActions, onShare: (AssistantChatItem) -> Unit,
+): ChatReplyMenu? {
+    val reader = actions.replyReader ?: return null
+    if (actions.shareReply == null) return null
+    val owner = chat.activity.attachment
+    val voice = reader(owner) { actions.ownsComposer(chat) }
+    var reading by remember(owner) { mutableStateOf<String?>(null) }
+    fun toggle(id: String, text: String) {
+        if (text.isBlank() || !actions.ownsComposer(chat)) return
+        if (voice.reading && reading == id) {
+            reading = null
+            voice.stop()
+        } else {
+            reading = id
+            voice.read(text)
+        }
+    }
+    return ChatReplyMenu(
+        reading = reading.takeIf { voice.reading },
+        onShare = { if (it.settledReply && actions.ownsReply(chat, it)) onShare(it) },
+        onRead = { reply, text -> if (!reply.streaming && actions.ownsReply(chat, reply)) toggle(reply.id, text) },
+        onReadSelection = { text -> toggle("selection:$text", text) },
+    )
 }
 
 @Composable

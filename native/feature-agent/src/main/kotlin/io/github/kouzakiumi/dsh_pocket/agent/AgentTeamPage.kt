@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -52,6 +53,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 private enum class TeamTab { Members, Tasks, Messages }
@@ -62,7 +64,7 @@ internal class TeamConnection(private val carrier: DshCarrier) {
     override fun hashCode() = System.identityHashCode(carrier)
 }
 
-/** [sessionId] is the DSH team's root. Member previews are scoped to this page. */
+/** [sessionId] is the DSH team's root. The shell replaces the roster with a chat destination. */
 @Composable
 fun AgentTeamPage(
     carrier: DshCarrier,
@@ -73,9 +75,10 @@ fun AgentTeamPage(
     workOnly: Boolean = true,
     drafts: ChildDrafts? = null,
     unavailable: (@Composable (failed: Boolean, refresh: () -> Unit) -> Unit)? = null,
+    onOpenSubagent: ((SubagentNode) -> Unit)? = null,
 ) {
     key(TeamConnection(carrier), sessionId, workOnly) {
-        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly, drafts, unavailable)
+        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly, onOpenSubagent, unavailable)
     }
 }
 
@@ -87,7 +90,7 @@ private fun AgentTeamPageBody(
     onBack: () -> Unit,
     current: () -> Boolean,
     workOnly: Boolean,
-    drafts: ChildDrafts?,
+    onOpenSubagent: ((SubagentNode) -> Unit)?,
     unavailable: (@Composable (failed: Boolean, refresh: () -> Unit) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
@@ -102,7 +105,6 @@ private fun AgentTeamPageBody(
     var switching by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(TeamTab.Members) }
-    var member by remember { mutableStateOf<TeamMember?>(null) }
     fun refresh() {
         if (!active() || loading || switching || sessionId.isBlank()) return
         loading = true
@@ -119,11 +121,6 @@ private fun AgentTeamPageBody(
                     if (!error) board = result
                     failed = error
                     loading = false
-                    val open = member
-                    if (!error && open != null && (result?.enabled == false ||
-                            result?.members?.none { it.id == open.id && it.phase == "active" && it.mode != "external" } != false)) {
-                        member = null
-                    }
                 }
             }
         }
@@ -151,17 +148,6 @@ private fun AgentTeamPageBody(
                 switching = false
             }
         }
-    }
-    val owner = board
-    val opened = member
-    val child = owner?.members?.singleOrNull { it.id == opened?.id }
-    if (child != null && owner != null) {
-        ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
-            onBack = { member = null }, drafts = drafts,
-            current = { active() && member === opened && board?.members?.any {
-                it.id == child.id && it.phase == "active" && it.mode == child.mode
-            } == true })
-        return
     }
     BackHandler { if (active()) onBack() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team")) {
@@ -211,9 +197,11 @@ private fun AgentTeamPageBody(
                 }
                 Column(Modifier.weight(1f)) {
                     when (tab) {
-                        TeamTab.Members -> TeamRoster(shown, strings) { row ->
-                            if (active() && board === shown && !loading && !switching && member == null &&
-                                tab == TeamTab.Members) member = row
+                        TeamTab.Members -> TeamRoster(shown, strings, onOpenSubagent != null) { row ->
+                            if (active() && board === shown && !loading && !switching && !failed && tab == TeamTab.Members) {
+                                if (row.lead && row.id == sessionId) onBack()
+                                else shown.address(row)?.let { onOpenSubagent?.invoke(it) }
+                            }
                         }
                         TeamTab.Tasks -> TeamTasks(shown.tasks, strings)
                         TeamTab.Messages -> TeamMessages(carrier, shown, strings) { active() && tab == TeamTab.Messages }
@@ -224,6 +212,63 @@ private fun AgentTeamPageBody(
                         enabled = !switching, onClick = { toggle(shown) })
                 }
             }
+        }
+    }
+}
+
+/** Reacquire membership on the destination, without keeping the old roster alive.
+ * A new parent, removed member or changed mode must not inherit this visit's grant. */
+@Composable
+internal fun TeamMemberVisit(
+    carrier: DshCarrier, root: String, address: SubagentNode, strings: L10n,
+    current: () -> Boolean, drafts: ChildDrafts?, back: () -> Unit,
+) {
+    val owns by rememberUpdatedState(current)
+    val leave by rememberUpdatedState(back)
+    val lifecycle = LocalLifecycleOwner.current
+    var ticket by remember { mutableIntStateOf(0) }
+    var board by remember(ticket) { mutableStateOf<TeamBoard?>(null) }
+    var failed by remember(ticket) { mutableStateOf(false) }
+    var closed by remember { mutableStateOf(false) }
+    fun active() = !closed && owns()
+    fun finish() {
+        if (!active()) return
+        closed = true
+        leave()
+    }
+    LaunchedEffect(ticket, lifecycle) {
+        if (root.isBlank() || address.parent != root || !address.teamMember) {
+            finish()
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                observeTeam(carrier, root, ::active, waitForDirectory = true) { result, error ->
+                    if (active()) {
+                        failed = error
+                        board = result
+                        if (!error && result?.visited(address) == null) finish()
+                    }
+                }
+                // A read-only host may provide just one projection and no control stream.
+                // Keep that snapshot until this destination actually stops.
+                awaitCancellation()
+            } finally {
+                board = null
+            }
+        }
+    }
+    val roster = board
+    val member = roster?.visited(address)
+    if (roster != null && member != null && !failed) {
+        ChildPromptScreen(carrier, root, member, strings, load = { readTeamMember(carrier, roster, member) },
+            onBack = ::finish, current = { active() && !failed && board?.visited(address) != null }, drafts = drafts)
+    } else {
+        BackHandler(onBack = ::finish)
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            AgentPanelBack(address.label ?: strings.stateSubagent, strings, ::finish)
+            if (failed) AgentReadError(strings.botsTeamReadFailed, strings) { if (active()) ticket++ }
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }
@@ -256,9 +301,10 @@ internal fun ChildConversation(
     }
     BackHandler { if (current()) onBack() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team-conversation")) {
-        AgentPanelBack(member.name, strings, { if (current()) onBack() }) {
-            TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
-        }
+        ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name, subtitle = strings.chatReadOnlySubagent,
+            sessionReady = rows != null), strings, onNavigateBack = { if (current()) onBack() }, headerActions = {
+                TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
+            })
         val transcript = rows
         when {
             failed -> AgentReadError(strings.stateChatHistoryFailed, strings) { if (current()) request++ }
@@ -280,7 +326,7 @@ internal fun ChildConversation(
 }
 
 @Composable
-private fun TeamRoster(board: TeamBoard, strings: L10n, onMember: (TeamMember) -> Unit) {
+private fun TeamRoster(board: TeamBoard, strings: L10n, canOpen: Boolean, onMember: (TeamMember) -> Unit) {
     LazyColumn {
         items(board.members, key = { it.id }) { member ->
             val status = when {
@@ -293,8 +339,7 @@ private fun TeamRoster(board: TeamBoard, strings: L10n, onMember: (TeamMember) -
                 if (member.lead) strings.botsOwner else member.duty?.takeUnless { it == member.name }, member.model)
             DshSettingsRow(member.name, Modifier.testTag("agent-team-member-" + member.id),
                 subtitle = detail.joinToString(" · "),
-                onClick = if (member.lead || member.phase != "active" || member.mode == "external") null
-                    else ({ onMember(member) }))
+                onClick = if (member.lead || canOpen && board.address(member) != null) ({ onMember(member) }) else null)
         }
         if (board.members.none { !it.lead }) item { Text(strings.botsTeamCreateHint, Modifier.padding(16.dp)) }
     }

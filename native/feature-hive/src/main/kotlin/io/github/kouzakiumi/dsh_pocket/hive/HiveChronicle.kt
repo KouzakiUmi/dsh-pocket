@@ -1,16 +1,24 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** A neighbour's activity is useful to display, but only a direct session can be acted upon. */
@@ -109,8 +117,17 @@ internal fun List<HiveLine>.chronicle(): List<List<HiveLine>> {
     return bursts.asReversed()
 }
 
+internal val HiveSideSpacing = 8.dp
+internal data class ChronicleAxis(val above: Boolean, val below: Boolean, val gap: Long?)
+
+/** The last collapsed entry points to “more”, but does not reveal the next gap yet. */
+internal fun List<List<HiveLine>>.axis(index: Int, shown: Int): ChronicleAxis {
+    val gap = if (index + 1 < shown) this[index].first().time - this[index + 1].last().time else null
+    return ChronicleAxis(index > 0, index < lastIndex, gap?.takeIf { it >= 1_800_000 })
+}
+
 @Composable
-internal fun ChronicleEntry(burst: List<HiveLine>, older: List<HiveLine>?, view: HiveRoomView, s: L10n, now: Long) {
+internal fun ChronicleEntry(burst: List<HiveLine>, axis: ChronicleAxis, view: HiveRoomView, s: L10n, now: Long) {
     val start = burst.first().time
     val end = burst.last().time
     val talk = burst.first().event == null
@@ -119,12 +136,13 @@ internal fun ChronicleEntry(burst: List<HiveLine>, older: List<HiveLine>?, view:
     val visible = burst.listed().asReversed()
     val cap = if (talk) 3 else 4
     val colors = MaterialTheme.colorScheme
+    val palette = rememberHiveCanvasTint()
     val tint = when {
         talk -> colors.tertiary
-        burst.any { it.event == "need" } -> colors.primary
-        burst.any { it.event == "trouble" || it.event == "open" } -> colors.error
-        burst.any { it.event == "done" } -> colors.secondary
-        else -> colors.outline
+        burst.any { it.event == "need" } -> palette.accent
+        burst.any { it.event == "trouble" || it.event == "open" } -> DshThemeTokens.colors.warning
+        burst.any { it.event == "done" } -> palette.honey
+        else -> DshThemeTokens.colors.textTertiary
     }
     val summary = when {
         talk -> s.roomChronicleSaid(burst.size.toLong())
@@ -133,29 +151,55 @@ internal fun ChronicleEntry(burst: List<HiveLine>, older: List<HiveLine>?, view:
         end - start >= 60_000 -> s.roomSpan(start, end)
         else -> null
     }
-    Row(Modifier.fillMaxWidth().testTag("hive-chronicle-" + burst.last().id)) {
-        Text(if (talk) "○" else "▪", Modifier.width(20.dp), color = tint)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(listOfNotNull(hiveClock(end, now), summary).joinToString("  ·  "),
-                style = MaterialTheme.typography.labelMedium)
-            if (!onlySteps) Column(Modifier.fillMaxWidth().background(tint.copy(alpha = .07f),
-                MaterialTheme.shapes.medium).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (line in visible.take(cap)) {
-                    val result = if (line.event == "done") hiveHeadline(line.task?.result.orEmpty()) else ""
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val seat = view.seats[line.sender]
-                        if (seat != null) ChatAgentMark(seat.agent, seat.label, 15)
-                        else if (line.sender == HIVE_ROOM_YOU) Text(s.hiveYou, style = MaterialTheme.typography.labelSmall)
-                        Text(line.eventLabel(s) + "  " + result, style = MaterialTheme.typography.bodySmall,
-                            maxLines = if (talk) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                val detail = listOfNotNull(if (visible.size > cap) "+" + (visible.size - cap) else null,
-                    if (steps > 0) s.roomChronicleSteps(steps.toLong()) else null)
-                if (detail.isNotEmpty()) Text(detail.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+    val id = burst.last().id
+    val rail = colors.outlineVariant.copy(alpha = .8f)
+    Column(Modifier.fillMaxWidth().testTag("hive-chronicle-$id")) {
+        Box(Modifier.fillMaxWidth().drawBehind {
+            val x = if (layoutDirection == LayoutDirection.Rtl) size.width - 7.dp.toPx() else 7.dp.toPx()
+            val y = 9.dp.toPx()
+            val clear = 7.dp.toPx()
+            if (axis.above) drawLine(rail, Offset(x, 0f), Offset(x, y - clear), 1.dp.toPx())
+            if (axis.below) {
+                val bottom = size.height + if (axis.gap == null) HiveSideSpacing.toPx() else 0f
+                drawLine(rail, Offset(x, y + clear), Offset(x, bottom), 1.dp.toPx())
             }
-            val last = older?.lastOrNull()?.time
-            if (last != null && start - last >= 1_800_000) Text("┊  " + s.roomChronicleGap(s.roomSpan(last, start)),
+        }) {
+            Box(Modifier.size(14.dp, 18.dp), contentAlignment = Alignment.Center) {
+                if (talk) Box(Modifier.size(9.dp).border(1.6.dp, tint, CircleShape).testTag("hive-talk-ring-$id"))
+                else Box(Modifier.size(8.dp).background(tint, RoundedCornerShape(2.dp)).testTag("hive-work-mark-$id"))
+            }
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, bottom = if (onlySteps) 0.dp else 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(listOfNotNull(hiveClock(end, now), summary).joinToString("  ·  "),
+                    Modifier.heightIn(min = 18.dp), style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!onlySteps) Column(Modifier.fillMaxWidth().testTag("hive-chronicle-card-$id")
+                    .background(tint.copy(alpha = .07f), MaterialTheme.shapes.medium)
+                    .border(.6.dp, tint.copy(alpha = .18f), MaterialTheme.shapes.medium)
+                    .padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (line in visible.take(cap)) {
+                        val result = if (line.event == "done") hiveHeadline(line.task?.result.orEmpty()) else ""
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val seat = view.seats[line.sender]
+                            if (seat != null) ChatAgentMark(seat.agent, seat.label, 15)
+                            else if (line.sender == HIVE_ROOM_YOU) Text(s.hiveYou, style = MaterialTheme.typography.labelSmall)
+                            Text(line.eventLabel(s) + "  " + result, style = MaterialTheme.typography.bodySmall,
+                                maxLines = if (talk) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    val detail = listOfNotNull(if (visible.size > cap) "+" + (visible.size - cap) else null,
+                        if (steps > 0) s.roomChronicleSteps(steps.toLong()) else null)
+                    if (detail.isNotEmpty()) Text(detail.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        if (axis.gap != null) {
+            Text(s.roomChronicleGap(s.roomSpan(0L, axis.gap)), Modifier.fillMaxWidth().testTag("hive-chronicle-gap-$id")
+                .drawBehind {
+                    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - 7.dp.toPx() else 7.dp.toPx()
+                    drawLine(rail, Offset(x, 0f), Offset(x, size.height + HiveSideSpacing.toPx()), 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 3.5.dp.toPx())))
+                }.padding(start = 22.dp, top = 6.dp, bottom = 6.dp),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
     }

@@ -40,6 +40,10 @@ import kotlinx.coroutines.launch
 
 internal typealias AgentImageReader = suspend (ImageAttachment) -> ByteArray
 
+typealias AgentWorkspacePicker = @Composable (String?, (String?) -> Unit, () -> Unit) -> Unit
+typealias AgentShareReply = @Composable (List<ChatItem>, String, String, () -> Boolean, () -> Unit) -> Unit
+class AgentReplyReader(val reading: Boolean, val read: (String) -> Unit, val stop: () -> Unit)
+
 /** A local-only projection of the pending turn when a member overlay is popped. */
 class AgentReplyTail(
     val active: () -> Boolean,
@@ -191,6 +195,10 @@ fun AgentRoute(
     channelEntry: (@Composable (AgentChannel, () -> Unit) -> Unit)? = null,
     channelLabel: (@Composable (AgentChannel, String) -> String?)? = null,
     onProviders: (() -> Unit)? = null,
+    newChatCwd: () -> String? = { null },
+    workspacePicker: AgentWorkspacePicker? = null,
+    shareReply: AgentShareReply? = null,
+    replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -201,6 +209,11 @@ fun AgentRoute(
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
         val providers by rememberUpdatedState(onProviders)
+        val directory by rememberUpdatedState(newChatCwd)
+        DisposableEffect(controller) {
+            controller.newChatCwd = { directory() }
+            onDispose { controller.newChatCwd = { null } }
+        }
         // Only a handoff to this exact live member can start a local projection.
         // Never follow a subsequently opened backend from the same list page.
         val created by rememberUpdatedState(onLocalCreated)
@@ -314,6 +327,7 @@ fun AgentRoute(
             }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
+                    workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     // Custom agent management also opens from the active chat's inventory.
                     onCustom = { if (rosterCurrent()) custom = true },
@@ -357,8 +371,16 @@ internal fun AgentController.actions(
     onInit = this::initialize,
     onGoal = this::goal,
     onHistory = this::openHistory,
+    onFilterHistory = { shown, all -> if (current()) filterHistory(shown, all) },
     onCloseHistory = this::closeHistory,
-    onResume = this::resume,
+    onResume = { session, backend ->
+        val history = state.value.history
+        if (current() && history?.backendId == backend && history.sessions.any { it === session }) resume(session, backend)
+    },
+    onWorkspace = { shown, path -> if (current() && enabled(shown.backendId)) selectWorkspace(shown, path) },
+    ownsReply = { shown, reply ->
+        current() && activity.ownsComposer(shown) && state.value.chat?.timeline?.items?.any { it === reply } == true
+    },
     onAttach = this::attach,
     onLeaveChat = this::leaveChat,
     onReconnect = this::reconnect,
