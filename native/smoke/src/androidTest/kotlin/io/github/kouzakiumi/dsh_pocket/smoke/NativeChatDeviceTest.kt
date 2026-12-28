@@ -1089,8 +1089,15 @@ class NativeChatDeviceTest {
             node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
             node("home-settings").performClick()
             node("settings-search").assertExists()
-            if (visit == 0) UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-            else compose.onNodeWithContentDescription("Back").performClick()
+            if (visit == 0) {
+                // Exercise activity Back after settings opens. A raw key event can
+                // be consumed by the IME left over from typing the draft.
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            } else {
+                compose.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag("settings-home")))
+                    .performClick()
+            }
+            compose.waitUntil(10_000) { gone("settings-home") }
             node("composer-field").assert(hasText("keep settings draft"))
         }
         assertTrue(prompts.isEmpty())
