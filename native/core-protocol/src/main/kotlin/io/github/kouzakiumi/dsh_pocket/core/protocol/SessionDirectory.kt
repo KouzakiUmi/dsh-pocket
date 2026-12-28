@@ -113,7 +113,9 @@ data class SessionCreated(val sessionId: String, val agentPreset: String? = null
 data class SessionSearchHit(val sessionId: String, val snippet: String)
 
 /** One page of `session/search`; [hasMore] means the Host cut the ranked list. */
-data class SessionSearchPage(val items: List<SessionSearchHit>, val hasMore: Boolean)
+data class SessionSearchPage(
+    val items: List<SessionSearchHit>, val hasMore: Boolean, val canLoadMore: Boolean = false,
+)
 
 // OkHttp can discover a pooled socket was closed only after writing the request. A
 // header EOF is wrapped by HttpUnary, a truncated body can escape directly from body.string().

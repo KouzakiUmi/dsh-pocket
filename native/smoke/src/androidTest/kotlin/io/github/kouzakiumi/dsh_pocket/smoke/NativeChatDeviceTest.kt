@@ -276,6 +276,15 @@ class NativeChatDeviceTest {
                         claims.add(frame)
                         JSONObject().put("remainingMs", 60_000)
                     }
+                    "session/searchStream" -> {
+                        val query = frame.getJSONObject("payload").getJSONObject("args")
+                            .getJSONObject("request").getString("query")
+                        val items = JSONArray()
+                        if (query == "needle") items.put(JSONObject().put("sessionId", "main").put("snippet", "needle"))
+                        webSocket.send(JSONObject().put("type", "item").put("streamId", frame.getString("streamId"))
+                            .put("value", JSONObject().put("type", "matches").put("items", items)).toString())
+                        JSONObject().put("type", "done").put("hasMore", false)
+                    }
                     "workspace/follow" -> {
                         if (restore != null) {
                             workspaceStreams.add(webSocket to frame.getString("streamId"))
