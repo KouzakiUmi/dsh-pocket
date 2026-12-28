@@ -25,9 +25,10 @@ fun AgentSignInPage(
     onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
     channelLabel: (@Composable (AgentChannel, String) -> String?)? = null, back: () -> Unit,
     onChoose: (() -> Unit)? = null,
+    defaults: AgentModeDefaults? = null,
 ) {
-    key(carrier, backend.id, onChoose != null) {
-        AgentSignInContent(carrier, backend, s, local, current, onTerminal, onChannels, channelLabel, back, onChoose)
+    key(carrier, backend.id, onChoose != null, defaults) {
+        AgentSignInContent(carrier, backend, s, local, current, onTerminal, onChannels, channelLabel, back, onChoose, defaults)
     }
 }
 
@@ -37,6 +38,7 @@ private fun AgentSignInContent(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
     onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
     channelLabel: (@Composable (AgentChannel, String) -> String?)?, back: () -> Unit, onChoose: (() -> Unit)?,
+    defaults: AgentModeDefaults?,
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
@@ -261,7 +263,7 @@ private fun AgentSignInContent(
     BackHandler(onBack = back)
     val editor = keys
     if (editor != null) {
-        AgentKeyPage(channel, backend.id, s, current = { keys === editor && client.active() }) {
+        AgentKeyPage(channel, backend.id, s, current = { keys === editor && client.active() }, defaults = defaults) {
             if (keys === editor && client.active()) {
                 keys = null
                 checkKey = select != null && backend.id != "acp:pi"

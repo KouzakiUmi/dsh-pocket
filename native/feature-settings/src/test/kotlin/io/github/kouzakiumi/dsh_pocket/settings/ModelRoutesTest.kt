@@ -30,6 +30,31 @@ class ModelRoutesTest {
         }
     })
 
+    @Test fun deletedPiChannelRefreshesOnlyItsConfirmedProviderAndKeepsModelsSharedByOtherChannels(): Unit = runBlocking {
+        val first = """{"id":"one","uses":["acp:pi"],"piModelProvider":"dsh-go-shared","models":["a"]}"""
+        val second = """{"id":"two","uses":["acp:pi"],"piModelProvider":"dsh-go-shared",
+            "models":["x","y"],"piReasoningModels":["x"]}"""
+        var state = """{"channels":[$first,$second]}"""
+        val changes = mutableListOf<Triple<String, Set<String>, Set<String>>>()
+        val source = object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                if (op == "channel-remove") {
+                    assertEquals("one", args.getValue("channelId").jsonPrimitive.content)
+                    state = """{"channels":[$second]}"""
+                    return JsonObject(emptyMap())
+                }
+                assertEquals("channels", op)
+                return Json.parseToJsonElement(state)
+            }
+        }
+        val scoped = ModelRoutes(source, piModelsChanged = { provider, keep, off ->
+            changes.add(Triple(provider, keep, off))
+        })
+        scoped.remove(scoped.load().rows.first())
+        assertEquals(Triple("dsh-go-shared", setOf("dsh-go-shared/x", "dsh-go-shared/y"), setOf("dsh-go-shared/y")),
+            changes.single())
+    }
+
     @Test fun aStartingHostCanAdvertiseChannelsBeforeSelectingTheFirstOne(): Unit = runBlocking {
         var attempts = 0
         val host = object : AgentChannel {

@@ -444,6 +444,9 @@ private fun HostDestinations(
     val agentHost = model.agentCarrier ?: return
     val hivePrivate = model.hivePrivate ?: return
     val profile = model.chatView?.hostId
+    val agentDefaults = remember(agentHost, profile) {
+        profile?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.')) }
+    }
     val availability = remember(carrier, profile) {
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
     }
@@ -723,9 +726,7 @@ private fun HostDestinations(
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
-                    modeDefaults = remember(agentHost, profile, overHive) {
-                        profile?.takeUnless { overHive }?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.')) }
-                    },
+                    modeDefaults = agentDefaults.takeUnless { overHive },
                     initialRoomSession = member?.takeIf { overHive }?.let {
                         io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
                             it.key.substringAfter('/'), it.title.orEmpty(), it.cwd)
@@ -1118,6 +1119,9 @@ private fun HostDestinations(
                 (local == null || model.managedLocal)
             ChannelSettings(agentHost, strings, backend, back,
                 engine = engine, localKeys = local, workOnly = model.workOnly, current = ::owns,
+                piModelsChanged = { provider, offered, offOnly ->
+                    agentDefaults?.reconcilePi(provider, offered, offOnly, ::owns)
+                },
                 onConfigurationChanged = {
                     if (owns()) {
                         if (local != null) model.credentialsChanged(carrier) else model.refresh()
@@ -1199,9 +1203,10 @@ private fun HostDestinations(
                 authentication = { request ->
                     if (request.keys) {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentKeyPage(request.channel, request.backend.id,
-                            strings, request.current, request.back)
+                            strings, request.current, agentDefaults, request.back)
                     } else {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentSignInPage(agentHost, request.backend, strings,
+                            defaults = agentDefaults,
                             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                             local = model.managedLocal, current = request.current,
                             onTerminal = terminal.loginAction,

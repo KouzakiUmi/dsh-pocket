@@ -31,6 +31,7 @@ internal data class ChannelSummary(
     val headerNames: Set<String> = emptySet(),
     val envNames: Set<String> = emptySet(),
     val dshRoute: String? = null,
+    val piModelProvider: String? = null,
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
@@ -69,11 +70,32 @@ private fun JsonObject.names(key: String) = (this[key] as? JsonArray).orEmpty().
     (it as? JsonPrimitive)?.takeIf { field -> field.isString }?.content
 }
 
+internal typealias PiModelsChanged = suspend (String, Set<String>, Set<String>) -> Unit
+
+/** Several channels can refer to the same native Pi provider. Preserve every still-offered choice. */
+internal suspend fun ChannelDirectory.reconcilePi(old: ChannelSummary, changed: PiModelsChanged) {
+    if ("acp:pi" !in old.uses) return
+    val provider = old.piModelProvider ?: "dsh-go-${old.id}"
+    val retained = mutableSetOf<String>()
+    val reasoning = mutableSetOf<String>()
+    for (row in rows) {
+        if ("acp:pi" !in row.uses || (row.piModelProvider ?: "dsh-go-${row.id}") != provider) continue
+        val ids = row.models.ifEmpty { listOfNotNull(row.mapping.slots["default"]) }
+        if (ids.isEmpty()) return // An incomplete catalog is not evidence of removal.
+        for (id in ids) {
+            retained.add("$provider/$id")
+            if (id in row.mapping.reasoning) reasoning.add("$provider/$id")
+        }
+    }
+    changed(provider, retained, if (provider.startsWith("dsh-go-")) retained - reasoning else emptySet())
+}
+
 /** Never bind a credential or a raw backend payload to the screen state. */
 internal class ModelRoutes(
     private val channel: AgentChannel,
     private val credentials: ChannelCredentialIssuer? = null,
     private val providers: ChannelProviderLink? = null,
+    private val piModelsChanged: PiModelsChanged? = null,
     private val current: () -> Boolean = { true },
 ) {
     val canImport get() = credentials != null
@@ -107,6 +129,7 @@ internal class ModelRoutes(
             id, row.textField("name").orEmpty().ifBlank { id }, endpoints, row.names("models"),
             uses = row.names("uses").toSet() - "acp:gemini",
             fits = row.names("fits").toSet() - "acp:gemini",
+            piModelProvider = row.textField("piModelProvider")?.takeIf { it.isNotBlank() },
             hasKey = (row["hasKey"] as? JsonPrimitive)?.booleanOrNull ?: !row.textField("keyTail").isNullOrEmpty(),
             note = row.textField("note").orEmpty(),
             transport = row.textField("transport") ?: "direct",
@@ -211,6 +234,7 @@ internal class ModelRoutes(
         channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
         val result = load()
         if (result.rows.any { it.id == row.id }) invalid()
+        if (current() && piModelsChanged != null) result.reconcilePi(row, piModelsChanged)
         return result
     }
 
@@ -378,7 +402,9 @@ internal class ModelRoutes(
             (stored.endpoints != endpoints && stored.endpoints != normalized) ||
             stored.note != note.trim() || stored.transport != transport || stored.authHeader != authHeader) invalid()
         check(current())
-        return applyUsers(old, stored, key, users, result)
+        val applied = applyUsers(old, stored, key, users, result)
+        if (old != null && current() && piModelsChanged != null) applied.reconcilePi(old, piModelsChanged)
+        return applied
     }
 
     private suspend fun applyUsers(
