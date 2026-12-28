@@ -1143,7 +1143,8 @@ private fun HostDestinations(
                     }
                 }) else null,
                 onConfigurationChanged = { if (ownsLocal()) model.credentialsChanged(carrier) }, onBack = back,
-                localOrigin = origin, current = ::ownsLocal)
+                localOrigin = origin, current = ::ownsLocal,
+                currentHost = { nav.currentBackStackEntry === entry && model.owns(carrier) && !model.safeMode })
         }
         composable<ProviderSettingsPage> { entry ->
             Providers(entry, ProviderEntry.List)

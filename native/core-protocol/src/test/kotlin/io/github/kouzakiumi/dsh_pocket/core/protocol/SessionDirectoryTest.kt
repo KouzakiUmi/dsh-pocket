@@ -372,6 +372,17 @@ class SessionDirectoryTest {
         )
     }
 
+    @Test fun auxiliaryCatalogDistinguishesOlderHostsAndRejectsUnrelatedSettingsTargets() {
+        assertEquals(null, ModelCatalog.fromJson(json("{}")).auxiliarySlots)
+        val catalog = ModelCatalog.fromJson(json("""{"auxiliaryAutomatic":"primary","auxiliarySlots":[
+            {"id":"title","settingsNs":"auxiliary-model-title","notice":"sessionLog","defaultEffort":"lowest"},
+            {"id":"other","settingsNs":"agent-team"}]}"""))
+        assertEquals(true, catalog.auxiliaryUsesPrimary)
+        assertEquals("auxiliary", catalog.auxiliarySlots?.single()?.defaultModel)
+        assertEquals("lowest", catalog.auxiliarySlots?.single()?.defaultEffort)
+        assertEquals("sessionLog", catalog.auxiliarySlots?.single()?.notice)
+    }
+
     @Test
     fun listModelsUsesCurrentCatalogEndpointAndParsesCatalog(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->

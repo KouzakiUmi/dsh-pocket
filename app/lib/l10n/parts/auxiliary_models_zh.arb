@@ -1,0 +1,9 @@
+{
+  "auxiliaryModels": "辅助模型",
+  "auxiliaryAutomatic": "自动",
+  "auxiliaryPrimary": "跟随对话模型",
+  "auxiliaryShared": "使用默认辅助模型",
+  "auxiliaryHistory": "对话历史可能会发送给其他提供商。",
+  "auxiliaryAccess": "此模型可以批准具有完全访问权限的工具调用。",
+  "auxiliarySessionLog": "标题请求可能会发送给其他提供商。开启会话日志上传后，DeepSeek 也可能收到会话事件和环境信息。"
+}
