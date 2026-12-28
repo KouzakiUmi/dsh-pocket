@@ -369,6 +369,65 @@ class AgentControllerTest {
         assertTrue(chat.capabilities.commands.isEmpty())
     }
 
+    @Test fun renewedCommandGrantRejectsPendingDirectoryAndConfigurationReplies() {
+        fun grant() = AgentModeDefaults("ssh.office", { null }, { _, _ -> false }, Dispatchers.Unconfined, AgentCommandInventory())
+        val original = grant()
+        controller.modeDefaults = original
+        open()
+        val changed = """{"type":"commands.changed"}"""
+        replies["commands"] = { """{"commands":[{"name":"first"}]}""" }
+        pushes.tryEmit(events(changed))
+        assertEquals("first", chat.capabilities.commands.single().name)
+        val commands = CompletableDeferred<String>()
+        val config = CompletableDeferred<String>()
+        replies["commands"] = { commands.await() }
+        replies["capabilities"] = { config.await() }
+        pushes.tryEmit(events(changed))
+        controller.refreshCapabilities()
+        assertEquals(2, ops("commands"))
+        assertEquals(1, ops("capabilities"))
+        // DisposableEffect on the same carrier disposes the old defaults before rebinding.
+        controller.modeDefaults = null
+        assertTrue(chat.capabilities.commands.isEmpty())
+        val replacement = grant()
+        replies["commands"] = { """{"commands":[{"name":"fresh"}]}""" }
+        controller.modeDefaults = replacement
+        commands.complete("""{"commands":[{"name":"stale-command"}]}""")
+        config.complete("""{"commands":[{"name":"stale-capability"}]}""")
+        assertFalse(chat.configuring)
+        assertEquals("fresh", chat.capabilities.commands.single().name)
+        assertEquals("fresh", replacement.commands("claude")!!.value.single().name)
+        assertEquals("first", original.commands("claude")!!.value.single().name)
+
+        // A previous capabilities response must also stay retired if the new
+        // command directory is not ready and no newer row has arrived yet.
+        val pending = CompletableDeferred<String>()
+        replies["capabilities"] = { pending.await() }
+        controller.refreshCapabilities()
+        replies["commands"] = { """{"commandsDeclared":false}""" }
+        val waiting = grant()
+        controller.modeDefaults = waiting
+        pending.complete("""{"commands":[{"name":"another-stale-row"}]}""")
+        assertTrue(chat.capabilities.commands.isEmpty())
+        assertTrue(waiting.commands("claude")!!.value.isEmpty())
+    }
+
+    @Test fun renewalDuringOpenReadsCommandsFromTheNewGrantOnly() {
+        fun grant() = AgentModeDefaults("ssh.office", { null }, { _, _ -> false }, Dispatchers.Unconfined, AgentCommandInventory())
+        controller.modeDefaults = grant()
+        val opening = CompletableDeferred<String>()
+        replies["open"] = { opening.await() }
+        controller.startNew("claude")
+        val replacement = grant()
+        controller.modeDefaults = replacement
+        replies["commands"] = { """{"commands":[{"name":"fresh"}]}""" }
+        opening.complete(attachment().replace("\"capabilities\":{}", """"capabilities":{"commands":[{"name":"stale"}]}"""))
+        assertEquals(1, ops("open"))
+        assertEquals(1, ops("commands"))
+        assertEquals("fresh", chat.capabilities.commands.single().name)
+        assertEquals("fresh", replacement.commands("claude")!!.value.single().name)
+    }
+
     @Test fun codexReadsOnceOnlyForAnExplicitlyPendingDirectoryAndRespectsOldHostsAndWithdrawals() {
         replies["commands"] = { """{"commands":[{"name":"review"}]}""" }
         open("codex")

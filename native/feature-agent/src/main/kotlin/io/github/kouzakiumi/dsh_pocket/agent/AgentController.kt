@@ -212,18 +212,40 @@ class AgentController(
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
+    // A workspace or credential renewal can leave both controller and attachment intact.
+    private var commandGrant = 0L
+    private var retiredCommandChat: Int? = null
     internal var modeDefaults: AgentModeDefaults? = null
         set(value) {
             if (field === value) return
+            val shown = mutable.value.chat
+            val previous = shown?.let { field?.commands(it.backendId) }
+            val replacement = shown?.let { value?.commands(it.backendId) }
+            val retired = previous != null && previous !== replacement
+            if (retired) {
+                commandGrant++
+                commandRead++
+                retiredCommandChat = generation
+            }
             field = value
             mutable.update { page ->
                 page.copy(chat = page.chat?.let { chat ->
                     val caps = chat.capabilities
-                    chat.copy(modeDefault = null, capabilities = if (caps.commandsDeclared) caps else
-                        caps.copy(commands = emptyList()))
+                    chat.copy(modeDefault = null, capabilities = when {
+                        retired -> caps.copy(commands = emptyList(), commandsDeclared = false, commandsPending = false)
+                        caps.commandsDeclared -> caps
+                        else -> caps.copy(commands = emptyList())
+                    })
                 })
             }
             syncCommands(generation, publish = false)
+            // DisposableEffect clears the old defaults before installing the new ones.
+            if (replacement != null && retiredCommandChat == generation) {
+                retiredCommandChat = null
+                mutable.value.chat?.takeIf { it.connection == AgentConnection.Connected }?.let {
+                    refreshCommands(generation, it)
+                }
+            }
         }
     /** The route may correlate its own text with a subsequent authoritative user.message. */
     internal var onAcceptedText: ((key: String, requestId: String, text: String) -> Unit)? = null
@@ -998,6 +1020,7 @@ class AgentController(
         if (chat.connection != AgentConnection.Connected || chat.configuring || chat.sending) return
         val owner = generation
         val token = Any()
+        val grant = commandGrant
         configRequest = token
         pushedConfig = { it }
         updateChat(owner) { it.copy(configuring = true) }
@@ -1013,12 +1036,16 @@ class AgentController(
                 updateChat(owner) {
                     val previous = it.capabilities
                     val next = pushedConfig(change(previous))
-                    it.copy(capabilities = if (next.commandsDeclared) next else
+                    it.copy(capabilities = if (grant == commandGrant && next.commandsDeclared) next else
                         next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared,
-                            commandsPending = !previous.commandsDeclared && (next.commandsPending || previous.commandsPending)))
+                            commandsPending = previous.commandsPending ||
+                                (grant == commandGrant && !previous.commandsDeclared && next.commandsPending)))
                 }
-                syncCommands(owner, publish = mutable.value.chat?.capabilities?.commands != chat.capabilities.commands ||
-                    mutable.value.chat?.capabilities?.commandsDeclared != chat.capabilities.commandsDeclared)
+                if (grant == commandGrant) {
+                    val latest = mutable.value.chat?.capabilities
+                    syncCommands(owner, publish = latest?.commands != chat.capabilities.commands ||
+                        latest?.commandsDeclared != chat.capabilities.commandsDeclared)
+                }
                 // A concurrent watch event supersedes the immediate readback in both the
                 // displayed value and the verdict. A refusal still belongs to this action.
                 val final = mutable.value.chat ?: return@launch
@@ -1111,6 +1138,7 @@ class AgentController(
                     mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
                     return@launch
                 }
+                val grant = commandGrant
                 val attachment = request(mode)
                 when {
                     !isActive || owner != generation -> discard(expected?.key ?: attachment.session.key)
@@ -1120,7 +1148,7 @@ class AgentController(
                         detach(expected.key)
                     }
                     else -> {
-                        adopt(owner, attachment)
+                        adopt(owner, attachment, grant)
                         val created = attachment.session
                         if (mode != null && defaults === modeDefaults && owner == generation &&
                             created.backendId == chat.backendId && created.sessionId.isNotBlank() &&
@@ -1197,8 +1225,9 @@ class AgentController(
         }
     }
 
-    private fun adopt(owner: Int, attachment: AgentAttachment) {
+    private fun adopt(owner: Int, attachment: AgentAttachment, grant: Long) {
         val session = attachment.session
+        val retired = grant != commandGrant
         // The attachment states the configuration; an older request no longer applies.
         configRequest = null
         val early = buffered.orEmpty()
@@ -1217,7 +1246,9 @@ class AgentController(
                 channelName = session.activeChannel?.text("name"),
                 title = snapshot.title ?: session.title ?: it.title,
                 connection = AgentConnection.Connected,
-                capabilities = attachment.capabilities,
+                capabilities = if (retired) attachment.capabilities.copy(
+                    commands = emptyList(), commandsDeclared = false, commandsPending = false,
+                ) else attachment.capabilities,
                 modeDefault = null,
                 answering = emptySet(),
                 stopping = false,
@@ -1229,7 +1260,8 @@ class AgentController(
         // Codex can miss both built-ins and skills if the first skills/list fails.
         // A single read can recover them even when no skills/changed event follows.
         val pendingCodex = session.backendId == "codex" && attachment.capabilities.commandsPending
-        if (!attachment.capabilities.commandsDeclared && (pendingCodex || attachment.events.commandInventoryChanged())) {
+        val missing = !attachment.capabilities.commandsDeclared && (pendingCodex || attachment.events.commandInventoryChanged())
+        if (retired || missing) {
             mutable.value.chat?.let { refreshCommands(owner, it) }
         }
         early.forEach(::receive)
@@ -1240,6 +1272,7 @@ class AgentController(
         buffered = mutableListOf()
         updateChat(owner) { it.copy(connection = AgentConnection.Opening) }
         try {
+            val grant = commandGrant
             val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang)
             if (owner != generation) {
                 discard(attachment.session.key)
@@ -1250,7 +1283,7 @@ class AgentController(
                 discard(attachment.session.key)
                 throw DshRemoteException("agent-backends/resume-failed", "Unexpected session")
             }
-            adopt(owner, attachment)
+            adopt(owner, attachment, grant)
             return attachment.session.key
         } catch (error: Exception) {
             if (owner == generation) {
@@ -1274,6 +1307,7 @@ class AgentController(
             if (owner != generation) return
             buffered = mutableListOf()
             try {
+                val grant = commandGrant
                 val attachment = operations.attach(key)
                 if (owner != generation || !scope.isActive) return
                 if (attachment.session.key != key ||
@@ -1283,7 +1317,7 @@ class AgentController(
                     notice(AgentNotice.SessionChanged)
                     break
                 }
-                adopt(owner, attachment)
+                adopt(owner, attachment, grant)
                 return
             } catch (error: CancellationException) {
                 throw error
@@ -1416,6 +1450,7 @@ class AgentController(
 
     /** A backend can publish the command inventory after attaching, or change it mid-chat. */
     private fun refreshCommands(owner: Int, chat: AgentChat) {
+        if (retiredCommandChat == owner) return
         val key = chat.key ?: return
         val read = ++commandRead
         fun current() = owner == generation && read == commandRead && mutable.value.chat?.let {
