@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,7 +19,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun SessionOverviewSetting(
@@ -30,7 +35,88 @@ fun SessionOverviewSetting(
 }
 
 @Composable
-fun SessionOverviewPreset(s: L10n, preset: String?, under: Boolean) {
+fun SessionOverviewPreset(
+    s: L10n, fallback: String?, under: Boolean,
+    carrier: DshCarrier? = null, actions: SessionActions? = null, current: () -> Boolean = { false },
+) {
+    val grant = actions?.preset?.collectAsState()?.value
+    val preset = grant?.id ?: fallback
+    if (actions == null || carrier == null || grant?.selectable != true || !current() ||
+        !carrier.allowsEndpoint("agentPresets/list") || !carrier.allowsEndpoint("agentPresets/select")) {
+        PresetLabel(s, preset, under)
+        return
+    }
+    val live by rememberUpdatedState(current)
+    key(actions, grant) {
+        var open by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var retry by remember { mutableIntStateOf(0) }
+        var rows by remember { mutableStateOf<List<NewChatChoice>?>(null) }
+        var failure by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        fun valid() = actions.preset.value === grant && live()
+        fun dismiss() { if (!busy) open = false }
+        PresetLabel(s, preset, under) {
+            if (valid() && !busy) { rows = null; failure = null; open = true }
+        }
+        if (open) {
+            LaunchedEffect(retry) {
+                try {
+                    failure = null
+                    rows = newChatPresets(carrier, s, ::valid).also { check(it.isNotEmpty()) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failure = s.featuresPresetsReadFailed
+                }
+            }
+            DshBottomSheet(::dismiss, title = s.catalogAgentPresets, closeContentDescription = s.commonClose) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    if (busy || rows == null && failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    failure?.let { message ->
+                        Text(message, color = MaterialTheme.colorScheme.error)
+                        if (rows == null) TextButton(onClick = { retry++ }) { Text(s.commonRetry) }
+                    }
+                    DshSettingsSection {
+                        rows.orEmpty().forEach { item ->
+                            DshSettingsRow(item.title, Modifier.testTag("session-preset-" + item.id),
+                                subtitle = item.detail, enabled = item.enabled && !busy && item.id != preset,
+                                trailing = if (item.id == preset) ({ ChatGlyph(0xe02f) }) else null,
+                                onClick = {
+                                    if (valid() && open && !busy && item.enabled && item.id != preset &&
+                                        rows?.any { it === item } == true) {
+                                        busy = true
+                                        failure = null
+                                        scope.launch {
+                                            try {
+                                                val choices = newChatPresets(carrier, s, ::valid)
+                                                check(choices.singleOrNull { it.id == item.id }?.enabled == true)
+                                                if (open && valid()) actions.selectPreset(grant, item.id)
+                                                open = false
+                                            } catch (cancel: CancellationException) {
+                                                throw cancel
+                                            } catch (_: Exception) {
+                                                if (valid()) failure = s.hostCardUnconfirmed
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    }
+                                })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetLabel(s: L10n, preset: String?, under: Boolean, open: (() -> Unit)? = null) {
+    if (open != null && preset.isNullOrBlank()) {
+        DshSettingsRow(s.catalogAgentPresets, Modifier.testTag("overview-preset"), onClick = open)
+        return
+    }
     if (preset.isNullOrBlank()) return
     val icon = when (preset) {
         "standard" -> 0xe0b4
@@ -40,7 +126,7 @@ fun SessionOverviewPreset(s: L10n, preset: String?, under: Boolean) {
         "cordis" -> 0xe0d4
         else -> 0xe03b
     }
-    SessionOverviewSetting(s.catalogAgentPresets, PresetEntry(preset).title(s), under, icon, "overview-preset")
+    SessionOverviewSetting(s.catalogAgentPresets, PresetEntry(preset).title(s), under, icon, "overview-preset", open = open)
 }
 
 @Composable
