@@ -78,6 +78,9 @@ internal class ShellMotionFrames {
         return gaps == 2
     }
 
+    // Check the actual decor again at the write, even if the focus notification is still queued.
+    fun canChangeWindow(attached: Boolean, focused: Boolean) = active && attached && focused
+
     companion object { const val IDLE_MS = 700L }
 }
 
@@ -86,7 +89,7 @@ private class DisplayRequest(private val view: View, private val window: Window,
     private val frames = ShellMotionFrames()
     private var requested = false
     private var observer: ViewTreeObserver? = null
-    private fun interactive() = frames.active && view.isAttachedToWindow && view.hasWindowFocus()
+    private fun interactive() = frames.canChangeWindow(view.isAttachedToWindow, view.hasWindowFocus())
     private val release = Runnable {
         if (!interactive()) return@Runnable
         requested = false
@@ -134,6 +137,7 @@ private class DisplayRequest(private val view: View, private val window: Window,
     }
 
     private fun vote(id: Int) {
+        if (!interactive()) return
         val params = window.attributes
         if (params.preferredDisplayModeId == id) return
         runCatching { window.attributes = params.apply { preferredDisplayModeId = id } }
@@ -142,6 +146,8 @@ private class DisplayRequest(private val view: View, private val window: Window,
     fun detach() {
         update(false, false)
         requested = false
-        vote(0)
+        // Stopping can still overlap a launcher transition. Do not relayout the outgoing
+        // window. On the next focused resume System clears the old vote, Auto times it
+        // out after idle and Max re-evaluates the current display. Destruction drops it.
     }
 }

@@ -76,6 +76,7 @@ internal fun SettingsHome(
     val context = LocalContext.current
     val options = config.options
     val plugins = rememberPluginEntries(host, strings, features = false)
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val availability = SettingsAvailability(true, model.device != null, model.launcherIcons != null, options.simple)
     val report = engineOverview(engine)
     val phase = report?.statusLabel(strings)
@@ -123,13 +124,15 @@ internal fun SettingsHome(
         else -> null
     }
 
-    DshSettingsScaffold(
-        title = strings.commonSettings,
-        modifier = Modifier.testTag("settings-home"),
-        onNavigateBack = back,
-        backContentDescription = strings.commonBack,
-        contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
-    ) {
+    PluginEntryHost(plugins?.page) {
+        DshSettingsScaffold(
+            title = strings.commonSettings,
+            modifier = Modifier.testTag("settings-home"),
+            onNavigateBack = back,
+            backContentDescription = strings.commonBack,
+            contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+            listState = scroll,
+        ) {
             item(key = "search") {
                 Surface(
                     onClick = { navigate(ShellPage.Search) },
@@ -170,7 +173,7 @@ internal fun SettingsHome(
             model.localGit?.let { git -> item(key = "git-tools") { git.Banner(strings) } }
             if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error) }
-            if (plugins != null) item(key = "host-plugins") { plugins() }
+            if (plugins != null) item(key = "host-plugins") { plugins.tiles() }
             for (group in SettingsGroup.entries) {
                 val links = availability.visibleLinks(group)
                 if (links.isEmpty()) continue
@@ -195,6 +198,7 @@ internal fun SettingsHome(
                     }
                 }
             }
+        }
     }
 }
 
