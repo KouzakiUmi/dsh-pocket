@@ -26,14 +26,25 @@ internal fun agentKeyPresets(backend: String) = when (backend) {
     else -> emptyList()
 }
 
+// The Host uses the name to derive the storage id. Editing a custom entry on an
+// official URL must not silently create or overwrite the official preset.
+internal fun List<AgentKeyPreset>.initialPreset(existing: AgentKeyRow?) =
+    if (existing == null) firstOrNull() else firstOrNull {
+        it.name == existing.name && it.url.trimEnd('/') == existing.url.trimEnd('/')
+    }
+
+internal fun agentKeyName(name: String, url: String, keyOnly: Boolean): String =
+    name.trim().ifEmpty { if (keyOnly) "Gemini" else runCatching { URI(url.trim()).host }.getOrNull().orEmpty() }
+
 /** Only the masked last four characters can be carried forward to a menu or editor. */
 internal class AgentKeyRow(val id: String, val name: String, data: JsonObject) {
     val tail = data.text("keyTail")?.takeLast(4)?.takeIf { it.isNotBlank() }
     val url = data.text("baseUrl").orEmpty()
     val api = data.text("api")
     val model = data.text("model").orEmpty()
-    val detail = listOfNotNull(tail?.let { "API Key …$it" } ?: "API Key",
-        model.substringBeforeLast('[').trim().takeIf { it.isNotEmpty() }).joinToString(" · ")
+    val keyLabel = tail?.let { "API Key …$it" } ?: "API Key"
+    val detail = listOfNotNull(keyLabel, model.split(',').map { it.trim().removeSuffix("[1m]").trim() }
+        .filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { null }).joinToString(" · ")
 }
 
 internal class AgentKeys(data: JsonObject) {
@@ -44,7 +55,8 @@ internal class AgentKeys(data: JsonObject) {
         AgentKeyRow(id, row.text("name")?.takeIf { it.isNotBlank() } ?: id, row)
     }
     fun owns(row: AgentKeyRow) = rows.singleOrNull { it.id == row.id } === row
-    fun hasActiveKey() = active != null && rows.singleOrNull { it.id == active } != null
+    val activeRow get() = rows.singleOrNull { it.id == active }
+    fun hasActiveKey() = activeRow != null
 }
 
 /** Backend-scoped API keys are managed only by the authenticated Host. */
@@ -69,7 +81,7 @@ internal class AgentKeyStore(
         }
     }
 
-    suspend fun load() = request("api-keys") {}
+    suspend fun load() = readWhenReady(current) { request("api-keys") {} }
 
     suspend fun use(keys: AgentKeys, row: AgentKeyRow?): AgentKeys {
         check(snapshot === keys && backend != "acp:pi" && (row == null || keys.owns(row)))
@@ -93,8 +105,9 @@ internal class AgentKeyStore(
             // The Agent adapter checks the exact URL. Validate but keep its path, including /v1.
             ProviderProtocol.Responses.normalize(base)
         }
-        if (endpoint) require(model.isNotBlank() && api in endpointProtocols)
-        val label = name.trim().ifEmpty { if (keyOnly) "Gemini" else URI(base).host }
+        if (endpoint) require(model.split(',').any { it.isNotBlank() } && api in endpointProtocols)
+        val label = agentKeyName(name, base, keyOnly)
+        require(label.isNotEmpty())
         return request("api-key-save") {
             put("name", label)
             put("key", key)

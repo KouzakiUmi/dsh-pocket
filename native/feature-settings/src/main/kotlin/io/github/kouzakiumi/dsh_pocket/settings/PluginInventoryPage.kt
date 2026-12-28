@@ -179,17 +179,19 @@ private fun InventoryFilter(
                 SegmentedButton(
                     selected = (index == 1) == (chosen != null), onClick = { switch(index == 1) },
                     modifier = Modifier.testTag("inventory-tab-$index"),
-                    shape = SegmentedButtonDefaults.itemShape(index, 2), icon = {},
+                    shape = SegmentedButtonDefaults.itemShape(index, 2, DshThemeTokens.style.pillShape(40f)), icon = {},
                 ) { Text(name) }
             }
         }
         if (chosen != null) Row(Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (preset in data.presets) FilterChip(chosen.id == preset.id, { select(preset.id) },
-                label = { Text(preset.label) }, modifier = Modifier.testTag("inventory-preset-" + preset.id))
+                label = { Text(preset.label) }, shape = DshThemeTokens.style.pillShape(32f),
+                modifier = Modifier.testTag("inventory-preset-" + preset.id))
         }
         OutlinedTextField(query, search, placeholder = { Text(s.pluginsSearch) },
-            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("inventory-search"),
+            singleLine = true, shape = DshThemeTokens.style.cardShape(),
+            modifier = Modifier.fillMaxWidth().testTag("inventory-search"),
             trailingIcon = if (query.isEmpty()) null else {
                 { IconButton({ search("") }) { Icon(DshIcons.Close, s.commonClear) } }
             })

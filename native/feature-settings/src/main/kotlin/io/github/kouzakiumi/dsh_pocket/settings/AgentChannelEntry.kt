@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
@@ -43,8 +44,8 @@ internal sealed interface AgentChannels {
     data class Ready(val data: ChannelDirectory) : AgentChannels
 }
 
-internal suspend fun readAgentChannels(channel: AgentChannel): AgentChannels = try {
-    AgentChannels.Ready(ModelRoutes(channel).load())
+internal suspend fun readAgentChannels(channel: AgentChannel, current: () -> Boolean = { true }): AgentChannels = try {
+    AgentChannels.Ready(readWhenReady(current) { ModelRoutes(channel).load() })
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: DshRemoteException) {
@@ -62,7 +63,7 @@ private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentC
     LaunchedEffect(channel, detection, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             value = AgentChannels.Loading
-            val result = readAgentChannels(channel)
+            val result = readAgentChannels(channel) { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
             ensureActive()
             value = result
         }

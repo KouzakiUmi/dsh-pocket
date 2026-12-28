@@ -36,6 +36,33 @@ class AgentCustomPageTest {
     }
 
     private var host by mutableStateOf(Host())
+
+    @Test fun keyManagerShowsTheSelectedRouteAndDiscardsEditStateWhenTheBackendChanges() {
+        val hostA = object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                check(op == "api-keys")
+                return Json.parseToJsonElement("""{"backend":"codex","active":"a","keys":[
+                    {"id":"a","name":"Team","baseUrl":"https://api.openai.com/v1","keyTail":"masked1234"},
+                    {"id":"b","name":"Backup"}]}""")
+            }
+        }
+        var backend by mutableStateOf("codex")
+        rule.setContent { DshTheme(darkTheme = false) { AgentKeyPage(hostA, backend, s, { true }) {} } }
+        rule.onNodeWithTag("agent-key-summary").assertExists()
+        rule.onNodeWithText(s.agentApiKeysUses("Team")).assertExists()
+        rule.onNodeWithTag("agent-key-0").assertIsSelected().performClick()
+        rule.onNodeWithTag("agent-key-use").assertDoesNotExist()
+        rule.onNodeWithTag("agent-key-edit").performClick()
+        rule.onNodeWithTag("agent-key-form").performScrollToNode(hasTestTag("agent-key-name"))
+        rule.onNodeWithTag("agent-key-name").performScrollTo().assertTextContains("Team")
+        rule.onNodeWithText("masked1234", substring = true).assertDoesNotExist()
+        rule.runOnIdle { backend = "acp:custom" }
+        rule.onNodeWithTag("agent-key-secret").assertDoesNotExist()
+        rule.onNodeWithTag("agent-key-add").assertDoesNotExist()
+        rule.onNodeWithText(s.agentApiKeysUnsupported).assertExists()
+        rule.onNodeWithText(s.commonRetry).assertDoesNotExist()
+    }
+
     private fun show() {
         rule.setContent {
             val active = host
