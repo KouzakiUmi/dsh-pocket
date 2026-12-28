@@ -72,6 +72,7 @@ internal data class PluginIsland(
             chatSlots.any { key -> slots.rows(key).any { !it.flag("official") && it.field("package") == pkg } }
         return slots.rows(slot).any { row ->
             !row.flag("official") && !row.flag("masked") && !row.flag("inferred") &&
+                (slot != MODEL_OPTIONS || row["active"].presetFlag() != false) &&
                 row.field("package") == pkg && row.field("cell").orEmpty() == cell
         }
     }
@@ -82,9 +83,9 @@ internal data class PluginIsland(
             return JsonObject(emptyMap())
         }
         require(pkg.isNotBlank() && pkg.length <= 256 && cell.length <= 512 && cell.none(Char::isISOControl))
-        val scoped = slot in setOf(RIGHT_TAB, CORDIS, VIEW, CHAT)
+        val scoped = slot in setOf(RIGHT_TAB, CORDIS, VIEW, CHAT, MODEL_OPTIONS)
         require(if (scoped) !session.isNullOrBlank() && session.none(Char::isISOControl) else session == null)
-        if (overlay || slot in isolatedPluginPages) require(validPluginName(pkg) && cell.isNotBlank())
+        if (overlay || slot == MODEL_OPTIONS || slot in isolatedPluginPages) require(validPluginName(pkg) && cell.isNotBlank())
         val names = JsonArray(labels.map { it.caption(200) }.filter { it.isNotBlank() }.distinct().take(8).map { JsonPrimitive(it) })
         return buildJsonObject {
             if (session != null) put("session", session)
@@ -96,6 +97,7 @@ internal data class PluginIsland(
                     if (cell == "files" || cell == "terminal") putJsonObject("web") { put("rightbar", cell) }
                     else putJsonObject("then") { put("rightbar", names) }
                 }
+                MODEL_OPTIONS -> putJsonObject("then") { put("modelMenu", true) }
                 VIEW -> putJsonObject("then") {
                     require(cell.isNotBlank() && names.isNotEmpty())
                     putJsonObject("view") { put("id", cell); put("names", names) }

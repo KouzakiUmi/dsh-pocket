@@ -36,6 +36,14 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlin.math.roundToInt
 
+/** Only the current conversation can supply model menu extensions. */
+interface ChatModelOptions {
+    @Composable fun Rows(sessionId: String, enabled: Boolean, open: (String) -> Unit)
+    @Composable fun Page(sessionId: String, key: String, close: () -> Unit)
+}
+
+val LocalChatModelOptions = staticCompositionLocalOf<ChatModelOptions?> { null }
+
 /** The channel is a browsing filter. Only an explicit card or effort gesture writes a selection. */
 @Composable
 internal fun ModelPickerBody(
@@ -62,6 +70,13 @@ internal fun ModelPickerBody(
     var expanded by remember(groups) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val enabled = selecting == null && !expanded && !readOnly
+    val extensions = LocalChatModelOptions.current
+    var extension by remember(sessionId, extensions) { mutableStateOf<String?>(null) }
+    val page = extension
+    if (extensions != null && sessionId != null && page != null) {
+        extensions.Page(sessionId, page) { extension = null }
+        return
+    }
     val pickCard by rememberUpdatedState<(ModelInfo) -> Unit> { model ->
         if (enabled && visible.any { it.model === model }) {
             interruptClose()
@@ -121,6 +136,13 @@ internal fun ModelPickerBody(
         }
         LocalChatModelExtras.current?.let { extras ->
             PersonalModelFooter(extras, sessionId, active, strings, enabled, refreshing = readOnly)
+        }
+        if (sessionId != null && extensions != null) extensions.Rows(sessionId, enabled) {
+            if (enabled) {
+                interruptClose()
+                focus.clearFocus()
+                extension = it
+            }
         }
     }
 }

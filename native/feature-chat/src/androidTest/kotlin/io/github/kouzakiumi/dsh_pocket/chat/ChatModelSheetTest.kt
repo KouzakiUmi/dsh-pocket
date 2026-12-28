@@ -2,6 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
@@ -36,6 +39,38 @@ class ChatModelSheetTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun modelExtensionsOnlyAppearInTheirSessionAndNeverWriteAModelOnNavigation() {
+        var session by mutableStateOf<String?>(null)
+        val options = object : ChatModelOptions {
+            @Composable override fun Rows(sessionId: String, enabled: Boolean, open: (String) -> Unit) {
+                TextButton(onClick = { open("tools") }, enabled = enabled) { Text("Open $sessionId") }
+            }
+            @Composable override fun Page(sessionId: String, key: String, close: () -> Unit) {
+                TextButton(onClick = close) { Text("Back $key $sessionId") }
+            }
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatModelOptions provides options) {
+                    ChatModelSheetContent(
+                        state = ChatModelSheetState(phase = ChatModelPhase.Ready(catalog, null)), strings = en,
+                        onQueryChange = {}, onRetryLoad = {}, onSelect = { error("unexpected write") },
+                        onRetrySelect = {}, onDismissActionError = {}, sessionId = session,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Open null").assertDoesNotExist()
+        rule.onNodeWithText("Open ").assertDoesNotExist()
+        rule.runOnIdle { session = "chat-1" }
+        rule.onNodeWithText("Open chat-1").performClick()
+        rule.onNodeWithText("Back tools chat-1").performClick()
+        rule.onNodeWithText("Open chat-1").performClick()
+        rule.runOnIdle { session = "chat-2" }
+        rule.onNodeWithText("Back tools chat-1").assertDoesNotExist()
+        rule.onNodeWithText("Open chat-2").assertExists()
+    }
 
     private val catalog = ModelCatalog(
         defaultSelection = ModelSelection("deepseek-official", "deepseek-flash", "medium"),

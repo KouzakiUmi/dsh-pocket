@@ -30,7 +30,8 @@ internal data class PluginSeats(val overrides: Map<String, Map<String, String>> 
 }
 
 internal fun JsonObject.seatOccupants(slot: String, enabled: Set<String>) = rows(slot).filter {
-    !it.flag("official") && !it.flag("masked") && it.field("package")?.let(enabled::contains) == true
+    !it.flag("official") && !it.flag("masked") && it.field("package")?.let(enabled::contains) == true &&
+        (slot != MODEL_OPTIONS || !it.flag("inferred") && it["active"].presetFlag() != false)
 }.distinctBy { it.field("package") to it.field("cell").orEmpty() }
     .sortedBy { it["order"].presetNumber() ?: 0L }
 

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelOptions
 import io.github.kouzakiumi.dsh_pocket.core.design.DshGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -79,6 +80,8 @@ class ConversationExtensions internal constructor(
     private val refresh: () -> Unit,
 ) {
     private val actions = panes.actions
+    val modelOptions: ChatModelOptions? = if (runtime.scope.session.isNotBlank() && panes.modelOptions.isNotEmpty())
+        PluginModelOptions(runtime, panes) else null
     internal val overlays = panes.overlays
     private fun buttons(surface: String) = actions.filter { it.surface == surface }
         .map { ConversationExtensionAction(it, runtime, jobs) }
@@ -163,7 +166,7 @@ class ConversationExtensions internal constructor(
  * for panels the composer tools can open, without manufacturing a placeholder session id. */
 internal fun ConversationPlugins.newComposerOnly() = copy(
     actions = actions.filter { it.surface == "composer.actions" || it.surface == "composer.strip" || it.surface == "composer.tools" },
-    turnNotes = emptyMap(), overlays = emptyList(),
+    turnNotes = emptyMap(), overlays = emptyList(), modelOptions = emptyList(),
 )
 
 @Composable
