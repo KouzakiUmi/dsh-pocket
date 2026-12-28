@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.core.design.DshGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
@@ -21,6 +23,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
 
 val LocalConversationExtensions = staticCompositionLocalOf<ConversationExtensions?> { null }
+
+internal data class PluginStripLine(val text: String, val glyph: Int?)
+
+internal fun pluginStripLine(spec: PluginActionSpec, data: JsonElement?): PluginStripLine {
+    val live = data as? JsonObject
+    val raw = if (live == null) spec.label else live.field("text").orEmpty().caption(25)
+    val text = if (raw.codePointCount(0, raw.length) > 24) raw.pluginCut(23) + "…" else raw
+    // Live messages can only choose a declared glyph. Only bundle metadata can supply an image.
+    return PluginStripLine(text, pluginGlyph(live?.field("icon")) ?: pluginGlyph(spec.icon))
+}
 
 internal fun pluginTurnNote(data: JsonElement?, turn: Int): Pair<String, String?>? {
     val entry = (data as? JsonObject)?.get(turn.toString()) as? JsonObject ?: return null
@@ -41,7 +53,7 @@ class ConversationExtensionAction internal constructor(
     val pkg = spec.pkg
     val source = spec.source
     val label = spec.label
-    val icon = spec.icon
+    val glyph = pluginGlyph(spec.icon)
     var busy by mutableStateOf(false)
         private set
 
@@ -111,21 +123,18 @@ class ConversationExtensions internal constructor(
     fun Strip(modifier: Modifier = Modifier) {
         if (strips.isEmpty()) return
         val lifecycle = LocalLifecycleOwner.current.lifecycle
-        val labels = remember(this) { mutableStateMapOf<String, String>() }
+        val lines = remember(this) { mutableStateMapOf<String, PluginStripLine>() }
         for (strip in strips) {
             if (strip.live) LaunchedEffect(this, lifecycle, strip.key) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     runtime.stream.watch(strip.pkg, strip.id, pluginScope(runtime.scope.session), runtime.host::live,
-                        onData = { data ->
-                            val line = if (data is JsonObject) data.field("text").orEmpty().caption(25) else strip.label
-                            labels[strip.key] = if (line.codePointCount(0, line.length) > 24) line.pluginCut(23) + "…" else line
-                        },
-                        onStale = { ended -> if (ended) labels.remove(strip.key) },
+                        onData = { data -> lines[strip.key] = pluginStripLine(strip, data) },
+                        onStale = { ended -> if (ended) lines.remove(strip.key) },
                         onChanged = refresh)
                 }
             }
         }
-        val visible = strips.filter { (labels[it.key] ?: it.label).isNotBlank() }
+        val visible = strips.filter { (lines[it.key]?.text ?: it.label).isNotBlank() }
         if (visible.isEmpty()) return
         var index by remember(this) { mutableIntStateOf(0) }
         LaunchedEffect(this, visible.size, lifecycle) {
@@ -134,14 +143,16 @@ class ConversationExtensions internal constructor(
             }
         }
         val strip = visible[index % visible.size]
-        val label = labels[strip.key] ?: strip.label
+        val line = lines[strip.key] ?: pluginStripLine(strip, null)
+        val label = line.text
         val action = stripActions.getValue(strip)
         val tap = if (strip.tappable) Modifier.clickable(enabled = !action.busy) { action.invoke() } else Modifier
         Row(modifier.fillMaxWidth().padding(bottom = 6.dp).height(36.dp).testTag(strip.key)
             .semantics(mergeDescendants = true) { contentDescription = strip.source + " " + label }
             .then(tap).padding(start = 8.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PluginIcon(20)
+            if (line.glyph != null) DshGlyph(line.glyph, size = 16, color = DshThemeTokens.colors.textTertiary)
+            else key(this@ConversationExtensions, strip.pkg) { PluginAvatar(strip.pkg, strip.source, strip.stripAvatar, 20) }
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

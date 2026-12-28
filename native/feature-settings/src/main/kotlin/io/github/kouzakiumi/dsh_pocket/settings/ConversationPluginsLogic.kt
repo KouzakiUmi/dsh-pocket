@@ -145,7 +145,7 @@ internal fun conversationPluginsFrom(
             plugin.nested("contributes").rows(TURN_NOTE).firstNotNullOfOrNull { note ->
                 note.field("id")?.takeIf { note.flag("ready") && panelId.matches(it) }
             }?.let { id -> notes[pkg] = id }
-            actions.addAll(pluginActions(pkg, source, plugin, caps.features))
+            actions.addAll(pluginActions(pkg, source, plugin, caps.features, bundle.meta?.icon))
             for (panel in plugin.nested("contributes").rows("panels").filter {
                 it["ready"].presetFlag() != false && it.supportsPluginRequirements(caps.features)
             }.take(4)) {

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.*
 internal data class PluginActionSpec(
     val pkg: String, val source: String, val surface: String, val id: String, val label: String, val icon: String?,
     val wants: Set<String>, val effects: List<JsonObject>, val panel: String?, val live: Boolean, val tappable: Boolean,
+    val stripAvatar: String? = null,
 ) {
     val key = "$surface|$pkg|$id"
 }
@@ -22,8 +23,11 @@ internal fun JsonObject.supportsPluginRequirements(features: Set<String>): Boole
     else -> false
 }
 
-internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, features: Set<String>): List<PluginActionSpec> = buildList {
+internal fun pluginActions(
+    pkg: String, source: String, plugin: JsonObject, features: Set<String>, bundleIcon: String?,
+): List<PluginActionSpec> = buildList {
     val wants = (plugin["wants"] as? JsonArray).orEmpty().mapNotNull { it.presetString() }.toSet()
+    val pluginIcon = plugin.field("icon")?.takeIf { pluginGlyph(it) != null }
     for (surface in extensionSurfaces) {
         val strip = surface == "composer.strip"
         val allowed = when (surface) {
@@ -47,9 +51,10 @@ internal fun pluginActions(pkg: String, source: String, plugin: JsonObject, feat
             val panel = if (strip) item.field("panel") else null
             val effects = if (strip) emptyList() else item["effect"].pluginEffects()
             if ("effect" in item && !strip && effects.isEmpty() && item["effect"] != JsonArray(emptyList())) continue
-            add(PluginActionSpec(pkg, source, surface, id, label, item.field("icon") ?: plugin.field("icon"),
+            val glyph = item.field("icon")?.takeIf { pluginGlyph(it) != null } ?: pluginIcon
+            add(PluginActionSpec(pkg, source, surface, id, label, glyph,
                 if (effects.isEmpty()) allowed else emptySet(), effects, panel, strip && item.flag("live"),
-                !strip || panel != null || item.flag("tappable")))
+                !strip || panel != null || item.flag("tappable"), stripAvatar = if (strip) bundleIcon else null))
         }
     }
 }
