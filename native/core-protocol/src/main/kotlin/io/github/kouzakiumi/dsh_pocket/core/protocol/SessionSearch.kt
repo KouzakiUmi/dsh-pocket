@@ -29,6 +29,7 @@ internal fun DshCarrier.observeSession(endpoint: String, args: JsonObject): Flow
                     throw DshRemoteException(error?.stringValue("code") ?: "unknown",
                         error?.stringValue("message") ?: endpoint, error?.get("details") as? JsonObject)
                 }
+                else -> throw DshProtocolException("Unexpected $endpoint frame")
             }
         }
     } finally {
