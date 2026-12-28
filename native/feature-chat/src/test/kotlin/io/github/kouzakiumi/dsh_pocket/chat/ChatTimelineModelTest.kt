@@ -42,6 +42,17 @@ class ChatTimelineModelTest {
         assertEquals(text, plain.block.code)
     }
 
+    @Test fun configurationAndScriptToolPreviewsUseTheSameGrammarAsFences() {
+        val read = tool("read", """{"path":".github/workflows/check.yml"}""")
+        val readBlock = checkNotNull(read.codePreview("name: Build", emptyList())).block
+        assertEquals("yaml", readBlock.language)
+        assertTrue(highlightCode(readBlock.code, readBlock.language).spanStyles.any { it.start == 0 })
+        val write = tool("write", """{"file_path":"scripts/check.ps1","content":"Get-Item ."}""")
+        val writeBlock = checkNotNull(write.codePreview("done", chatFileChanges(write))).block
+        assertEquals("powershell", writeBlock.language)
+        assertTrue(highlightCode(writeBlock.code, writeBlock.language).spanStyles.any { it.start == 0 })
+    }
+
     @Test fun verifiedDiffAndWrittenContentRemainDistinctFromPlansErrorsAndArbitraryLists() {
         val edit = tool("edit", """{"file_path":"a.py","old_string":"alpha","new_string":"beta"}""")
         val diff = checkNotNull(edit.codePreview("updated", chatFileChanges(edit)))

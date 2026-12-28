@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,6 +138,52 @@ class ChatMarkdownHighlightTest {
         assertNull(languageForCodePath("Makefile"))
     }
 
+    @Test fun builtinPalettesReachAllSixCodeRolesInBothBrightnesses() {
+        val source = "fun greet(n: Int = 1) = \"hello\" // test"
+        val stream = CodeStreamHighlight()
+        for (pack in ThemePack.BUILT_INS) for (dark in listOf(false, true)) {
+            val colors = if (dark) pack.palette.dark else pack.palette.light
+            val syntax = DshThemeStyle.build(pack, dark).syntax
+            val shown = stream.render(source, "kt", syntax, dark, closed = false, nowMs = 100L)
+            for ((token, expected) in mapOf(
+                "fun" to colors.syntaxKeyword, "greet" to colors.syntaxFunction, "Int" to colors.syntaxType,
+                "1" to colors.syntaxNumber, "hello" to colors.syntaxString, "//" to colors.syntaxComment,
+            )) assertEquals(Color(checkNotNull(expected)), colorAt(shown, source.indexOf(token)))
+        }
+    }
+
+    @Test fun configurationAndScriptFencesIncludeKeysCommandsAndAliases() {
+        assertEquals("kotlin", normalizeCodeLanguage("{.kt}"))
+        assertEquals("csharp", normalizeCodeLanguage("language-c#"))
+        assertEquals("powershell", languageForCodePath("C:\\src\\test.ps1:18:2"))
+        assertEquals("dockerfile", languageForCodePath("build/Dockerfile.dev"))
+        assertEquals("yaml", languageForCodePath("file:///ci/test.yml?raw=1#L1"))
+        for ((lang, code) in mapOf(
+            "yml" to "runs-on: ubuntu", "toml" to "build-name = 'dev'", "css" to "font-size: 12px",
+        )) assertEquals(Color(0xFF97464F), colorAt(highlightCode(code, lang), 0))
+        val xml = highlightCode("<view android:id=\"a\" />", "html")
+        assertEquals(Color(0xFF6A499B), colorAt(xml, 1))
+        assertEquals(Color(0xFF97464F), colorAt(xml, 6))
+        assertEquals(Color(0xFF2C5CA3), colorAt(highlightCode("Get-Item .", "pwsh"), 0))
+        for ((lang, token) in mapOf("docker" to "FROM", "cs" to "using", "swift" to "func", "lua" to "local")) {
+            assertEquals(Color(0xFF6A499B), colorAt(highlightCode(token, lang), 0))
+        }
+    }
+
+    @Test fun denseCodeAndLargeLinesCannotStripColourFromAdjacentRows() {
+        val dense = ("val name = \"" + "a".repeat(300) + "\"\r\n").repeat(90)
+        val parts = codeChunks(dense)
+        assertTrue(parts.size > 1)
+        assertTrue(parts.all { it.length <= CODE_HIGHLIGHT_MAX_CHARS })
+        assertEquals(dense, parts.joinToString(""))
+        val source = dense + "b".repeat(CODE_HIGHLIGHT_MAX_CHARS + 1) + "\nval end = 1"
+        val shown = highlightCode(source, "kotlin")
+        assertEquals(source, shown.text)
+        assertTrue(hasSpanAt(shown, 0))
+        assertTrue(hasSpanAt(shown, dense.lastIndexOf("val")))
+        assertTrue(hasSpanAt(shown, source.lastIndex))
+    }
+
     @Test fun oversizedSingleChunkFallsBackToPlainWithoutLosingText() {
         val bigLine = "val value = 1; ".repeat(1_600) // > 20_000 chars, still one line
         assertTrue(bigLine.length > CODE_HIGHLIGHT_MAX_CHARS)
@@ -196,6 +244,7 @@ class ChatMarkdownHighlightTest {
         assertEquals("val a = 123", s3.text)
         assertEquals(Color(0xFF6A499B), colorAt(s3, 0))
         assertFalse(hasSpanAt(s3, s3.text.lastIndex))
+        assertSame(s3, stream.render(s3.text, "kotlin", null, false, closed = false, nowMs = t2 + 1))
         assertEquals(200L, stream.remainingCooldownMs(t2))
         assertFalse(stream.flushDue(t0 + 250L))
 
