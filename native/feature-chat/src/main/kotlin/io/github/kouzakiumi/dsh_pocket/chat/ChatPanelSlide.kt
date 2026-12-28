@@ -5,6 +5,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -144,6 +145,13 @@ fun ChatPanelGesture(slide: ChatPanelSlide, enabled: Boolean): Modifier {
         .then(if (slide.visible) Modifier.clearAndSetSemantics {} else Modifier)
 }
 
+/** The corners touching the outer edge of the window are always square. */
+fun DshThemeStyle.chatPanelShape(fromStart: Boolean): androidx.compose.ui.graphics.Shape {
+    val radius = scaleRadius(24f)
+    return if (fromStart) DshShapeTokens.cornerShape(0f, radius, radius, 0f, shapes.cornerStyle)
+    else DshShapeTokens.cornerShape(radius, 0f, 0f, radius, shapes.cornerStyle)
+}
+
 @Composable
 fun ChatPanelLayer(
     slide: ChatPanelSlide, closeLabel: String, layerTag: String, panelTag: String,
@@ -154,7 +162,6 @@ fun ChatPanelLayer(
     val focus = LocalFocusManager.current
     val surfaces = DshThemeTokens.surfaces
     val style = DshThemeTokens.style
-    val radius = style.scaleRadius(24f)
     val scrim = surfaces.scrim
     // A separate host window would lose the opening drag and the system home transition.
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag(layerTag)
@@ -166,8 +173,8 @@ fun ChatPanelLayer(
             val left = slide.fromStart
             Surface(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).width(width).fillMaxHeight()
                 .graphicsLayer { translationX = size.width * (1f - slide.fraction) * (if (left) -1 else 1) }.testTag(panelTag),
-                shape = if (left) DshShapeTokens.cornerShape(0f, radius, radius, 0f, style.shapes.cornerStyle)
-                    else DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
+                shape = style.chatPanelShape(left),
+                border = BorderStroke(style.borderWidth, surfaces.sheet.hairline),
                 color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
             ) {
                 content(width)

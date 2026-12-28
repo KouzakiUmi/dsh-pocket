@@ -15,7 +15,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
@@ -106,7 +106,7 @@ internal fun MarkdownWorkspaceImage(
     Box(Modifier.markdownPictureFrame(480.dp), contentAlignment = Alignment.Center) {
         when {
             image != null -> Image(image, description,
-                Modifier.matchParentSize().clip(DshShapeTokens.radiusMd).testTag("markdown_workspace_image")
+                Modifier.matchParentSize().clip(DshThemeTokens.style.cardShape()).testTag("markdown_workspace_image")
                     .combinedClickable(onClick = open, onLongClick = hold), contentScale = ContentScale.Fit)
             result == null -> CircularProgressIndicator(Modifier.size(22.dp))
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {

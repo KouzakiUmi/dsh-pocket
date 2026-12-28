@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -22,6 +26,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun bevelPanelsMirrorOnlyTheInnerCorners() {
+        val style = DshThemeStyle.build(ThemePack.TERMINAL_NOIR, darkTheme = true)
+        val left = style.chatPanelShape(fromStart = true) as CutCornerShape
+        val right = style.chatPanelShape(fromStart = false) as CutCornerShape
+        val size = Size(300f, 620f)
+        val density = Density(1f)
+        assertEquals(0f, left.topStart.toPx(size, density), 0f)
+        assertEquals(0f, right.bottomEnd.toPx(size, density), 0f)
+        assertTrue(left.topEnd.toPx(size, density) > 0f)
+        assertEquals(left.topEnd, right.topStart)
+        assertEquals(left.bottomEnd, right.bottomStart)
+    }
+
     @Test fun readCodeUsesContiguousWindowPositionsAndThePathBeforeTheLanguageHint() {
         val meta = mapOf("lang" to "js", "lines" to listOf(
             mapOf("number" to 40, "text" to "val a = 3"),

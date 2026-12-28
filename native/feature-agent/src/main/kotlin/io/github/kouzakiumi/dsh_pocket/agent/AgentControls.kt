@@ -157,6 +157,7 @@ internal fun AgentControlChip(
         onClick = onOpen,
         modifier = Modifier.testTag(tag),
         enabled = connected,
+        shape = DshThemeTokens.style.pillShape(36f),
         contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
         if (mode) ChatGlyph(0xe083, size = 16, color = color)
@@ -236,7 +237,8 @@ internal fun ControlsDialog(
                 contentPadding = PaddingValues(horizontal = DshSheetGutter, vertical = 8.dp)) {
                 if (!showMode) {
                     if (onChannel != null) item {
-                        TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled) {
+                        TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled,
+                            shape = DshThemeTokens.style.pillShape(36f)) {
                             Text(strings.channelCurrent, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(channel ?: strings.channelOfficial, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp),
@@ -273,7 +275,8 @@ internal fun ControlsDialog(
                 } else {
                     item {
                         if (capabilities.modes.isEmpty() && isBypassMode(capabilities.mode)) {
-                            TextButton({ actions.onMode(chat.safeDefaultMode, false) }, enabled = enabled) {
+                            TextButton({ actions.onMode(chat.safeDefaultMode, false) }, enabled = enabled,
+                                shape = DshThemeTokens.style.pillShape(36f)) {
                                 Text(strings.agentControlModeResetBypass)
                             }
                         }
@@ -323,7 +326,8 @@ internal fun ControlsDialog(
                     }
                 }
                 if (onSettings != null) item {
-                    TextButton(onSettings, Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled) {
+                    TextButton(onSettings, Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled,
+                        shape = DshThemeTokens.style.pillShape(36f)) {
                         Text(strings.agentSettingsTitle)
                         ChatGlyph(0xe008, size = 14)
                     }
@@ -335,6 +339,9 @@ internal fun ControlsDialog(
     val pending = risky ?: return
     AlertDialog(
         onDismissRequest = { risky = null },
+        shape = DshThemeTokens.style.groupShape(),
+        containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+        tonalElevation = 0.dp,
         title = { Text(strings.hubSettingsFullAccessTitle) },
         text = { Text(strings.hubSettingsFullAccessBody) },
         confirmButton = {
@@ -346,9 +353,12 @@ internal fun ControlsDialog(
                     }
                 },
                 enabled = enabled,
+                shape = DshThemeTokens.style.pillShape(40f),
             ) { Text(strings.riskFullAccessAction) }
         },
-        dismissButton = { TextButton({ risky = null }) { Text(strings.commonCancel) } },
+        dismissButton = {
+            TextButton({ risky = null }, shape = DshThemeTokens.style.pillShape(40f)) { Text(strings.commonCancel) }
+        },
     )
 }
 

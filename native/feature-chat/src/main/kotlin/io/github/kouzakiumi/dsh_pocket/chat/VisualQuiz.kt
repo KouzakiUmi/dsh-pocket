@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,7 +30,7 @@ internal fun ReplyQuiz(part: ReplyPart.Options, s: L10n) {
     var checked by rememberSaveable(part) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val theme = DshThemeTokens.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = DshThemeTokens.style.cardShape()
     val type = MaterialTheme.typography
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(part.question.orEmpty(), style = type.titleSmall)
@@ -66,7 +65,7 @@ internal fun ReplyQuiz(part: ReplyPart.Options, s: L10n) {
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val badge = if (part.multi) RoundedCornerShape(8.dp) else CircleShape
+                val badge = if (part.multi) MaterialTheme.shapes.extraSmall else CircleShape
                 Box(Modifier.size(28.dp).background(color?.copy(alpha = .16f) ?: colors.onSurface.copy(alpha = .06f), badge),
                     contentAlignment = Alignment.Center) {
                     Text(when { right -> "✓"; wrong -> "×"; else -> ('A' + index).toString() },

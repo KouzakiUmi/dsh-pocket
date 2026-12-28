@@ -635,6 +635,20 @@ class AgentScreenTest {
         assertEquals(listOf("mode:default:false"), recorded())
     }
 
+    @Test fun longPlanDisclosureKeepsTheDecisionOutsideTheScrolledText() {
+        val detail = (1..80).joinToString("\n") { "Step $it" }
+        val plan = AgentQuestionRequest("q", listOf(AgentQuestionItem("Plan?", null, detail, emptyList(), false)),
+            false, null, true, dedicated = true, planReview = AgentPlanReview("Accept", listOf("Alternate"), "Revise"))
+        show(AgentUiState(chat = chat(AgentTimelineSnapshot(questions = listOf(plan)))))
+        val toggle = compose.onNodeWithTag("agent-plan-toggle")
+        toggle.performScrollTo().performClick()
+        compose.onNodeWithTag("agent-plan-detail").assertExists()
+        compose.onNodeWithText("Alternate").performScrollTo().assertIsDisplayed()
+        toggle.performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("agent-plan-detail").assertDoesNotExist()
+        assertEquals(emptyList<String>(), recorded())
+    }
+
     @Test fun planReviewOnlySendsTheRequestedRevisionAfterConfirmation() {
         val plan = AgentQuestionRequest("q", listOf(AgentQuestionItem("Plan?", null, "Details", emptyList(), false)),
             false, null, true, dedicated = true, planReview = AgentPlanReview("Accept", listOf("Alternate"), "Revise"))

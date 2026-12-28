@@ -448,7 +448,7 @@ private fun ModelBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = DshShapeTokens.radiusMd,
+        shape = DshThemeTokens.style.cardShape(),
         color = containerColor,
     ) {
         Row(
@@ -476,6 +476,7 @@ private fun ModelBanner(
                 TextButton(
                     onClick = onAction,
                     enabled = actionEnabled,
+                    shape = DshThemeTokens.style.pillShape(36f),
                     contentPadding = PaddingValues(horizontal = DshSpace.sm, vertical = 0.dp),
                     modifier = if (actionTag != null) Modifier.testTag(actionTag) else Modifier,
                 ) {

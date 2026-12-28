@@ -1,8 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -148,9 +146,7 @@ internal fun ChatCommandRow(notice: SessionCommandNotice, s: L10n) {
     val result = remember(notice, s) { notice.displayResult(s) }
     val failed = notice.done && !notice.success && !notice.neutral
     Row(Modifier.fillMaxWidth().testTag("chat-command"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(24.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(8.dp)), Alignment.Center) {
-            ChatGlyph(commandGlyph(notice.name), size = 15, color = colors.onSurfaceVariant)
-        }
+        TimelineGlyph(commandGlyph(notice.name), colors.onSurfaceVariant, colors.surfaceContainerHigh)
         Column(Modifier.weight(1f)) {
             Box(Modifier.heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
                 Text(notice.line, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp,
