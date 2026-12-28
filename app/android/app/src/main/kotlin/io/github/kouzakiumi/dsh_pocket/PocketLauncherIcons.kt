@@ -23,7 +23,7 @@ internal class PocketLauncherIcons(private val app: Application) : PictureShortc
     private val preferences by lazy { app.getSharedPreferences("launcher_icon", Context.MODE_PRIVATE) }
     private val started = mutableSetOf<Activity>()
     @Volatile private var visible = true // Protect the launch task until its first lifecycle callback.
-    @Volatile private var resumedTask: Int? = null
+    private val resumedTask = LauncherIcons.ResumedTask()
     @Volatile private var pending = true
 
     override val images = linkedMapOf(
@@ -99,7 +99,7 @@ internal class PocketLauncherIcons(private val app: Application) : PictureShortc
             )
         }
         LauncherIcons.keepOriginal(
-            tasks, app.packageName, visible, resumedTask,
+            tasks, app.packageName, visible, resumedTask.id,
             app.getSystemService(PowerManager::class.java)?.isInteractive == true,
             app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false,
         )
@@ -111,12 +111,12 @@ internal class PocketLauncherIcons(private val app: Application) : PictureShortc
     }
 
     override fun onActivityResumed(activity: Activity) {
-        resumedTask = if (activity is MainActivity) activity.taskId else null
+        resumedTask.resume(activity, (activity as? MainActivity)?.taskId)
         if (pending) settle()
     }
 
     override fun onActivityPaused(activity: Activity) {
-        if (resumedTask == activity.taskId) resumedTask = null
+        resumedTask.pause(activity)
     }
 
     override fun onActivityStopped(activity: Activity) {
@@ -128,6 +128,7 @@ internal class PocketLauncherIcons(private val app: Application) : PictureShortc
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
     override fun onActivityDestroyed(activity: Activity) {
+        resumedTask.pause(activity)
         if (activity in started) onActivityStopped(activity)
     }
 }

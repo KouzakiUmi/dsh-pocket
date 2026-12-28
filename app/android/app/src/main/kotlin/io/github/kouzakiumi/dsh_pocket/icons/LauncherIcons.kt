@@ -122,6 +122,25 @@ internal object LauncherIcons {
         return Plan(target, enable, disable, deferred)
     }
 
+    /** Remember the exact Activity on resume. Pause must not query ActivityTaskManager during Home.
+     * The icon worker only reads the ID, while the main thread owns both lifecycle callbacks. */
+    class ResumedTask {
+        private var owner: Any? = null
+        @Volatile var id: Int? = null
+            private set
+
+        fun resume(activity: Any, taskId: Int?) {
+            owner = if (taskId != null) activity else null
+            id = taskId
+        }
+
+        fun pause(activity: Any) {
+            if (owner !== activity) return
+            owner = null
+            id = null
+        }
+    }
+
     /** A task of ours as ActivityManager lists it: the components it was opened through, and its activity count. */
     class Task(
         val openedThrough: List<String?>,
