@@ -39,6 +39,24 @@ internal class FakeRpc(
 }
 
 class RelayCarrierTest {
+    @Test fun rc1StreamsAndWritesAreNeverRetriedAsReads() {
+        val reads = listOf("agentPresets/label", "agentPresets/composed", "worktreeUi/worktreeBases",
+            "pluginManager/readBundleDetail", "schedule/view", "schedule/deliveryLimits", "session/events",
+            "workspace/checkResources", "workspaceFiles/search")
+        val streams = listOf("execHostOption/watchHosts", "execHostOption/connect", "session/searchStream",
+            "userQuestions/watchTimeout", "worktreeUi/follow")
+        val writes = listOf("execHostOption/listDirectories", "execHostOption/createWorkspace", "schedule/create",
+            "schedule/deleteInactive", "session/resumeQueue", "subagents/selectModelByUser", "userQuestions/holdTimeout",
+            "worktreeUi/cancelWorktree", "worktreeUi/continueInProject", "worktreeUi/requestWorktree",
+            "worktreeUi/restoreWorktree", "worktreeUi/retryWorktree", "worktreeUi/revisit", "worktreeUi/stopCreation",
+            "worktreeUi/worktreeCleanup", "workspace/archiveAllSessions", "workspace/updateEnvironment")
+        for (endpoint in reads + streams + writes) {
+            assertTrue(endpoint, endpoint in ALLOWED)
+            assertEquals(endpoint, endpoint in streams, endpoint in STREAMS)
+            assertEquals(endpoint, endpoint in reads, mayReplay(endpoint, EMPTY))
+        }
+    }
+
     @Test fun onlyCurrentIcePairProvidesRouteLatencyAndAddressFamilies() {
         val transport = IceRow("transport", mapOf("selectedCandidatePairId" to "current"))
         val pair = IceRow("candidate-pair", mapOf("state" to "succeeded", "currentRoundTripTime" to 0.0126,
