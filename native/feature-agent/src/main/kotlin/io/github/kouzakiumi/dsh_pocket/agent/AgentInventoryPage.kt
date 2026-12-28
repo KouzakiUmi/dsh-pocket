@@ -27,6 +27,12 @@ class AgentInventoryActions(
     val signIn: (() -> Unit)? = null,
 )
 
+/** Each Host detection creates fresh rows, even when every visible field is unchanged. */
+private class InventoryBackend(private val row: AgentBackendInfo?) {
+    override fun equals(other: Any?) = other is InventoryBackend && other.row === row
+    override fun hashCode() = System.identityHashCode(row)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentInventoryPage(
@@ -149,12 +155,6 @@ internal fun AgentInventoryPage(
     fun count(n: Int) = if (n > 0) s.agentInventoryCount(n.toLong()) else if (acp) null else s.agentInventoryNone
     val routes = actions.inventoryActions
     val route = if (part == InventoryPart.Settings) routes?.channelLabel?.invoke() else null
-    val currentBackend by rememberUpdatedState(backend)
-    val currentRoute by rememberUpdatedState(route)
-    // A refresh may return an equal row. The action set still belongs to one detection only.
-    val currentActions by rememberUpdatedState(routes)
-    fun settingsActive() = active() && part == InventoryPart.Settings && !keys && actions.ownsComposer(chat) &&
-        backend == currentBackend && route == currentRoute && routes === currentActions
     val query = search.trim()
     val skills = remember(inventory, query) { inventory?.skills.orEmpty().matching(query) }
     val agents = remember(inventory, query) { inventory?.subagents.orEmpty().matching(query) }
@@ -180,33 +180,39 @@ internal fun AgentInventoryPage(
                 }
             }) {
             if (part == InventoryPart.Settings) item {
-                DshSettingsSection(title = s.agentSettingsTitle) {
-                    if (backend?.offerSignIn == true && routes?.signIn != null) DshSettingsRow(s.agentSettingsSignIn,
-                        Modifier.testTag("agent-inventory-login"),
-                        subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
-                        leading = { ChatGlyph(0xe0b9) }, onClick = { if (settingsActive()) routes.signIn.invoke() })
-                    if (route != null && routes?.channels != null) {
-                        DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
-                            subtitle = route, leading = { ChatGlyph(0xe0b4) },
-                            onClick = { if (settingsActive()) routes.channels.invoke() })
-                    } else if (routes != null && backend != null && backend.id in agentKeyBackends && keyPage != null) {
-                        val pi = backend.id == "acp:pi"
-                        DshSettingsRow(if (pi) s.agentProvidersCustom else s.agentSettingsApi,
-                            Modifier.testTag("agent-settings-keys"), leading = { ChatGlyph(0xe0b4) },
-                            subtitle = when (backend.id) {
-                                "acp:pi" -> s.agentProvidersCustomHint
-                                "acp:agy" -> s.agentApiKeyGeminiHint
-                                "claude" -> s.agentApiKeyClaudeHint
-                                else -> s.agentApiKeyCodexHint
-                            }, onClick = { if (settingsActive()) keys = true })
-                    }
-                    if (routes?.settings != null) DshSettingsRow(s.agentSettingsTitle,
-                        Modifier.testTag("agent-inventory-settings"), subtitle = s.agentSettingsEntryHint,
-                        leading = { ChatGlyph(0xe03c) }, onClick = { if (settingsActive()) routes.settings.invoke() })
-                    DshSettingsRow(s.commonVersion, value = backend?.version ?: "—")
-                    if (backend?.id?.startsWith("acp:custom-") == true && actions.onCustom != null) {
-                        DshSettingsRow(s.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
-                            subtitle = s.agentCustomEntryHint, onClick = { if (settingsActive()) actions.onCustom.invoke() })
+                // Reusing a clickable node would forward a delayed tap to the replacement row.
+                key(InventoryBackend(backend), route) {
+                    val visit = rememberCoroutineScope()
+                    fun settingsActive() = visit.isActive && active() && part == InventoryPart.Settings &&
+                        !keys && actions.ownsComposer(chat)
+                    DshSettingsSection(title = s.agentSettingsTitle) {
+                        if (backend?.offerSignIn == true && routes?.signIn != null) DshSettingsRow(s.agentSettingsSignIn,
+                            Modifier.testTag("agent-inventory-login"),
+                            subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
+                            leading = { ChatGlyph(0xe0b9) }, onClick = { if (settingsActive()) routes.signIn.invoke() })
+                        if (route != null && routes?.channels != null) {
+                            DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
+                                subtitle = route, leading = { ChatGlyph(0xe0b4) },
+                                onClick = { if (settingsActive()) routes.channels.invoke() })
+                        } else if (routes != null && backend != null && backend.id in agentKeyBackends && keyPage != null) {
+                            val pi = backend.id == "acp:pi"
+                            DshSettingsRow(if (pi) s.agentProvidersCustom else s.agentSettingsApi,
+                                Modifier.testTag("agent-settings-keys"), leading = { ChatGlyph(0xe0b4) },
+                                subtitle = when (backend.id) {
+                                    "acp:pi" -> s.agentProvidersCustomHint
+                                    "acp:agy" -> s.agentApiKeyGeminiHint
+                                    "claude" -> s.agentApiKeyClaudeHint
+                                    else -> s.agentApiKeyCodexHint
+                                }, onClick = { if (settingsActive()) keys = true })
+                        }
+                        if (routes?.settings != null) DshSettingsRow(s.agentSettingsTitle,
+                            Modifier.testTag("agent-inventory-settings"), subtitle = s.agentSettingsEntryHint,
+                            leading = { ChatGlyph(0xe03c) }, onClick = { if (settingsActive()) routes.settings.invoke() })
+                        DshSettingsRow(s.commonVersion, value = backend?.version ?: "—")
+                        if (backend?.id?.startsWith("acp:custom-") == true && actions.onCustom != null) {
+                            DshSettingsRow(s.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
+                                subtitle = s.agentCustomEntryHint, onClick = { if (settingsActive()) actions.onCustom.invoke() })
+                        }
                     }
                 }
             }
