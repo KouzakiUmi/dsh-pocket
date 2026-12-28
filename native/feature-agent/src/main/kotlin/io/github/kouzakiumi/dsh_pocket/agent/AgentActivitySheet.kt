@@ -1,6 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActions
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
@@ -62,52 +62,55 @@ internal fun AgentActivityBar(
     loadImage: AgentImageReader?,
 ) {
     if (chat.connection != AgentConnection.Connected) return
-    AgentActivityButtons(chat, strings) { actions.open(chat, it) }
+    ActivityActions(chat, strings) { actions.open(chat, it) }
     val panel = chat.activity.panel ?: return
     key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions, loadImage) }
 }
 
 @Composable
 internal fun AgentActivityButtons(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {
+    ChatComposerActions { ActivityActions(chat, strings, onOpen) }
+}
+
+/** A capacity alone supplies neither a reading nor an action. Some CLIs offer details on demand. */
+internal val AgentChat.hasUsageInfo: Boolean
+    get() = capabilities.context || capabilities.compact || activity.compacting || timeline.usage.run {
+        agentContextFraction(used, max) != null || cost != null || limits.isNotEmpty() ||
+            last != null || compacting || compactionError != null
+    }
+
+@Composable
+private fun ActivityActions(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {
     val log = chat.timeline
     val usage = log.usage
     val caps = chat.capabilities
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-        if (log.queue.isNotEmpty()) {
-            val dropped = log.queue.any { it.dropped && it.ref !in chat.activity.resent }
-            TextButton({ onOpen(AgentPanel.Queue) }, Modifier.testTag(AgentActivityTags.Queue)) {
-                val label = if (dropped) strings.agentControlQueuedDropped else strings.agentQueued
-                Text("$label · ${log.queue.size}", color = if (dropped) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            }
+    if (log.queue.isNotEmpty()) {
+        val dropped = log.queue.any { it.dropped && it.ref !in chat.activity.resent }
+        val label = if (dropped) strings.agentControlQueuedDropped else strings.agentQueued
+        ChatComposerAction("$label · ${log.queue.size}", 0xe018, Modifier.testTag(AgentActivityTags.Queue),
+            alert = dropped) { onOpen(AgentPanel.Queue) }
+    }
+    if (log.tasks.isNotEmpty() || caps.tasks) {
+        val running = log.tasks.count { it.live }
+        val label = if (running > 0) strings.agentControlTasksRunning(running.toLong()) else strings.agentControlTasks
+        ChatComposerAction(label, 0xe0a7, Modifier.testTag(AgentActivityTags.Tasks)) { onOpen(AgentPanel.Tasks) }
+    }
+    if (log.lanes.isNotEmpty() || caps.subagents || caps.subagentHistory) {
+        val label = if (log.lanes.isEmpty()) strings.agentCmdAgents else strings.botsSubagentCount(log.lanes.size.toLong())
+        ChatComposerAction(label, 0xe0a3, Modifier.testTag(AgentActivityTags.Lanes)) { onOpen(AgentPanel.Lanes) }
+    }
+    if (chat.hasUsageInfo) {
+        val limit = usage.limits.maxByOrNull { it.utilization }?.takeIf { it.utilization >= 0.8 }
+        val percent = agentContextFraction(usage.used, usage.max)
+        val compacting = usage.compacting || chat.activity.compacting
+        val label = when {
+            compacting -> strings.agentControlCompacting
+            limit != null -> strings.agentControlLimitUsed(agentWindowName(strings, limit.name), agentPercent(limit.utilization))
+            percent != null -> "${strings.activityUsage} · ${agentPercent(percent)}"
+            else -> strings.activityUsage
         }
-        if (log.tasks.isNotEmpty() || caps.tasks) {
-            val running = log.tasks.count { it.live }
-            TextButton({ onOpen(AgentPanel.Tasks) }, Modifier.testTag(AgentActivityTags.Tasks)) {
-                Text(if (running > 0) strings.agentControlTasksRunning(running.toLong()) else strings.agentControlTasks)
-            }
-        }
-        if (log.lanes.isNotEmpty() || caps.subagents || caps.subagentHistory) {
-            TextButton({ onOpen(AgentPanel.Lanes) }, Modifier.testTag(AgentActivityTags.Lanes)) {
-                Text(if (log.lanes.isEmpty()) strings.agentCmdAgents else strings.botsSubagentCount(log.lanes.size.toLong()))
-            }
-        }
-        if (caps.context || caps.compact || usage.used != null || usage.cost != null || usage.limits.isNotEmpty() ||
-            usage.last != null || usage.compacting
-        ) {
-            TextButton({ onOpen(AgentPanel.Usage) }, Modifier.testTag(AgentActivityTags.Usage)) {
-                val limit = usage.limits.maxByOrNull { it.utilization }
-                val percent = agentContextFraction(usage.used, usage.max)
-                when {
-                    usage.compacting || chat.activity.compacting -> Text(strings.agentControlCompacting)
-                    limit != null && limit.utilization >= 0.8 -> Text(
-                        strings.agentControlLimitUsed(agentWindowName(strings, limit.name), agentPercent(limit.utilization)),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    percent != null -> Text("${strings.activityUsage} · ${agentPercent(percent)}")
-                    else -> Text(strings.activityUsage)
-                }
-            }
-        }
+        ChatComposerAction(label, 0xe0bd, Modifier.testTag(AgentActivityTags.Usage),
+            alert = limit != null && !compacting) { onOpen(AgentPanel.Usage) }
     }
 }
 

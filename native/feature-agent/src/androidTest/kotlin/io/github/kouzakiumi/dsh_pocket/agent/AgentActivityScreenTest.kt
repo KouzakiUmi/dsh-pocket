@@ -112,7 +112,10 @@ class AgentActivityScreenTest {
     private fun node(tag: String) = compose.onNodeWithTag(tag)
     private fun click(tag: String) {
         val button = node(tag)
-        if (tag == AgentActivityTags.Expand || tag == AgentActivityTags.Compact) button.performScrollTo()
+        when (tag) {
+            AgentActivityTags.Expand, AgentActivityTags.Compact, AgentActivityTags.Queue, AgentActivityTags.Tasks,
+            AgentActivityTags.Lanes, AgentActivityTags.Usage -> button.performScrollTo()
+        }
         button.performClick()
     }
     private fun confirm() = compose.onNode(
@@ -588,6 +591,28 @@ class AgentActivityScreenTest {
         compose.runOnIdle { host.emit("""{"type":"subagent.end","agentId":"a","status":"cancelled","summary":"halted"}""") }
         node(AgentActivityTags.stopLane("call")).assertDoesNotExist()
         compose.onNodeWithText("halted").assertExists()
+    }
+
+    @Test fun usageNeedsAReadingOrActionAndDoesNotInventAContextFraction() {
+        val acp = AgentChat("acp:probe", connection = AgentConnection.Connected)
+        var chat by mutableStateOf(acp)
+        var opened: AgentPanel? = null
+        compose.setContent {
+            DshTheme(darkTheme = false) { AgentActivityButtons(chat, strings) { opened = it } }
+        }
+        val usage = node(AgentActivityTags.Usage)
+        usage.assertDoesNotExist()
+        compose.runOnIdle { chat = acp.copy(timeline = AgentTimelineSnapshot(usage = AgentUsage(max = 100))) }
+        usage.assertDoesNotExist()
+        compose.runOnIdle { chat = acp.copy(timeline = AgentTimelineSnapshot(usage = AgentUsage(used = 0, max = 100))) }
+        usage.assertTextContains("${strings.activityUsage} · 0%").performClick()
+        assertEquals(AgentPanel.Usage, opened)
+        compose.runOnIdle { chat = acp.copy(timeline = AgentTimelineSnapshot(usage = AgentUsage(used = 5, max = 0))) }
+        usage.assertDoesNotExist()
+        compose.runOnIdle { chat = AgentChat("claude", capabilities = acp.capabilities.copy(context = true)) }
+        usage.assertTextContains(strings.activityUsage)
+        compose.runOnIdle { chat = AgentChat("codex", capabilities = acp.capabilities.copy(compact = true)) }
+        usage.assertTextContains(strings.activityUsage)
     }
 
     @Test fun usageDetailsAndCompactRequireAnExplicitChoice() {
