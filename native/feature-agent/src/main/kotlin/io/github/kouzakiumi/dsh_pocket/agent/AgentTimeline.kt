@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.chatPatchPaths
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentHostPrompt
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentStallPrompt
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -140,12 +143,17 @@ data class AgentTimelineSnapshot(
 }
 
 private const val TOOL_OUTPUT_TAIL = 4096
+private const val STALL = "codex-model-stalled"
+private const val STALL_ROW = "notice:$STALL"
+// The bundled Codex adapter validates the 0.177 release line. Never hide prerelease or unknown versions.
+private val stableCodex = Regex("""0[.](\d+)[.]\d+""")
 
 /**
  * Folds agent events into chat rows and session activity, after Dart `AgentTranscript`.
  * A lane has its own rows. Lifecycle events and routing belong to the root alone.
  */
-class AgentTimeline(private val lane: Boolean = false) {
+class AgentTimeline(private val lane: Boolean = false, private val strings: L10n? = null) {
+    private var newerCodexRelease = false
     private var activity = if (lane) null else AgentActivityLog()
     private val rows = LinkedHashMap<String, ChatItem>()
     private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
@@ -157,6 +165,7 @@ class AgentTimeline(private val lane: Boolean = false) {
     private var cursor = 0
 
     fun reset() {
+        newerCodexRelease = false
         if (!lane) activity = AgentActivityLog()
         rows.clear()
         permissions.clear()
@@ -207,8 +216,19 @@ class AgentTimeline(private val lane: Boolean = false) {
             return
         }
         activity?.apply(type, event)
+        if ((rows[STALL_ROW] as? NoticeChatItem)?.kind == STALL) {
+            when (type) {
+                "turn.start", "turn.end", "assistant.delta", "assistant.message", "tool.call" -> rows.remove(STALL_ROW)
+                "session.status" -> if (event.text("status") in listOf("idle", "disposed")) rows.remove(STALL_ROW)
+            }
+        }
         when (type) {
-            "session.ready" -> event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
+            "session.ready" -> {
+                event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
+                event.text("backendVersion")?.let { version ->
+                    newerCodexRelease = (stableCodex.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull() ?: 0) > 177
+                }
+            }
             "session.title" -> title = event.text("title")
             "session.reset" -> reset()
             "session.status" -> status = event.text("status") ?: status
@@ -254,8 +274,13 @@ class AgentTimeline(private val lane: Boolean = false) {
             "notice" -> {
                 val level = event.text("level")
                 if (level == "error" || level == "warning" || level == "info") {
-                    val key = event.text("key")?.let { "notice:$it" }
-                    notice(level, event.text("text").orEmpty(), key)
+                    val key = event.text("key")
+                    val text = event.text("text").orEmpty()
+                    when {
+                        level == "warning" && key == "codex-drift" && newerCodexRelease -> return
+                        level == "warning" && key == STALL -> notice(STALL, agentStallPrompt(text, strings), STALL_ROW)
+                        else -> notice(level, agentHostPrompt(text, strings), key?.let { "notice:$it" })
+                    }
                 }
             }
         }
@@ -280,11 +305,11 @@ class AgentTimeline(private val lane: Boolean = false) {
         }
         val reason = event["reason"] as? JsonObject
         when (reason?.text("kind")) {
-            "error" -> notice("error", reason.text("message").orEmpty())
+            "error" -> notice("error", agentHostPrompt(reason.text("message").orEmpty(), strings))
             "interrupted" -> notice("interrupted", "")
             "aborted" -> notice("aborted", "")
-            "blocked" -> notice("blocked", reason.text("detail").orEmpty())
-            "other" -> notice("error", reason.text("label").orEmpty())
+            "blocked" -> notice("blocked", agentHostPrompt(reason.text("detail").orEmpty(), strings))
+            "other" -> notice("error", agentHostPrompt(reason.text("label").orEmpty(), strings))
         }
     }
 

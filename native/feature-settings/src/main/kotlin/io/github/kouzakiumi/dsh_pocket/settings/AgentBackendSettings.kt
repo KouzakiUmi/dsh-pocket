@@ -226,7 +226,7 @@ internal fun AgentBackendSettings(
                         enabled = idle, onClick = { maintain(AgentMaintenance.Install) })
                     backend.detectionTimedOut -> DshSettingsRow(s.agentDetectionTimeoutHint)
                     backend.installVersion == null -> DshSettingsRow(s.agentBackendHowToInstall(backend.label),
-                        subtitle = backend.hint?.takeIf { command == null && it.isNotBlank() })
+                        subtitle = backend.hint?.takeIf { command == null && it.isNotBlank() }?.let { agentHostPrompt(it, s) })
                 }
                 if (command != null && (backend.detectionTimedOut || backend.installVersion == null)) {
                     DshSettingsRow(s.agentManualSetup, Modifier.testTag("agent-manual-setup"),

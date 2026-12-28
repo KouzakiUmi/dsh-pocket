@@ -514,6 +514,16 @@ class AgentScreenTest {
         assertEquals("interrupt:second", recorded().last())
     }
 
+    @Test fun failedHostSetupShowsPhoneGuidanceAndKeepsUnrecognizedDiagnostics() {
+        val sdk = "The Claude Agent SDK is not installed: run pnpm add @anthropic-ai/claude-agent-sdk@0.3.346 in the dsh-tui install directory"
+        show(AgentUiState(chat = chat(), notice = AgentNotice.Failed(sdk)))
+        compose.onNodeWithText("主机缺少 Claude Agent SDK。请在主机上安装 Claude Agent SDK 0.3.346 后重试。").assertExists()
+        compose.onNodeWithText(sdk).assertDoesNotExist()
+        val diagnostic = "Cannot open /src/dsh-tui/config"
+        compose.runOnIdle { state = state.copy(notice = AgentNotice.Failed(diagnostic)) }
+        compose.onNodeWithText(diagnostic).assertExists()
+    }
+
     @Test fun theDraftClearsOnlyOnceAccepted() {
         show(AgentUiState(chat = chat()))
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("hello")
