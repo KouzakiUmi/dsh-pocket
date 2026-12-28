@@ -209,7 +209,7 @@ class AgentController(
         submit(item.text, emptyList(), retry = item)
     }
 
-    private val timeline = AgentTimeline()
+    private val timeline = AgentTimeline(strings = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag(lang))
     private var turn: AgentTurnTarget? = null
 
     /** Bumped whenever the open conversation changes. */

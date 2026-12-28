@@ -119,6 +119,46 @@ class AgentScreenTest {
     private fun chat(timeline: AgentTimelineSnapshot = AgentTimelineSnapshot()) =
         AgentChat("claude", id = 1, key = "claude/s1", connection = AgentConnection.Connected, timeline = timeline)
 
+    @Test fun emptyAgentAttemptsDoNotSplitToolGroupsAndOnlyTheMatchedEndFoldsTheProcess() {
+        val log = AgentTimeline()
+        fun event(raw: String) = log.apply(listOf(Json.parseToJsonElement(raw).jsonObject))
+        event("""{"type":"turn.start","turn":11}""")
+        for (id in 1..3) {
+            event("""{"type":"assistant.message","attemptId":"step$id","blocks":[]}""")
+            event("""{"type":"tool.call","name":"bash","callId":"cmd$id","argsJson":"{}"}""")
+            event("""{"type":"tool.result","callId":"cmd$id","text":"ok"}""")
+        }
+        event("""{"type":"assistant.message","attemptId":"last","blocks":[{"type":"text","text":"Agent answer"}]}""")
+        event("""{"type":"session.status","status":"idle"}""")
+        var fold by mutableStateOf(true)
+        state = AgentUiState(chat = chat(log.snapshot()))
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(foldCompletedTurns = fold, animations = false)) {
+                    AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity))
+                }
+            }
+        }
+        val process = compose.onNodeWithTag("chat-disclosure-fold:turn:1:tcmd1")
+        val group = compose.onNodeWithTag("chat-disclosure-fold:tools:tcmd1")
+        process.assertDoesNotExist()
+        group.assertExists()
+        compose.runOnIdle {
+            event("""{"type":"turn.end","turn":11,"reason":{"kind":"completed"}}""")
+            state = state.copy(chat = state.chat!!.copy(timeline = log.snapshot()))
+        }
+        group.assertDoesNotExist()
+        compose.onNodeWithText("Agent answer").assertExists()
+        process.performClick()
+        group.assertExists()
+        process.performClick()
+        group.assertDoesNotExist()
+        compose.runOnIdle { fold = false }
+        process.assertDoesNotExist()
+        group.assertExists()
+        compose.onNodeWithText("Agent answer").assertExists()
+    }
+
     @Test fun blockedGoalOpensItsReasonAndOffersContinueInsteadOfPause() {
         val goal = AgentGoal("finish", "blocked", used = 99L, budget = 100L, blocked = "awaiting review")
         val shown = chat(AgentTimelineSnapshot(goal = goal))

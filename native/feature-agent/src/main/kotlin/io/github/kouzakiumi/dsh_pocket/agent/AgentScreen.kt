@@ -96,7 +96,9 @@ import io.github.kouzakiumi.dsh_pocket.chat.chatScrollEdges
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatTurnLayout
 import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
+import io.github.kouzakiumi.dsh_pocket.chat.rememberAgentTurnLayout
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
@@ -758,13 +760,14 @@ private fun ChatPage(
         },
         current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
 
-    val veiled = !welcome && log.items.isNotEmpty()
+    val turnLayout = rememberAgentTurnLayout(log.items, log.turns, log.running)
+    val veiled = !welcome && turnLayout.items.isNotEmpty()
     ChatChromeFrame(
         timelineState = timeline,
         veiled = veiled,
         hideHeader = typingLandscape,
         sessionKey = chat.draftKey,
-        showJump = !timeline.pinned && log.items.isNotEmpty(),
+        showJump = !timeline.pinned && turnLayout.items.isNotEmpty(),
         jumpContent = { jumpModifier ->
             ChatJumpToBottom(timeline, strings, pending, jumpModifier)
         },
@@ -805,11 +808,14 @@ private fun ChatPage(
                                 if (canOpen()) signIn?.invoke(login)
                             }))
                     }
-                    log.items.isEmpty() && log.running && pending == 0 ->
+                    turnLayout.items.isEmpty() && log.running && pending == 0 ->
                         Text(strings.chatReplying, Modifier.padding(contentPadding))
-                    else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
+                    else -> CompositionLocalProvider(
+                        LocalChatSecondLook provides review,
+                        LocalChatTurnLayout provides turnLayout,
+                    ) {
                         ChatTimeline(
-                            log.items, remember(strings) { buildChatTimelineLabels(strings) },
+                            turnLayout.items, remember(strings) { buildChatTimelineLabels(strings) },
                             Modifier.fillMaxSize().chatScrollEdges(timeline),
                             state = timeline,
                             contentPadding = contentPadding,

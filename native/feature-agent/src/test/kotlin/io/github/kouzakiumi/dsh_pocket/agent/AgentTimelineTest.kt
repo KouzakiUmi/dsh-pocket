@@ -275,6 +275,57 @@ class AgentTimelineTest {
         assertEquals(null, timeline.snapshot().composerQuestion)
     }
 
+    @Test fun onlyMatchedAgentBoundariesSettleARootTurnAndSnapshotsRemainImmutable() {
+        apply(
+            """{"type":"turn.end","turn":6}""",
+            """{"type":"turn.start","turn":7,"time":120}""",
+            """{"type":"tool.call","callId":"x","name":"read"}""",
+            """{"type":"turn.end","turn":7,"parentCallId":"x"}""",
+            """{"type":"session.status","status":"idle"}""",
+        )
+        val open = timeline.snapshot()
+        assertFalse(open.running)
+        assertEquals(null, open.turns.single().endSeq)
+        assertEquals(7, open.turns.single().turn)
+        assertEquals(120L, open.turns.single().start)
+        assertTrue((open.items.single() as ToolChatItem).seq!! > open.turns.single().startSeq)
+        apply(
+            """{"type":"assistant.delta","attemptId":"reply","delta":{"kind":"text","text":"answer"}}""",
+            """{"type":"turn.end","turn":6}""",
+        )
+        val draft = timeline.snapshot()
+        assertTrue(draft.running)
+        assertTrue((draft.items.last() as AssistantChatItem).streaming)
+        assertTrue(open.turns === draft.turns)
+        apply(
+            """{"type":"assistant.message","attemptId":"reply","blocks":[{"type":"text","text":"answer"}]}""",
+            """{"type":"turn.end","turn":7,"time":300}""",
+        )
+        val finished = timeline.snapshot()
+        val reply = finished.items.last() as AssistantChatItem
+        val turn = finished.turns.single()
+        assertEquals(7, reply.turn)
+        assertTrue(reply.seq!! < turn.endSeq!!)
+        assertEquals(300L, turn.end)
+        assertEquals("completed", turn.reason)
+        assertEquals(null, open.turns.single().endSeq)
+        apply("""{"type":"session.reset"}""")
+        assertTrue(timeline.snapshot().turns.isEmpty())
+        assertEquals("completed", finished.turns.single().reason)
+    }
+
+    @Test fun missingEndsAndUnsuccessfulTurnsNeverBecomeCompletedOnTheNextStart() {
+        apply("""{"type":"turn.start"}""")
+        for (kind in listOf("interrupted", "aborted", "error", "blocked", "other")) {
+            apply("""{"type":"turn.start"}""", """{"type":"turn.end","reason":{"kind":"$kind"}}""")
+        }
+        val turns = timeline.snapshot().turns
+        assertEquals(listOf(null, "interrupted", "aborted", "error", "blocked", "other"), turns.map { it.reason })
+        assertEquals(null, turns.first().endSeq)
+        assertEquals((1..6).toList(), turns.map { it.turn })
+        assertTrue(turns.zipWithNext().all { (a, b) -> (a.endSeq ?: a.startSeq) < b.startSeq })
+    }
+
     @Test fun deltasBecomeOneReplyThatTheFinalMessageReplaces() {
         apply(
             """{"type":"user.message","id":"m1","text":"hi"}""",
