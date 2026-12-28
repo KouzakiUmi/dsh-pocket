@@ -62,7 +62,7 @@ internal fun AgentChannelChoices(
         data = null
         error = null
         try {
-            val fresh = routes.load()
+            val fresh = routes.loadWhenReady(::active)
             if (active()) data = fresh
         } catch (cancelled: CancellationException) {
             throw cancelled

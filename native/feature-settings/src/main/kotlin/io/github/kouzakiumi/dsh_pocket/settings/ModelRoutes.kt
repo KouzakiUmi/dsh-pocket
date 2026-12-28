@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.net.URI
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.minutes
@@ -130,6 +131,10 @@ internal class ModelRoutes(
     }
 
     suspend fun load(): ChannelDirectory = directory(snapshot())
+
+    /** Initial display and explicit refresh only. A write and its verification are never replayed. */
+    suspend fun loadWhenReady(visible: () -> Boolean = { true }): ChannelDirectory =
+        readWhenReady({ current() && visible() }) { load() }
 
     private fun directory(data: JsonObject): ChannelDirectory {
         val rows = (data["channels"] as? JsonArray ?: invalid()).map { summary(it as? JsonObject ?: invalid()) }

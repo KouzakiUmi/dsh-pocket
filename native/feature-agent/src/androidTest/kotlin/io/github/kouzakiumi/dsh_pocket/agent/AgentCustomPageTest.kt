@@ -54,6 +54,7 @@ class AgentCustomPageTest {
         rule.onNodeWithText(s.agentApiKeysUses("Team")).assertExists()
         rule.onNodeWithTag("agent-key-0").assertIsSelected().performClick()
         rule.onNodeWithTag("agent-key-use").assertDoesNotExist()
+        rule.onNodeWithTag("agent-key-details").assertTextContains("api.openai.com")
         rule.onNodeWithTag("agent-key-edit").performClick()
         rule.onNodeWithTag("agent-key-form").performScrollToNode(hasTestTag("agent-key-name"))
         rule.onNodeWithTag("agent-key-name").performScrollTo().assertTextContains("Team")

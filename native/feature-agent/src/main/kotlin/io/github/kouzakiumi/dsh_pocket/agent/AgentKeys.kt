@@ -43,6 +43,10 @@ internal class AgentKeyRow(val id: String, val name: String, data: JsonObject) {
     val api = data.text("api")
     val model = data.text("model").orEmpty()
     val keyLabel = tail?.let { "API Key …$it" } ?: "API Key"
+    // Paths, query parameters and user info can carry credentials. Only identify the destination.
+    val endpointHost = runCatching { URI(url.trim()) }.getOrNull()
+        ?.takeIf { it.scheme?.lowercase() in setOf("http", "https") && it.host != null }
+        ?.let { if (it.port >= 0) "${it.host}:${it.port}" else it.host }
     val detail = listOfNotNull(keyLabel, model.split(',').map { it.trim().removeSuffix("[1m]").trim() }
         .filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { null }).joinToString(" · ")
 }

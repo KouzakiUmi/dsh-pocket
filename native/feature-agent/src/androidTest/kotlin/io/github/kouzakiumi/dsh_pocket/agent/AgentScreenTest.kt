@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -509,7 +510,7 @@ class AgentScreenTest {
     @Test fun liveInventoryUsesTheHostDirectoryAndOwnSettingsCallbacksWithoutASlashPalette() {
         val active = chat()
         val missing = AgentBackendInfo("claude", "Claude", acp = false, installed = true, auth = "missing")
-        var backend by mutableStateOf(missing)
+        var backend by mutableStateOf(missing, referentialEqualityPolicy())
         var route by mutableStateOf<String?>(strings.channelOfficial)
         compose.setContent {
             DshTheme(darkTheme = false) {
@@ -524,6 +525,9 @@ class AgentScreenTest {
         }
         val login = compose.onNodeWithTag("agent-inventory-login")
         val old = checkNotNull(login.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { backend = missing.copy() }
+        compose.runOnIdle { old() }
+        assertEquals(emptyList<String>(), recorded())
         login.performScrollTo().performClick()
         compose.onNodeWithTag("agent-settings-keys").assertDoesNotExist()
         compose.onNodeWithTag("agent-settings-channels").performScrollTo().performClick()

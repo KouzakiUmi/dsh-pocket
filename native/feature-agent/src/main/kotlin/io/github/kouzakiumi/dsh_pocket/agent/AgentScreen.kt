@@ -144,6 +144,7 @@ data class AgentControlActions(
 class AgentChannelActions(
     val backend: String, val current: () -> Boolean, val switched: () -> Unit,
     val restart: (List<AgentLiveSession>, String) -> Unit, val login: (() -> Unit)?, val dismiss: () -> Unit,
+    val manage: () -> Unit,
 )
 
 typealias AgentChannelPicker = @Composable (AgentChannelActions) -> Unit
@@ -577,18 +578,27 @@ private fun BoxWithConstraintsScope.ChatPage(
         actions.controls.onOpen()
     }
     val info = page.backends.singleOrNull { it.id == chat.backendId }
-    val routes = info?.hasSharedChannels == true && actions.channelPicker != null
     var choosingChannel by remember(chat.activity.attachment) { mutableStateOf(false) }
+    val picker = actions.channelPicker
+    val directory = actions.inventoryActions?.channelLabel
+    val manageChannels = actions.inventoryActions?.channels
+    // Only probe the directory while it is visible or needed to expose a channel-only model chip.
+    val checkDirectory = picker != null && manageChannels != null && directory != null &&
+        (controls || choosingChannel || !chat.hasModelPicker)
+    val routeLabel = if (checkDirectory) directory?.invoke() else null
+    val routes = picker != null && manageChannels != null &&
+        (if (checkDirectory) routeLabel != null else info?.hasSharedChannels == true)
+    val availableRoutes by rememberUpdatedState(routes)
+    LaunchedEffect(routes) { if (!routes) choosingChannel = false }
     fun current() = actions.ownsComposer(chat) && actions.activity.canRunCommand(chat)
     fun chooseChannel() {
-        if (!routes || !current()) return
+        if (!controls || !availableRoutes || !current()) return
         controls = false
         choosingChannel = true
     }
-    val picker = actions.channelPicker
     val chatSignIn = actions.inventoryActions?.signIn
-    if (choosingChannel && routes && picker != null) {
-        fun valid() = choosingChannel && current()
+    if (choosingChannel && routes && picker != null && manageChannels != null) {
+        fun valid() = choosingChannel && availableRoutes && current()
         picker(AgentChannelActions(chat.backendId, ::valid, switched = {
             if (valid()) {
                 choosingChannel = false
@@ -605,13 +615,18 @@ private fun BoxWithConstraintsScope.ChatPage(
                 choosingChannel = false
                 chatSignIn()
             }
-        }), dismiss = { choosingChannel = false }))
+        }), dismiss = { choosingChannel = false }, manage = {
+            if (valid()) {
+                choosingChannel = false
+                manageChannels()
+            }
+        }))
     }
     if (controls) {
         val live = page.live.singleOrNull { it.backendId == chat.backendId && it.key == chat.key }
         val name = if (live != null) live.activeChannel?.text("name")
             else chat.channelName ?: info?.activeChannel?.text("name")
-        ControlsDialog(chat, strings, actions.controls, channel = name, backend = backend,
+        ControlsDialog(chat, strings, actions.controls, channel = name ?: routeLabel, backend = backend,
             permissionsFirst = permissionsFirst,
             feedback = {
                 NoticeBar(notice, strings, actions.onDismissNotice,

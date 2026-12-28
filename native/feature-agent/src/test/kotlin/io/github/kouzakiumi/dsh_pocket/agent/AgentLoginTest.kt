@@ -20,6 +20,12 @@ class AgentLoginTest {
         assertNull(presets.initialPreset(keys.activeRow))
         assertEquals("OpenAI", presets.initialPreset(keys.rows[1])?.name)
         assertEquals("API Key …1234", keys.rows.first().detail)
+        assertEquals("api.openai.com", keys.rows.first().endpointHost)
+        assertNull(keys.rows.last().endpointHost)
+        fun host(url: String) = AgentKeyRow("a", "Team", buildJsonObject { put("baseUrl", url) }).endpointHost
+        assertEquals("example.org:8443", host("https://user:example@example.org:8443/private?token=hidden#value"))
+        assertNull(host("file:///private"))
+        assertNull(host("broken url"))
         assertEquals("API Key · first, second, third", keys.rows.last().detail)
         assertEquals("Team", agentKeyName(" Team ", "https://api.openai.com/v1", false))
         assertEquals("example.org", agentKeyName("", "https://example.org/v1", false))

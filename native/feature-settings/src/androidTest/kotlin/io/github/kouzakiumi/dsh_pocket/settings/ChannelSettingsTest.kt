@@ -42,7 +42,13 @@ class ChannelSettingsTest {
 
     @Test fun scopedPickerShowsManagementWithoutSwitchingAndConfirmsOnlyTheNamedBackend() {
         val channel = FakeAgentChannel(assigned = false)
-        val routes = ModelRoutes(channel)
+        var reads = 0
+        val routes = ModelRoutes(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                if (op == "channels" && ++reads == 1) throw DshRemoteException("agent-backends/not-ready", "starting")
+                return channel.request(op, args, timeout)
+            }
+        })
         var managed = 0
         var switched = 0
         compose.setContent {
@@ -51,6 +57,7 @@ class ChannelSettingsTest {
             }
         }
         scrollToItem("channel-choice-c1").assertIsNotSelected()
+        assertEquals(2, reads)
         scrollToItem("channel-sheet-manage").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, managed) }
         tapChoice()
