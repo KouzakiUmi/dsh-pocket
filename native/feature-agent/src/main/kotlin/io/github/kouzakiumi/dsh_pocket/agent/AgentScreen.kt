@@ -297,7 +297,7 @@ private fun Header(
 private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit, onRetry: (() -> Unit)? = null) {
     if (notice == null) return
     val text = when (notice) {
-        is AgentNotice.Failed -> notice.message.ifBlank { strings.chatReadFailed }
+        is AgentNotice.Failed -> agentHostPrompt(notice.message, strings).ifBlank { strings.chatReadFailed }
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge

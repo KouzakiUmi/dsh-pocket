@@ -125,6 +125,68 @@ class AgentTimelineTest {
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
 
+    @Test fun codexValidationWarningsAreSuppressedOnlyForNewerStableReleasesOnReplayAndLive() {
+        val drift = """{"type":"notice","key":"codex-drift","level":"warning","text":"version"}"""
+        apply("""{"type":"session.ready","backendVersion":"0.179.0"}""", drift)
+        assertTrue(timeline.snapshot().items.isEmpty())
+        apply(drift, """{"type":"notice","key":"codex-bwrap","level":"warning","text":"sandbox"}""",
+            """{"type":"notice","key":"codex-drift","level":"error","text":"failed"}""")
+        assertEquals(listOf("sandbox", "failed"), timeline.snapshot().items.filterIsInstance<NoticeChatItem>().map { it.text })
+        for (version in listOf("0.176.0", "0.177.5", "0.179.0-alpha.1", "unknown", "1.0.0")) {
+            timeline.reset()
+            apply("""{"type":"session.ready","backendVersion":"$version"}""", drift)
+            assertEquals("version", (timeline.snapshot().items.single() as NoticeChatItem).text)
+        }
+        apply("""{"type":"session.ready","backendVersion":"0.180.1"}""", """{"type":"session.reset"}""", drift)
+        assertEquals("version", (timeline.snapshot().items.single() as NoticeChatItem).text)
+    }
+
+    @Test fun stalledModelNoticeDropsTheKeyboardShortcutAndExpiresOnProgress() {
+        val stall = """{"type":"notice","key":"codex-model-stalled","level":"warning","text":"模型长时间无响应，可按 Esc 中断"}"""
+        apply("""{"type":"turn.start"}""", stall)
+        val first = timeline.snapshot().items.single() as NoticeChatItem
+        assertEquals("模型长时间无响应", first.text)
+        apply("""{"type":"notice","key":"codex-model-stalled","level":"warning","text":"Waiting; press Esc to interrupt"}""")
+        val second = timeline.snapshot().items.single() as NoticeChatItem
+        assertEquals(first.seq, second.seq)
+        assertEquals("Waiting", second.text)
+        apply("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"ok"}}""")
+        assertTrue(timeline.snapshot().items.none { it is NoticeChatItem })
+        timeline.reset()
+        apply(stall, """{"type":"turn.end","reason":{"kind":"completed"}}""", stall,
+            """{"type":"session.status","status":"idle"}""")
+        assertTrue(timeline.snapshot().items.isEmpty())
+        apply(stall.replace("warning", "error"), """{"type":"turn.start"}""")
+        assertEquals("模型长时间无响应，可按 Esc 中断", (timeline.snapshot().items.single() as NoticeChatItem).text)
+    }
+
+    @Test fun onlyAdapterPromptsAreLocalizedAndUserCommandAndToolTextAreNeverRewritten() {
+        val raw = "Claude CLI 2.1.350 is not validated with this dsh-tui (validated: 2.1.346); continuing"
+        val missing = "未安装 Claude Agent SDK：在 dsh-tui 安装目录运行 pnpm add @anthropic-ai/claude-agent-sdk@0.3.346"
+        val extra = "\nFound a local Claude Code: /opt/claude"
+        for (locale in L10nLocale.entries) {
+            val strings = L10n.of(locale)
+            val warning = agentHostPrompt(raw, strings)
+            assertTrue("2.1.350" in warning && "2.1.346" in warning && "dsh-tui" !in warning)
+            val sdk = agentHostPrompt(missing + extra, strings)
+            assertTrue("0.3.346" in sdk && "pnpm add" !in sdk && sdk.endsWith(extra))
+            assertEquals("Project dsh-tui failed", agentHostPrompt("Project dsh-tui failed", strings))
+        }
+        apply("""{"type":"notice","level":"warning","text":"$raw"}""",
+            """{"type":"user.message","id":"u","text":"$raw"}""",
+            """{"type":"user.message","source":"command-output","text":"$raw"}""",
+            """{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"$raw"}}""",
+            """{"type":"tool.call","callId":"c","name":"shell"}""",
+            """{"type":"tool.result","callId":"c","text":"$raw"}""",
+            """{"type":"turn.end","reason":{"kind":"error","message":"$missing"}}""")
+        val items = timeline.snapshot().items
+        assertEquals(listOf(agentHostPrompt(raw), raw, agentHostPrompt(missing)),
+            items.filterIsInstance<NoticeChatItem>().map { it.text })
+        assertEquals(raw, items.filterIsInstance<UserChatItem>().single().text)
+        assertEquals(raw, items.filterIsInstance<AssistantChatItem>().single().text)
+        assertEquals(raw, items.filterIsInstance<ToolChatItem>().single().resultText)
+    }
+
     @Test fun teamProjectsDirectContinuableMembersAndPreservesLegacyRosterPhases() {
         fun parse(raw: String) = checkNotNull(teamBoard("root", Json.parseToJsonElement(raw).jsonObject))
         val board = parse("""{"agentTeam":{"enabled":true,"tasks":[
