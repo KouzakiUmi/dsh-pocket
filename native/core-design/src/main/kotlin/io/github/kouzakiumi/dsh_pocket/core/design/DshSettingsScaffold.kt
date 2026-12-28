@@ -27,13 +27,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.disabled
@@ -159,7 +160,8 @@ fun DshSettingsScaffold(
                             text = title,
                             style = MaterialTheme.typography.headlineLarge,
                             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 20.dp)
-                                .semantics { heading() },
+                                .semantics { heading() }
+                                .testTag("dsh-settings-large-title"),
                         )
                     }
                     content()
@@ -384,12 +386,13 @@ fun DshSettingsSwitchRow(
         },
         modifier = modifier
             .clip(DshShapeTokens.radiusXs)
-            .semantics { toggleableState = ToggleableState(checked) },
+            .semantics(mergeDescendants = true) { toggleableState = ToggleableState(checked) },
         trailing = {
-            Switch(
+            DshSwitch(
                 checked = checked,
                 onCheckedChange = null,
                 enabled = enabled,
+                mergeWithRowSemantics = true,
             )
         },
     )

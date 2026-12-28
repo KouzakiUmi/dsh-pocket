@@ -118,6 +118,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpTransportStdio
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpUnrecognized
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpUnsupported
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpUrl
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineProviderBasicInfo
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpUrlRequired
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpUseOAuth
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
@@ -502,156 +503,173 @@ internal fun McpSettingsContent(
                             .padding(horizontal = DshSpace.gutter),
                         verticalArrangement = Arrangement.spacedBy(DshSpace.md),
                     ) {
-                        OutlinedTextField(
-                            value = draft.name,
-                            onValueChange = { next -> onUpdateDraft { it.copy(name = next) } },
-                            enabled = !isEditing,
-                            singleLine = true,
-                            label = { Text(if (isEditing) strings.mcpNameFixed else strings.mcpNameHint) },
-                            modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.NameInput),
-                        )
+                        FormGroupSection(title = strings.engineProviderBasicInfo, tag = "mcp-group-basic") {
+                            OutlinedTextField(
+                                value = draft.name,
+                                onValueChange = { next -> onUpdateDraft { it.copy(name = next) } },
+                                enabled = !isEditing,
+                                singleLine = true,
+                                label = { Text(if (isEditing) strings.mcpNameFixed else strings.mcpNameHint) },
+                                modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.NameInput),
+                            )
 
-                        Text(strings.mcpTransport, style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
-                            FilterChip(
-                                selected = draft.transport == McpTransport.StreamableHttp,
-                                onClick = { onUpdateDraft { it.copy(transport = McpTransport.StreamableHttp) } },
-                                label = { Text(strings.mcpTransportHttp) },
-                                modifier = Modifier.testTag(McpSettingsTags.TransportHttp),
-                            )
-                            FilterChip(
-                                selected = draft.transport == McpTransport.Stdio,
-                                onClick = { onUpdateDraft { it.copy(transport = McpTransport.Stdio) } },
-                                label = { Text(strings.mcpTransportStdio) },
-                                modifier = Modifier.testTag(McpSettingsTags.TransportStdio),
-                            )
+                            Text(strings.mcpTransport, style = MaterialTheme.typography.labelLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
+                                FilterChip(
+                                    selected = draft.transport == McpTransport.StreamableHttp,
+                                    onClick = { onUpdateDraft { it.copy(transport = McpTransport.StreamableHttp) } },
+                                    label = { Text(strings.mcpTransportHttp) },
+                                    modifier = Modifier.testTag(McpSettingsTags.TransportHttp),
+                                )
+                                FilterChip(
+                                    selected = draft.transport == McpTransport.Stdio,
+                                    onClick = { onUpdateDraft { it.copy(transport = McpTransport.Stdio) } },
+                                    label = { Text(strings.mcpTransportStdio) },
+                                    modifier = Modifier.testTag(McpSettingsTags.TransportStdio),
+                                )
+                            }
                         }
 
                         if (draft.transport == McpTransport.StreamableHttp) {
-                            OutlinedTextField(
-                                value = draft.url,
-                                onValueChange = { next -> onUpdateDraft { it.copy(url = next) } },
-                                singleLine = true,
-                                label = { Text(strings.mcpUrl) },
-                                modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.UrlInput),
-                            )
-                            Text(strings.mcpAuth, style = MaterialTheme.typography.labelLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
-                                FilterChip(
-                                    selected = draft.auth == McpAuthentication.None,
-                                    onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.None) } },
-                                    label = { Text(strings.mcpAuthNone) },
-                                    modifier = Modifier.testTag(McpSettingsTags.AuthNone),
-                                )
-                                FilterChip(
-                                    selected = draft.auth == McpAuthentication.Token,
-                                    onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.Token) } },
-                                    label = { Text(strings.mcpAuthToken) },
-                                    modifier = Modifier.testTag(McpSettingsTags.AuthToken),
-                                )
-                                FilterChip(
-                                    selected = draft.auth == McpAuthentication.OAuth,
-                                    onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.OAuth) } },
-                                    label = { Text(strings.mcpUseOAuth) },
-                                    modifier = Modifier.testTag(McpSettingsTags.AuthOAuth),
+                            FormGroupSection(title = null, tag = "mcp-group-remote") {
+                                OutlinedTextField(
+                                    value = draft.url,
+                                    onValueChange = { next -> onUpdateDraft { it.copy(url = next) } },
+                                    singleLine = true,
+                                    label = { Text(strings.mcpUrl) },
+                                    modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.UrlInput),
                                 )
                             }
-                            if (draft.auth == McpAuthentication.Token) {
-                                OutlinedTextField(
-                                    value = draft.token,
-                                    onValueChange = { next -> onUpdateDraft { it.copy(token = next) } },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    label = { Text(strings.mcpToken) },
-                                    placeholder = if (draft.tokenRef != null) ({ Text(strings.mcpSecretKept) }) else null,
-                                    modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.TokenInput),
-                                )
-                            } else if (draft.auth == McpAuthentication.OAuth) {
-                                OutlinedTextField(
-                                    value = draft.clientId,
-                                    onValueChange = { next -> onUpdateDraft { it.copy(clientId = next) } },
-                                    singleLine = true,
-                                    label = { Text(strings.mcpClientId) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                OutlinedTextField(
-                                    value = draft.scope,
-                                    onValueChange = { next -> onUpdateDraft { it.copy(scope = next) } },
-                                    singleLine = true,
-                                    label = { Text(strings.mcpScope) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            McpKeyValueEditor(
-                                title = strings.mcpHeaders,
-                                addLabel = strings.mcpHeaderAdd,
-                                rows = draft.headers,
-                                strings = strings,
-                                onChange = { rows -> onUpdateDraft { it.copy(headers = rows) } },
-                            )
-                        } else {
-                            Surface(
-                                shape = DshShapeTokens.radiusMd,
-                                color = dshColors.warningContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(DshSpace.md),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                                ) {
-                                    Icon(DshIcons.Warning, contentDescription = null, tint = dshColors.warning)
-                                    Text(strings.mcpCommandHelp, style = MaterialTheme.typography.bodySmall, color = dshColors.onWarningContainer)
+                            FormGroupSection(title = strings.mcpAuth, tag = "mcp-group-auth") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
+                                    FilterChip(
+                                        selected = draft.auth == McpAuthentication.None,
+                                        onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.None) } },
+                                        label = { Text(strings.mcpAuthNone) },
+                                        modifier = Modifier.testTag(McpSettingsTags.AuthNone),
+                                    )
+                                    FilterChip(
+                                        selected = draft.auth == McpAuthentication.Token,
+                                        onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.Token) } },
+                                        label = { Text(strings.mcpAuthToken) },
+                                        modifier = Modifier.testTag(McpSettingsTags.AuthToken),
+                                    )
+                                    FilterChip(
+                                        selected = draft.auth == McpAuthentication.OAuth,
+                                        onClick = { onUpdateDraft { it.copy(auth = McpAuthentication.OAuth) } },
+                                        label = { Text(strings.mcpUseOAuth) },
+                                        modifier = Modifier.testTag(McpSettingsTags.AuthOAuth),
+                                    )
+                                }
+                                if (draft.auth == McpAuthentication.Token) {
+                                    OutlinedTextField(
+                                        value = draft.token,
+                                        onValueChange = { next -> onUpdateDraft { it.copy(token = next) } },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        label = { Text(strings.mcpToken) },
+                                        placeholder = if (draft.tokenRef != null) ({ Text(strings.mcpSecretKept) }) else null,
+                                        modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.TokenInput),
+                                    )
+                                } else if (draft.auth == McpAuthentication.OAuth) {
+                                    OutlinedTextField(
+                                        value = draft.clientId,
+                                        onValueChange = { next -> onUpdateDraft { it.copy(clientId = next) } },
+                                        singleLine = true,
+                                        label = { Text(strings.mcpClientId) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = draft.scope,
+                                        onValueChange = { next -> onUpdateDraft { it.copy(scope = next) } },
+                                        singleLine = true,
+                                        label = { Text(strings.mcpScope) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
-                            OutlinedTextField(
-                                value = draft.command,
-                                onValueChange = { next -> onUpdateDraft { it.copy(command = next) } },
-                                singleLine = true,
-                                label = { Text(strings.mcpCommand) },
-                                modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.CommandInput),
-                            )
-                            OutlinedTextField(
-                                value = draft.args.joinToString("\n"),
-                                onValueChange = { raw ->
-                                    val list = if (raw.isEmpty()) emptyList() else raw.split("\n")
-                                    onUpdateDraft { it.copy(args = list) }
-                                },
-                                label = { Text(strings.mcpArgs) },
-                                placeholder = { Text(strings.mcpArgLines) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = draft.cwd,
-                                onValueChange = { next -> onUpdateDraft { it.copy(cwd = next) } },
-                                singleLine = true,
-                                label = { Text(strings.mcpCwd) },
-                                placeholder = { Text(strings.mcpCwdHint) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            McpKeyValueEditor(
-                                title = strings.mcpEnv,
-                                addLabel = strings.mcpEnvAdd,
-                                rows = draft.env,
-                                strings = strings,
-                                onChange = { rows -> onUpdateDraft { it.copy(env = rows) } },
-                            )
+                            FormGroupSection(title = null, tag = "mcp-group-headers") {
+                                McpKeyValueEditor(
+                                    title = strings.mcpHeaders,
+                                    addLabel = strings.mcpHeaderAdd,
+                                    rows = draft.headers,
+                                    strings = strings,
+                                    onChange = { rows -> onUpdateDraft { it.copy(headers = rows) } },
+                                )
+                            }
+                        } else {
+                            FormGroupSection(title = null, tag = "mcp-group-local") {
+                                Surface(
+                                    shape = DshShapeTokens.radiusMd,
+                                    color = dshColors.warningContainer,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(DshSpace.md),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                                    ) {
+                                        Icon(DshIcons.Warning, contentDescription = null, tint = dshColors.warning)
+                                        Text(strings.mcpCommandHelp, style = MaterialTheme.typography.bodySmall, color = dshColors.onWarningContainer)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = draft.command,
+                                    onValueChange = { next -> onUpdateDraft { it.copy(command = next) } },
+                                    singleLine = true,
+                                    label = { Text(strings.mcpCommand) },
+                                    modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.CommandInput),
+                                )
+                                OutlinedTextField(
+                                    value = draft.args.joinToString("\n"),
+                                    onValueChange = { raw ->
+                                        val list = if (raw.isEmpty()) emptyList() else raw.split("\n")
+                                        onUpdateDraft { it.copy(args = list) }
+                                    },
+                                    label = { Text(strings.mcpArgs) },
+                                    placeholder = { Text(strings.mcpArgLines) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = draft.cwd,
+                                    onValueChange = { next -> onUpdateDraft { it.copy(cwd = next) } },
+                                    singleLine = true,
+                                    label = { Text(strings.mcpCwd) },
+                                    placeholder = { Text(strings.mcpCwdHint) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            FormGroupSection(title = null, tag = "mcp-group-env") {
+                                McpKeyValueEditor(
+                                    title = strings.mcpEnv,
+                                    addLabel = strings.mcpEnvAdd,
+                                    rows = draft.env,
+                                    strings = strings,
+                                    onChange = { rows -> onUpdateDraft { it.copy(env = rows) } },
+                                )
+                            }
                         }
 
                         val existing = state.servers.singleOrNull { it.id == page.editingId && it.enabled }
-                        if (accounts != null && existing != null && existing.editableDraft?.auth == McpAuthentication.OAuth) {
-                            ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings,
-                                hint = true, title = strings.mcpSignIn)
-                        }
-                        if (onAdvanced != null && existing != null) {
-                            DshSettingsSection {
-                                DshSettingsRow(strings.mcpAdvanced, Modifier.testTag("mcp-advanced"),
-                                    subtitle = strings.mcpAdvancedHint, onClick = { onAdvanced(existing) },
-                                    enabled = state.acceptsRuntime(existing.name) && runtime?.busy.isNullOrEmpty())
+                        FormGroupSection(title = null, tag = "mcp-group-account") {
+                            if (accounts != null && existing != null && existing.editableDraft?.auth == McpAuthentication.OAuth) {
+                                ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings,
+                                    hint = true, title = strings.mcpSignIn)
                             }
                         }
-                        if (runtime != null && managed != null && existing != null) {
-                            McpEditorActions(runtime, managed, strings, state.acceptsRuntime(managed.name))
+                        FormGroupSection(title = null, tag = "mcp-group-advanced") {
+                            if (onAdvanced != null && existing != null) {
+                                DshSettingsSection {
+                                    DshSettingsRow(strings.mcpAdvanced, Modifier.testTag("mcp-advanced"),
+                                        subtitle = strings.mcpAdvancedHint, onClick = { onAdvanced(existing) },
+                                        enabled = state.acceptsRuntime(existing.name) && runtime?.busy.isNullOrEmpty())
+                                }
+                            }
+                        }
+                        FormGroupSection(title = null, tag = "mcp-group-probe") {
+                            if (runtime != null && managed != null && existing != null) {
+                                McpEditorActions(runtime, managed, strings, state.acceptsRuntime(managed.name))
+                            }
                         }
                         Button(
                             onClick = {

@@ -12,9 +12,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,6 +35,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 
 class DshThemeAndComponentsTest {
 
@@ -305,6 +313,29 @@ class DshThemeAndComponentsTest {
         rule.onNodeWithTag("dsh-settings-compact-title").assertDoesNotExist()
         rule.onNodeWithText("Theme pack").performScrollTo()
         rule.onNodeWithTag("dsh-settings-compact-title").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsSwitchRowExposesSingleToggleNodeAndTogglesOptimistically() {
+        var value by mutableStateOf(true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshSettingsSection {
+                    DshSettingsSwitchRow(
+                        title = "Optimistic blur",
+                        checked = value,
+                        onCheckedChange = { value = it },
+                        modifier = Modifier.testTag("flutter-switch-row"),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("flutter-switch-row").assertIsOn().assertHasClickAction()
+        // Child Switch does not publish a second merged toggle node; switch count is 1.
+        assertEquals(1, rule.onAllNodes(isToggleable()).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("flutter-switch-row").performClick()
+        rule.onNodeWithTag("flutter-switch-row").assertIsOff()
+        assertFalse(value)
     }
 
     @Test

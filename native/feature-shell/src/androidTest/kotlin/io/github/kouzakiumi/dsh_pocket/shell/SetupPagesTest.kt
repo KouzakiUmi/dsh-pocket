@@ -26,6 +26,14 @@ import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performScrollTo
 
 class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
@@ -534,5 +542,58 @@ class SetupPagesTest {
             }
         }
         compose.onNodeWithText(strings.iconShortcutRow).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun engineHeroShowsVersionsStatsAndRunningCapsulesWithoutCollidingWithActionRows() {
+        val host = object : EngineSettingsHost {
+            override fun read() = EngineReport(
+                "running", "arm64-v8a", "1.2.3", "1.2.3", false, true, false,
+                dshVersion = "0.2.1", nodeVersion = "22.11.0", endpointAuthority = "127.0.0.1:3080",
+            )
+            override fun observe(onChange: () -> Unit): () -> Unit = {}
+            override fun automaticSafeMode(enabled: Boolean) = Unit
+            override suspend fun perform(action: EngineAction, expected: EngineReport) = Unit
+        }
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(host, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-hero").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("engine-hero").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("engine-hero-title").assertTextEquals(strings.phoneEngineLocal)
+        compose.onNodeWithText("v0.2.1").assertExists()
+        compose.onNodeWithText("v22.11.0").assertExists()
+        compose.onNodeWithTag("engine-hero-dsh").assertExists()
+        compose.onNodeWithTag("engine-hero-node").assertExists()
+        compose.onNodeWithTag("engine-capsule-start").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("engine-capsule-stop").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("engine-capsule-restart").performScrollTo().assertIsNotEnabled()
+        // Existing action row still keeps its own distinct testTag (running exposes STOP row).
+        compose.onNodeWithTag("engine-stop").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+    }
+
+    @Test fun engineDownStartCapsuleRunsStartCommandBesideExistingStartRow() {
+        val performed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val host = object : EngineSettingsHost {
+            override fun read() = EngineReport(
+                "installed", "arm64-v8a", "1.0.0", "1.0.0", false, true, false,
+                dshVersion = "0.2.1-rc.2", nodeVersion = null,
+            )
+            override fun observe(onChange: () -> Unit): () -> Unit = {}
+            override fun automaticSafeMode(enabled: Boolean) = Unit
+            override suspend fun perform(action: EngineAction, expected: EngineReport) {
+                performed.add(action.name)
+            }
+        }
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(host, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-hero").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("v0.2.1-rc.2").assertExists()
+        compose.onNodeWithText("—").assertExists()
+        compose.onNodeWithTag("engine-start").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("engine-capsule-start").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000L) { performed.contains("START") }
+        assertEquals(listOf("START"), performed.toList())
     }
 }

@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -154,318 +155,329 @@ internal fun ChannelSettingsForm(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (old == null && routes.canImport) {
-                    TextButton(
-                        enabled = !busy && !fetchingModels && !probing,
-                        modifier = Modifier.testTag("channel-import"),
-                        onClick = { importing = true },
-                    ) { Text(strings.dshCredentialImport) }
-                    credential?.let { ref ->
-                        Text(ref)
+                FormGroupSection(title = strings.engineProviderBasicInfo, tag = "channel-group-basic") {
+                    if (old == null && routes.canImport) {
                         TextButton(
-                            enabled = !busy, modifier = Modifier.testTag("channel-import-clear"),
-                            onClick = { credential = null; staged = emptySet(); sourceChanged() },
-                        ) { Text(strings.commonClear) }
+                            enabled = !busy && !fetchingModels && !probing,
+                            modifier = Modifier.testTag("channel-import"),
+                            onClick = { importing = true },
+                        ) { Text(strings.dshCredentialImport) }
+                        credential?.let { ref ->
+                            Text(ref)
+                            TextButton(
+                                enabled = !busy, modifier = Modifier.testTag("channel-import-clear"),
+                                onClick = { credential = null; staged = emptySet(); sourceChanged() },
+                            ) { Text(strings.commonClear) }
+                        }
                     }
-                }
-                Text(strings.channelPreset, style = MaterialTheme.typography.labelLarge)
-                Text(strings.channelPresetHint, style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (channelPresets + listOf(null)).forEach { choice ->
-                        FilterChip(
-                            selected = choice == preset,
-                            enabled = !busy && old?.hasPrivateOptions != true,
-                            label = { Text(choice?.name ?: strings.agentApiKeyCustom) },
-                            modifier = Modifier.testTag("channel-preset-${choice?.id ?: "custom"}"),
-                            onClick = { applyPreset(choice) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth().testTag("channel-name"),
-                    enabled = !busy,
-                    label = { Text(strings.commonName) },
-                    singleLine = true,
-                )
-                if (old?.hasPrivateOptions == true) {
-                    Text(strings.channelEndpoints + " · " + strings.pluginConfigReadOnly)
-                }
-                for (protocol in CHANNEL_PROTOCOLS) {
-                    OutlinedTextField(
-                        value = endpoints[protocol].orEmpty(),
-                        onValueChange = { input ->
-                            endpoints = if (input.isBlank()) {
-                                endpoints - protocol
-                            } else {
-                                endpoints + (protocol to input.trim())
-                            }
-                            sourceChanged()
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("channel-endpoint-$protocol"),
-                        enabled = !busy && old?.hasPrivateOptions != true,
-                        label = { Text(strings.channelEndpointOf(protocol)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        singleLine = true,
-                    )
-                    if (protocol == "gemini" && endpoints[protocol].isNullOrBlank()) {
-                        FilterChip(
-                            selected = protocol in endpoints,
-                            enabled = !busy && old?.hasPrivateOptions != true,
-                            onClick = {
-                                endpoints = if (protocol in endpoints) endpoints - protocol
-                                    else endpoints + (protocol to "")
-                                sourceChanged()
-                            },
-                            label = { Text("Gemini · " + strings.modelChannelOfficial) },
-                            modifier = Modifier.testTag("channel-gemini-official"),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = models,
-                    onValueChange = {
-                        models = it
-                        modelChanged()
-                        modelsError = null
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("channel-models"),
-                    enabled = !busy,
-                    label = { Text(strings.agentEndpointModels) },
-                    supportingText = {
-                        Text(if (parsedModels.size > 1) strings.modelChannelModelsDefaultHint else strings.channelModelsHint)
-                    },
-                    minLines = 2,
-                )
-                if (parsedModels.isEmpty()) {
-                    Text(strings.channelModelsEmpty, style = MaterialTheme.typography.bodySmall)
-                } else {
+                    Text(strings.channelPreset, style = MaterialTheme.typography.labelLarge)
+                    Text(strings.channelPresetHint, style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        parsedModels.forEachIndexed { index, id ->
+                        (channelPresets + listOf(null)).forEach { choice ->
                             FilterChip(
-                                selected = index == 0,
-                                enabled = !busy,
-                                modifier = Modifier.testTag("channel-default-$index"),
-                                onClick = {
-                                    models = (listOf(id) + (parsedModels - id)).joinToString("\n")
-                                    modelChanged()
-                                },
-                                label = { Text(id) },
+                                selected = choice == preset,
+                                enabled = !busy && old?.hasPrivateOptions != true,
+                                label = { Text(choice?.name ?: strings.agentApiKeyCustom) },
+                                modifier = Modifier.testTag("channel-preset-${choice?.id ?: "custom"}"),
+                                onClick = { applyPreset(choice) },
                             )
                         }
                     }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth().testTag("channel-name"),
+                        enabled = !busy,
+                        label = { Text(strings.commonName) },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { if (it.length <= 500) note = it },
+                        modifier = Modifier.fillMaxWidth().testTag("channel-note"),
+                        enabled = !busy,
+                        label = { Text(strings.channelNote) },
+                        placeholder = { Text(strings.channelNoteHint) },
+                    )
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    if (parsedModels.isNotEmpty() || listed != null) {
-                        TextButton(
-                            onClick = { picking = true },
-                            enabled = !fetchingModels && !busy && !probing,
-                            modifier = Modifier.testTag("channel-choose"),
-                        ) { Text(strings.modelChannelModelsChoose) }
+                FormGroupSection(title = strings.channelEndpoints, tag = "channel-group-endpoints") {
+                    if (old?.hasPrivateOptions == true) {
+                        Text(strings.channelEndpoints + " · " + strings.pluginConfigReadOnly)
                     }
+                    for (protocol in CHANNEL_PROTOCOLS) {
+                        OutlinedTextField(
+                            value = endpoints[protocol].orEmpty(),
+                            onValueChange = { input ->
+                                endpoints = if (input.isBlank()) {
+                                    endpoints - protocol
+                                } else {
+                                    endpoints + (protocol to input.trim())
+                                }
+                                sourceChanged()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("channel-endpoint-$protocol"),
+                            enabled = !busy && old?.hasPrivateOptions != true,
+                            label = { Text(strings.channelEndpointOf(protocol)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            singleLine = true,
+                        )
+                        if (protocol == "gemini" && endpoints[protocol].isNullOrBlank()) {
+                            FilterChip(
+                                selected = protocol in endpoints,
+                                enabled = !busy && old?.hasPrivateOptions != true,
+                                onClick = {
+                                    endpoints = if (protocol in endpoints) endpoints - protocol
+                                        else endpoints + (protocol to "")
+                                    sourceChanged()
+                                },
+                                label = { Text("Gemini · " + strings.modelChannelOfficial) },
+                                modifier = Modifier.testTag("channel-gemini-official"),
+                            )
+                        }
+                    }
+                    if (credential == null) OutlinedTextField(
+                        value = secret,
+                        onValueChange = {
+                            secret = it
+                            sourceChanged()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("channel-secret"),
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        label = { Text(strings.agentAccountViaKey) },
+                        supportingText = {
+                            Text(
+                                when {
+                                    old != null && !old.hasKey -> strings.channelKeyLost
+                                    old != null && endpoints != old.endpoints -> strings.agentApiKeyMissing
+                                    else -> strings.agentApiKeyStaysOnHost
+                                },
+                            )
+                        },
+                    )
+                }
+                FormGroupSection(title = null, tag = "channel-group-models") {
+                    OutlinedTextField(
+                        value = models,
+                        onValueChange = {
+                            models = it
+                            modelChanged()
+                            modelsError = null
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("channel-models"),
+                        enabled = !busy,
+                        label = { Text(strings.agentEndpointModels) },
+                        supportingText = {
+                            Text(if (parsedModels.size > 1) strings.modelChannelModelsDefaultHint else strings.channelModelsHint)
+                        },
+                        minLines = 2,
+                    )
+                    if (parsedModels.isEmpty()) {
+                        Text(strings.channelModelsEmpty, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            parsedModels.forEachIndexed { index, id ->
+                                FilterChip(
+                                    selected = index == 0,
+                                    enabled = !busy,
+                                    modifier = Modifier.testTag("channel-default-$index"),
+                                    onClick = {
+                                        models = (listOf(id) + (parsedModels - id)).joinToString("\n")
+                                        modelChanged()
+                                    },
+                                    label = { Text(id) },
+                                )
+                            }
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        if (parsedModels.isNotEmpty() || listed != null) {
+                            TextButton(
+                                onClick = { picking = true },
+                                enabled = !fetchingModels && !busy && !probing,
+                                modifier = Modifier.testTag("channel-choose"),
+                            ) { Text(strings.modelChannelModelsChoose) }
+                        }
+                        TextButton(
+                            modifier = Modifier.testTag("channel-fetch"),
+                            enabled = !busy && !fetchingModels && !probing && credential == null,
+                            onClick = {
+                                if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
+                                    modelsError = strings.channelNeedsAddressAndKey
+                                    return@TextButton
+                                }
+                                if (fetchingModels || busy) return@TextButton
+                                fetchingModels = true
+                                modelsError = null
+                                val requestEndpoints = endpoints
+                                val requestKey = secret
+                                val requestAuth = authHeader
+                                val requestHeaders = options.headers
+                                val requestRevision = revision
+                                scope.launch {
+                                    try {
+                                        val fetched = routes.models(
+                                            old = old,
+                                            endpoints = requestEndpoints,
+                                            key = requestKey,
+                                            authHeader = requestAuth,
+                                            headers = requestHeaders,
+                                        )
+                                        ensureActive()
+                                        if (revision == requestRevision) {
+                                            listed = fetched
+                                            picking = true
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        // Never display a provider response or a URL that could contain a secret.
+                                        if (revision == requestRevision) {
+                                            modelsError = strings.modelChannelModelsManual(strings.channelProbeFailed)
+                                        }
+                                    } finally {
+                                        fetchingModels = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (fetchingModels) strings.commonInProgress else strings.channelModelsFetch)
+                        }
+                    }
+                    modelsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     TextButton(
-                        modifier = Modifier.testTag("channel-fetch"),
                         enabled = !busy && !fetchingModels && !probing && credential == null,
+                        modifier = Modifier.testTag("channel-probe"),
                         onClick = {
+                            if (probing || fetchingModels || busy) return@TextButton
                             if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
-                                modelsError = strings.channelNeedsAddressAndKey
+                                probe = strings.channelNeedsAddressAndKey
                                 return@TextButton
                             }
-                            if (fetchingModels || busy) return@TextButton
-                            fetchingModels = true
-                            modelsError = null
+                            val requestRevision = revision
                             val requestEndpoints = endpoints
                             val requestKey = secret
                             val requestAuth = authHeader
                             val requestHeaders = options.headers
-                            val requestRevision = revision
+                            val model = parsedModels.firstOrNull() ?: mapping.slots["default"]
+                            probing = true
                             scope.launch {
                                 try {
-                                    val fetched = routes.models(
-                                        old = old,
-                                        endpoints = requestEndpoints,
-                                        key = requestKey,
-                                        authHeader = requestAuth,
-                                        headers = requestHeaders,
-                                    )
+                                    val result = routes.probe(old, requestEndpoints, requestKey, requestAuth, model, requestHeaders)
                                     ensureActive()
-                                    if (revision == requestRevision) {
-                                        listed = fetched
-                                        picking = true
-                                    }
+                                    if (revision == requestRevision) probe = result.description(strings)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
-                                    // Never display a provider response or a URL that could contain a secret.
-                                    if (revision == requestRevision) {
-                                        modelsError = strings.modelChannelModelsManual(strings.channelProbeFailed)
-                                    }
+                                    if (revision == requestRevision) probe = strings.channelProbeFailed
                                 } finally {
-                                    fetchingModels = false
+                                    probing = false
                                 }
                             }
                         },
+                    ) { Text(strings.channelProbeTitle) }
+                    Text(
+                        if (probing) strings.channelProbing else probe ?: strings.channelProbeIdle,
+                        modifier = Modifier.testTag("channel-probe-result"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                FormGroupSection(title = strings.channelAdvanced, tag = "channel-group-advanced") {
+                    Text(strings.channelTransport, style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(if (fetchingModels) strings.commonInProgress else strings.channelModelsFetch)
-                    }
-                }
-                modelsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton(
-                    enabled = !busy && !fetchingModels && !probing && credential == null,
-                    modifier = Modifier.testTag("channel-probe"),
-                    onClick = {
-                        if (probing || fetchingModels || busy) return@TextButton
-                        if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
-                            probe = strings.channelNeedsAddressAndKey
-                            return@TextButton
+                        CHANNEL_TRANSPORTS.forEach { option ->
+                            FilterChip(
+                                selected = transport == option,
+                                onClick = { transport = option },
+                                enabled = !busy,
+                                label = {
+                                    Text(
+                                        if (option == "gateway") {
+                                            strings.channelTransportGateway
+                                        } else {
+                                            strings.channelTransportDirect
+                                        },
+                                    )
+                                },
+                                modifier = Modifier.testTag("channel-transport-$option"),
+                            )
                         }
-                        val requestRevision = revision
-                        val requestEndpoints = endpoints
-                        val requestKey = secret
-                        val requestAuth = authHeader
-                        val requestHeaders = options.headers
-                        val model = parsedModels.firstOrNull() ?: mapping.slots["default"]
-                        probing = true
-                        scope.launch {
-                            try {
-                                val result = routes.probe(old, requestEndpoints, requestKey, requestAuth, model, requestHeaders)
-                                ensureActive()
-                                if (revision == requestRevision) probe = result.description(strings)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                if (revision == requestRevision) probe = strings.channelProbeFailed
-                            } finally {
-                                probing = false
-                            }
+                    }
+                    Text(
+                        text = if (transport == "gateway") {
+                            strings.channelTransportGatewayHint
+                        } else {
+                            strings.channelTransportDirectHint
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(strings.channelAuthHeader, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CHANNEL_AUTH_HEADERS.forEach { option ->
+                            FilterChip(
+                                selected = authHeader == option,
+                                onClick = {
+                                    authHeader = option
+                                    sourceChanged()
+                                },
+                                enabled = !busy,
+                                label = { Text(if (option == "auto") strings.channelAuthAuto else option) },
+                                modifier = Modifier.testTag("channel-auth-$option"),
+                            )
                         }
-                    },
-                ) { Text(strings.channelProbeTitle) }
-                Text(
-                    if (probing) strings.channelProbing else probe ?: strings.channelProbeIdle,
-                    modifier = Modifier.testTag("channel-probe-result"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (credential == null) OutlinedTextField(
-                    value = secret,
-                    onValueChange = {
-                        secret = it
-                        sourceChanged()
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("channel-secret"),
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    singleLine = true,
-                    label = { Text(strings.agentAccountViaKey) },
-                    supportingText = {
-                        Text(
-                            when {
-                                old != null && !old.hasKey -> strings.channelKeyLost
-                                old != null && endpoints != old.endpoints -> strings.agentApiKeyMissing
-                                else -> strings.agentApiKeyStaysOnHost
-                            },
-                        )
-                    },
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { if (it.length <= 500) note = it },
-                    modifier = Modifier.fillMaxWidth().testTag("channel-note"),
-                    enabled = !busy,
-                    label = { Text(strings.channelNote) },
-                    placeholder = { Text(strings.channelNoteHint) },
-                )
-                Text(strings.channelAdvanced, style = MaterialTheme.typography.titleSmall)
-                Text(strings.channelTransport, style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CHANNEL_TRANSPORTS.forEach { option ->
-                        FilterChip(
-                            selected = transport == option,
-                            onClick = { transport = option },
-                            enabled = !busy,
-                            label = {
-                                Text(
-                                    if (option == "gateway") {
-                                        strings.channelTransportGateway
-                                    } else {
-                                        strings.channelTransportDirect
-                                    },
-                                )
-                            },
-                            modifier = Modifier.testTag("channel-transport-$option"),
-                        )
+                    }
+                    TextButton(
+                        enabled = !busy,
+                        onClick = { advanced = !advanced },
+                        modifier = Modifier.testTag("channel-advanced"),
+                    ) { Text(strings.channelAdvanced) }
+                    if (advanced) {
+                        Text(strings.channelAdvancedHint, style = MaterialTheme.typography.bodySmall)
+                        ChannelAdvancedMapping(strings, parsedModels, mapping, others, transport == "gateway", !busy) {
+                            if (mapping.slots["default"] != it.slots["default"]) modelChanged()
+                            mapping = it
+                        }
+                        ChannelOptionEditor(strings, true, options.headers, !busy) {
+                            options = options.copy(headers = it)
+                            sourceChanged()
+                        }
+                        ChannelOptionEditor(strings, false, options.environment, !busy) {
+                            options = options.copy(environment = it)
+                        }
                     }
                 }
-                Text(
-                    text = if (transport == "gateway") {
-                        strings.channelTransportGatewayHint
-                    } else {
-                        strings.channelTransportDirectHint
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(strings.channelAuthHeader, style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    CHANNEL_AUTH_HEADERS.forEach { option ->
-                        FilterChip(
-                            selected = authHeader == option,
-                            onClick = {
-                                authHeader = option
-                                sourceChanged()
-                            },
-                            enabled = !busy,
-                            label = { Text(if (option == "auto") strings.channelAuthAuto else option) },
-                            modifier = Modifier.testTag("channel-auth-$option"),
-                        )
+                FormGroupSection(title = null, tag = "channel-group-users") {
+                    if (old == null) {
+                        ChannelUsersEditor(strings, compatible, endpoints, transport == "gateway", staged, !busy) { staged = it }
+                        if (credential != null && selected.isEmpty()) {
+                            Text(strings.dshCredentialChooseAgents, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    if (canLink || (old?.linkedToDsh == true && routes.canLink)) {
+                        FilterChip(selected = linkDsh, enabled = !busy && (linkDsh || canLink),
+                            modifier = Modifier.testTag("channel-user-dsh"), label = { Text("DSH") },
+                            onClick = { linkDsh = !linkDsh })
+                        Text(if (requiresDshKey) strings.modelChannelDshNeedsKey else strings.modelChannelDshNote,
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                TextButton(
-                    enabled = !busy,
-                    onClick = { advanced = !advanced },
-                    modifier = Modifier.testTag("channel-advanced"),
-                ) { Text(strings.channelAdvanced) }
-                if (advanced) {
-                    Text(strings.channelAdvancedHint, style = MaterialTheme.typography.bodySmall)
-                    ChannelAdvancedMapping(strings, parsedModels, mapping, others, transport == "gateway", !busy) {
-                        if (mapping.slots["default"] != it.slots["default"]) modelChanged()
-                        mapping = it
-                    }
-                    ChannelOptionEditor(strings, true, options.headers, !busy) {
-                        options = options.copy(headers = it)
-                        sourceChanged()
-                    }
-                    ChannelOptionEditor(strings, false, options.environment, !busy) {
-                        options = options.copy(environment = it)
-                    }
+                FormGroupSection(title = null, tag = "channel-group-actions") {
+                    if (busy || fetchingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
-                if (old == null) {
-                    ChannelUsersEditor(strings, compatible, endpoints, transport == "gateway", staged, !busy) { staged = it }
-                    if (credential != null && selected.isEmpty()) {
-                        Text(strings.dshCredentialChooseAgents, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                if (canLink || (old?.linkedToDsh == true && routes.canLink)) {
-                    FilterChip(selected = linkDsh, enabled = !busy && (linkDsh || canLink),
-                        modifier = Modifier.testTag("channel-user-dsh"), label = { Text("DSH") },
-                        onClick = { linkDsh = !linkDsh })
-                    Text(if (requiresDshKey) strings.modelChannelDshNeedsKey else strings.modelChannelDshNote,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                if (busy || fetchingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         dismissButton = {

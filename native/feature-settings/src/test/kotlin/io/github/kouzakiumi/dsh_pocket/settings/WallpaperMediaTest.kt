@@ -10,6 +10,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlin.math.roundToInt
 
 class WallpaperMediaTest {
     @Test fun importedLaunchSizeRoundsUpSmallFilesAndShowsOneDecimalBelowTenMegabytes() {
@@ -59,5 +60,77 @@ class WallpaperMediaTest {
         assertEquals(0.0f, wallpaperVeilAlpha(dark = false, tone = 0f, guard = true, livePlay = true), 0.001f)
         assertEquals(0.25f, wallpaperVeilAlpha(dark = true, tone = 0.25f, guard = true, livePlay = true), 0.001f)
         assertEquals(0.30f, wallpaperVeilAlpha(dark = false, tone = 0.30f, guard = false, livePlay = false), 0.001f)
+    }
+
+    @Test fun spatialVeilProtectsDarkTextOnBrightWallpaperMoreThanDarkWallpaper() {
+        val width = 240; val height = 240; val cell = 8
+        val pixels = IntArray(width * height) { index ->
+            val x = (index % width)
+            val y = (index / width)
+            val bright = x in 80 until 160 && y in 80 until 160
+            if (bright) 0xffeeeeee.toInt() else 0xff111111.toInt()
+        }
+        val grid = wallpaperVeilAlphaGrid(
+            pixels = pixels, width = width, height = height, cellPx = cell, dark = true,
+            bound = wallpaperVeilBound(0.45, true),
+            edgeBound = wallpaperVeilBound(0.45, true),
+            topPx = 0, bottomPx = 0, veilTopArgb = 0xff1b1c1e.toInt(), veilBottomArgb = 0xff141517.toInt(),
+            user = 0.1, lift = 0.0, spread = 6,
+        )
+        val cols = width / cell
+        val brightCenter = grid[15 * cols + 15]
+        val darkCorner = grid[0]
+        assertTrue("bright cell needs real veil, got $brightCenter", brightCenter > 0.5f)
+        assertTrue("dark area not over-veiled: $darkCorner", darkCorner < 0.4f)
+        assertTrue("user floor respected: $darkCorner", darkCorner >= 0.1f - 0.002f)
+        assertTrue("dark area should stay less veiled than bright area: $darkCorner vs $brightCenter", darkCorner < brightCenter)
+        for (a in grid) assertTrue(a in 0f..1f)
+        val mask = wallpaperVeilMaskArgb(0xff1b1c1e.toInt(), 0xff141517.toInt(), grid, cols, height / cell)
+        assertEquals(grid.size, mask.size)
+        assertEquals(((brightCenter * 255f).roundToInt()).coerceIn(0, 255), (mask[15 * cols + 15] ushr 24) and 0xff)
+    }
+
+    @Test fun spatialVeilUsesStricterEdgeBoundNearBarsAndSmoothsIsolatedSpikes() {
+        val width = 320; val height = 320; val cell = 8
+        val white = IntArray(width * height) { 0xffffffff.toInt() }
+        val grid = wallpaperVeilAlphaGrid(
+            pixels = white, width = width, height = height, cellPx = cell, dark = true,
+            bound = 0.25, edgeBound = 0.06, topPx = 24, bottomPx = 24,
+            veilTopArgb = 0xff18191b.toInt(), veilBottomArgb = 0xff121315.toInt(),
+            user = 0.0, lift = 0.0, spread = 6,
+        )
+        val cols = width / cell
+        val topRowAlpha = grid[0]
+        val middleAlpha = grid[20 * cols + 20]
+        assertTrue("top edge needs stricter alpha than center: $topRowAlpha vs $middleAlpha", topRowAlpha > middleAlpha)
+
+        // Light theme inverts direction (dark wallpaper needs light veil) and smoothing removes sharp single-cell spikes.
+        val spikePixels = IntArray(64 * 64) { 0xffffffff.toInt() }.also { arr ->
+            // dark one-pixel noise block inside bright picture
+            for (y in 30 until 32) for (x in 30 until 32) arr[y * 64 + x] = 0xff000000.toInt()
+        }
+        val lightGrid = wallpaperVeilAlphaGrid(
+            pixels = spikePixels, width = 64, height = 64, cellPx = 8, dark = false,
+            bound = 0.45, edgeBound = 0.45, topPx = 0, bottomPx = 0,
+            veilTopArgb = 0xfff7f8fc.toInt(), veilBottomArgb = 0xffffffff.toInt(),
+            user = 0.0, lift = 0.0, spread = 6,
+        )
+        assertTrue(lightGrid.all { it in 0f..1f })
+        var maxStep = 0f
+        for (y in 0 until 8) for (x in 0 until 8) {
+            val a = lightGrid[y * 8 + x]
+            if (x < 7) maxStep = maxOf(maxStep, kotlin.math.abs(a - lightGrid[y * 8 + x + 1]))
+            if (y < 7) maxStep = maxOf(maxStep, kotlin.math.abs(a - lightGrid[(y + 1) * 8 + x]))
+        }
+        assertTrue("two box blurs keep adjacent cell step small, max=$maxStep", maxStep < 0.2f)
+    }
+
+    @Test fun veilBoundAndDeepenedVeilColorsFollowDarkAndLightTargets() {
+        assertTrue(wallpaperVeilBound(0.5, dark = true) < wallpaperVeilBound(0.5, dark = false))
+        val (top, bottom) = wallpaperVeilColors(dark = true, backdropTopArgb = 0xffffffff.toInt(), backdropBottomArgb = 0xfff0f0f0.toInt())
+        // Dark veil deepens toward black, so lifted luminance stays well below raw white.
+        assertTrue(top != 0xffffffff.toInt())
+        assertEquals((top ushr 24) and 0xff, 255)
+        assertEquals((bottom ushr 24) and 0xff, 255)
     }
 }

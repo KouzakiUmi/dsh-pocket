@@ -5,6 +5,9 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapMayFreeze
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapShellSystem
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineCapYes
 
 class EngineReportTest {
     @Test fun pluginRestartRequiresTheReviewedLiveNormalRunAndDoesNotRetry(): Unit = runBlocking {
@@ -236,5 +239,66 @@ class EngineReportTest {
         }
         assertTrue(ready.copy(bundled = null).actions().isEmpty())
         assertTrue(ready.copy(maintenance = true).actions().isEmpty())
+    }
+
+    @Test fun reportFromReadsVersionsEndpointProgressAndFailureKindWithoutChangingActions() {
+        val failure = mapOf("kind" to "startupFailed", "summary" to "private detail")
+        val progress = mapOf("done" to 40, "total" to 100)
+        val report = EngineReport.from(
+            mapOf(
+                "phase" to "installing", "abi" to "arm64-v8a", "installedVersion" to null, "bundledVersion" to "2.3.0",
+                "mode" to "safe", "autoSafe" to true, "rootMaintenanceEnabled" to false,
+                "dshVersion" to "0.2.1", "nodeVersion" to "v22.11.0", "baseUrl" to "http://127.0.0.1:3080/",
+                "tidyingFiles" to true, "progress" to progress, "failure" to failure,
+                "capabilities" to mapOf("shellKind" to "virtual", "shellCommands" to 42, "nodeScripts" to "worker",
+                    "marketInstall" to "supported", "backgroundPolicy" to "mayFreeze"),
+            ),
+        )
+        assertEquals("0.2.1", report.dshVersion)
+        assertEquals("v22.11.0", report.nodeVersion)
+        assertEquals("127.0.0.1:3080", report.endpointAuthority)
+        assertTrue(report.tidyingFiles)
+        assertEquals(0.4, report.progress!!, 1e-6)
+        assertEquals("startupFailed", report.failureKind)
+        assertEquals(42, report.capabilities?.shellCommands)
+        assertEquals(listOf(EngineAction.INSTALL), report.actions())
+    }
+
+    @Test fun capabilitiesRowsCoverKnownKindsAndHideUnknowns() {
+        val s = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
+        val cap = EngineCapabilities("virtual", 12, "worker", "supported", "mayFreeze")
+        val rows = cap.rows(s)
+        assertEquals(4, rows.size)
+        assertEquals(s.engineCapShellBuiltin(12L), rows[0].second)
+        assertEquals(s.engineCapYes, rows[1].second)
+        assertEquals(s.engineCapYes, rows[2].second)
+        assertEquals(s.engineCapMayFreeze, rows[3].second)
+        val system = EngineCapabilities("system", null, "none", "unsupported", "unrestricted")
+        assertEquals(s.engineCapShellSystem, system.rows(s)[0].second)
+        val unknown = EngineCapabilities("other", null, "other", "unknown", "other")
+        assertTrue(unknown.rows(s).isEmpty())
+        assertNull(EngineCapabilities.from(null))
+    }
+
+    @Test fun heroNumberUnitSplitsUnitsAndKeepsVersionsWhole() {
+        assertNull(heroNumberUnit("v0.2.1-rc.2"))
+        assertNull(heroNumberUnit("0.2.1-rc.2"))
+        assertNull(heroNumberUnit("34"))
+        assertEquals("85" to "%", heroNumberUnit("85%"))
+        assertEquals("12" to " 分钟", heroNumberUnit("12 分钟"))
+        assertEquals("1.2" to " GB", heroNumberUnit("1.2 GB"))
+    }
+
+    @Test fun ringToneAndDetailTextMapPhasesAndCapabilities() {
+        val s = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
+        assertEquals(EngineRingTone.Ok, engineRingTone(EngineReport("running", null, "1", "1", false, true, false)))
+        assertEquals(EngineRingTone.Warn, engineRingTone(EngineReport("running", null, "1", "1", true, true, false)))
+        assertEquals(EngineRingTone.Busy, engineRingTone(EngineReport("starting", null, null, "1", false, true, false)))
+        assertEquals(EngineRingTone.Idle, engineRingTone(EngineReport("installed", null, "1", "1", false, true, false)))
+        assertEquals(EngineRingTone.Error, engineRingTone(EngineReport("error", null, null, null, false, true, false)))
+        val running = EngineReport("running", null, "1", "1", false, true, false, endpointAuthority = "127.0.0.1:3080")
+        assertEquals(s.phoneEngineRunningAt("127.0.0.1:3080"), engineDetailText(running, s))
+        val installing = EngineReport("installing", null, null, "1", false, true, false, progress = 0.4)
+        assertEquals(s.phoneEngineInstallPercent(40L), engineDetailText(installing, s))
     }
 }

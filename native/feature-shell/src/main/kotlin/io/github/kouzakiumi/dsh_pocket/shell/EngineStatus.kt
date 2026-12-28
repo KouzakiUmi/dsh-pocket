@@ -1,16 +1,46 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Switch
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
+import kotlin.math.roundToInt
 
 /** Only the public handoff phase is for display. The owner and marker stay in the runtime. */
 enum class RootProgress(val wire: String) {
@@ -39,6 +69,13 @@ data class EngineReport(
     val rootProgress: RootProgress? = null,
     val generation: Int = 0,
     val files: EngineFiles = EngineFiles(),
+    val dshVersion: String? = null,
+    val nodeVersion: String? = null,
+    val endpointAuthority: String? = null,
+    val tidyingFiles: Boolean = false,
+    val progress: Double? = null,
+    val failureKind: String? = null,
+    val capabilities: EngineCapabilities? = null,
 ) {
     fun actions(): List<EngineAction> = when {
         maintenance -> emptyList()
@@ -73,7 +110,197 @@ data class EngineReport(
             rootProgress = RootProgress.entries.firstOrNull { it.wire == status["rootRestartStep"] },
             generation = status["engineGeneration"] as? Int ?: 0,
             files = EngineFiles.from(status),
+            dshVersion = status["dshVersion"] as? String,
+            nodeVersion = status["nodeVersion"] as? String,
+            endpointAuthority = (status["baseUrl"] as? String)?.let { runCatching { URI(it).authority }.getOrNull() },
+            tidyingFiles = status["tidyingFiles"] == true,
+            progress = run {
+                val raw = status["progress"]
+                when (raw) {
+                    is Number -> raw.toDouble().takeIf { it.isFinite() }
+                    is Map<*, *> -> {
+                        val done = (raw["done"] as? Number)?.toDouble()
+                        val total = (raw["total"] as? Number)?.toDouble()
+                        if (done != null && total != null && total > 0.0) (done / total).coerceIn(0.0, 1.0) else null
+                    }
+                    else -> null
+                }
+            },
+            failureKind = (status["failure"] as? Map<*, *>)?.get("kind") as? String,
+            capabilities = EngineCapabilities.from(status["capabilities"] as? Map<String, Any?>),
         )
+    }
+}
+
+/** Runtime capabilities (Flutter RuntimeCapabilities): unknown fields simply omit their row. */
+data class EngineCapabilities(
+    val shellKind: String? = null,
+    val shellCommands: Int? = null,
+    val nodeScripts: String? = null,
+    val marketInstall: String? = null,
+    val backgroundPolicy: String? = null,
+) {
+    fun rows(strings: L10n): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        when (shellKind) {
+            "virtual" -> out += strings.engineCapShell to (shellCommands?.let { strings.engineCapShellBuiltin(it.toLong()) } ?: strings.engineCapYes)
+            "system" -> out += strings.engineCapShell to strings.engineCapShellSystem
+            "none" -> out += strings.engineCapShell to strings.engineCapNone
+        }
+        when (nodeScripts) {
+            "worker", "workerRebased", "process" -> out += strings.engineCapNodeScripts to strings.engineCapYes
+            "none" -> out += strings.engineCapNodeScripts to strings.engineCapNone
+        }
+        when (marketInstall) {
+            "supported" -> out += strings.engineCapMarket to strings.engineCapYes
+            "unsupported" -> out += strings.engineCapMarket to strings.engineCapNone
+        }
+        when (backgroundPolicy) {
+            "mayFreeze" -> out += strings.engineCapBackground to strings.engineCapMayFreeze
+            "unrestricted" -> out += strings.engineCapBackground to strings.engineCapKeepsRunning
+        }
+        return out
+    }
+
+    companion object {
+        fun from(map: Map<String, Any?>?): EngineCapabilities? {
+            if (map == null) return null
+            val caps = EngineCapabilities(
+                shellKind = map["shellKind"] as? String,
+                shellCommands = (map["shellCommands"] as? Number)?.toInt(),
+                nodeScripts = map["nodeScripts"] as? String,
+                marketInstall = map["marketInstall"] as? String,
+                backgroundPolicy = map["backgroundPolicy"] as? String,
+            )
+            return caps.takeIf { it.shellKind != null || it.nodeScripts != null || it.marketInstall != null || it.backgroundPolicy != null }
+        }
+    }
+}
+
+enum class EngineRingTone { Ok, Busy, Warn, Error, Idle }
+
+internal fun engineRingTone(report: EngineReport): EngineRingTone = when (report.phase) {
+    "notInstalled" -> EngineRingTone.Idle
+    "installing", "starting" -> EngineRingTone.Busy
+    "running" -> if (report.safe) EngineRingTone.Warn else EngineRingTone.Ok
+    "stopping" -> EngineRingTone.Busy
+    "installed" -> EngineRingTone.Idle
+    "error" -> if (report.rootProgress in setOf(RootProgress.Review, RootProgress.Timeout, RootProgress.Slow)) EngineRingTone.Warn else EngineRingTone.Error
+    else -> EngineRingTone.Idle
+}
+
+internal fun engineDetailText(report: EngineReport, strings: L10n, liveProgress: Double? = null): String {
+    report.rootProgress?.let { return it.hint(strings) }
+    if (report.maintenance) return strings.fileSharingEngineLocked
+    val address = report.endpointAuthority?.takeIf { it.isNotBlank() } ?: strings.commonThisPhone
+    return when (report.phase) {
+        "running" -> if (report.safe) strings.phoneEngineSafeAt(address) else strings.phoneEngineRunningAt(address)
+        "starting" -> when {
+            report.tidyingFiles -> strings.phoneEngineTidyingFilesEllipsis
+            report.safe -> strings.phoneEngineStartingSafeEllipsis
+            else -> strings.phoneEngineStartingEllipsis
+        }
+        "stopping" -> strings.phoneEngineStoppingEllipsis
+        "installed" -> if (report.safe) strings.phoneEngineStoppedNextSafe else strings.commonStopped
+        "installing" -> (liveProgress ?: report.progress)?.let { strings.phoneEngineInstallPercent((it * 100).roundToInt().toLong()) }
+            ?: strings.phoneEngineInstallingRuntime
+        "notInstalled" -> strings.phoneEngineRuntimeNotInstalled
+        "error" -> EngineFailureKind.entries.firstOrNull { it.key == report.failureKind }?.title(strings) ?: strings.phoneEngineErrorSeeLogs
+        else -> report.statusLabel(strings)
+    }
+}
+
+private val heroNumberUnitRegex = Regex(r"^([0-9][0-9.,:]*)(\s*)([^0-9\s.,:+\-].*)$")
+
+/** Flutter PageHero HeroStat regex: versions like 0.2.1-rc.2 or prefixed v0.2.1 stay whole. */
+internal fun heroNumberUnit(value: String): Pair<String, String>? {
+    val m = heroNumberUnitRegex.find(value.trim()) ?: return null
+    return m.groupValues[1] to (m.groupValues[2] + m.groupValues[3])
+}
+
+@Composable
+private fun engineRingMotionEnabled(): Boolean =
+    runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+
+@Composable
+private fun EngineRing(tone: EngineRingTone, diameter: Dp = 56.dp, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = DshThemeTokens.colors
+    val ringColor = when (tone) {
+        EngineRingTone.Ok, EngineRingTone.Busy -> scheme.primary
+        EngineRingTone.Warn -> colors.warning
+        EngineRingTone.Error -> colors.danger
+        EngineRingTone.Idle -> scheme.outline
+    }
+    val motion = engineRingMotionEnabled() && (tone == EngineRingTone.Busy || tone == EngineRingTone.Ok)
+    val spin: Float
+    val breath: Float
+    if (motion) {
+        val transition = rememberInfiniteTransition(label = "engineRing")
+        spin = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "spin").value
+        breath = transition.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath").value
+    } else {
+        spin = 0f
+        breath = 1f
+    }
+    val strokeWidth = 2.5.dp
+    val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { strokeWidth.toPx() }
+    val iconSize = (diameter.value * 0.43f).roundToInt()
+    Box(modifier.size(diameter), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val inset = strokePx / 2f
+            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+            drawArc(
+                color = ringColor.copy(alpha = 0.16f), startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+            when (tone) {
+                EngineRingTone.Ok -> drawArc(
+                    color = ringColor.copy(alpha = breath), startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                    topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+                EngineRingTone.Busy -> rotate(spin) {
+                    drawArc(
+                        color = ringColor, startAngle = -90f, sweepAngle = 90f, useCenter = false,
+                        topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                }
+                EngineRingTone.Warn, EngineRingTone.Error -> drawArc(
+                    color = ringColor, startAngle = -90f, sweepAngle = 360f, useCenter = false,
+                    topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+                EngineRingTone.Idle -> Unit
+            }
+        }
+        DshGlyph(0xe077, size = iconSize, color = ringColor)
+    }
+}
+
+@Composable
+private fun EngineHeroStat(value: String, label: String, tag: String) {
+    val colors = DshThemeTokens.colors
+    Column(Modifier.testTag(tag), horizontalAlignment = Alignment.Start) {
+        val split = heroNumberUnit(value)
+        if (split == null) {
+            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            val figure = androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(fontFeatureSettings = "tnum"))
+                append(split.first)
+                pop()
+                pushStyle(androidx.compose.ui.text.SpanStyle(
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                    color = colors.textTertiary, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+                ))
+                append(split.second)
+                pop()
+            }
+            Text(figure, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -96,6 +323,58 @@ interface EngineSettingsHost {
     fun observe(onChange: () -> Unit): () -> Unit
     fun automaticSafeMode(enabled: Boolean)
     suspend fun perform(action: EngineAction, expected: EngineReport)
+    /** Optional capability snapshot; Android's bundled runtime has none (same as Flutter). */
+    fun readCapabilities(): EngineCapabilities? = null
+    /** Optional install progress subscription; returns an unsubscribe callback. */
+    fun observeProgress(onProgress: (Double?) -> Unit): () -> Unit = { {} }
+}
+
+@Composable
+private fun EngineActionCapsule(
+    iconCode: Int,
+    label: String,
+    enabled: Boolean,
+    primary: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tag: String,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = DshThemeTokens.isDark
+    val bg = when {
+        primary && enabled -> scheme.primary
+        primary -> scheme.primary.copy(alpha = 0.12f)
+        else -> scheme.onSurface.copy(alpha = if (dark) 0.08f else 0.06f)
+    }
+    val fg = when {
+        primary && enabled -> scheme.onPrimary
+        else -> scheme.onSurface
+    }
+    Box(
+        modifier = modifier
+            .alpha(if (enabled || busy) 1f else 0.42f)
+            .testTag(tag)
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(enabled = enabled && !busy, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = fg, strokeWidth = 2.dp)
+            } else {
+                DshGlyph(iconCode, size = 18, color = fg)
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 @Composable
@@ -117,6 +396,17 @@ internal fun EngineStatus(
     var failed by remember(host) { mutableStateOf(false) }
     var busy by remember(host) { mutableStateOf(true) }
     var dirty by remember(host) { mutableStateOf(false) }
+    var capabilities by remember(host) { mutableStateOf<EngineCapabilities?>(null) }
+    var liveProgress by remember(host) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(host, busy) {
+        if (!busy) {
+            capabilities = withContext(Dispatchers.IO) { runCatching { host.readCapabilities() }.getOrNull() }
+        }
+    }
+    androidx.lifecycle.compose.LifecycleStartEffect(host) {
+        val unsubscribe = host.observeProgress { value -> liveProgress = value }
+        onStopOrDispose { unsubscribe() }
+    }
     val identity = sessionOwner?.loginIdentity
     var pendingRepair by remember(host, identity, report) { mutableStateOf<EngineRecovery?>(null) }
     var repair by remember(host) { mutableStateOf<EngineRecovery?>(null) }
@@ -229,6 +519,7 @@ internal fun EngineStatus(
     if (pending != null && snapshot != null) {
         val label = pending.label(strings, snapshot)
         DshConfirmDialog(
+            modifier = Modifier.testTag("engine-action-confirm"),
             title = when (pending) {
                 EngineAction.STOP -> strings.phoneEngineStopTitle
                 EngineAction.NORMAL -> strings.phoneSafeLeaveTitle
@@ -258,7 +549,105 @@ internal fun EngineStatus(
         title = strings.phoneEngineTitle,
         onNavigateBack = back,
         backContentDescription = strings.commonBack,
+        showLargeTitle = false,
     ) {
+        val current = report
+        item(key = "engine-hero") {
+            if (current == null) {
+                Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
+                    if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+            } else {
+                val tone = engineRingTone(current)
+                val subtitle = engineDetailText(current, strings, liveProgress)
+                val heroTitle = strings.phoneEngineLocal
+                val heroSubColor = if (tone == EngineRingTone.Error) DshThemeTokens.colors.danger else DshThemeTokens.colors.textTertiary
+                Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 4.dp, end = 24.dp, bottom = 20.dp).testTag("engine-hero")) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        EngineRing(tone = tone)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(heroTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
+                                overflow = TextOverflow.ellipsis, color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() }.testTag("engine-hero-title"))
+                            Spacer(Modifier.height(2.dp))
+                            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = heroSubColor,
+                                maxLines = if (current.rootProgress == null) 1 else 4, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("engine-hero-subtitle"))
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        Box(Modifier.weight(1f)) {
+                            EngineHeroStat(if (current.dshVersion.isNullOrBlank()) "—" else "v${current.dshVersion}", "DSH", "engine-hero-dsh")
+                        }
+                        Box(Modifier.weight(1f)) {
+                            EngineHeroStat(if (current.nodeVersion.isNullOrBlank()) "—" else "v${current.nodeVersion}", "Node.js", "engine-hero-node")
+                        }
+                    }
+                }
+            }
+        }
+        if (current != null && !current.maintenance) item(key = "engine-capsules") {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (current.phase == "notInstalled" && current.rootProgress == null) {
+                    val canInstall = EngineAction.INSTALL in current.actions() && !busy && !failed && sessionOwner?.connecting != true
+                    EngineActionCapsule(
+                        iconCode = 0xe02d, label = EngineAction.INSTALL.label(strings, current), enabled = canInstall,
+                        primary = true, busy = busy && current.phase == "installing", onClick = { confirm = EngineAction.INSTALL },
+                        modifier = Modifier.weight(1f), tag = "engine-capsule-install",
+                    )
+                } else {
+                    val review = current.rootProgress == RootProgress.Review
+                    val down = (current.phase == "installed" || current.phase == "error") && !review && current.rootProgress != RootProgress.Timeout
+                    val startEnabled = !busy && !current.maintenance && sessionOwner?.connecting != true &&
+                        (!failed || review) && when {
+                            review -> EngineAction.RECHECK in current.actions()
+                            else -> EngineAction.START in current.actions()
+                        }
+                    val startLabel = when {
+                        review -> strings.rootRestartCheck
+                        current.phase == "error" -> strings.phoneEngineStartAgain
+                        else -> strings.phoneEngineStart
+                    }
+                    EngineActionCapsule(
+                        iconCode = 0xe0e5, label = startLabel, enabled = startEnabled, primary = down && !current.maintenance,
+                        busy = false, onClick = {
+                            if (review) { command = EngineAction.RECHECK; refresh() }
+                            else { command = EngineAction.START; refresh() }
+                        },
+                        modifier = Modifier.weight(1f), tag = "engine-capsule-start",
+                    )
+                    val cancelRestart = current.phase == "stopping" && current.rootProgress == RootProgress.Waiting
+                    val stopEnabled = !busy && !failed && when {
+                        cancelRestart && host is EngineRecoveryHost -> current.allows(EngineRecovery.CancelRestart)
+                        cancelRestart -> false
+                        else -> current.phase == "running" && EngineAction.STOP in current.actions()
+                    }
+                    EngineActionCapsule(
+                        iconCode = 0xe0e7, label = if (cancelRestart) strings.rootRestartCancel else strings.commonStop,
+                        enabled = stopEnabled, primary = false, busy = false,
+                        onClick = {
+                            when {
+                                cancelRestart -> recover(EngineRecovery.CancelRestart)
+                                current.phase == "running" -> confirm = EngineAction.STOP
+                            }
+                        },
+                        modifier = Modifier.weight(1f), tag = "engine-capsule-stop",
+                    )
+                    val restartEnabled = canRecover && !dirty && host is EngineRecoveryHost && current.allows(EngineRecovery.Restart)
+                    EngineActionCapsule(
+                        iconCode = 0xe039, label = strings.phoneEngineRestart, enabled = restartEnabled,
+                        primary = false, busy = false, onClick = { recover(EngineRecovery.Restart) },
+                        modifier = Modifier.weight(1f), tag = "engine-capsule-restart",
+                    )
+                }
+            }
+        }
         item {
             DshSettingsSection {
                 if (busy) LinearProgressIndicator()
@@ -278,6 +667,12 @@ internal fun EngineStatus(
             }
         }
         val current = report ?: return@DshSettingsScaffold
+        val capRows = (capabilities ?: current.capabilities)?.rows(strings).orEmpty()
+        if (capRows.isNotEmpty()) item(key = "engine-capabilities") {
+            DshSettingsSection(modifier = Modifier.testTag("engine-capabilities")) {
+                capRows.forEach { (label, value) -> DshSettingsValueRow(label, value) }
+            }
+        }
         item {
             DshSettingsSection(title = strings.phoneEngineRuntime) {
                 DshSettingsValueRow(strings.webEngineStatus, current.statusLabel(strings), Modifier.testTag("engine-phase"))
@@ -345,7 +740,7 @@ internal fun EngineStatus(
                 DshSettingsRow(
                     strings.phoneSafeAutoSettings, modifier = settingFocus("phoneSafeAutoSettings").testTag("engine-auto-safe"),
                     subtitle = strings.phoneSafeAutoSettingsHint,
-                    trailing = { Switch(checked = current.automatic, onCheckedChange = null, enabled = !busy) },
+                    trailing = { DshSwitch(checked = current.automatic, onCheckedChange = null, enabled = !busy, mergeWithRowSemantics = true) },
                     enabled = !busy && !failed,
                     onClick = {
                         if (!busy) {
