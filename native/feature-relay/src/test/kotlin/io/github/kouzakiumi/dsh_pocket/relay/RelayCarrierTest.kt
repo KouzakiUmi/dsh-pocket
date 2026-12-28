@@ -330,7 +330,9 @@ class RelayCarrierTest {
         val carrier = RelayCarrier(rpc, setOf(REMOTE_V3, TRANSFER), "0.2.2")
         try {
             assertFalse(carrier.supportsUplink)
-            assertFalse(carrier.allowsEndpoint("userQuestions/holdTimeout"))
+            // RC1 added a unary hold and a watch stream, without granting the whole namespace.
+            assertTrue(carrier.allowsEndpoint("userQuestions/holdTimeout"))
+            assertFalse(carrier.allowsEndpoint("userQuestions/unknown"))
             assertFalse(carrier.allowsEndpoint("workspace.upload.open"))
             assertTrue(carrier.call("session/follow") is DshRpcResult.Error)
             assertTrue(carrier.call("bogus") is DshRpcResult.Error)
@@ -338,6 +340,10 @@ class RelayCarrierTest {
             assertTrue(carrier.call("models/initializeDefaultModel") is DshRpcResult.Error)
             assertEquals("session/initializeDefaultModel", rpc.calls.single().second.str("endpoint"))
             assertEquals("harness.remote.call", rpc.calls.single().first)
+            assertTrue(carrier.call("userQuestions/holdTimeout") is DshRpcResult.Error)
+            assertEquals(listOf("session/initializeDefaultModel", "userQuestions/holdTimeout"),
+                rpc.calls.map { it.second.str("endpoint") })
+            assertTrue(rpc.calls.all { it.first == "harness.remote.call" })
             assertEquals("models/catalog", hostEndpoint("models/catalog", "0.2.3-alpha.4"))
             assertFalse(mayReplay("dsBot/call", wireObject("""{"endpoint":"memory-view","payload":{"regenerate":true}}""")))
             assertTrue(mayReplay("session/list", EMPTY))
