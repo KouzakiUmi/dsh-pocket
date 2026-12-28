@@ -2,8 +2,6 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,8 +18,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.clearText
@@ -32,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -114,7 +109,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
-import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideLink
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -381,160 +375,6 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
 private fun Loading() {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-    }
-}
-
-@Composable
-private fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        actions.hiveEntry?.let { entry -> item(key = "hive-entry") { entry() } }
-        if (state.loading) item { Loading() }
-        if (state.listFailed) {
-            item {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(strings.featuresLoadFailed, Modifier.weight(1f))
-                    TextButton(actions.onRefresh) { Text(strings.commonRetry) }
-                }
-            }
-        }
-        items(state.live, key = { "live:${it.key}" }) { session ->
-            val status = when (session.status) {
-                "running" -> strings.commonRunning
-                "requires-action" -> strings.activityWaitingApproval
-                else -> strings.agentLiveIdle
-            }
-            val backend = state.backends.firstOrNull { it.id == session.backendId }?.label ?: session.backendId
-            SessionLine(
-                title = session.title?.ifBlank { null } ?: strings.commonUntitledChat,
-                detail = "$backend · $status",
-                tag = AgentTags.live(session.key),
-                onClick = { actions.onAttach(session) },
-            )
-        }
-        actions.onChannels?.let { open ->
-            item(key = "channels") {
-                val entry = actions.channelEntry
-                if (entry != null) entry(open)
-                else DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
-                    subtitle = strings.modelChannelsSubtitle, onClick = open)
-            }
-        }
-        actions.onProviders?.let { open ->
-            item(key = "dsh") {
-                DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
-                    subtitle = strings.agentBackendDshSubtitle, onClick = open)
-            }
-        }
-        val backends = if (actions.onProviders == null) state.backends else state.backends.filterNot { it.id == "acp:dsh" }
-        if (!state.loading && !state.listFailed && backends.isEmpty() && actions.onProviders == null) {
-            item { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
-        }
-        items(backends, key = { "backend:${it.id}" }) { backend -> BackendCard(backend, strings, actions) }
-        if (!state.listFailed && !state.loading && actions.onCustom != null) item {
-            DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
-                subtitle = strings.agentCustomEntryHint, onClick = actions.onCustom)
-        }
-    }
-}
-
-@Composable
-private fun BackendCard(backend: AgentBackendInfo, strings: L10n, actions: AgentScreenActions) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(AgentTags.backend(backend.id))) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AgentMark(backend.id, backend.label)
-                Text(backend.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                actions.onBackendSettings?.let { open ->
-                    IconButton({ open(backend) }, Modifier.testTag("agent-settings-" + backend.id)) {
-                        ChatGlyph(0xe03c, strings.agentSettingsTitle)
-                    }
-                }
-            }
-            val problem = when {
-                !backend.installed && !backend.unchecked -> strings.agentBackendNotInstalled
-                backend.signInMissing -> strings.agentBackendNeedsLogin
-                else -> null
-            }
-            Text(
-                problem ?: strings.agentBackendEmptyHint(backend.label),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (backend.installed || backend.unchecked) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Some agents sign in from inside their first session.
-                    Button(
-                        { actions.onNew(backend.id) },
-                        Modifier.testTag(AgentTags.newChat(backend.id)),
-                        enabled = !backend.signInMissing || backend.loginInSession,
-                    ) { Text(strings.commonNewChat) }
-                    if (actions.onSignIn != null && backend.offerSignIn) {
-                        OutlinedButton({ actions.onSignIn.invoke(backend) }, Modifier.testTag("agent-sign-in-${backend.id}")) {
-                            Text(strings.commonSignIn)
-                        }
-                    }
-                    if (backend.resumable) {
-                        OutlinedButton(
-                            { actions.onHistory(backend.id) },
-                            Modifier.testTag(AgentTags.history(backend.id)),
-                        ) { Text(strings.agentBackendHistory) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionLine(title: String, detail: String, tag: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .testTag(tag)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            detail,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
-    val filter = actions.onFilterHistory?.takeIf { history.workspace != null }
-    if (filter != null) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(history.allFolders, { if (!history.allFolders) filter(history, true) },
-                label = { Text(strings.remoteWorkspaceAllChats) }, modifier = Modifier.testTag(AgentTags.HistoryAll))
-            FilterChip(!history.allFolders, { if (history.allFolders) filter(history, false) },
-                label = { Text(history.workspace.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.widthIn(max = 260.dp).testTag(AgentTags.HistoryWorkspace))
-        }
-    }
-    when {
-        history.loading -> Loading()
-        history.failed -> AgentReadError(strings.agentBackendHistoryFailed, strings) {
-            if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
-        }
-        history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
-        else -> LazyColumn(Modifier.fillMaxSize()) {
-            items(history.sessions, key = { it.id }) { session ->
-                SessionLine(
-                    title = session.title.ifBlank { strings.commonUntitledChat },
-                    detail = session.cwd,
-                    tag = AgentTags.saved(session.id),
-                    onClick = { actions.onResume(session, history.backendId) },
-                )
-            }
-        }
     }
 }
 
