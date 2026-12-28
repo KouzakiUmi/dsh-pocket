@@ -258,6 +258,7 @@ internal fun AgentLanePanel(
             layout.items,
             remember(strings) { buildChatTimelineLabels(strings) },
             onTool = { tool -> openAgentTool(chat, tool, actions) },
+            diffOwner = lane.ref,
             loadImage = loadImage,
         )
     }

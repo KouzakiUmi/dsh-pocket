@@ -112,10 +112,13 @@ private fun PictureMenu(
 
 @Composable
 internal fun TimelinePictureScope(owner: ChatTimelineState, loader: Any?, strings: L10n?,
-    reader: (() -> Unit)?, content: @Composable () -> Unit) {
+    reader: (() -> Unit)?, diffOwner: Any?, current: (() -> Boolean)?, content: @Composable () -> Unit) {
     val open = rememberPictureOpener(owner, loader, strings)
+    val diff = LocalDiffSelection.current ?: if (diffOwner != null && strings != null) {
+        rememberTimelineDiff(diffOwner, strings, current)
+    } else null
     val cache = remember(owner, loader, LocalChatWorkspacePictures.current) { TimelineMarkdownCache() }
-    CompositionLocalProvider(LocalChatPictures provides open, LocalChatReader provides reader,
+    CompositionLocalProvider(LocalChatPictures provides open, LocalChatReader provides reader, LocalDiffSelection provides diff,
         LocalTimelineMarkdown provides cache) { ChatTextScale(content) }
 }
 

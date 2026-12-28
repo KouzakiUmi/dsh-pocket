@@ -170,6 +170,7 @@ fun ChatTimeline(
     requestActions: ChatTimelineRequestActions? = null,
     pendingPrompts: List<ChatPendingPrompt> = emptyList(),
     pendingHandlers: ChatPendingPromptHandlers? = null,
+    diffOwner: Any? = reader?.takeIf { it.agent }?.owner,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -275,7 +276,8 @@ fun ChatTimeline(
         event != null && event.request.eventId !in attachedApprovalIds
     }.orEmpty()
     val questionRequests = requestActions?.requests?.filter { it.event is UserQuestionRequestedEvent }.orEmpty()
-    TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
+    TimelinePictureScope(state, loadImage, labels.visualStrings, openReader,
+        diffOwner = diffOwner.takeIf { onFileChange == null }, current = reader?.current) {
         TimelineDisclosureList(
             modifier = modifier, padding = contentPadding, display = display, labels = labels,
             gaps = gaps, collapse = { key, inset ->
@@ -348,7 +350,7 @@ fun ChatTimeline(
                         } else if (row.artifactEnd != null) {
                             artifacts?.render?.invoke(row.artifactEnd)
                         } else if (row.changes != null) {
-                            TimelineChanges(row.key, row.changes, labels, onFileChange)
+                            TimelineChanges(row.key, row.changes, labels, onFileChange, state)
                         } else if (summary != null) {
                             val open = row.key in expanded
                             TimelineDisclosureRow(summary, row.key, open, labels, footers[position],

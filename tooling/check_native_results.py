@@ -58,7 +58,7 @@ SUITES = {
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("DevicesPageTest", "SessionTimelineTest", "PluginControlsComposeTest", "MarketEngagementComposeTest", "VoiceCallPageTest", "VoiceScribeSettingsTest", "ShareScreenTest", "WebHomePageTest", "PullRequestPanelTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "PluginRemovalComposeTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "VoiceSpeechEditorTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest", "WallpaperSettingsTest"),
         "feature-shell": ("BotCardsTest", "HostActionCardTest", "AutomaticDiagnosticRowsTest", "BotDetailsPageTest", "SetupPagesTest", "SystemAccessPageTest", "NotificationSettingsTest", "AppearanceSettingsTest", "RemoteHostsTest", "PocketUpdateSheetTest", "AboutPageTest", "RelayWebPageTest", "ThemeStudioSheetTest",),
-        "feature-agent": ("ChildPromptScreenTest", "AgentCustomPageTest", "AgentScreenTest", "AgentActivityScreenTest"),
+        "feature-agent": ("ChildPromptScreenTest", "AgentCustomPageTest", "AgentScreenTest", "AgentActivityScreenTest", "AgentListPageTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
     }),

@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSearch
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCard
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCards
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
@@ -189,7 +191,12 @@ internal fun ControlsDialog(
     var efforts by remember(chat.activity.attachment) { mutableStateOf(false) }
     val models = remember(capabilities.models, query) {
         val term = query.trim()
-        capabilities.models.filter { term.isEmpty() || it.label.contains(term, true) || it.id.contains(term, true) }
+        val duplicates = capabilities.models.groupingBy { it.label }.eachCount()
+        capabilities.models.filter { term.isEmpty() || it.label.contains(term, true) || it.id.contains(term, true) ||
+            it.description?.contains(term, true) == true }.map { option ->
+            val subtitle = if (duplicates.getValue(option.label) > 1) option.id else option.description
+            ChatModelCard(option.id, option.label, option.description, subtitle, AgentControlTags.model(option.id))
+        }
     }
     var risky by remember(chat.draftKey, chat.activity.attachment, chat.activity.inputTurn,
         chat.timeline.composerQuestion?.ticket, capabilities, enabled, choice, showMode) {
@@ -258,9 +265,10 @@ internal fun ControlsDialog(
                         Text(strings.engineProviderNoMatchingModels, Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(models) { option ->
-                        Choice(option.label, option.description, option.id == capabilities.model, enabled,
-                            AgentControlTags.model(option.id)) { actions.onModel(option.id) }
+                    if (models.isNotEmpty()) item {
+                        ChatModelCards(models, enabled, selected = { models[it].id == capabilities.model }) {
+                            actions.onModel(models[it].id)
+                        }
                     }
                 } else {
                     item {

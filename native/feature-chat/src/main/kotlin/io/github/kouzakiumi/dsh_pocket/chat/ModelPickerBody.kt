@@ -97,7 +97,17 @@ internal fun ModelPickerBody(
             }
         } else {
             key(shown.id, visible) {
-                ModelCards(visible, index, current, selecting, enabled) { pickCard(it) }
+                val cards = remember(visible, index) {
+                    visible.map { entry ->
+                        val model = entry.model
+                        ChatModelCard(model.id, entry.label, entry.description, index.subtitle(entry),
+                            ChatModelSheetTags.modelRow(model.provider, model.id))
+                    }
+                }
+                ChatModelCards(cards, enabled,
+                    selected = { isSameModel(current, visible[it].model) },
+                    busy = { isSameModel(selecting, visible[it].model) },
+                    onPick = { pickCard(visible[it].model) })
             }
         }
         // Browsing another channel or filtering out the active card must not change the effort target.
@@ -232,10 +242,15 @@ private fun Channels(
 
 // 2.3.25 measures every title at the selected weight, including the odd last card. Long
 // catalogs scroll inside a viewport ending at a complete row, small ones scroll with the sheet.
+/** Layout is shared. The caller owns the model identity, transport and confirmation policy. */
+data class ChatModelCard(
+    val id: String, val label: String, val description: String?, val subtitle: String?, val tag: String,
+)
+
 @Composable
-private fun ModelCards(
-    entries: List<PickerModelIndex.Entry>, index: PickerModelIndex,
-    current: ModelSelection?, selecting: ModelSelection?, enabled: Boolean, onPick: (ModelInfo) -> Unit,
+fun ChatModelCards(
+    entries: List<ChatModelCard>, enabled: Boolean, selected: (Int) -> Boolean,
+    busy: (Int) -> Boolean = { false }, onPick: (Int) -> Unit,
 ) {
     val title = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.2.sp,
         fontWeight = FontWeight.SemiBold)
@@ -261,7 +276,7 @@ private fun ModelCards(
                                 constraints = Constraints(maxWidth = full))
                         }
                         val row = i / count
-                        val height = 27.dp + measured.size.height.toDp() + if (index.subtitle(item) != null) detail else 0.dp
+                        val height = 27.dp + measured.size.height.toDp() + if (item.subtitle != null) detail else 0.dp
                         if (row == heights.size) heights.add(48.dp)
                         heights[row] = maxOf(heights[row], height)
                     }
@@ -285,9 +300,8 @@ private fun ModelCards(
                 Row(Modifier.fillMaxWidth().height(heights[row]), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (i in row * columns until minOf(entries.size, row * columns + columns)) {
                         val item = entries[i]
-                        val model = item.model
-                        val selected = isSameModel(current, model)
-                        val busy = isSameModel(selecting, model) && !selected
+                        val selected = selected(i)
+                        val busy = busy(i) && !selected
                         val style = DshThemeTokens.style
                         val surfaces = DshThemeTokens.surfaces
                         val scheme = MaterialTheme.colorScheme
@@ -296,18 +310,18 @@ private fun ModelCards(
                         val base = surfaces.card.effectiveFill(surfaces.blurEnabled)
                         val tint = scheme.primary.copy(alpha = if (dark) 0.18f else 0.10f)
                         val edge = scheme.primary.copy(alpha = if (dark) 0.70f else 0.55f)
-                        Box(Modifier.weight(1f).fillMaxHeight().testTag(ChatModelSheetTags.modelRow(model.provider, model.id))
+                        Box(Modifier.weight(1f).fillMaxHeight().testTag(item.tag)
                             .clip(shape).background(if (selected) tint.compositeOver(base) else base)
                             .border(if (selected) 1.5.dp else style.borderWidth,
                                 if (selected) edge else surfaces.card.hairline, shape)
-                            .selectable(selected, enabled = enabled, role = Role.RadioButton) { onPick(model) }
+                            .selectable(selected, enabled = enabled, role = Role.RadioButton) { onPick(i) }
                             .semantics { contentDescription = listOfNotNull(item.label, item.description,
-                                model.id.takeUnless { it == item.label }).joinToString(", ") }
+                                item.id.takeUnless { it == item.label }).joinToString(", ") }
                             .padding(horizontal = 15.5.dp), contentAlignment = Alignment.CenterStart) {
                             Column {
                                 Text(item.label, style = title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                                index.subtitle(item)?.let {
+                                item.subtitle?.let {
                                     Text(it, Modifier.padding(top = 3.dp), style = body, maxLines = 1,
                                         color = DshThemeTokens.colors.textTertiary,
                                         overflow = if (it != item.description) TextOverflow.StartEllipsis else TextOverflow.Ellipsis)

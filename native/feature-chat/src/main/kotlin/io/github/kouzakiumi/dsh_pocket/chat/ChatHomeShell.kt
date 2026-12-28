@@ -59,17 +59,13 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -269,9 +265,8 @@ fun ChatHomeShell(
     agentSessions: ChatAgentDrawerSource? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val drawer = rememberChatPanelSlide(state, true, SidebarWidth, fromStart = true)
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val selection = if (engineChosenId != null) null else key(state, drawerActions) {
         val lifetime = rememberCoroutineScope()
@@ -289,18 +284,18 @@ fun ChatHomeShell(
         ChatHomeFilter.entries.firstOrNull { it.name.equals(ui.drawerFilter, true) }?.let { state.filter = it }
     }
 
-    val openDrawer: () -> Unit = remember(state, drawer, scope, focus) {
+    val openDrawer: () -> Unit = remember(state, drawer, focus) {
         {
             if (!state.sidebarPersistent) {
                 focus.clearFocus()
-                scope.launch { drawer.open() }
+                drawer.open()
             }
         }
     }
     val closeDrawer: () -> Unit = {
         if (!state.sidebarPersistent) {
             focus.clearFocus()
-            scope.launch { drawer.close() }
+            drawer.close()
         }
     }
     LaunchedEffect(state, state.closeRequested) {
@@ -418,17 +413,8 @@ fun ChatHomeShell(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value, detailOpen)
-        val drawerWidth = min(SidebarWidth, (maxWidth - 56.dp).coerceAtLeast(1.dp))
         val density = LocalDensity.current
-        val closedOffset = -with(density) { drawerWidth.roundToPx().toFloat() }
-        // Show rows on the first drag frame. targetValue can stay Closed until the
-        // finger crosses the midpoint. Fully closed drawers must expose no actions.
-        val drawerVisible by remember(drawer, closedOffset) {
-            derivedStateOf {
-                drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open ||
-                    drawer.currentOffset > closedOffset
-            }
-        }
+        val drawerVisible = drawer.visible
         SideEffect {
             state.sidebarPersistent = persistent
             state.overlayVisible = !persistent && drawerVisible
@@ -436,29 +422,13 @@ fun ChatHomeShell(
         var previousLayout by remember { mutableStateOf(persistent to density.density) }
         LaunchedEffect(persistent, density.density) {
             val layout = persistent to density.density
-            if (previousLayout != layout) drawer.snapTo(DrawerValue.Closed)
+            if (previousLayout != layout) drawer.dismiss()
             previousLayout = layout
         }
         // Keep the editor at the same composition position on both sides of the
         // breakpoint. Moving it between subcompositions can invalidate the slot table.
-        ModalNavigationDrawer(
-            drawerState = drawer,
-            gesturesEnabled = !persistent,
-            drawerContent = {
-                // Keep a measured drawer width while wide. A zero-width drawer loses
-                // its closed anchor and can reappear open when shrinking the window.
-                val style = DshThemeTokens.style
-                val radius = style.scaleRadius(28f)
-                ModalDrawerSheet(
-                    Modifier.width(drawerWidth),
-                    drawerShape = DshShapeTokens.cornerShape(0f, radius, radius, 0f, style.shapes.cornerStyle),
-                    drawerContainerColor = DshThemeTokens.surfaces.sheet.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                ) {
-                    if (!persistent && drawerVisible) sidebar()
-                }
-            },
-        ) {
-            Row(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().then(ChatPanelGesture(drawer, !persistent))) {
                 if (persistent) {
                     Surface(
                         Modifier.width(SidebarWidth).fillMaxHeight(),
@@ -477,10 +447,13 @@ fun ChatHomeShell(
                     }
                 }
             }
+            if (!persistent) ChatPanelLayer(drawer, labels.close, "session-drawer-layer", "session-drawer-panel") {
+                Box(Modifier.windowInsetsPadding(
+                    WindowInsets.systemBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),
+                )) { sidebar() }
+            }
         }
-        BackHandler(enabled = !persistent && drawer.isOpen || selection?.selected != null) {
-            if (selection?.selected != null) selection.selected = null else closeDrawer()
-        }
+        BackHandler(enabled = selection?.selected != null) { selection?.selected = null }
     }
 }
 

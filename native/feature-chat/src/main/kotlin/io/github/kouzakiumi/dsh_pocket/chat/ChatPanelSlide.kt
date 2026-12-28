@@ -38,6 +38,7 @@ private val glide = CubicBezierEasing(.32f, .72f, 0f, 1f)
 @Stable
 class ChatPanelSlide internal constructor(
     private val scope: CoroutineScope, private val animated: Boolean, internal val panelWidth: Dp,
+    internal val fromStart: Boolean,
 ) {
     private var motion: Job? = null
     var fraction by mutableFloatStateOf(0f)
@@ -62,6 +63,7 @@ class ChatPanelSlide internal constructor(
         }
     }
 
+    fun open() = settle(true)
     fun close() = settle(false)
 
     fun dismiss() {
@@ -72,6 +74,7 @@ class ChatPanelSlide internal constructor(
     internal fun gesture(enabled: Boolean, overlay: Boolean = false, clearFocus: () -> Unit): Modifier {
         if (!enabled) return Modifier
         return Modifier.pointerInput(this, enabled, overlay) {
+            val direction = if (fromStart) 1f else -1f
             val maxWidth = panelWidth.toPx()
             val gutter = 56.dp.toPx()
             awaitEachGesture {
@@ -95,7 +98,7 @@ class ChatPanelSlide internal constructor(
                         tracker.addPosition(change.uptimeMillis, change.position)
                         if (!change.pressed) {
                             if (dragging) {
-                                val speed = -tracker.calculateVelocity().x
+                                val speed = direction * tracker.calculateVelocity().x
                                 val dp = speed / density
                                 settle(chatPanelTarget(fraction, dp), if (abs(dp) >= 50f) speed / extent else 0f)
                                 change.consume()
@@ -107,13 +110,13 @@ class ChatPanelSlide internal constructor(
                             val slop = viewConfiguration.touchSlop
                             if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x) * .6f) break
                             if (abs(delta.x) <= slop) continue
-                            if (abs(delta.y) > abs(delta.x) * .6f || (delta.x > 0 && !visible)) break
+                            if (abs(delta.y) > abs(delta.x) * .6f || (delta.x * direction < 0 && !visible)) break
                             dragging = true
                             if (overlay) overlayDragging = true
                             motion?.cancel()
                             clearFocus()
                         }
-                        fraction = (fraction + (previous - change.position.x) / extent).coerceIn(0f, 1f)
+                        fraction = (fraction + direction * (change.position.x - previous) / extent).coerceIn(0f, 1f)
                         previous = change.position.x
                         change.consume()
                     }
@@ -126,11 +129,11 @@ class ChatPanelSlide internal constructor(
 }
 
 @Composable
-fun rememberChatPanelSlide(owner: Any?, enabled: Boolean, width: Dp = 360.dp): ChatPanelSlide {
+fun rememberChatPanelSlide(owner: Any?, enabled: Boolean, width: Dp = 360.dp, fromStart: Boolean = false): ChatPanelSlide {
     val animate = LocalChatPreferences.current.animations && systemMotionAllowed()
-    return key(owner, enabled, animate, width) {
+    return key(owner, enabled, animate, width, fromStart) {
         val scope = rememberCoroutineScope()
-        remember { ChatPanelSlide(scope, animate, width) }
+        remember { ChatPanelSlide(scope, animate, width, fromStart) }
     }
 }
 
@@ -160,9 +163,11 @@ fun ChatPanelLayer(
             Box(Modifier.fillMaxSize().drawBehind { drawRect(scrim.copy(alpha = scrim.alpha * slide.fraction)) }
                 .clickable(interactionSource = null, indication = null, onClickLabel = closeLabel) { slide.close() })
             val width = minOf(slide.panelWidth, (maxWidth - 56.dp).coerceAtLeast(0.dp))
-            Surface(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
-                .graphicsLayer { translationX = size.width * (1f - slide.fraction) }.testTag(panelTag),
-                shape = DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
+            val left = slide.fromStart
+            Surface(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).width(width).fillMaxHeight()
+                .graphicsLayer { translationX = size.width * (1f - slide.fraction) * (if (left) -1 else 1) }.testTag(panelTag),
+                shape = if (left) DshShapeTokens.cornerShape(0f, radius, radius, 0f, style.shapes.cornerStyle)
+                    else DshShapeTokens.cornerShape(radius, 0f, 0f, radius, style.shapes.cornerStyle),
                 color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
             ) {
                 content(width)

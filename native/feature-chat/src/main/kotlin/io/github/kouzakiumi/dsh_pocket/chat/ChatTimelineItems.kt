@@ -53,6 +53,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -591,7 +592,7 @@ private fun ToolMessage(
             }
             if (replies.isNotEmpty()) QuestionReceipt(replies, labels)
             if (!groupedEdit && changes.isNotEmpty()) {
-                FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
+                FileChangeCard(itemKey, changes, labels, onFileChange, timeline)
             }
             if (expanded && inlineCard != null) {
                 inlineCard.content()
@@ -781,84 +782,106 @@ internal fun FileChangeCard(
     changes: List<ChatFileChange>,
     labels: ChatTimelineLabels,
     onFileChange: ((ChatFileChange) -> Unit)?,
+    timeline: ChatTimelineState? = null,
 ) {
+    if (changes.isEmpty()) return
     val colors = DshThemeTokens.colors
+    val surfaces = DshThemeTokens.surfaces
+    val s = labels.visualStrings
+    val select = LocalDiffSelection.current
+    val canOpen = onFileChange != null || select != null
+    val group = changes.size > 1
+    // Bound the preview even in a transcript without a pager. A manual choice survives a live update.
+    var disclosure by rememberSaveable(itemKey) { mutableStateOf<Boolean?>(null) }
+    val expanded = !group || (disclosure ?: (changes.size <= 5))
+    val totals = remember(changes) {
+        if (changes.size > 1 && changes.all { file -> file.added != null && file.removed != null &&
+            file.hunks.isNotEmpty() && file.hunks.none { it.limited } }) {
+            changes.sumOf { it.added!!.toLong() } to changes.sumOf { it.removed!!.toLong() }
+        } else null
+    }
+    fun open(index: Int) {
+        if (select != null) select(ChatDiffSelection(changes, index)) else onFileChange?.invoke(changes[index])
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = DshShapeTokens.radiusLg,
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val s = labels.visualStrings
-            val select = LocalDiffSelection.current
-            val canOpen = onFileChange != null || select != null
-            fun open(index: Int) {
-                if (select != null) select(ChatDiffSelection(changes, index)) else onFileChange?.invoke(changes[index])
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = s?.chatChangedFiles(changes.size.toLong()) ?: labels.changedFiles,
+        Column {
+            val toggle = if (!group) Modifier else Modifier
+                .testTag("$TIMELINE_ITEM_TAG-$itemKey-changes-toggle")
+                .clickable(onClickLabel = if (expanded) labels.collapse else labels.expand) {
+                    if (!expanded) timeline?.holdExpansion()
+                    disclosure = !expanded
+                }
+            Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (group) 48.dp else 36.dp)
+                .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChatGlyph(0xe091, size = 17, color = colors.textTertiary)
+                Text(s?.chatChangedFiles(changes.size.toLong()) ?: labels.changedFiles,
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                if (changes.size > 1 && changes.all { it.added != null && it.removed != null &&
-                    it.hunks.isNotEmpty() && it.hunks.none { hunk -> hunk.limited } }) {
-                    Text("+" + changes.sumOf { it.added!!.toLong() }, color = colors.success,
-                        style = MaterialTheme.typography.labelMedium)
-                    Text(" -" + changes.sumOf { it.removed!!.toLong() }, color = colors.danger,
-                        style = MaterialTheme.typography.labelMedium)
+                if (totals != null) {
+                    Text("+" + totals.first, color = colors.diffAddFg, style = MaterialTheme.typography.labelMedium)
+                    Text("−" + totals.second, color = colors.diffDelFg, style = MaterialTheme.typography.labelMedium)
                 }
+                if (group) Icon(DshIcons.ChevronRight, null, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
+                    tint = colors.textTertiary)
             }
-            // The footer opens the complete pager at file zero, including rows not shown here.
-            val shown = if (select == null) changes else changes.take(3)
+            if (!expanded) return@Column
+            var limit by rememberSaveable(itemKey) { androidx.compose.runtime.mutableIntStateOf(3) }
+            val shown = changes.take(if (select == null) limit else 3)
             shown.forEachIndexed { index, change ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = canOpen) { open(index) }
-                        .testTag("$TIMELINE_ITEM_TAG-$itemKey-file-$index-${change.path.hashCode()}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = DshIcons.ChevronRight,
-                        contentDescription = labels.attachment,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                val path = change.path.replace('\\', '/')
+                val name = path.substringAfterLast('/').ifBlank { change.path }
+                val dir = path.substringBeforeLast('/', "")
+                val operation = when {
+                    change.created -> labels.created
+                    change.deleted -> labels.deleted
+                    else -> labels.modified
+                }
+                val context = androidx.compose.ui.platform.LocalContext.current
+                @Suppress("DEPRECATION")
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                val action = if (!canOpen) Modifier else Modifier.combinedClickable(
+                    onClick = { open(index) }, onLongClickLabel = s?.activityDiffCopyPath,
+                    onLongClick = s?.let { strings -> ({
+                        val message = try {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(change.path))
+                            strings.chatPathCopied
+                        } catch (_: RuntimeException) { strings.commonFailedTryAgain }
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }) },
+                )
+                Row(Modifier.fillMaxWidth().then(action)
+                    .testTag("$TIMELINE_ITEM_TAG-$itemKey-file-$index-${change.path.hashCode()}")
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatGlyph(0xe04c, size = 16, color = colors.textTertiary)
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            text = change.path,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = when {
-                                change.created -> labels.created
-                                change.deleted -> labels.deleted
-                                else -> labels.modified
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (dir.isEmpty()) operation else "$operation · $dir",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (change.added != null || change.removed != null) {
-                        Text(
-                            text = listOfNotNull(
-                                change.added?.let { "+$it" },
-                                change.removed?.let { "-$it" },
-                            ).joinToString(" "),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                            color = if ((change.removed ?: 0) > 0) colors.warning else colors.success,
-                        )
-                    }
+                    val counts = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                    change.added?.let { Text("+$it", style = counts, color = colors.diffAddFg) }
+                    change.removed?.let { Text("−$it", style = counts, color = colors.diffDelFg) }
+                    if (canOpen) Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp), tint = colors.textTertiary)
                 }
             }
-            if (s != null && canOpen && changes.isNotEmpty()) {
-                val more = (changes.size - shown.size).toLong()
+            val more = (changes.size - shown.size).toLong()
+            if (s != null && select != null) {
                 TextButton(onClick = { open(0) }, modifier = Modifier.fillMaxWidth()
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-view-changes")
                     .semantics { contentDescription = if (more > 0) s.chatViewMoreChanges(more) else s.chatViewChanges }) {
                     Text(s.chatViewChanges)
                     if (more > 0) Text(s.chatMoreFiles(more), Modifier.padding(start = 8.dp))
+                }
+            } else if (more > 0) {
+                TextButton({ timeline?.holdExpansion(); limit += 10 }, Modifier.fillMaxWidth()) {
+                    Text(s?.chatMoreFiles(more) ?: labels.expand)
                 }
             }
         }
