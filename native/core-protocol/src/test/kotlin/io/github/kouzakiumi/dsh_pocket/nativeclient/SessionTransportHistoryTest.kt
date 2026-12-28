@@ -352,12 +352,17 @@ class SessionTransportHistoryTest {
         }
     }
 
-    @Test fun transientPageFailureRetriesButMissingHistoryStopsOnlyItsOwnWatch() {
+    @Test fun transientPageFailureRetriesButMissingHistoryStopsOnlyItsOwnWatch() = refusedHistory(legacy = true)
+
+    @Test fun anExplicitHistoryRefusalStopsWithoutConsultingTheLegacyEndpoint() = refusedHistory(legacy = false)
+
+    private fun refusedHistory(legacy: Boolean) {
         MockWebServer().use { server ->
             val initial = SessionPeer(server)
             val next = SessionPeer(server)
             server.enqueue(MockResponse().setResponseCode(429))
-            server.enqueue(MockResponse().setResponseCode(404))
+            if (legacy) server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setResponseCode(if (legacy) 404 else 400))
             val updates = LinkedBlockingQueue<Int>()
             val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
             val main = SessionWatch("main")
@@ -383,7 +388,10 @@ class SessionTransportHistoryTest {
                 assertEquals(1, main.transcript.cursor)
                 next.snapshot(neighbour, 9)
                 assertEquals(9, updates.poll(5, TimeUnit.SECONDS))
-                assertEquals(4, server.requestCount)
+                val expected = listOf("/api/remote.mux", "/api/remote.mux", "/api/session/events", "/api/session/events") +
+                    if (legacy) listOf("/api/session/page") else emptyList()
+                assertEquals(expected, expected.map { server.takeRequest(2, TimeUnit.SECONDS)?.path })
+                assertEquals(expected.size, server.requestCount)
             }
         }
     }
