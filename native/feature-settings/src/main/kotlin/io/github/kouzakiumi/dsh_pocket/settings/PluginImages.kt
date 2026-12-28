@@ -120,7 +120,7 @@ internal fun PluginImages(node: ControlNode, drafts: PluginDrafts) {
                     val index = y * columns + x
                     val path = node.path + "." + index
                     Column(Modifier.weight(1f).testTag("plugin-image:$path")
-                        .clickable(enabled = drafts.busy[path] != true) {
+                        .clickable(enabled = (item.action == null || drafts.enabled) && drafts.busy[path] != true) {
                             if (item.action == null) preview = index else drafts.tap(path, item.action)
                         }) {
                         Picture(item, drafts, if (gallery) 320 else 1024,

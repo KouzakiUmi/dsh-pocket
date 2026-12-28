@@ -2,11 +2,16 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
@@ -115,6 +120,25 @@ internal fun PluginSeamRow(entry: PluginSeam, strings: L10n, onOpen: (PluginSeam
 }
 
 @Composable
+internal fun PluginIslandViewport(title: String, strings: L10n, onBack: () -> Unit, body: @Composable () -> Unit) {
+    // Page islands scroll inside their own viewport. A LazyColumn around the AndroidView
+    // steals vertical drags and changes the visible viewport when the title scrolls away.
+    Box(Modifier.fillMaxSize().dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Box(Modifier.height(56.dp), contentAlignment = Alignment.CenterStart) {
+                IconButton(onClick = onBack) { Icon(DshIcons.ArrowBack, strings.commonBack) }
+            }
+            Text(title, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 20.dp).semantics { heading() },
+                style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.weight(1f).fillMaxWidth().testTag("plugin-island-viewport"), contentAlignment = Alignment.Center) {
+                body()
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PluginSeamPage(
     page: PluginSeam, owner: String?, available: Boolean, host: PluginWebHost, views: PluginWebViews,
     local: Boolean, strings: L10n, live: () -> Boolean, onBack: () -> Unit, onWeb: (PluginWebPlace) -> Unit,
@@ -123,29 +147,25 @@ internal fun PluginSeamPage(
     val seats = LocalHostUiConfig.current.pluginSeats(owner)
     val mode = seats[spec.slot, spec.pkg]
     BackHandler(onBack = onBack)
-    DshSettingsScaffold(page.title, onNavigateBack = onBack, backContentDescription = strings.commonBack,
-        contentPadding = PaddingValues(0.dp)) {
-        item(key = page.id) {
-            var failed by remember(mode) { mutableStateOf(false) }
-            Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                when {
-                    !available || !live() || mode == "hidden" -> Text(strings.catalogSeatGone)
-                    failed || page.webOnly || mode == "web" -> Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        PluginIcon(28)
-                        Text(page.title, style = MaterialTheme.typography.titleMedium)
-                        if (failed) {
-                            Text(strings.pluginsIslandFailed)
-                            Button(onClick = { failed = false }) { Text(strings.commonRetry) }
-                        }
-                        OutlinedButton(onClick = { if (live()) onWeb(page.place) }) { Text(strings.commonOpenInWeb) }
-                    }
-                    else -> PluginWebFrame(host, views, null, null, local, strings, live,
-                        island = spec, onIslandFailure = { failed = true })
+    PluginIslandViewport(page.title, strings, onBack) {
+        var failed by remember(host, spec, mode) { mutableStateOf(false) }
+        when {
+            !available || !live() || mode == "hidden" -> Text(strings.catalogSeatGone)
+            failed || page.webOnly || mode == "web" -> Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PluginIcon(28)
+                Text(page.title, style = MaterialTheme.typography.titleMedium)
+                if (failed) {
+                    Text(strings.pluginsIslandFailed)
+                    Button(onClick = { failed = false }) { Text(strings.commonRetry) }
                 }
+                OutlinedButton(onClick = { if (live()) onWeb(page.place) }) { Text(strings.commonOpenInWeb) }
             }
+            else -> PluginWebFrame(host, views, null, null, local, strings, live,
+                island = spec, onIslandFailure = { failed = true })
         }
     }
 }

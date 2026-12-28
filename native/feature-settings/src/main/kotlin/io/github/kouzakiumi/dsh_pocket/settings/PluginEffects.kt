@@ -66,6 +66,27 @@ internal data class PluginEffect(
     val type: String, val text: String = "", val panel: String? = null, val data: JsonObject? = null,
 )
 
+/** Freeze the gesture at the HTTP acknowledgement, not after a picker, consent or deferred work. */
+internal class PluginAcknowledgement(sentGesture: Boolean, tapped: Long?, arrived: Long) {
+    val authorised = sentGesture && tapped != null && arrived - tapped in 0L..3_000_000_000L
+
+    suspend fun dispatch(
+        reply: JsonObject, ordinary: suspend (PluginEffect) -> Unit,
+        files: suspend (List<PluginPick>) -> Unit, media: suspend (List<PluginMediaEffect>) -> Unit,
+    ) {
+        val effects = reply["effects"].pluginEffects()
+        val done = reply.field("t") == "done"
+        for (raw in effects) raw.asPluginEffect(authorised, deferred = done)?.let { ordinary(it) }
+        if (done) return
+        val picks = effects.mapNotNull { it.pluginPick() }.distinctBy { it.request }
+        if (picks.isNotEmpty()) files(picks)
+        if (authorised) {
+            val requested = effects.mapNotNull { it.pluginMediaEffect() }
+            if (requested.isNotEmpty()) media(requested)
+        }
+    }
+}
+
 /** The callback cannot inherit a tap that opened a chooser minutes ago. */
 internal fun JsonObject.fileCallbackEffect() = asPluginEffect(gesture = true)?.takeIf {
     it.type == "patch" || it.type == "refresh" || it.type == "toast"
@@ -115,9 +136,17 @@ internal fun JsonObject.asPluginEffect(gesture: Boolean, static: Boolean = false
             if (url.scheme != "https" || url.host.isNullOrEmpty() || url.userInfo != null) return null
             PluginEffect(type, value)
         }
-        "refresh" -> PluginEffect(type, panel = short.presetString() ?: body.field("id"))
-        "patch" -> PluginEffect(type, panel = if (short == null) body.field("id") else null,
-            data = (short ?: body["data"]) as? JsonObject ?: return null)
+        "refresh", "patch" -> {
+            // An invalid explicit destination must not fall back to the invoking panel.
+            val panel = when {
+                short == null && "id" in body -> body.field("id") ?: return null
+                type == "refresh" && short != null && short.presetFlag() != true -> short.presetString() ?: return null
+                else -> null
+            }
+            if (panel != null && !pluginActionName.matches(panel)) return null
+            if (type == "refresh") PluginEffect(type, panel = panel)
+            else PluginEffect(type, panel = panel, data = (short ?: body["data"]) as? JsonObject ?: return null)
+        }
         else -> null
     }
 }

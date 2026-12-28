@@ -160,11 +160,20 @@ class PluginExtensionsTest {
         val source = ConversationPanelEntry("tools", "source", "Source", "Tools", true, true, false)
         val target = ConversationPanelEntry("tools", "target", "Target", "Tools", false, true, false)
         val catalog = ConversationPlugins(panels = listOf(source, target))
-        val effect = checkNotNull(json("""{"patch":{"count":1},"id":"target"}""").asPluginEffect(true))
+        val effect = checkNotNull(json("""{"type":"patch","id":"target","data":{"count":1}}""").asPluginEffect(true))
 
         assertEquals(target, catalog.effectPanel("tools", effect, source))
         assertNull(catalog.effectPanel("other", effect, source))
         assertEquals(source, catalog.effectPanel("tools", effect.copy(panel = null), source))
+        val refresh = checkNotNull(json("""{"type":"refresh","id":"source"}""").asPluginEffect(false))
+        assertEquals(source, catalog.effectPanel("tools", refresh, target))
+        val global = source.copy(sessionScoped = false)
+        assertEquals(global, catalog.effectPanel("tools", refresh, global))
+        assertEquals(global, catalog.effectPanel("tools", refresh, target, hasSession = false))
+        assertNull(catalog.effectPanel("tools", refresh.copy(panel = "unknown"), target))
+        assertNull(json("""{"type":"refresh","id":""}""").asPluginEffect(false))
+        assertNull(json("""{"type":"patch","id":false,"data":{}}""").asPluginEffect(false))
+        assertNull(json("""{"patch":{"count":1},"id":"target"}""").asPluginEffect(true))
     }
 
     @Test fun surfacePreferencesShareFlutterKeysAndPreserveOtherHosts() {

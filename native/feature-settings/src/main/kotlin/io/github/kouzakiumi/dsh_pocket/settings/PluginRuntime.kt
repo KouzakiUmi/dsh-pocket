@@ -13,9 +13,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -34,12 +37,16 @@ internal data class PluginHandlers(
 )
 
 internal fun ConversationPlugins?.effectPanel(
-    pkg: String, effect: PluginEffect, fallback: ConversationPanelEntry?,
+    pkg: String, effect: PluginEffect, fallback: ConversationPanelEntry?, hasSession: Boolean = true,
 ): ConversationPanelEntry? {
-    val requested = effect.panel ?: return fallback
-    return this?.let { catalog ->
-        (catalog.panels + catalog.pluginPanels).firstOrNull { it.pkg == pkg && it.id == requested }
-    }
+    val source = fallback?.takeIf { it.pkg == pkg }
+    val requested = effect.panel ?: return source
+    // A panel may also be mounted at a global placement, with the same package and id.
+    if (requested == source?.id) return source
+    if (this == null) return null
+    val candidates = (panels + pluginPanels).filter { it.pkg == pkg && it.id == requested }
+    val panel = candidates.firstOrNull { it.sessionScoped == source?.sessionScoped } ?: candidates.firstOrNull() ?: return null
+    return if (hasSession) panel else panel.copy(sessionScoped = false)
 }
 
 /** Owned by one login, chat and locale. No callbacks survive a change of owner. */
@@ -53,6 +60,7 @@ internal class PluginRuntime(
     val voice = PluginVoiceConsent(context, scope.preferenceHost)
     val media = PluginMediaRuntime(this, activity, jobs) { panes.value }
     var prompt by mutableStateOf<PluginPrompt?>(null)
+    val pending = mutableStateListOf<PluginPending>()
     var openPanel by mutableStateOf<ConversationPanelEntry?>(null)
     private val notices = mutableMapOf<String, Long>()
     private val grants = mutableSetOf<String>()
@@ -128,73 +136,78 @@ internal class PluginRuntime(
             else pluginScope(scope.session)
         val call = PluginInvocation(spec.pkg, spec.id, spec.surface, target, scope.locale,
             context = pluginContext(spec.surface, wants, draft, clip, message))
-        invoke(call, System.nanoTime(), null, ::current)
+        try {
+            invoke(call, System.nanoTime(), null, current = ::current)
+        } catch (failure: PluginFailure) {
+            if (current()) notice(strings.plugslotsIssueInvoke(strings.pluginIssue(failure.code)))
+        }
     }
 
     suspend fun invoke(
-        call: PluginInvocation, tapped: Long?, panel: ConversationPanelEntry?, current: () -> Boolean,
+        call: PluginInvocation, tapped: Long?, panel: ConversationPanelEntry?, guard: PluginPanelGuard? = null,
+        current: () -> Boolean,
     ) {
         fun fresh() = tapped != null && System.nanoTime() - tapped in 0L..3_000_000_000L
-        var authorised = false
-        var deferred = false
         val catalog = panes.value
         val foreground = media.foreground
-        val response = stream.invoke(current) { connection ->
-            authorised = fresh()
+        val job = currentCoroutineContext().job
+        fun visible() = job.isActive && current() && catalog != null &&
+            panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
+            (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
+        fun report(result: JsonObject) {
+            val issues = result.pluginIssues()
+            if (issues.isNotEmpty() && current()) notice(issues.joinToString(" · ") { strings.pluginIssue(it) })
+        }
+        suspend fun ordinary(effect: PluginEffect) {
+            currentCoroutineContext().ensureActive()
+            if (!current()) throw CancellationException()
+            apply(call.pkg, effect, panel, guard)
+        }
+        fun showPending(work: PluginPending): () -> Unit {
+            pending.add(work)
+            return { pending.remove(work) }
+        }
+        lateinit var ack: PluginAcknowledgement
+        val response = stream.invoke(current, post = { connection ->
+            val gesture = fresh()
+            val result = web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = gesture), current)
+            ack = PluginAcknowledgement(gesture, tapped, System.nanoTime())
+            result
+        }, acknowledge = { connection, result ->
+            report(result)
             val connected = stream.fileOwner(connection)
             val sameWelcome = stream.owner(connection)
-            val result = web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = authorised), current)
-            authorised = authorised && fresh()
-            deferred = result["pending"] != null
-            val effects = result["effects"].pluginEffects()
-            val job = currentCoroutineContext().job
-            fun visible() = job.isActive && current() && catalog != null &&
-                panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
-                (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
-            for (raw in effects) {
-                currentCoroutineContext().ensureActive()
-                if (!current()) throw CancellationException()
-                val effect = raw.asPluginEffect(authorised) ?: continue
-                apply(call.pkg, effect, panel)
-            }
-            // Keep this exact socket subscribed throughout the OS picker, including when the
-            // last UI observer stops in the background. A deferred or static action has no picker.
-            if (connection != null && connected()) {
-                val picks = effects.mapNotNull { it.pluginPick() }.distinctBy { it.request }
+            ack.dispatch(result, ::ordinary, files = pick@{ picks ->
+                if (connection == null || !connected()) return@pick
                 fun owner() = connected() && visible() && catalog != null && call.pkg in catalog.filePlugins
                 for ((index, pick) in picks.withIndex()) {
                     val answer = files.run(pick, ::owner, {
-                        index == 0 && authorised && fresh() && result["pending"] == null && result.field("t") != "done"
+                        index == 0 && ack.authorised && fresh()
                     }, transfer = { status, file ->
                         web.picked(scope.local, pick.request, connection, status, file) {
                             if (status == "error" || status == "cancelled") connected() && host.live() else owner()
                         }
                     }, notice = ::notice)
+                    if (answer != null && owner()) report(answer)
                     for (effect in answer?.get("effects").pluginEffects()) {
                         if (!owner()) break
-                        effect.fileCallbackEffect()?.let { apply(call.pkg, it, panel) }
+                        effect.fileCallbackEffect()?.let { ordinary(it) }
                     }
                 }
-            }
-            val caps = catalog?.media?.get(call.pkg)
-            if (authorised && caps != null && sameWelcome() && visible() && result["pending"] == null &&
-                result.field("t") != "done") {
-                val requested = effects.mapNotNull { it.pluginMediaEffect() }
-                if (requested.isNotEmpty()) media.execute(call, caps, requested, sameWelcome) {
-                    media.foreground === foreground && visible()
+            }, media = { requested ->
+                val caps = catalog?.media?.get(call.pkg)
+                if (caps != null && sameWelcome() && visible()) {
+                    media.execute(call, caps, requested, sameWelcome) { media.foreground === foreground && visible() }
                 }
-            }
-            result
-        }
-        if (deferred) for (raw in response["effects"].pluginEffects()) {
-            currentCoroutineContext().ensureActive()
-            if (!current()) return
-            val effect = raw.asPluginEffect(authorised, deferred = true) ?: continue
-            apply(call.pkg, effect, panel)
-        }
+            })
+        }, pending = ::showPending) ?: return
+        report(response)
+        ack.dispatch(response, ::ordinary, files = {}, media = {})
     }
 
-    private suspend fun apply(pkg: String, effect: PluginEffect, target: ConversationPanelEntry?) {
+    private suspend fun apply(
+        pkg: String, effect: PluginEffect, target: ConversationPanelEntry?, guard: PluginPanelGuard? = null,
+    ) {
         host.verify()
         fun route(block: (PluginHandlers) -> Unit) {
             val ui = handlers.value
@@ -218,18 +231,26 @@ internal class PluginRuntime(
             "copy" -> clipboard().setPrimaryClip(ClipData.newPlainText("", effect.text))
             "link" -> {
                 val title = strings.pluginsOpenBrowserHost(URI(effect.text).host)
-                if (ask(PluginPrompt(title, null, strings.commonOpen))) {
+                if (ask(PluginPrompt(title, null, strings.commonOpen)) && guard?.current() != false) {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(effect.text)))
                 }
             }
             "patch", "refresh" -> {
-                val resolved = effectPanel(panes.value, pkg, effect, target) ?: return
+                val resolved = panes.value.effectPanel(pkg, effect, target, scope.session.isNotBlank()) ?: return
                 listeners.keys.filter { it.pkg == pkg && it.id == resolved.id && it.sessionScoped == resolved.sessionScoped }.forEach { key ->
                     listeners[key]?.toList()?.forEach { it(effect) }
                 }
+                if (effect.type == "refresh" && resolved.key == target?.key) guard?.acceptRefresh()
             }
         }
     }
+}
+
+@Composable
+internal fun PluginPendingNotice(work: PluginPending, strings: L10n) {
+    Snackbar(modifier = Modifier.testTag("plugin-pending"), action = {
+        TextButton(onClick = work::cancel) { Text(strings.commonCancel, color = MaterialTheme.colorScheme.inversePrimary) }
+    }) { Text(work.label ?: strings.plugslotsWorking) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -273,6 +294,13 @@ internal fun rememberPluginRuntime(
     }
     SideEffect { runtime.media.revalidate() }
     PluginSelectionLauncher(runtime.files)
+    if (runtime.pending.isNotEmpty()) Popup(PluginNoticePosition, properties = PopupProperties(
+        focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false,
+    )) {
+        Column(Modifier.navigationBarsPadding().imePadding().padding(12.dp).widthIn(max = 600.dp).fillMaxWidth()) {
+            for (work in runtime.pending) key(work) { PluginPendingNotice(work, strings) }
+        }
+    }
     runtime.openPanel?.let { panel ->
         key(panel) {
             val close = { runtime.openPanel = null }

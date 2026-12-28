@@ -54,7 +54,7 @@ internal class PluginRemovalWindow(private val owner: Any) {
 }
 
 /** Route-level placement also covers nested market pages, independent of the confirmation dialog's anchor. */
-private object RemovalNoticePosition : PopupPositionProvider {
+internal object PluginNoticePosition : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
     ) = IntOffset(((windowSize.width - popupContentSize.width) / 2).coerceAtLeast(0),
@@ -104,7 +104,7 @@ internal fun PluginRemoval(
         }
     }
     if (!eligible) return
-    Popup(RemovalNoticePosition, properties = PopupProperties(
+    Popup(PluginNoticePosition, properties = PopupProperties(
         focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false,
     )) {
         Snackbar(

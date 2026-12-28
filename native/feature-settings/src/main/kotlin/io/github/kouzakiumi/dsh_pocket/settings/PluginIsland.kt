@@ -20,6 +20,12 @@ internal const val SETTINGS_SECTION = "settings.section"
 internal const val GENERAL_ITEM = "settings.general.item"
 internal val isolatedPluginPages = listOf(SIDEBAR_FOOTER, SETTINGS_TAB, DETAIL_SECTION)
 
+/** No inventory means no authenticated probe target. An empty but current table is final. */
+internal fun JsonObject.seatProbeBoot(): String? {
+    if (this["v"].presetNumber() != 1L || activePluginSlots() != null) return null
+    return field("currentRev") ?: field("bootRev") ?: if ("slots" in this || "occupancy" in this) "" else null
+}
+
 internal fun JsonObject.activePluginSlots(): JsonObject? {
     if (this["v"].presetNumber() != 1L || nested("occupancy").flag("stale") ||
         field("currentRev")?.let { it != field("bootRev") } == true) return null
@@ -43,6 +49,7 @@ internal fun CordisPlugin.island(inventory: JsonObject, seats: PluginSeats = Plu
 internal data class PluginIsland(
     val slot: String, val pkg: String, val cell: String, val session: String?, val labels: List<String> = emptyList(),
     val seats: PluginSeats = PluginSeats(), val packages: Set<String> = setOf(pkg),
+    val probeBoot: String? = null,
 ) {
     val chat get() = slot == CHAT
     val overlay get() = slot == OVERLAY
@@ -58,6 +65,8 @@ internal data class PluginIsland(
     }
 
     fun valid(inventory: JsonObject): Boolean {
+        if (probeBoot != null) return slot == "probe" && pkg.isEmpty() && cell.isEmpty() && session == null &&
+            inventory.seatProbeBoot() == probeBoot
         val slots = inventory.activePluginSlots() ?: return false
         if (chat) return seats.wholeChat(slots, packages) &&
             chatSlots.any { key -> slots.rows(key).any { !it.flag("official") && it.field("package") == pkg } }
@@ -68,6 +77,10 @@ internal data class PluginIsland(
     }
 
     fun target(): JsonObject {
+        if (probeBoot != null) {
+            require(slot == "probe" && session == null && pkg.isEmpty() && cell.isEmpty())
+            return JsonObject(emptyMap())
+        }
         require(pkg.isNotBlank() && pkg.length <= 256 && cell.length <= 512 && cell.none(Char::isISOControl))
         val scoped = slot in setOf(RIGHT_TAB, CORDIS, VIEW, CHAT)
         require(if (scoped) !session.isNullOrBlank() && session.none(Char::isISOControl) else session == null)
@@ -127,7 +140,8 @@ internal data class PluginIsland(
     }
 
     fun accepts(frame: JsonObject, load: Int) = frame["load"].presetNumber() == load.toLong() &&
-        frame.field("slot") == slot && (cell.isEmpty() || frame.field("cell") == cell)
+        frame.field("slot") == slot && (cell.isEmpty() || frame.field("cell") == cell) &&
+        (probeBoot == null || frame.flag("probe"))
 
     /** Explicit web navigation stays in the already authenticated client, without an island mask. */
     fun openTarget(): JsonObject {
@@ -154,7 +168,7 @@ internal fun ConversationWebPage.island(session: String) =
 internal class IslandAssets(context: Context, val spec: PluginIsland) {
     private fun read(context: Context, name: String) = context.assets.open("islands/$name").bufferedReader().use { it.readText() }
     private val recipes = Json.parseToJsonElement(read(context, "recipes.json")).jsonObject
-    private val recipe = recipes.nested("slots").getValue(spec.slot).jsonObject
+    private val recipe = if (spec.probeBoot != null) null else recipes.nested("slots").getValue(spec.slot).jsonObject
     private val css = read(context, "island.css")
     private val runtime = read(context, "island.js")
     private val target = spec.target()
@@ -162,13 +176,15 @@ internal class IslandAssets(context: Context, val spec: PluginIsland) {
     fun script(load: Int, theme: JsonObject): String {
         val config = buildJsonObject {
             put("slot", spec.slot)
-            recipe["slots"]?.let { put("slots", it) }
+            recipe?.get("slots")?.let { put("slots", it) }
             put("cell", spec.cell)
             put("package", spec.pkg)
-            put("mode", when { spec.chat -> "panel"; spec.overlay -> "overlay"; else -> "page" })
+            put("mode", when { spec.probeBoot != null -> "probe"; spec.chat -> "panel"; spec.overlay -> "overlay"; else -> "page" })
             put("mask", spec.maskOfficial)
-            put("stretch", recipe.getValue("stretch"))
-            put("pad", recipe.getValue("pad"))
+            if (recipe != null) {
+                put("stretch", recipe.getValue("stretch"))
+                put("pad", recipe.getValue("pad"))
+            }
             put("labels", recipes.getValue("labels"))
             put("target", target)
             put("css", css)

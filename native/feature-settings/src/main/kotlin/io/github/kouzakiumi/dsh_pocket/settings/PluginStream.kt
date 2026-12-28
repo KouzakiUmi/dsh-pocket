@@ -10,10 +10,42 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
+/** The stream can deliver done before the POST returns or while an immediate picker is open. */
+internal class PluginPending(body: JsonObject, private val sendCancel: (JsonObject) -> Unit) {
+    val id = checkNotNull(body.field("id"))
+    val label = body.field("label")?.caption(16)?.ifBlank { null }
+    private val duration = (body["timeoutMs"].presetNumber() ?: 30_000L).coerceIn(1000L, 60_000L)
+    private val started = System.nanoTime()
+    private val result = CompletableDeferred<JsonObject>()
+    val active get() = result.isActive
+
+    fun receive(frame: JsonObject) {
+        if (frame.field("pending") == id && frame.field("t") in setOf("done", "void")) result.complete(frame)
+    }
+
+    fun disconnect() { result.completeExceptionally(PluginFailure("no-stream")) }
+
+    fun cancel() {
+        if (!active) return
+        // Cancelling can synchronously resume the waiter and release the last socket lease.
+        sendCancel(buildJsonObject { put("t", "cancel"); put("pending", id) })
+        result.cancel()
+    }
+
+    suspend fun await(now: Long = System.nanoTime()): JsonObject {
+        val remaining = duration + 1000L - (now - started) / 1_000_000L
+        val frame = if (!active) result.await() else withTimeoutOrNull(remaining) { result.await() }
+            ?: throw PluginFailure("timeout")
+        if (frame.field("t") == "void") throw PluginFailure(frame.field("reason") ?: "error")
+        return frame
+    }
+}
+
 /** One socket for the panels, status strips and deferred taps of this login.
  * State belongs to the UI dispatcher. OkHttp callbacks only post to a per-connection queue. */
 internal class PluginStream(
     private val locale: String,
+    private val ui: CoroutineScope? = null,
     private val connect: suspend (WebSocketListener, () -> Boolean) -> WebSocket,
 ) {
     private class Watch(
@@ -23,6 +55,7 @@ internal class PluginStream(
         val onStale: (Boolean) -> Unit,
         val onChanged: () -> Unit,
         val lost: () -> Unit = {},
+        val onEnd: ((String) -> Unit)? = null,
     )
     private var sequence = 0L
     private var loop: Job? = null
@@ -46,6 +79,7 @@ internal class PluginStream(
         if (socket != null && offered != requested) {
             epoch = null
             connection.value = null
+            disconnectPending()
             watches.values.toList().forEach { it.lost() }
             socket?.cancel()
         }
@@ -103,14 +137,14 @@ internal class PluginStream(
             release()
         }
     }
-    private val waiting = mutableMapOf<String, CompletableDeferred<JsonObject?>>()
+    private val waiting = mutableMapOf<String, PluginPending>()
     private val early = linkedMapOf<String, Pair<Long, JsonObject>>()
 
     private fun add(watch: Watch): String {
         val key = watch.target?.sid ?: "h" + ++sequence
         watches[key] = watch
-        if (loop == null) {
-            loop = CoroutineScope(Dispatchers.Main).launch { follow() }
+        if (loop?.isActive != true) {
+            loop = (ui ?: CoroutineScope(Dispatchers.Main)).launch { follow() }
         } else watch.target?.let { socket?.send(it.subscribe().toString()) }
         return key
     }
@@ -133,20 +167,25 @@ internal class PluginStream(
         negotiated = emptySet()
         connection.value = null
         watches.values.toList().forEach { it.lost() }
+        disconnectPending()
+    }
+
+    private fun disconnectPending() {
         early.clear()
         val pending = waiting.values.toList()
         waiting.clear()
-        pending.forEach { it.complete(null) }
+        pending.forEach { it.disconnect() }
     }
 
     suspend fun watch(
         pkg: String, id: String, scope: JsonObject, current: () -> Boolean,
         initial: JsonElement = JsonNull, revision: String? = null,
         onData: (JsonElement) -> Unit, onStale: (ended: Boolean) -> Unit, onChanged: () -> Unit = {},
+        onLost: () -> Unit = {}, onEnd: ((String) -> Unit)? = null,
     ) {
         check(current())
         val sub = PluginSubscription("s" + ++sequence, pkg, id, scope, initial, revision)
-        val key = add(Watch(current, sub, onData, onStale, onChanged))
+        val key = add(Watch(current, sub, onData, onStale, onChanged, onLost, onEnd))
         try { awaitCancellation() } finally { remove(key) }
     }
 
@@ -154,33 +193,41 @@ internal class PluginStream(
      * the old pending id. A missing welcome still permits an ordinary v1.0 POST. */
     suspend fun invoke(
         current: () -> Boolean, post: suspend (String?) -> JsonObject,
-    ): JsonObject {
+        acknowledge: suspend (String?, JsonObject) -> Unit, pending: (PluginPending) -> (() -> Unit),
+    ): JsonObject? {
         check(current())
         val key = add(Watch(current, null, {}, {}, {}))
         try {
             val conn = withTimeoutOrNull(1000) { connection.filterNotNull().first() }
             check(current())
+            val sameWelcome = owner(conn)
             val result = post(conn)
-            check(current() && (conn == null || connection.value == conn))
-            val pending = result["pending"] as? JsonObject ?: return result
-            val id = checkNotNull(pending.field("id"))
-            check(conn != null && id !in waiting)
-            val duration = (pending["timeoutMs"].presetNumber() ?: 30_000L).coerceIn(1000L, 60_000L)
-            val immediate = early.remove(id)?.takeIf { System.nanoTime() - it.first in 0L..5_000_000_000L }
-            val reply = if (immediate != null) immediate.second else {
-                val future = CompletableDeferred<JsonObject?>()
-                waiting[id] = future
-                try {
-                    withTimeoutOrNull(duration + 1000L) { future.await() }
-                } finally {
-                    waiting.remove(id, future)
-                    if (!future.isCompleted && connection.value == conn) {
-                        socket?.send(buildJsonObject { put("t", "cancel"); put("pending", id) }.toString())
-                    }
-                }
+            val body = result["pending"] as? JsonObject
+            if ((conn != null || body != null) && !sameWelcome()) throw PluginFailure("no-stream")
+            if (body == null) {
+                if (current()) acknowledge(conn, result)
+                return null
             }
-            check(current() && connection.value == conn && reply?.field("t") == "done")
-            return checkNotNull(reply)
+            val work = PluginPending(body) { if (sameWelcome()) socket?.send(it.toString()) }
+            check(work.id !in waiting)
+            waiting[work.id] = work
+            var clear: (() -> Unit)? = null
+            try {
+                early.remove(work.id)?.takeIf { System.nanoTime() - it.first in 0L..5_000_000_000L }
+                    ?.let { work.receive(it.second) }
+                if (!current()) throw CancellationException()
+                acknowledge(conn, result)
+                if (!current()) throw CancellationException()
+                if (work.active) clear = pending(work)
+                val reply = work.await()
+                if (!current()) throw CancellationException()
+                if (!sameWelcome()) throw PluginFailure("no-stream")
+                return reply
+            } finally {
+                clear?.invoke()
+                waiting.remove(work.id, work)
+                work.cancel()
+            }
         } finally { remove(key) }
     }
 
@@ -242,6 +289,7 @@ internal class PluginStream(
                 val id = frame.field("conn")?.takeIf { frame["v"].presetNumber() == 1L }
                 if (epoch != null) {
                     epoch = null
+                    disconnectPending()
                     watches.values.toList().forEach { it.lost() }
                 }
                 epoch = id?.let { Any() }
@@ -263,13 +311,14 @@ internal class PluginStream(
             }.toString())
             "changed" -> {
                 if (epoch != null) epoch = Any()
+                disconnectPending()
                 pluginSurfaceRevision.longValue++
-                watches.values.toList().forEach { it.lost() }
+                watches.values.toList().forEach { if (it.target == null) it.lost() }
                 watches.values.toList().forEach { if (it.current()) it.onChanged() }
             }
             "done", "void" -> {
                 val id = frame.field("pending") ?: return
-                if (waiting[id]?.complete(frame) == null && connection.value != null) {
+                if (waiting[id]?.receive(frame) == null && connection.value != null) {
                     if (early.size >= 8) early.remove(early.keys.first())
                     early[id] = System.nanoTime() to frame
                 }
@@ -281,7 +330,10 @@ internal class PluginStream(
                     PluginSubscription.Update.Resubscribe -> socket?.send(target.subscribe().toString())
                     PluginSubscription.Update.Data -> watch.onData(target.data)
                     PluginSubscription.Update.Stale -> watch.onStale(false)
-                    PluginSubscription.Update.End -> { remove(target.sid); watch.onStale(true) }
+                    PluginSubscription.Update.End -> {
+                        remove(target.sid)
+                        watch.onEnd?.invoke(frame.field("reason") ?: "error") ?: watch.onStale(true)
+                    }
                     PluginSubscription.Update.Ignore -> Unit
                 }
             }

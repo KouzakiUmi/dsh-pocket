@@ -1,10 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.ByteString
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,6 +39,150 @@ class PluginBridgeTest {
     }
 
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    private class Peer : WebSocket {
+        lateinit var listener: WebSocketListener
+        val sent = mutableListOf<JsonObject>()
+        val subscribed = CompletableDeferred<String>()
+        fun frame(raw: String) = listener.onMessage(this, raw)
+        override fun request(): Request = error("no network")
+        override fun queueSize() = 0L
+        override fun send(bytes: ByteString) = error("text only")
+        override fun close(code: Int, reason: String?) = true
+        override fun cancel() = Unit
+        override fun send(text: String): Boolean {
+            val body = Json.parseToJsonElement(text).jsonObject
+            sent.add(body)
+            if (body.field("t") == "hello") frame("""{"t":"welcome","v":1,"conn":"this-login"}""")
+            if (body.field("t") == "sub") subscribed.complete(checkNotNull(body.field("sub")))
+            return true
+        }
+    }
+
+    @Test fun streamKeepsTheAcknowledgementWhileDoneRacesItAndCancelsOnlyOnce(): Unit = runBlocking {
+        val peer = Peer()
+        val stream = PluginStream("en", this) { events, _ -> peer.apply { listener = events } }
+        val ack = json("""{"effects":[{"toast":"now"}],"pending":{"id":"first"}}""")
+        val done = json("""{"t":"done","pending":"first","effects":[{"copy":"later"}]}""")
+        val reply = withTimeout(3000L) {
+            stream.invoke({ true }, post = { conn ->
+                assertEquals("this-login", conn)
+                peer.frame(done.toString())
+                ack
+            }, acknowledge = { _, body -> assertEquals(ack, body) }, pending = { {} })
+        }
+        assertEquals(done, reply)
+        val cancelled = runCatching {
+            stream.invoke({ true }, post = { json("""{"pending":{"id":"second"}}""") },
+                acknowledge = { _, _ -> }, pending = { work -> work.cancel(); {} })
+        }
+        assertTrue(cancelled.exceptionOrNull() is CancellationException)
+        assertEquals(listOf("second"), peer.sent.filter { it.field("t") == "cancel" }.map { it.field("pending") })
+    }
+
+    @Test fun staleEndAndDisconnectReachOnlyTheCurrentWatch(): Unit = runBlocking {
+        for (event in listOf("stale", "end", "lost")) {
+            val peer = Peer()
+            val stream = PluginStream("en", this) { events, _ -> peer.apply { listener = events } }
+            val state = PluginPanelState().apply { loaded(generation) }
+            val read = state.generation
+            val notified = CompletableDeferred<Unit>()
+            val observing = launch {
+                stream.watch("tools", "panel", pluginScope("s"), { state.generation == read },
+                    onData = { fail("old frame") }, onStale = { state.refresh(); notified.complete(Unit) },
+                    onLost = { state.fail(read, "no-stream"); notified.complete(Unit) },
+                    onEnd = { state.fail(read, it); notified.complete(Unit) })
+            }
+            try {
+                withTimeout(3000L) {
+                    val sub = peer.subscribed.await()
+                    if (event == "lost") peer.listener.onClosed(peer, 1000, "closed")
+                    else {
+                        peer.frame("""{"t":"$event","sub":"$sub","reason":"limit"}""")
+                        peer.frame("""{"t":"data","sub":"$sub","data":"obsolete"}""")
+                    }
+                    notified.await()
+                }
+                assertFalse(state.ready)
+                assertEquals(when (event) { "end" -> "limit"; "lost" -> "no-stream"; else -> null }, state.failure)
+            } finally { observing.cancelAndJoin() }
+        }
+    }
+
+    @Test fun acknowledgementRunsOrdinaryThenFilesThenMediaAndDoneInheritsOnlyItsGesture(): Unit = runBlocking {
+        val effects = """[{"type":"audio","op":"stop","instance":"read","lease":"one"},
+            {"type":"pickFile","request":"${"a".repeat(32)}","action":"selected","maxFiles":1,"maxBytes":512,"maxTotalBytes":512},
+            {"type":"command","name":"plan"},{"type":"insert","text":"draft"},
+            {"type":"patch","id":"meter","data":{"count":1}},{"type":"refresh","id":"meter"}]"""
+        val ack = json("""{"v":1,"pending":{"id":"work"},"effects":$effects}""")
+        val done = json("""{"t":"done","pending":"work","effects":$effects}""")
+        val seen = mutableListOf<String>()
+        suspend fun deliver(window: PluginAcknowledgement, reply: JsonObject): List<String> {
+            seen.clear()
+            window.dispatch(reply, { seen.add(it.type) }, { seen.add("file:" + it.single().request.first()) },
+                { seen.add("media:" + it.single().op) })
+            return seen.toList()
+        }
+        val fresh = PluginAcknowledgement(true, 100L, 3_000_000_100L)
+        assertEquals(listOf("command", "insert", "patch", "refresh", "file:a", "media:stop"), deliver(fresh, ack))
+        assertEquals(listOf("insert", "patch"), deliver(fresh, done))
+        for (expired in listOf(PluginAcknowledgement(true, 100L, 3_000_000_101L),
+            PluginAcknowledgement(false, 100L, 101L), PluginAcknowledgement(false, null, 101L))) {
+            assertFalse(expired.authorised)
+            assertEquals(listOf("patch"), deliver(expired, done))
+        }
+    }
+
+    @Test fun pendingIsSingleUseAndPreservesEarlyDoneCancelVoidDisconnectAndTimeout(): Unit = runBlocking {
+        val sent = mutableListOf<JsonObject>()
+        fun work() = PluginPending(json("""{"id":"pid","timeoutMs":1000,"label":"Working on file 123"}""")) { sent.add(it) }
+        val early = work()
+        assertEquals("Working on file ", early.label)
+        early.receive(json("""{"t":"done","pending":"other"}"""))
+        assertTrue(early.active)
+        val done = json("""{"t":"done","pending":"pid","issues":[{"code":"bad-effect","message":"private"}]}""")
+        early.receive(done)
+        early.receive(json("""{"t":"void","pending":"pid","reason":"error"}"""))
+        assertEquals(listOf("bad-effect"), early.await(System.nanoTime() + 10_000_000_000L).pluginIssues())
+        early.cancel()
+        assertTrue(sent.isEmpty())
+        val cancelled = work()
+        repeat(2) { cancelled.cancel() }
+        cancelled.receive(done)
+        assertTrue(runCatching { cancelled.await() }.exceptionOrNull() is CancellationException)
+        assertEquals(json("""{"t":"cancel","pending":"pid"}"""), sent.single())
+        for (reason in listOf("cancelled", "timeout", "error")) {
+            val pending = work()
+            pending.receive(json("""{"t":"void","pending":"pid","reason":"$reason"}"""))
+            assertEquals(reason, (runCatching { pending.await() }.exceptionOrNull() as PluginFailure).code)
+        }
+        val lost = work()
+        lost.disconnect()
+        assertEquals("no-stream", (runCatching { lost.await() }.exceptionOrNull() as PluginFailure).code)
+        val expired = work()
+        val error = runCatching { expired.await(System.nanoTime() + 10_000_000_000L) }.exceptionOrNull()
+        assertEquals("timeout", (error as PluginFailure).code)
+    }
+
+    @Test fun bridgeIssuesUseLocalMessagesAndHttpErrorsKeepTheirReason(): Unit = runBlocking {
+        val strings = L10n.forTag("en")
+        val panel = ConversationPanelEntry("tools", "meter", "Meter", "Tools", true, true, false)
+        val doc = panel.document(json("""{"v":1,"view":{},"issues":[{"code":"too-many","message":"private"}]}"""))
+        assertEquals(strings.plugslotsCodeTooMany, strings.pluginIssue(doc.issues.single()))
+        val catalog = conversationPluginsFrom(listOf(PluginBundle("tools", enabled = true, installed = true)), null,
+            json("""{"v":1,"plugins":[{"pkg":"tools","native":false,"issues":[{"code":"no-handler"}]}]}"""), "en")
+        assertEquals(listOf("no-handler"), catalog.issues["tools"])
+        assertEquals(strings.plugslotsCodeOther, strings.pluginIssue("private"))
+        MockWebServer().use { server ->
+            server.start()
+            val host = PluginWebHost(server.port, "dsh-auth-fixture=test", 4100)
+            server.enqueue(MockResponse().setResponseCode(429).setBody(
+                """{"v":1,"error":{"code":"too-many-pending","message":"private"}}"""))
+            val problem = runCatching { host.pluginInvoke(false, action) { true } }.exceptionOrNull() as PluginFailure
+            assertEquals(strings.plugslotsCodeTooManyPending, strings.pluginIssue(problem.code))
+            assertEquals(1, server.requestCount)
+        }
+    }
 
     @Test fun firstDeclarationProbesThePlatformAndReloadsReadyActionsWithoutAnotherResume(): Unit = runBlocking {
         var probes = 0

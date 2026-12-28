@@ -636,6 +636,7 @@ data class PluginSettingsState(
     val error: String? = null,
     val noticeKind: PluginNoticeKind = PluginNoticeKind.None,
     val noticeMessage: String? = null,
+    val entriesFailed: Boolean = false,
 ) {
     /** Never expose raw draft values in `toString()`. */
     override fun toString(): String =
@@ -687,6 +688,7 @@ internal class PluginSettingsController(
     @Volatile
     private var cancelled = false
     private var generation = 0
+    private var configGeneration = 0
     private var loadJob: Job? = null
     private var configJob: Job? = null
     private var configReturn: PluginScreenPage = PluginScreenPage.List
@@ -703,13 +705,24 @@ internal class PluginSettingsController(
         loadJob?.cancel()
         val gen = ++generation
         _state.update {
-            it.copy(capabilities = caps, loading = true, error = null)
+            it.copy(capabilities = caps, loading = true, error = null, entriesFailed = false)
         }
         loadJob = scope.launch {
             try {
                 val bundles = if (caps.canListBundles) gateway.listBundles() else emptyList()
                 if (cancelled || gen != generation) return@launch
-                val plugins = if (caps.canListPlugins) gateway.listPlugins() else emptyList()
+                // Loader entries are a separate RPC. A failure here must not discard a
+                // verified bundle list or suppress the independent configuration summaries.
+                var entriesFailed = false
+                val plugins = if (!caps.canListPlugins) emptyList() else try {
+                    gateway.listPlugins()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (failure: Exception) {
+                    if (bundles.isEmpty()) throw failure
+                    entriesFailed = true
+                    emptyList()
+                }
                 if (cancelled || gen != generation) return@launch
                 val configs = if (caps.canConfigure) {
                     try {
@@ -728,6 +741,7 @@ internal class PluginSettingsController(
                         bundles = bundles,
                         plugins = plugins,
                         configSummaries = configs,
+                        entriesFailed = entriesFailed,
                         loading = false,
                         error = null,
                     )
@@ -766,7 +780,8 @@ internal class PluginSettingsController(
         if (cancelled || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
         if (_state.value.page !is PluginScreenPage.Config) configReturn = _state.value.page
         configJob?.cancel()
-        val gen = generation
+        // Inventory refreshes do not supersede an explicitly opened entry.
+        val gen = ++configGeneration
         _state.update {
             it.copy(
                 page = PluginScreenPage.Config(entryId),
@@ -781,7 +796,7 @@ internal class PluginSettingsController(
             try {
                 val detail = gateway.readPluginConfig(entryId)
                 currentCoroutineContext().ensureActive()
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != configGeneration) return@launch
                 check(detail.entryId == entryId)
                 _state.update {
                     it.copy(configDetail = detail, configLoading = false, configDraft = emptyMap())
@@ -789,7 +804,7 @@ internal class PluginSettingsController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != configGeneration) return@launch
                 _state.update {
                     it.copy(
                         configLoading = false,
@@ -805,6 +820,7 @@ internal class PluginSettingsController(
         return when (_state.value.page) {
             is PluginScreenPage.Config -> {
                 if (_state.value.configSaving) return true
+                configGeneration++
                 configJob?.cancel()
                 _state.update {
                     it.copy(
@@ -967,7 +983,7 @@ internal class PluginSettingsController(
         val safeOps = current.configDraft.entries.map { (path, value) ->
             if (value == null) PluginConfigOp.Unset(path) else PluginConfigOp.SetValue(path, value)
         }
-        val gen = generation
+        val gen = configGeneration
         _state.update { it.copy(configSaving = true, noticeKind = PluginNoticeKind.None, noticeMessage = null) }
         configJob = scope.launch {
             val receipt = try {
@@ -977,7 +993,7 @@ internal class PluginSettingsController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: DshRemoteException) {
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != configGeneration) return@launch
                 _state.update {
                     it.copy(configSaving = false, noticeKind = PluginNoticeKind.ConfigFailed,
                         configDetail = detail.takeUnless { error.code == "plugin-config/conflict" },
@@ -989,14 +1005,14 @@ internal class PluginSettingsController(
                 null
             }
             currentCoroutineContext().ensureActive()
-            if (cancelled || gen != generation) return@launch
+            if (cancelled || gen != configGeneration) return@launch
             val fresh = try {
                 gateway.readPluginConfig(detail.entryId).takeIf { it.entryId == detail.entryId }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) { null }
             currentCoroutineContext().ensureActive()
-            if (cancelled || gen != generation) return@launch
+            if (cancelled || gen != configGeneration) return@launch
             val confirmed = fresh != null && receipt != null && safeOps.all { op ->
                 val expected = if (op is PluginConfigOp.SetValue) op.value else receipt.value.atEnginePath(op.path)
                 sameEngineValue(fresh.value.atEnginePath(op.path), expected)

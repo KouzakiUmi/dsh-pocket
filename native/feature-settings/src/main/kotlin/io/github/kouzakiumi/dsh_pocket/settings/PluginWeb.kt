@@ -84,6 +84,12 @@ internal fun webExternalLink(root: String, url: String): Boolean {
 
 internal const val WEB_MOUNTED = "Boolean(document.querySelector('#root > *'))"
 
+/** An optional subresource of a mounted page island is not the page. Never mask a
+ * main-document failure or an authentication failure of the protected bridge. */
+internal fun fatalPluginHttpError(
+    mainFrame: Boolean, status: Int, path: String?, mountedPageIsland: Boolean,
+) = mainFrame || status == 401 && !(mountedPageIsland && (path == "/favicon.ico" || path?.startsWith("/assets/") == true))
+
 internal class PluginPage(
     val html: ByteArray, val opener: String, val browserCookie: String,
     val island: IslandAssets? = null, val module: WebBootModule? = null,
@@ -167,6 +173,7 @@ class PluginWebHost(
     /** Scoped to this login and cleared when the details tab leaves composition. */
     internal var visiblePanes: VisibleConversationPlugins? = null
     internal var selectedPane: String? = null
+    internal val probedBoots = mutableSetOf<String>()
     private val channels = mutableMapOf<Pair<Boolean, String>, PluginStream>()
 
     internal fun stream(local: Boolean, locale: String) = channels.getOrPut(local to locale) {
@@ -248,6 +255,18 @@ class PluginWebHost(
             }
         }
 
+        private fun requireSuccess(response: okhttp3.Response) {
+            if (response.code == 200) return
+            val code = runCatching {
+                val source = checkNotNull(response.body).source()
+                check(!source.request(8193L))
+                Json.parseToJsonElement(source.readUtf8()).jsonObject.nested("error").field("code")
+            }.getOrNull()
+            if (code != null) throw PluginFailure(code)
+            if (response.code == 504) throw PluginFailure("timeout")
+            error("Plugin request failed")
+        }
+
         fun invoke(body: JsonObject): JsonObject {
             val payload = body.toString().toRequestBody("application/json".toMediaType())
             val request = request("dsh-go/v1/invoke", true).post(payload).build()
@@ -255,7 +274,8 @@ class PluginWebHost(
             val client = http.newBuilder().retryOnConnectionFailure(false).callTimeout(8, TimeUnit.SECONDS).build()
             check(current())
             return client.newCall(request).execute().use {
-                check(current() && it.code == 200)
+                check(current())
+                requireSuccess(it)
                 val source = checkNotNull(it.body).source()
                 check(!source.request(96L * 1024 + 1))
                 val text = source.readUtf8()
@@ -268,7 +288,7 @@ class PluginWebHost(
             read(path, true, query).use {
                 check(current())
                 if (it.code == 404 && optional) return@use null
-                check(it.code == 200)
+                requireSuccess(it)
                 val source = checkNotNull(it.body).source()
                 check(!source.request(4L * 1024 * 1024 + 1))
                 Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
@@ -447,6 +467,7 @@ class PluginWebHost(
             webSessionHop(root, withoutFragment(url))
         fun matches(url: String) = withoutFragment(url) == root || sessionHop(url)
         var load = 0
+        var mountedPageIsland = false
         if (bridge != null) {
             check(island == null && (!bridge.isHome || (name == null && landing == null)))
             bridge.attach(view, root, target, current)
@@ -462,7 +483,10 @@ class PluginWebHost(
                     }.getOrNull()
                     if (frame != null && frame["load"].presetNumber() == load.toLong() && load > 0) {
                         when (frame.field("t")) {
-                            "ready" -> if (island.spec.accepts(frame, load)) onReady(true) else fail()
+                            "ready" -> if (island.spec.accepts(frame, load)) {
+                                mountedPageIsland = !island.spec.chat && !island.spec.overlay && island.spec.probeBoot == null
+                                onReady(true)
+                            } else fail()
                             "hit" -> if (view is PluginOverlayView) view.regions = frame.overlayRects().orEmpty()
                             "error", "empty" -> fail()
                         }
@@ -528,6 +552,7 @@ class PluginWebHost(
                 if (!current()) return
                 if (view is PluginOverlayView) view.regions = emptyList()
                 load++
+                mountedPageIsland = false
                 bridge?.started()
                 onReady(false)
             }
@@ -570,7 +595,8 @@ class PluginWebHost(
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame || response.statusCode == 401) fail()
+                if (current() && fatalPluginHttpError(request.isForMainFrame, response.statusCode,
+                        request.url.path, mountedPageIsland)) fail()
             }
         }
         platform.guard(view) { onGone() }
@@ -663,6 +689,7 @@ internal fun PluginWebFrame(
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
     island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
     place: PluginWebPlace? = null, landing: PluginIsland? = null, bridge: WebHomeBridge? = null,
+    onIslandReady: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -783,9 +810,11 @@ internal fun PluginWebFrame(
                 LaunchedEffect(visible, failed) {
                     if (!visible && !failed) {
                         delay(island.timeout)
-                        if (!visible) failed = true
+                        // A ready frame can arrive before Compose restarts this effect.
+                        if (!loaded && owner()) failed = true
                     }
                     if (failed && owner()) onIslandFailure?.invoke()
+                    else if (visible && owner()) onIslandReady?.invoke()
                 }
                 LaunchedEffect(view, visible, theme) {
                     if (visible && view != null && owner()) {

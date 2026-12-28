@@ -7,13 +7,53 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
+/** Revoked synchronously on refresh, before Compose gets a chance to cancel the previous read. */
+internal class PluginPanelState {
+    var generation by mutableLongStateOf(0L)
+        private set
+    var ready by mutableStateOf(false)
+        private set
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    fun refresh() {
+        generation++
+        ready = false
+        failure = null
+    }
+
+    fun loaded(read: Long): Boolean {
+        if (read != generation) return false
+        ready = true
+        return true
+    }
+
+    fun fail(read: Long, code: String) {
+        if (read != generation) return
+        generation++
+        ready = false
+        failure = code
+    }
+}
+
+internal class PluginPanelGuard(private val state: PluginPanelState) {
+    private var generation = state.generation
+    fun current() = state.generation == generation && state.failure == null
+    // A response may refresh its own panel before its remaining effects or done arrive.
+    fun acceptRefresh() {
+        if (state.generation == generation + 1 && state.failure == null) generation++
+    }
+}
+
 /** One lane for changes, taps and submits. A response acknowledges only the
  * exact revisions posted, so typing during a slow save cannot lose the newer draft. */
 internal class PluginDrafts(
     initial: JsonElement, val strings: L10n, val jobs: CoroutineScope,
     val asset: (suspend (String) -> ByteArray)? = null,
+    private val panel: PluginPanelState? = null,
     private val invoke: suspend (PluginControlAction, Long?) -> Unit,
 ) {
+    val enabled get() = panel?.ready != false
     private class Edit(val value: JsonElement) { var clean = false }
     private val edits = mutableStateMapOf<String, Edit>()
     private val timers = mutableMapOf<String, Job>()
@@ -56,20 +96,21 @@ internal class PluginDrafts(
 
     fun edit(input: ControlNode, value: JsonElement) {
         val bind = input.bind ?: return
-        if (input.readOnly || input.error != null || !writablePath(bind) || !jobs.isActive) return
+        if (!enabled || input.readOnly || input.error != null || !writablePath(bind) || !jobs.isActive) return
         val draft = Edit(value.presetString()?.let { JsonPrimitive(it.pluginCut(input.maxLength)) } ?: value)
         edits[bind] = draft
         errors.remove(input.path)
         errors.keys.toList().filter { input.path.startsWith("$it.") }.forEach { errors.remove(it) }
         timers.remove(bind)?.cancel()
         if ("onChange" !in input.raw) return
+        val generation = panel?.generation
         timers[bind] = jobs.launch {
             delay(250)
             lane.withLock {
                 val wait = 250L - (System.nanoTime() - lastChange) / 1_000_000
                 if (lastChange != 0L && wait > 0) delay(wait)
                 timers.remove(bind)
-                if (edits[bind] !== draft) return@withLock
+                if (!enabled || generation != panel?.generation || edits[bind] !== draft) return@withLock
                 val invalid = input.validate(draft.value, data, strings)
                 if (invalid != null) {
                     errors[input.path] = invalid
@@ -84,7 +125,7 @@ internal class PluginDrafts(
     }
 
     fun submit(form: ControlNode) {
-        if (busy[form.path] == true || form.error != null) return
+        if (!enabled || busy[form.path] == true || form.error != null) return
         val tapped = System.nanoTime()
         val values = linkedMapOf<String, JsonElement>()
         val revisions = linkedMapOf<String, Edit>()
@@ -122,6 +163,7 @@ internal class PluginDrafts(
     }
 
     fun tap(path: String, raw: JsonElement?) {
+        if (!enabled) return
         val tapped = System.nanoTime()
         val action = raw.controlAction(data)
         if (action == null) {
@@ -138,8 +180,13 @@ internal class PluginDrafts(
         queued++
         errors.remove(path)
         busy[path] = true
+        val generation = panel?.generation
         jobs.launch {
-            try { lane.withLock { send(path, action, tapped, revisions) } }
+            try {
+                lane.withLock {
+                    if (enabled && generation == panel?.generation) send(path, action, tapped, revisions)
+                }
+            }
             finally { busy.remove(path); queued-- }
         }
     }
@@ -160,8 +207,10 @@ internal class PluginDrafts(
             }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            if (revisions.all { edits[it.key] === it.value }) errors[path] = strings.plugInputFailed
+        } catch (failure: Exception) {
+            if (revisions.all { edits[it.key] === it.value }) {
+                errors[path] = if (failure is PluginFailure) strings.pluginIssue(failure.code) else strings.plugInputFailed
+            }
         }
     }
 }

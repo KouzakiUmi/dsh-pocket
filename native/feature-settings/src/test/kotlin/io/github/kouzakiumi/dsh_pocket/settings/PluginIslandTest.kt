@@ -8,6 +8,29 @@ import org.junit.Test
 class PluginIslandTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun readyPageSurvivesAnOptionalUnauthorizedAssetButNotDocumentOrBridgeFailure() {
+        assertFalse(fatalPluginHttpError(false, 401, "/assets/icon.png", mountedPageIsland = true))
+        assertTrue(fatalPluginHttpError(false, 401, "/assets/icon.png", mountedPageIsland = false))
+        assertTrue(fatalPluginHttpError(false, 401, "/dsh-go/v1/inventory", mountedPageIsland = true))
+        assertTrue(fatalPluginHttpError(false, 401, "/api/login", mountedPageIsland = true))
+        assertTrue(fatalPluginHttpError(true, 401, "/", mountedPageIsland = true))
+        assertTrue(fatalPluginHttpError(true, 500, "/", mountedPageIsland = true))
+    }
+
+    @Test fun probeRequiresTheSameColdBootAndNoSessionOrNavigationTarget() {
+        val cold = json("""{"v":1,"currentRev":"new","slots":null,"occupancy":null}""")
+        val probe = PluginIsland("probe", "", "", null, probeBoot = cold.seatProbeBoot())
+        assertTrue(probe.valid(cold))
+        assertTrue(probe.valid(json("""{"v":1,"currentRev":"new","bootRev":"old","slots":{}}""")))
+        assertFalse(probe.valid(json("""{"v":1,"currentRev":"new","bootRev":"new","slots":{}}""")))
+        assertFalse(probe.valid(json("""{"v":1,"currentRev":"another","slots":null}""")))
+        assertFalse(probe.copy(session = "private").valid(cold))
+        assertTrue(probe.target().isEmpty())
+        assertTrue(runCatching { probe.openTarget() }.isFailure)
+        assertFalse(probe.accepts(json("""{"t":"ready","slot":"probe","load":2}"""), 2))
+        assertTrue(probe.accepts(json("""{"t":"ready","slot":"probe","load":2,"probe":true}"""), 2))
+    }
+
     @Test fun overlaysStayOptInUntilThisHostIsReadyAndRespectEveryExplicitSeatMode() {
         val prefs = updatedOverlays(updatedOverlays(null, "local:local", "a", true), "ssh:one", "a", false)
         val saved = overlaySettings(prefs, "local:local")

@@ -58,7 +58,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             Children(children, drafts, 16)
             drafts.errors[node.path]?.let { PluginError(it) }
             val busy = drafts.busy[node.path] == true
-            Button(onClick = { drafts.submit(node) }, enabled = !busy,
+            Button(onClick = { drafts.submit(node) }, enabled = drafts.enabled && !busy,
                 modifier = Modifier.padding(top = 20.dp).fillMaxWidth().testTag("submit:" + node.path)) {
                 Text(if (busy) s.plugslotsWorking else text("submitLabel", 80) ?: s.plugInputSubmit)
             }
@@ -111,7 +111,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 val path = node.path + "." + index
                 val title = drafts.resolve(entry["title"]).panelText(200)
                 val tappable = !bound && entry["action"] != null
-                val click = if (tappable) Modifier.clickable(enabled = drafts.busy[path] != true) {
+                val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && drafts.busy[path] != true) {
                     drafts.tap(path, entry["action"])
                 } else Modifier
                 if (title != null) Row(Modifier.fillMaxWidth().then(click).padding(vertical = 8.dp),
@@ -136,7 +136,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                     val path = node.path + "." + index
                     val title = drafts.resolve(item["label"]).panelText(80).orEmpty()
                     val click = { drafts.tap(path, item["action"]) }
-                    val enabled = drafts.busy[path] != true && item["action"] != null && title.isNotBlank()
+                    val enabled = drafts.enabled && drafts.busy[path] != true && item["action"] != null && title.isNotBlank()
                     if (item.field("style") == "primary") Button(onClick = click, enabled = enabled) { Text(title) }
                     else OutlinedButton(onClick = click, enabled = enabled) { Text(title) }
                     drafts.errors[path]?.let { PluginError(it) }
@@ -161,7 +161,7 @@ private fun PluginChoices(node: ControlNode, drafts: PluginDrafts) {
     val s = drafts.strings
     // A bound id would let the data stream invent an action, even on an otherwise read-only control.
     val action = node.raw.field("id")?.takeIf(pluginActionName::matches)
-    val enabled = action != null && drafts.busy[node.path] != true
+    val enabled = drafts.enabled && action != null && drafts.busy[node.path] != true
     val data = drafts.data
     val body = remember(node, data) { node.displayValues(data) }
     fun send(args: JsonObject) {
