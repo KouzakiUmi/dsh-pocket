@@ -120,7 +120,7 @@ internal fun WebHomeRoute(
         }
         RemoteHostPicker(s, model, carrier, null, switcher = HostSwitcher(
             hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
-            agents = { go(AgentSettingsPage) }, selectAgent = { go(SelectedBackend(it)) },
+            agents = { go(AgentSettingsPage) }, selectAgent = ::go,
         ), onBack = { switching = false })
     }
     val incoming = request?.entry

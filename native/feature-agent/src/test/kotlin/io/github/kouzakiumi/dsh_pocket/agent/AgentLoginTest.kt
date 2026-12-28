@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -8,6 +10,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AgentLoginTest {
+    @Test
+    fun onlyAnUnambiguousActiveRowCanCompleteAKeyBasedChoice() {
+        fun active(json: String) = AgentKeys(Json.parseToJsonElement(json).jsonObject).hasActiveKey()
+        assertEquals(false, active("""{"keys":[{"id":"a"}]}"""))
+        assertEquals(false, active("""{"active":"missing","keys":[{"id":"a"}]}"""))
+        assertEquals(false, active("""{"active":"a","keys":[{"id":"a"},{"id":"a"}]}"""))
+        assertEquals(true, active("""{"active":"a","keys":[{"id":"b"},{"id":"a"}]}"""))
+    }
+
     @Test
     fun agyReconcilesAccountStatusWithoutStaleMissingPromptOrKeyShadowing() {
         val staleMissing = AgentBackendInfo(

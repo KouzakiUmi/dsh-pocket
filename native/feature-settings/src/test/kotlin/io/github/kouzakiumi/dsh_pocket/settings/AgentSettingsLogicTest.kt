@@ -16,6 +16,7 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonElement
@@ -37,6 +38,64 @@ class AgentSettingsLogicTest {
     private fun controller(availability: AgentAvailability? = null) =
         AgentSettingsController(host, "en", availability, CoroutineScope(Dispatchers.Unconfined), EmptyCoroutineContext)
             .also { it.load() }
+
+    @Test
+    fun liveChoiceRequiresTheFirstSuccessfulEnabledAndKnownDetection(): Unit = runBlocking {
+        val prefs = FakePrefs()
+        fun visit() = AgentSettingsController(host, "en", AgentAvailability(prefs, "ssh", "box"),
+            CoroutineScope(Dispatchers.Unconfined), EmptyCoroutineContext).also { it.select("claude") }
+        prefs.values["agent_disabled.ssh.box"] = listOf("claude")
+        val disabled = visit()
+        assertNull(disabled.detectInitialChoice("claude"))
+        prefs.values.clear()
+        assertNull(disabled.detectInitialChoice("claude"))
+        host.unknown = true
+        assertNull(visit().detectInitialChoice("claude"))
+        host.unknown = false
+        host.listError = DshTransportException("offline")
+        val failed = visit()
+        assertNull(failed.detectInitialChoice("claude"))
+        host.listError = null
+        failed.load(refresh = true)
+        assertNull(failed.detectInitialChoice("claude"))
+        val ready = visit()
+        assertEquals("claude", ready.detectInitialChoice("claude")?.id)
+        assertNull(ready.detectInitialChoice("claude"))
+    }
+
+    @Test
+    fun authenticationIsScopedToOneVisitAndRetiredWhenTheHostIsRechecked() {
+        val controller = controller()
+        controller.select("claude")
+        controller.authentication(AgentAuthPage.Choose, direct = true)
+        val first = checkNotNull(controller.state.value.authentication)
+        controller.authentication(AgentAuthPage.Login)
+        assertTrue(controller.state.value.authentication === first)
+        controller.checkingChannel(first, true)
+        val checking = checkNotNull(controller.state.value.authentication)
+        assertTrue(checking !== first && checking.awaitingChannel && checking.direct)
+        controller.checkingChannel(first, false)
+        assertTrue(controller.state.value.authentication === checking)
+        controller.authentication(null)
+        controller.authentication(AgentAuthPage.Choose)
+        val second = checkNotNull(controller.state.value.authentication)
+        assertTrue(second !== first && !second.awaitingChannel)
+        controller.load(refresh = true)
+        assertNull(controller.state.value.authentication)
+    }
+
+    @Test
+    fun choosingNeedsAnActualChannelForTheRequestedBackend() {
+        val row = ChannelSummary("active", "Work", emptyMap(), emptyList(), setOf("acp:pi"), setOf("claude"), true)
+        val target = ChannelTarget("Claude", null, "retired", false)
+        fun directory(assigned: ChannelTarget) = ChannelDirectory(listOf(row), mapOf(
+            "claude" to assigned, "acp:pi" to ChannelTarget("Pi", null, null, true)))
+        assertTrue(!directory(target).hasAgentRoute("claude"))
+        assertTrue(!directory(target).hasAgentRoute("codex"))
+        assertTrue(!directory(target.copy(active = null)).hasAgentRoute("claude"))
+        assertTrue(directory(target.copy(active = "active")).hasAgentRoute("claude"))
+        assertTrue(directory(target).hasAgentRoute("acp:pi"))
+    }
 
     @Test
     fun installAndRepairRespectTheAdvertisedInstallerAndTimeout() {
@@ -278,6 +337,7 @@ private class FakeAgentHost : AgentChannel {
     var loseWriteReply = false
     var settingsUnreadable = false
     var managed = false
+    var unknown = false
     var removeError: Exception? = null
 
     fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
@@ -334,6 +394,7 @@ private class FakeAgentHost : AgentChannel {
                 put("label", "Claude")
                 put("installed", true)
                 put("canUninstall", managed)
+                if (unknown) put("unknown", true)
             }
             addJsonObject {
                 put("id", "acp:dsh")

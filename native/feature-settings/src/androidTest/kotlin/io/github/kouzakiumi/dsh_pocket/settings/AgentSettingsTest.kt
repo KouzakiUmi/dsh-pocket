@@ -160,6 +160,163 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun directChoiceRedetectsOnceAndDoesNotRunAgainAfterAHostOrPageChange() {
+        var shown by mutableStateOf(true)
+        var owner by mutableStateOf(host)
+        val selected = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (shown) AgentSettings(owner, strings, onBack = {}, initialBackend = "claude", initialChoose = true,
+                    onUse = { selected += it })
+            }
+        }
+        await("agent-settings-use")
+        rule.runOnIdle {
+            assertEquals(listOf("claude"), selected)
+            assertEquals("true", host.ops("list").single()["refresh"]?.jsonPrimitive?.content)
+            shown = false
+        }
+        rule.waitForIdle()
+        rule.runOnIdle { shown = true }
+        rule.waitUntil(5_000) { host.ops("list").size == 2 }
+        val replacement = FakeAgentCarrier()
+        rule.runOnIdle { owner = replacement }
+        rule.waitUntil(5_000) { replacement.ops("list").isNotEmpty() }
+        await("agent-settings-use")
+        rule.runOnIdle { assertEquals(listOf("claude"), selected) }
+    }
+
+    @Test
+    fun directMissingLoginExitsOnBackAndLosesAccessWhenTheHostRevokesAgents() {
+        host.missing = true
+        var open by mutableStateOf(true)
+        val selected = mutableListOf<String>()
+        lateinit var login: AgentAuthentication
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (open) AgentSettings(host, strings, onBack = { open = false }, initialBackend = "claude",
+                    initialChoose = true, onUse = { selected += it }, authentication = { request ->
+                        androidx.compose.runtime.SideEffect { login = request }
+                        DshSettingsRow("Back", Modifier.testTag("leave-direct-login"), onClick = request.back)
+                    })
+            }
+        }
+        rule.waitUntil(5_000) { count("leave-direct-login") == 1 }
+        val choose = rule.runOnIdle { checkNotNull(login.onChoose) }
+        rule.runOnIdle {
+            assertTrue(login.current())
+            host.allowed = false
+            assertTrue(!login.current())
+            choose()
+            assertTrue(selected.isEmpty())
+        }
+        rule.onNodeWithTag("leave-direct-login").performClick()
+        rule.runOnIdle {
+            host.allowed = true
+            choose()
+            assertTrue(!open && selected.isEmpty())
+            assertEquals(1, host.ops("list").size)
+        }
+    }
+
+    @Test
+    fun missingInstallationDoesNotAutoChooseAfterManualInstallAndRefresh() {
+        host.installed = false
+        val selected = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, strings, onBack = {}, initialBackend = "claude", initialChoose = true,
+                    onUse = { selected += it })
+            }
+        }
+        await("agent-settings-install")
+        rule.onNodeWithTag("agent-settings-install").performClick()
+        await("agent-settings-use")
+        rule.runOnIdle { assertTrue(selected.isEmpty()) }
+    }
+
+    @Test
+    fun onlyUseCanChooseAndALateResultCannotChooseForAnotherLoginOrHost() {
+        host.missing = true
+        var current = true
+        val selected = mutableListOf<String>()
+        lateinit var active: AgentAuthentication
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, strings, onBack = {}, initialBackend = "claude", current = { current },
+                    onUse = { selected += it }, authentication = { request ->
+                        androidx.compose.runtime.SideEffect { active = request }
+                        DshSettingsRow("Login", Modifier.testTag("test-auth"), onClick = request.back)
+                    })
+            }
+        }
+        fun enter(tag: String): AgentAuthentication {
+            await(tag)
+            rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag(tag).assertIsEnabled() }.isSuccess }
+            rule.onNodeWithTag(tag).performClick()
+            rule.waitUntil(5_000) { count("test-auth") == 1 }
+            return rule.runOnIdle { active }
+        }
+        val login = enter("agent-settings-sign-in")
+        assertTrue(!login.keys && login.onChoose == null)
+        rule.runOnIdle { login.back() }
+        val keys = enter("agent-settings-keys")
+        assertTrue(keys.keys && keys.onChoose == null)
+        rule.runOnIdle { keys.back() }
+        val previous = enter("agent-settings-use")
+        val retired = checkNotNull(previous.onChoose)
+        rule.runOnIdle { previous.back() }
+        val live = enter("agent-settings-use")
+        val use = checkNotNull(live.onChoose)
+        rule.runOnIdle {
+            retired()
+            previous.back()
+            assertTrue(live.current() && !previous.current())
+            current = false
+            use()
+            assertTrue(selected.isEmpty())
+            current = true
+            use()
+            use()
+            assertTrue(!live.current())
+            assertEquals(listOf("claude"), selected)
+        }
+    }
+
+    @Test
+    fun useRechecksTheSameAgentAfterItsChannelsPageLeavesComposition() {
+        host.missing = true
+        var manager by mutableStateOf(false)
+        val selected = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (manager) DshSettingsRow("Done", Modifier.testTag("close-channels"), onClick = { manager = false })
+                else AgentSettings(host, strings, onBack = {}, initialBackend = "claude", onUse = { selected += it },
+                    onChannels = { id -> assertEquals("claude", id); manager = true },
+                    authentication = { request ->
+                        DshSettingsRow("Channels", Modifier.testTag("login-channels"), onClick = request.onChannels)
+                    })
+            }
+        }
+        await("agent-settings-use")
+        rule.onNodeWithTag("agent-settings-use").performClick()
+        fun returnFromChannels(assigned: Boolean) {
+            rule.waitUntil(5_000) { count("login-channels") == 1 }
+            rule.onNodeWithTag("login-channels").performClick()
+            rule.onNodeWithTag("close-channels").assertIsDisplayed()
+            val before = host.ops("channels").size
+            host.assigned = assigned
+            rule.onNodeWithTag("close-channels").performClick()
+            rule.waitUntil(5_000) { host.ops("channels").size > before }
+        }
+        returnFromChannels(false)
+        rule.runOnIdle { assertTrue(selected.isEmpty()) }
+        returnFromChannels(true)
+        await("agent-settings-use")
+        rule.runOnIdle { assertEquals(listOf("claude"), selected) }
+    }
+
+    @Test
     fun backendRowOffersLoginAndRequiresExplicitRemovalThenRedetects() {
         host.managed = true
         val opened = mutableListOf<String>()
@@ -251,6 +408,7 @@ private class FakeAgentCarrier : DshCarrier {
     override val kind = "fake"
     var allowed = true
     var managed = false
+    var missing = false
     @Volatile var installed = true
     @Volatile var maxLive = 2
     @Volatile var assigned = false
@@ -307,6 +465,7 @@ private class FakeAgentCarrier : DshCarrier {
                                 put("id", "claude")
                                 put("label", "Claude")
                                 put("installed", installed)
+                                if (missing) put("auth", "missing")
                                 put("canUninstall", managed)
                                 if (!installed) putJsonObject("install") { put("version", "1") }
                             }

@@ -24,12 +24,24 @@ internal val AgentBackendInfo.offerSignIn: Boolean get() =
         (id != "acp:agy" || signInMissing) && oauth != "ok" && auth != "ok" &&
         (id in setOf("claude", "codex", "acp:agy", "acp:pi") || loginCommand(id, false) != null)
 
-@Suppress("DEPRECATION")
 @Composable
 fun AgentSignInPage(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
     onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
     channelLabel: (@Composable (AgentChannel, String) -> String?)? = null, back: () -> Unit,
+    onChoose: (() -> Unit)? = null,
+) {
+    key(carrier, backend.id, onChoose != null) {
+        AgentSignInContent(carrier, backend, s, local, current, onTerminal, onChannels, channelLabel, back, onChoose)
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun AgentSignInContent(
+    carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
+    onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
+    channelLabel: (@Composable (AgentChannel, String) -> String?)?, back: () -> Unit, onChoose: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
@@ -57,8 +69,41 @@ fun AgentSignInPage(
     var code by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    var keys by remember { mutableStateOf(false) }
+    var keys by remember { mutableStateOf<AgentWorkId?>(null) }
+    var checkKey by remember { mutableStateOf(false) }
+    var providerDone by remember { mutableStateOf<AgentWorkId?>(null) }
+    val select by rememberUpdatedState(onChoose)
+    var consumed by remember { mutableStateOf(false) }
     val command = loginCommand(backend.id, local)
+    val shown = attempt
+
+    fun choose(owner: AgentWorkId) {
+        val callback = select ?: return
+        if (owner !== attempt || consumed || !client.active() || checking || busy || job != null ||
+            keys != null || switch) return
+        consumed = true
+        callback()
+    }
+    fun signedInNow() {
+        signedIn = true
+        val owner = attempt
+        scope.launch {
+            try {
+                val fresh = client.status()
+                if (attempt === owner && client.active() && signedIn) status = fresh
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A transient re-probe failure must not revert a completed login.
+            }
+        }
+    }
+    LaunchedEffect(signedIn, shown) {
+        if (signedIn && select != null) {
+            delay(1_000)
+            if (signedIn) choose(shown)
+        }
+    }
 
     fun apply(result: AgentLogin) {
         error = null
@@ -74,28 +119,19 @@ fun AgentSignInPage(
             job = null
             code = ""
             when (result.state) {
-                "completed" -> {
-                    signedIn = true
-                    val owner = attempt
-                    scope.launch {
-                        try {
-                            val fresh = client.status()
-                            if (attempt === owner && client.active() && signedIn) status = fresh
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // Keep signedIn state; a transient re-probe failure must not revert it.
-                        }
-                    }
+                "completed" -> if (backend.id != "acp:pi") signedInNow() else error = s.agentLoginFailed
+                "done" -> if (backend.id == "acp:pi") {
+                    providerDone = attempt
+                    refresh++
                 }
-                "done" -> if (backend.id == "acp:pi") refresh++
                 "cancelled" -> Unit
                 else -> error = if (result.data.text("error") == "auth-expired") s.agentLoginExpired else s.agentLoginFailed
             }
         }
     }
     fun start(expected: AgentLogin, force: Boolean, provider: AgentProvider? = null, type: String = "oauth") {
-        if (status !== expected || !client.active() || busy || checking || job != null || !expected.canLogin) return
+        if (status !== expected || !client.active() || consumed || busy || checking || job != null ||
+            keys != null || !expected.canLogin) return
         val owner = AgentWorkId()
         attempt = owner
         opened = null
@@ -111,7 +147,7 @@ fun AgentSignInPage(
             } catch (failure: Exception) {
                 if (!client.active() || attempt !== owner) return@launch
                 when ((failure as? DshRemoteException)?.code) {
-                    "agent-backends/auth-already-signed-in" -> signedIn = true
+                    "agent-backends/auth-already-signed-in" -> if (backend.id != "acp:pi") signedInNow() else refresh++
                     "agent-backends/auth-interactive-required" -> terminalOnly = true
                     else -> error = s.agentLoginFailed
                 }
@@ -155,6 +191,24 @@ fun AgentSignInPage(
     LaunchedEffect(refresh) {
         checking = true
         error = null
+        val connected = providerDone
+        providerDone = null
+        if (checkKey) {
+            checkKey = false
+            // Returning from the editor only counts if the same Host now reports an active key.
+            val activeKey = try {
+                AgentKeyStore(channel, backend.id) { client.active() && attempt === shown }.load().hasActiveKey()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (activeKey) {
+                checking = false
+                choose(shown)
+                return@LaunchedEffect
+            }
+        }
         try {
             status = client.status()
         } catch (cancelled: CancellationException) {
@@ -164,6 +218,8 @@ fun AgentSignInPage(
                 terminalOnly = true
             } else error = s.agentLoginFailed
         } finally { checking = false }
+        // A confirmed Pi connection is provider-scoped. A plain status read is never a choice.
+        if (connected != null) choose(connected)
     }
     val waiting = job
     LaunchedEffect(waiting, busy) {
@@ -194,18 +250,30 @@ fun AgentSignInPage(
     val accountAuth = agentKnownAccountAuth(
         backend,
         checked = view?.account,
-        keyActive = backend.apiKey != null,
+        keyActive = backend.apiKey != null || backend.activeChannel != null,
         justSignedIn = signedIn,
     )
     val authenticated = signedIn || accountAuth == "ok"
-    val available = !checking && !busy && waiting == null
+    val available = !checking && !busy && waiting == null && !consumed
+    fun canLeaveForMethod() = client.active() && !consumed && shown === attempt && keys == null &&
+        !busy && !checking && job == null && !switch
+    fun openKeys() {
+        if (!canLeaveForMethod()) return
+        signedIn = false
+        attempt = AgentWorkId()
+        keys = attempt
+    }
     BackHandler(onBack = back)
-    if (keys) {
-        AgentKeyPage(channel, backend.id, s, current = { keys && client.active() }) {
-            keys = false
-            status = null
-            signedIn = false
-            refresh++
+    val editor = keys
+    if (editor != null) {
+        AgentKeyPage(channel, backend.id, s, current = { keys === editor && client.active() }) {
+            if (keys === editor && client.active()) {
+                keys = null
+                checkKey = select != null && backend.id != "acp:pi"
+                status = null
+                checking = true
+                refresh++
+            }
         }
         return
     }
@@ -227,9 +295,11 @@ fun AgentSignInPage(
         onNavigateBack = back, backContentDescription = s.commonBack,
         actions = {
             TextButton({
-                if (available && client.active()) {
+                if (canLeaveForMethod()) {
+                    attempt = AgentWorkId()
                     status = null
                     signedIn = false
+                    checking = true
                     refresh++
                 }
             }, enabled = available) { Text(s.pluginsRefresh) }
@@ -252,7 +322,7 @@ fun AgentSignInPage(
                         } finally { busy = false }
                     }
                 }
-            }, endpoints = { if (available && client.active() && status === view) keys = true })
+            }, endpoints = { if (status === view) openKeys() })
         }
         if (backend.id != "acp:pi") item {
             DshSettingsSection(title = s.agentSignInMethods) {
@@ -290,7 +360,13 @@ fun AgentSignInPage(
                 }
                 if (onChannels != null && route != null) {
                     DshSettingsRow(s.channelSignInRow, Modifier.testTag("sign-in-channels"), subtitle = route,
-                        enabled = available, onClick = { if (available && client.active()) onChannels() })
+                        enabled = available, onClick = {
+                            if (canLeaveForMethod()) {
+                                signedIn = false
+                                attempt = AgentWorkId()
+                                onChannels()
+                            }
+                        })
                 } else if (backend.id in agentKeyBackends) {
                     val title = when (backend.id) {
                         "acp:agy" -> s.agentApiKeyUseGemini
@@ -300,7 +376,7 @@ fun AgentSignInPage(
                         "acp:agy" -> s.agentApiKeyGeminiHint
                         "claude" -> s.agentApiKeyClaudeHint
                         else -> s.agentApiKeyCodexHint
-                    }, enabled = available, onClick = { if (available && client.active()) keys = true })
+                    }, enabled = available, onClick = ::openKeys)
                 }
             }
         }
@@ -311,6 +387,12 @@ fun AgentSignInPage(
                 })
                 if (onTerminal != null) DshSettingsRow(s.agentSignInTerminalRun,
                     onClick = { onTerminal(command) { client.active() && job == null && !busy } })
+            }
+        }
+        if (onChoose != null && available) item {
+            DshSettingsSection {
+                DshSettingsRow(if (authenticated && backend.id != "acp:pi") s.agentsUse else s.agentBackendUseAnyway,
+                    Modifier.testTag("agent-sign-in-use-anyway"), onClick = { choose(shown) })
             }
         }
         if (waiting != null) item {
@@ -340,7 +422,8 @@ fun AgentSignInPage(
                         placeholder = { Text(s.agentAuthInputHint) })
                     DshSettingsRow(s.agentAuthSubmit, enabled = !busy && code.isNotBlank(), onClick = { submit(waiting) })
                 }
-                DshSettingsRow(s.commonCancel, enabled = !busy, onClick = { cancel(waiting) })
+                DshSettingsRow(s.commonCancel, Modifier.testTag("agent-login-cancel"),
+                    enabled = !busy, onClick = { cancel(waiting) })
             }
         }
         error?.let { reason -> item {

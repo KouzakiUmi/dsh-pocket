@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import androidx.compose.material3.*
@@ -418,7 +419,7 @@ internal class HostSwitcher(
     val hive: () -> Unit,
     val manage: () -> Unit,
     val agents: () -> Unit,
-    val selectAgent: (String) -> Unit,
+    val selectAgent: (SelectedBackend) -> Unit,
 )
 
 /** The drawer host pill is a chooser. Only the last row opens the remote directory. */
@@ -481,10 +482,13 @@ private fun HostChooser(
             if (account.hosts.size > 1) Text(s.remoteRelaySwitchWarning, style = MaterialTheme.typography.bodySmall)
             if (carrier != null && agent != null && agent.allowsEndpoint("agentBackends/call")) {
                 DshSettingsSection {
+                    val choice = model.chatView?.engine?.selected
                     DshSettingsRow(s.agentBackendGroup, Modifier.testTag("switcher-agents"),
-                        value = s.agentBackendDsh, enabled = available, onClick = { expanded = !expanded })
+                        value = model.knownAgents.find { it.id == choice }?.label ?: choice ?: s.agentBackendDsh,
+                        enabled = available, onClick = { expanded = !expanded })
                     if (expanded) {
                         var attempt by remember { mutableIntStateOf(0) }
+                        var rows by remember(agent, attempt) { mutableStateOf(emptyList<AgentBackendInfo>()) }
                         var detecting by remember { mutableStateOf(true) }
                         var failed by remember { mutableStateOf(false) }
                         LaunchedEffect(agent, attempt) {
@@ -493,21 +497,25 @@ private fun HostChooser(
                             failed = false
                             try {
                                 val snapshot = AgentOperations(channel).list(s.locale.tag, refresh = attempt != 0)
-                                if (model.owns(carrier) && model.agentCarrier === agent)
-                                    model.rememberAgents(carrier, agent, snapshot.backends)
+                                if (model.owns(carrier) && model.agentCarrier === agent) {
+                                    rows = snapshot.backends
+                                    model.rememberAgents(carrier, agent, rows)
+                                }
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (_: Exception) { failed = true }
                             finally { detecting = false; channel.close() }
                         }
                         DshSettingsRow(s.agentBackendDsh, Modifier.testTag("switcher-dsh"),
-                            subtitle = s.agentBackendDshSubtitle, onClick = back)
+                            subtitle = s.agentBackendDshSubtitle, enabled = available,
+                            onClick = { switcher.selectAgent(SelectedBackend(null)) })
                         if (detecting) DshSettingsRow(s.agentBackendDetecting)
                         else if (failed) DshSettingsRow(s.agentBackendDetectFailed,
                             Modifier.testTag("switcher-retry"), onClick = { attempt++ })
-                        for (row in model.knownAgents.filter { it.installed && it.id != "acp:dsh" }) {
+                        val known = model.knownAgents.map { it.id }.toSet()
+                        for (row in rows.filter { it.id in known && it.id != "acp:dsh" }) {
                             DshSettingsRow(row.label, Modifier.testTag("switcher-agent-" + row.id),
                                 enabled = available && !detecting && !failed,
-                                onClick = { switcher.selectAgent(row.id) })
+                                onClick = { switcher.selectAgent(SelectedBackend(row)) })
                         }
                         DshSettingsRow(s.agentsManage, Modifier.testTag("switcher-manage-agents"),
                             subtitle = s.agentsManageHint, onClick = switcher.agents)

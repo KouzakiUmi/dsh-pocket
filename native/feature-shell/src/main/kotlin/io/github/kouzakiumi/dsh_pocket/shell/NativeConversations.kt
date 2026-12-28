@@ -167,7 +167,6 @@ internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when 
 internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
     !activityStarted && !routeLeaving
 
-internal data class SelectedBackend(val id: String)
 
 internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit, val focus: String? = null)
 
@@ -493,6 +492,17 @@ private fun HostDestinations(
                     if (model.selection !== file.chat || !model.owns(carrier) || file.cwd != frame.cwd ||
                         (frame.phase != Phase.READY && frame.phase != Phase.PAUSED)) return
                 }
+                if (route is SelectedBackend) {
+                    if (!model.owns(carrier) || model.agentCarrier !== agentHost ||
+                        !agentHost.allowsEndpoint("agentBackends/call") || model.connecting) return
+                    val id = route.row?.id
+                    if (!route.needsPage) {
+                        val view = model.chatView ?: return
+                        if (!view.engine.select(id) { model.owns(carrier) && model.chatView === view &&
+                                model.agentCarrier === agentHost && nav.currentBackStackEntry === pageEntry }) return
+                        if (id == null || (!webHome && !model.agentOnly)) return
+                    }
+                }
                 preview = file
                 if (route == AgentRoutePage || route is SelectedBackend) model.setMemberChat(carrier, null)
                 routeLeaving = true
@@ -501,8 +511,11 @@ private fun HostDestinations(
                 // here would invalidate current edits and open a duplicate feed on the next page.
                 if (route != WorkspacesPage) model.foreground(false, keepSession = route == CordisRoute)
                 if (route is SelectedBackend) {
-                    nav.navigate(AgentRoutePage) { launchSingleTop = true }
-                    nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, route.id) }
+                    val backend = requireNotNull(route.row)
+                    if (route.needsPage) nav.navigate(AgentSettingsPage) else nav.navigate(AgentRoutePage)
+                    nav.currentBackStackEntry?.takeIf { it !== pageEntry }?.let {
+                        AgentVisit.of(it).select(agentHost, backend.id, choose = route.chooseAfterLogin)
+                    }
                 } else nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
             }
             val request = inbox.current?.takeIf { it.routed }
@@ -1111,7 +1124,17 @@ private fun HostDestinations(
             }
             if (terminal.showing) terminal.Screen(strings) else AgentSettings(agentHost, strings, back,
                 availability = availability, current = ::current, initialBackend = visit?.backend,
-                onUse = { open(it) }, onLive = { open(it.backendId, it) }, onChannels = ::channels,
+                initialChoose = visit?.choose == true,
+                onUse = { id ->
+                    val view = model.chatView
+                    if (view != null && view.engine.select(id) {
+                            current() && !terminal.showing && !model.connecting && model.chatView === view &&
+                                agentHost.allowsEndpoint("agentBackends/call")
+                        }) {
+                        // The Web and Agent-only homes do not host an embedded Agent surface.
+                        if (model.agentOnly || useWeb) open(id) else returnToChat()
+                    }
+                }, onLive = { open(it.backendId, it) }, onChannels = ::channels,
                 onAllChannels = { if (current() && !terminal.showing) nav.navigate(ChannelSettingsPage) },
                 onProviders = if (model.agentOnly || model.safeMode) null else ({
                     if (current() && !terminal.showing) nav.navigate(ProviderSettingsPage)
@@ -1134,7 +1157,7 @@ private fun HostDestinations(
                             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                             local = model.managedLocal, current = request.current,
                             onTerminal = { command, valid -> terminal.open("", valid, command) },
-                            onChannels = { if (request.current()) channels(request.backend.id) }, back = request.back)
+                            onChannels = request.onChannels, onChoose = request.onChoose, back = request.back)
                     }
                 },
                 onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
@@ -2035,7 +2058,7 @@ private fun ChatListContent(
             RemoteHostPicker(strings, model, source, null,
                 switcher = HostSwitcher(
                     hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
-                    agents = { go(AgentSettingsPage) }, selectAgent = { go(SelectedBackend(it)) },
+                    agents = { go(AgentSettingsPage) }, selectAgent = ::go,
                 ),
                 onBack = { switchingHost = false })
         }

@@ -9,16 +9,23 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 /** The surrounding route supplies its existing login and key screens. No credentials pass through settings. */
 class AgentAuthentication internal constructor(
     val channel: AgentChannel,
     val backend: AgentBackendInfo,
     val keys: Boolean,
+    val onChoose: (() -> Unit)?,
+    val onChannels: (() -> Unit)?,
     val current: () -> Boolean,
     val back: () -> Unit,
 )
@@ -39,6 +46,7 @@ internal fun AgentBackendSettings(
     state: AgentSettingsState,
     s: L10n,
     current: () -> Boolean,
+    canChoose: () -> Boolean,
     authentication: (@Composable (AgentAuthentication) -> Unit)?,
     onChannels: ((String) -> Unit)?,
     onUse: ((String) -> Unit)?,
@@ -76,14 +84,60 @@ internal fun AgentBackendSettings(
         it.owns(backend, state.detection) && it.detail == id && it.maintenance == null &&
             it.saving == null && it.toggling == null && it.disabled == state.disabled
     }
-    val page = state.authentication
-    if (page != null && authentication != null && verified) {
-        authentication(AgentAuthentication(controller.channel, backend, page == AgentAuthPage.Keys,
-            current = { controller.state.value.authentication == page && owns() },
-            back = { if (controller.state.value.authentication == page && active()) {
+    val visit = state.authentication
+    if (visit != null && authentication != null && verified) {
+        key(visit) {
+            val scope = rememberCoroutineScope()
+            val use by rememberUpdatedState(onUse)
+            val allowed by rememberUpdatedState(canChoose)
+            fun visible() = scope.isActive && controller.state.value.authentication === visit && active()
+            fun currentVisit() = visible() && owns() && (visit.page != AgentAuthPage.Choose || allowed())
+            fun choose() {
+                val select = use ?: return
+                if (visit.page != AgentAuthPage.Choose || disabled || !currentVisit()) return
+                // Consume before navigating. A second tap or a late success belongs to the old visit.
                 controller.authentication(null)
-                refresh()
-            } }))
+                select(id)
+            }
+            val choosing = visit.page == AgentAuthPage.Choose && onUse != null && !disabled
+            fun leave() {
+                if (!visible()) return
+                controller.authentication(null)
+                if (visit.direct) back() else refresh()
+            }
+            if (choosing && visit.awaitingChannel) {
+                // A second login must not start while a returning channel assignment is still being read.
+                val owner = LocalLifecycleOwner.current
+                LaunchedEffect(visit, owner) {
+                    owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (currentVisit()) {
+                            val result = readAgentChannels(controller.channel)
+                            ensureActive()
+                            if (currentVisit()) {
+                                val directory = (result as? AgentChannels.Ready)?.data
+                                if (directory != null && directory.hasAgentRoute(id)) choose()
+                                else controller.checkingChannel(visit, false)
+                            }
+                        }
+                    }
+                }
+                BackHandler(onBack = ::leave)
+                DshSettingsScaffold(s.agentLoginTitle(backend.label), onNavigateBack = ::leave,
+                    backContentDescription = s.commonBack) {
+                    item { DshSettingsRow(s.agentLoginChecking, trailing = { CircularProgressIndicator() }) }
+                }
+                return@key
+            }
+            authentication(AgentAuthentication(controller.channel, backend, visit.page == AgentAuthPage.Keys,
+                onChoose = if (choosing) ::choose else null,
+                onChannels = if (onChannels == null) null else ({
+                    if (currentVisit()) {
+                        if (choosing) controller.checkingChannel(visit, true)
+                        onChannels(id)
+                    }
+                }),
+                current = ::currentVisit, back = ::leave))
+        }
         return
     }
     val channelLabel = if (verified && onChannels != null) {
@@ -139,8 +193,8 @@ internal fun AgentBackendSettings(
                 DshSettingsRow(s.agentsUse, Modifier.testTag("agent-settings-use"),
                     enabled = idle && !disabled && (!backend.signInMissing || authentication != null),
                     onClick = {
-                        if (owns() && !disabled) {
-                            if (backend.signInMissing) controller.authentication(AgentAuthPage.Login) else onUse(id)
+                        if (owns() && canChoose() && !disabled && controller.state.value.authentication == null) {
+                            if (backend.signInMissing) controller.authentication(AgentAuthPage.Choose) else onUse(id)
                         }
                     })
             }

@@ -3,8 +3,18 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavBackStackEntry
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.settings.detectionTimedOut
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+
+/** Only a result from a live selector enters here. Drawer hints never prompt for login. */
+internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false) {
+    val chooseAfterLogin get() = row != null && !details && row.installed && !row.unchecked &&
+        !row.detectionTimedOut && row.signInMissing
+    val needsPage get() = row != null && (details || row.unchecked || row.detectionTimedOut ||
+        !row.installed || chooseAfterLogin)
+}
 
 /** A single explicit tap, scoped to its destination entry. Never restore a create/attach from disk. */
 internal class AgentVisit : ViewModel() {
@@ -14,8 +24,12 @@ internal class AgentVisit : ViewModel() {
     var live: AgentLiveSession? = null
         private set
 
-    fun select(carrier: DshCarrier, id: String, session: AgentLiveSession? = null) {
+    var choose = false
+        private set
+
+    fun select(carrier: DshCarrier, id: String, session: AgentLiveSession? = null, choose: Boolean = false) {
         host = carrier
+        this.choose = choose && session == null
         backend = id
         live = session
     }

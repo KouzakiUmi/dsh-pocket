@@ -146,6 +146,14 @@ private class AgentSettingsBinding(
 
 internal class AgentSettingsModel : ViewModel() {
     private var binding: AgentSettingsBinding? = null
+    private var entered = false
+
+    /** A replacement Host or a return from another page cannot inherit a one-shot selection. */
+    fun firstEntry(controller: AgentSettingsController): Boolean {
+        if (entered || !owns(controller)) return false
+        entered = true
+        return true
+    }
 
     fun bind(carrier: DshCarrier, lang: String, availability: AgentAvailability?): AgentSettingsController {
         binding?.let {
@@ -183,6 +191,7 @@ fun AgentSettings(
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
     current: () -> Boolean = { true },
     initialBackend: String? = null,
+    initialChoose: Boolean = false,
     authentication: (@Composable (AgentAuthentication) -> Unit)? = null,
     onChannels: ((String) -> Unit)? = null,
     onUse: ((String) -> Unit)? = null,
@@ -197,9 +206,25 @@ fun AgentSettings(
     val state by key(controller) { controller.state.collectAsState() }
     val active by rememberUpdatedState(current)
     val providers by rememberUpdatedState(onProviders)
+    val requested by rememberUpdatedState(initialBackend?.takeIf { initialChoose && it.isNotBlank() })
+    val select by rememberUpdatedState(onUse)
+    val canOpenLogin by rememberUpdatedState(authentication != null)
     LaunchedEffect(controller) {
+        val first = model.firstEntry(controller)
         if (controller.state.value.phase == AgentSettingsPhase.Loading) controller.select(initialBackend)
-        if (controller.state.value.authentication == null) controller.load()
+        if (controller.state.value.authentication != null) return@LaunchedEffect
+        val id = requested
+        fun ownsChoice() = model.owns(controller) && active() && carrier.allowsEndpoint("agentBackends/call") &&
+            requested == id && select != null
+        if (!first || id == null || !ownsChoice()) {
+            controller.load()
+            return@LaunchedEffect
+        }
+        val item = controller.detectInitialChoice(id) ?: return@LaunchedEffect
+        if (!ownsChoice()) return@LaunchedEffect
+        if (item.signInMissing) {
+            if (canOpenLogin) controller.authentication(AgentAuthPage.Choose, direct = true)
+        } else select?.invoke(id)
     }
     LaunchedEffect(controller, state.detection) {
         val latest = controller.state.value
@@ -222,6 +247,8 @@ fun AgentSettings(
     if (state.detail != null) {
         AgentBackendSettings(controller, state, strings,
             current = { active() && model.owns(controller) && !custom && controller.state.value.detail == state.detail },
+            canChoose = { carrier.allowsEndpoint("agentBackends/call") &&
+                (state.authentication?.direct != true || requested == state.detail) },
             authentication = authentication, onChannels = onChannels, onUse = onUse,
             onCustom = if (customPage == null) null else ({ custom = true }),
             back = { if (active() && !custom) {

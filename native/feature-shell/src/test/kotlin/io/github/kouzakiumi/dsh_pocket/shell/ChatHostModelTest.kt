@@ -143,6 +143,21 @@ class ChatHostModelTest {
         assertEquals("other", next.selected)
     }
 
+    @Test fun livePickerRequestsALoginOnlyForVerifiedMissingSignIn() {
+        val row = AgentBackendInfo("acp:a", "A", true, true, auth = "missing")
+        assertTrue(SelectedBackend(row).needsPage)
+        assertTrue(SelectedBackend(row).chooseAfterLogin)
+        assertFalse(SelectedBackend(null).needsPage)
+        assertFalse(SelectedBackend(row.copy(auth = "ok")).needsPage)
+        assertFalse(SelectedBackend(row.copy(cliConfigured = true, auth = "unknown")).needsPage)
+        for (request in listOf(SelectedBackend(row, details = true), SelectedBackend(row.copy(unchecked = true)),
+            SelectedBackend(row.copy(installed = false, hint = "detection timed out")),
+            SelectedBackend(row.copy(installed = false, installVersion = "1")))) {
+            assertTrue(request.needsPage)
+            assertFalse(request.chooseAfterLogin)
+        }
+    }
+
     @Test fun reviewCacheHonorsHostKindAndStoresLabelsWithoutLongLivedAuthenticationState() {
         assertEquals("agent_known.local.local", knownAgentKey("local:local"))
         assertEquals("agent_known.ssh.box:2022", knownAgentKey("ssh:box:2022"))
