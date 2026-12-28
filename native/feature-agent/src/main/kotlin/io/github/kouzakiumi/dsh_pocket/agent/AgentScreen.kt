@@ -670,6 +670,19 @@ private fun BoxWithConstraintsScope.ChatPage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val commandScope = key(chat.activity.attachment, chat.activity.inputTurn, page.detection, palette) { rememberCoroutineScope() }
     var commandError by remember(commandScope, commandQuery) { mutableStateOf<String?>(null) }
+    // Remember an exact command through argument edits and temporary picker
+    // dismissal. A withdrawn CLI command is not a newly typed path or prompt.
+    val commandName = slashQuery(draft.text)?.takeWhile { !it.isWhitespace() }?.takeIf { it.isNotEmpty() }
+    val commandKind = commandName?.let { actions.palette?.resolve(chat, info, it) }
+    var originalKind by remember(draft, commandName) { mutableStateOf<AgentCommandKind?>(null) }
+    var withdrawn by remember(draft, commandName) { mutableStateOf(false) }
+    val commandMissing = withdrawn || originalKind != null && commandKind != null && originalKind != commandKind
+    SideEffect {
+        if (commandMissing) withdrawn = true
+        else if (commandKind != null && commandKind != AgentCommandKind.Unsupported && commandKind != AgentCommandKind.Unknown) {
+            originalKind = commandKind
+        }
+    }
     fun commandCurrent() = commandScope.isActive && actions.ownsComposer(chat) && actions.activity.canUsePalette(chat) &&
         !expanded && !picking && !controls &&
         !choosingChannel && !goalEditor && inventory == null && !reviewing && !pickingDirectory &&
@@ -683,6 +696,10 @@ private fun BoxWithConstraintsScope.ChatPage(
         val picked = selectedApp != null
         val kind = source.resolve(chat, info, name)
         if (picked && (selectedApp != (kind == AgentCommandKind.App) || query != commandQuery)) return
+        if (!picked && name == commandName && (commandMissing || originalKind != null && originalKind != kind)) {
+            commandError = strings.stateCommandMissing
+            return
+        }
         val token = query.takeWhile { !it.isWhitespace() }
         val knownToken = picked && source.resolve(chat, info, token) in
             setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument)
@@ -698,6 +715,10 @@ private fun BoxWithConstraintsScope.ChatPage(
             return
         }
         commandError = null
+        if (picked && name == commandName) {
+            originalKind = kind
+            withdrawn = false
+        }
         if (disposition == SlashDisposition.Insert) {
             val result = agentCompletion(draft.text.toString(), draft.selection.end, name, !picked || knownToken)
             draft.edit { replace(0, length, result.text); placeCursorBeforeCharAt(result.caret) }
@@ -895,11 +916,11 @@ private fun BoxWithConstraintsScope.ChatPage(
                         AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
                     }
                 }
-                commandError?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                (if (commandMissing) strings.stateCommandMissing else commandError)?.let { Text(it, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("agent-command-error")) }
                 if (commandQuery != null && palette != null && draft.selection.collapsed &&
                     chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()) {
-                    palette.Candidates(chat, info, draft, commandQuery, current = {
+                    palette.Candidates(chat, info, draft, commandQuery, allowDefault = !commandMissing, current = {
                         commandCurrent() && draft.selection.collapsed &&
                             slashQuery(draft.text) == commandQuery
                     }) { name, app -> dispatch(name, app) }

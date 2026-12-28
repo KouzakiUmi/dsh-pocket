@@ -43,6 +43,21 @@ class AgentCommandsTest {
         assertEquals(1, rows.count { it.name.equals("review", true) })
     }
 
+    @Test fun livePickerFocusFollowsItsWireButNeverSelectsASubstituteAfterWithdrawal() {
+        val rev = ComposerCommand("rev", "Rev", "short")
+        val review = ComposerCommand("review", "Review", "full")
+        val rows = agentCommandMatches(listOf(review, rev), "rev")
+        val focus = AgentPickerFocus(rows.first())
+        assertEquals("rev", focus.wire)
+        assertEquals(1, focus.indexIn(listOf(review, rev.copy(description = "new label"))))
+        assertEquals(-1, focus.indexIn(agentCommandMatches(listOf(review), "rev")))
+        assertEquals(-1, focus.indexIn(listOf(rev.copy(app = true))))
+        assertEquals(-1, focus.indexIn(listOf(rev.copy(hint = "<pr>"))))
+        val highlighted = AgentPickerFocus(review)
+        assertEquals(1, highlighted.indexIn(rows))
+        assertEquals(0, highlighted.indexIn(listOf(review, rev)))
+    }
+
     @Test fun agentPaletteUsesTheCaretAndNeverReopensTheHintForWrittenArguments() {
         fun query(text: String, caret: Int = text.length) = AgentPickerInput(text, caret).query()
         assertEquals("", query("/"))
