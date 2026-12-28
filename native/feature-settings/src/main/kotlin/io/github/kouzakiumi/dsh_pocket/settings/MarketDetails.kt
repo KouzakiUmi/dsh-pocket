@@ -142,11 +142,14 @@ internal fun MarketDetails(
                 }) { Text(s.commonShare) }
             }) {
                 if (failedShare) Text(s.pluginsShareSheetOpenFailed, color = MaterialTheme.colorScheme.error)
-                Column {
-                    Text(entry.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(listOfNotNull(entry.author, entry.category?.text, entry.name).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text(label, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PluginAvatar(entry.name, entry.title, entry.icon ?: installed?.meta?.icon, 56)
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.title, style = MaterialTheme.typography.headlineSmall)
+                        Text(listOfNotNull(entry.author, entry.category?.text, entry.name).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(label, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 val updated = Instant.ofEpochSecond(entry.target.published).atZone(ZoneId.systemDefault()).toLocalDate()
                 Text(listOfNotNull(

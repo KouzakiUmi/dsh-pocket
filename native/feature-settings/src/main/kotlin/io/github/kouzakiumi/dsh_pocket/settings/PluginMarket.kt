@@ -178,6 +178,7 @@ internal fun PluginMarket(
                 val metrics = marketMetrics(stats[entry.name], choices?.get("plugin:" + entry.name)?.liked == true)
                 DshSettingsRow(
                     title = entry.title, value = label(entry),
+                    leading = { PluginAvatar(entry.name, entry.title, entry.icon ?: installed[entry.name]?.meta?.icon, 40) },
                     subtitle = listOfNotNull(metrics, entry.name + " · " + entry.summary).joinToString("\n"),
                     modifier = Modifier.testTag("market-row:" + entry.name), onClick = { details = entry.name },
                 )

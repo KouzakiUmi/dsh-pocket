@@ -48,6 +48,7 @@ internal data class MarketEntry(
     val listed: Boolean = false,
     val stars: Long? = null,
     val homepage: String? = null,
+    val icon: String? = null,
 ) {
     val version get() = target.version
     fun allowsInstall(over: PluginBundle?): Boolean {
@@ -162,6 +163,7 @@ private val webCategory = Regex("""\b(ui|themes?|skins?|panels?|clients?|appeara
 /** A sidecar can upgrade risk and pin an exact version only for its own official index. */
 internal fun parseMarket(
     index: JsonObject, sidecar: JsonObject?, locale: String, appVersion: String,
+    indexUrl: String? = null,
 ): List<MarketEntry> {
     require(index["format"] == JsonPrimitive(1))
     val listings = sidecar?.let {
@@ -236,6 +238,7 @@ internal fun parseMarket(
             stars = ((metadata?.get("sortKeys") as? JsonObject)?.get("stars") as? JsonPrimitive)
                 ?.longOrNull?.takeIf { it >= 0 },
             homepage = homepage,
+            icon = pluginPicture(plugin.text("icon"), indexUrl),
             screenshots = details?.strings("screenshots").orEmpty().filter { raw ->
                 runCatching { URI(raw).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }
                     .getOrDefault(false)
@@ -262,8 +265,9 @@ internal suspend fun loadMarket(source: MarketSource, locale: String, app: Strin
             for (base in from.urls) {
                 ensureActive()
                 try {
-                    if (from != MarketSource.Official) return parseMarket(marketFile(base), null, locale, app)
-                    return parseMarket(marketFile(base + "index.json"), marketFile(base + "dsh-go.json"), locale, app)
+                    if (from != MarketSource.Official) return parseMarket(marketFile(base), null, locale, app, base)
+                    val index = base + "index.json"
+                    return parseMarket(marketFile(index), marketFile(base + "dsh-go.json"), locale, app, index)
                 } catch (_: Exception) { /* Try the next built-in mirror only. */ }
             }
             error("Market unavailable")

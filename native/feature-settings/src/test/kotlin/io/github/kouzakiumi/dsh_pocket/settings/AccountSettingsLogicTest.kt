@@ -15,6 +15,33 @@ private class LocalAccountCarrier(source: PresetTestCarrier) : DshCarrier by sou
 }
 
 class AccountSettingsLogicTest {
+    @Test fun profileRetainsAnHttpsAvatarButNeverDisplaysAnUnmaskedContact() = runBlocking {
+        var url = "https://images.example.org/picture.png"
+        val fake = PresetTestCarrier { endpoint, _ ->
+            assertEquals("account/getProfile", endpoint)
+            Json.parseToJsonElement("""{"status":"ready","value":{"id":"user","name":"  River ",
+                "avatarUrl":"$url","contact":"private@example.org"}}""")
+        }
+        val api = AccountService(PresetHost(LocalAccountCarrier(fake)) { true }, "http://127.0.0.1:4000", "1", "en")
+        val profile = checkNotNull(api.profile())
+        assertEquals(url, profile.avatarUrl)
+        assertEquals("River", profile.name)
+        assertNull(profile.contact)
+        assertFalse(profile.toString().contains(url))
+        url = "https://user:pass@images.example.org/photo"
+        assertNull(checkNotNull(api.profile()).avatarUrl)
+    }
+
+    @Test fun privateAndLocalAvatarDestinationsAreRejectedWithoutNetworkRequests() {
+        listOf("http://images.example.org/a", "https://localhost/a", "https://127.0.0.1/a",
+            "https://[::1]/a", "https://images.example.org:8080/a", "file:///tmp/a",
+            "https://cdn.example.org/a#fragment", "https://cdn.example.org/" + "a".repeat(4096))
+            .forEach { assertNull(avatarUrl(it)) }
+        listOf("127.0.0.1", "10.0.0.1", "192.168.0.2", "100.64.0.1", "169.254.169.254", "::1", "fd00::7")
+            .forEach { assertFalse(publicAvatarAddress(java.net.InetAddress.getByName(it))) }
+        assertTrue(publicAvatarAddress(java.net.InetAddress.getByName("8.8.8.8")))
+    }
+
     @Test fun balancePrefersCnyAndCombinesOnlyMatchingWalletsBeforeRounding() {
         val balance = balanceReply(200, """{"is_available":false,"balance_infos":[
             {"currency":"USD","total_balance":"8"},

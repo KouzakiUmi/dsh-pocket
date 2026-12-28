@@ -20,6 +20,39 @@ import org.junit.Test
 class AccountSettingsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun overviewDropsAnOldProfileOnCredentialChangeBeforeTheNextReplyArrives() {
+        val revision = mutableStateOf(0)
+        val next = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val host = object : DshCarrier {
+            override val kind = "http"
+            override fun allowsEndpoint(endpoint: String) = endpoint != "account/watch"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected subscription")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val reply = when (endpoint) {
+                    "account/getState" -> if (revision.value == 2) """{"status":"signed-out"}"""
+                        else """{"status":"credential-stored"}"""
+                    "account/getProfile" -> if (revision.value == 0) """{"status":"ready","value":{"name":"River"}}"""
+                        else { next.await(); """{"status":"ready","value":{"contact":"a***@example.org"}}""" }
+                    else -> error(endpoint)
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement(reply))
+            }
+        }
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                val overview = rememberSettingsAccount(host, "http://127.0.0.1:4000", "1", "en", revision.value) { true }
+                overview?.Avatar()
+            }
+        }
+        rule.onNodeWithTag("account-avatar-initial").assertExists()
+        rule.runOnIdle { revision.value = 1 }
+        rule.onNodeWithTag("account-avatar-initial").assertDoesNotExist()
+        rule.runOnIdle { next.complete(Unit) }
+        rule.onNodeWithTag("account-avatar-glyph").assertExists()
+        rule.runOnIdle { revision.value = 2 }
+        rule.onNodeWithTag("account-avatar-glyph").assertDoesNotExist()
+    }
+
     @Test fun lowBalanceDismissalCanDisableWarningsAndTheAccountLineCanRestoreThem() {
         val s = L10n.forTag("en")
         val saved = mutableListOf<Double>()
@@ -170,6 +203,7 @@ class AccountSettingsTest {
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("River").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("account-avatar-initial", useUnmergedTree = true).assertExists()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("account-top-up"))
         rule.onNodeWithTag("account-top-up").assertIsNotEnabled()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("account-sign-out"))

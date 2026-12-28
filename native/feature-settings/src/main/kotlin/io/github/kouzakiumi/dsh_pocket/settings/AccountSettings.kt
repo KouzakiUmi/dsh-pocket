@@ -17,6 +17,59 @@ import kotlinx.coroutines.*
 
 private class SignOutCheck(val view: AccountView, val profileId: String?, val running: Boolean?)
 
+/** Only the display text and composable escape the settings module, never the account ID or URL. */
+class SettingsAccountOverview internal constructor(private val profile: AccountProfile) {
+    val label get() = profile.name ?: profile.contact
+    @Composable fun Avatar() = AccountAvatar(profile, 40)
+}
+
+/** Keep the read above the lazy list. A new login, credential change or return from the
+ * account screen must clear the last identity before the replacement read completes. */
+@Composable
+fun rememberSettingsAccount(
+    carrier: DshCarrier, localOrigin: String, version: String, locale: String,
+    revision: Int, current: () -> Boolean,
+): SettingsAccountOverview? = key(PresetOwnerKey(carrier), localOrigin, revision, version, locale) {
+    val valid by rememberUpdatedState(current)
+    var resumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
+    if (!resumed || !valid()) return@key null
+    val host = remember { PresetHost(carrier) { valid() } }
+    val api = remember { AccountService(host, localOrigin, version.substringBefore('+'), locale) }
+    DisposableEffect(host) { onDispose { host.retire() } }
+    var view by remember { mutableStateOf<AccountView?>(null) }
+    LaunchedEffect(api) {
+        if (!api.supported || !host.allows("account/getProfile")) return@LaunchedEffect
+        var observed = false
+        try {
+            view = api.state()
+            api.watch { next ->
+                // The first subscription snapshot can already belong to a different signed-in user.
+                if (!observed || next.changed || view?.signedIn != next.signedIn) view = next
+                observed = true
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { /* The account page still owns sign-in and explicit retry. */ }
+        finally { if (observed) view = null }
+    }
+    val status = view
+    val overview by key(status) {
+        produceState<SettingsAccountOverview?>(null) {
+            if (status?.signedIn == true) {
+                try {
+                    val profile = api.profile()
+                    if (profile != null && host.live() && status === view) value = SettingsAccountOverview(profile)
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* The host changed during the optional read. */ }
+            }
+        }
+    }
+    overview
+}
+
 private fun AccountView.failure(s: L10n): String? = when {
     signedIn -> null
     phase == "expired" || error == "expired" -> s.stateAuthorizationExpired
@@ -301,6 +354,7 @@ fun AccountSettings(
                     DshSettingsSection {
                         DshSettingsRow(name, subtitle = if (!loading && profile == null) s.engineAccountProfileUnavailable
                             else profile?.contact?.takeUnless { it == name } ?: s.commonSignedIn,
+                            leading = { AccountAvatar(profile, 48) },
                             modifier = Modifier.testTag("account-profile"))
                     }
                 }

@@ -24,6 +24,7 @@ internal data class ConversationPanelEntry(
     val live: Boolean = false,
     val micro: String? = null,
     val offered: Set<String> = emptySet(),
+    val icon: String? = null,
 ) {
     val key = "native|$pkg|$id"
 
@@ -36,6 +37,7 @@ internal data class ConversationPanelEntry(
 internal data class ConversationWebPage(
     val slot: String, val pkg: String, val cell: String, val title: String, val names: List<String> = emptyList(),
     val webOnly: Boolean = false,
+    val icon: String? = null,
 ) {
     val key = "$slot|$pkg|$cell"
     val global get() = slot == MAIN
@@ -135,6 +137,7 @@ internal fun conversationPluginsFrom(
             plugin.pluginIssues().takeIf { it.isNotEmpty() }?.let { issues[pkg] = it }
             if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
             val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
+            val icon = plugin.field("icon")?.takeIf { pluginGlyph(it) != null } ?: bundle.meta?.icon
             val caps = plugin.pluginCapabilities(source, available)
             if (!plugin.supportsPluginRequirements(caps.features)) continue
             if ("files" in caps.features) files.add(pkg)
@@ -156,7 +159,8 @@ internal fun conversationPluginsFrom(
                 if (!scoped && "features" !in placements && "plugin" !in placements) continue
                 val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
                     "session.tab" in placements, "features" in placements, panel.field("presentation") == "sheet",
-                    panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels }, available)
+                    panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels }, available,
+                    icon = panel.field("icon")?.takeIf { pluginGlyph(it) != null } ?: icon)
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
                 if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }
@@ -184,7 +188,7 @@ internal fun conversationPluginsFrom(
             val label = entry["label"]
             if (label is JsonObject) label.values.mapNotNull { it.presetString() } else listOfNotNull(label.presetString())
         }
-        ConversationWebPage(slot, bundle.name, cell, title, (names + title).distinct())
+        ConversationWebPage(slot, bundle.name, cell, title, (names + title).distinct(), icon = bundle.meta?.icon)
     }.distinctBy { it.key }
     // When there are no conversation tabs, views precede global panels. A global
     // panel never receives the containing chat's id.

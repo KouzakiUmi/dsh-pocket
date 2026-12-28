@@ -44,6 +44,32 @@ class ConversationPluginsLogicTest {
         "main":[{"package":"tools","cell":"all"}]
     }}"""
 
+    @Test fun panelIconsUseTheClosedManifestVocabularyThenTheMatchingPackagePicture() {
+        val picture = "https://cdn.example.org/tools.png"
+        val rows = bundles.map { if (it.name == "tools") it.copy(meta = PluginDisplayMeta(icon = picture)) else it }
+        val manifest = json("""{"v":1,"plugins":[{"pkg":"tools","icon":"robot","contributes":{"panels":[
+            {"id":"first","icon":"workflow","placement":["session.tab","plugin"]},
+            {"id":"second","icon":"shield"}]} }]}""")
+        val panes = conversationPluginsFrom(rows, json(inventory), manifest, "en")
+        assertEquals(listOf("workflow", "robot"), panes.panels.map { it.icon })
+        assertEquals("workflow", panes.pluginPanels.single().icon)
+        assertEquals(picture, panes.pages.first().icon)
+        assertNull(panes.pages.last().icon)
+        assertEquals(picture, panes.globalPages.single().icon)
+        assertTrue(conversationPluginsFrom(rows, null, json(contributions), "en").panels.all { it.icon == picture })
+        assertEquals(0xe0a4, pluginGlyph("workflow"))
+        assertEquals(0xe0c4, pluginGlyph("robot"))
+        assertNull(pluginGlyph("shield"))
+        assertNull(pluginGlyph("0xe0a4"))
+    }
+
+    @Test fun avatarFallbackKeepsTheWholeFirstCodePointAndSkipsThePackagePrefix() {
+        assertEquals("🍃", pluginInitial("meter", " 🍃 budget"))
+        assertEquals("M", pluginInitial("@org/dsh-plugin-meter", "@org/dsh-plugin-meter"))
+        assertEquals("图", pluginInitial("@org/dsh-chart", "图表"))
+        assertEquals("?", pluginInitial("", ""))
+    }
+
     @Test fun sidePanelUsesEveryVisiblePlacementAndDetailsOnlyUseTheirOwnTabs() {
         val panes = conversationPluginsFrom(bundles, json(inventory), json(contributions), "zh")
         assertEquals(listOf("chat", "global", "tab"), panes.panels.map { it.id })
