@@ -30,6 +30,23 @@ class ModelRoutesTest {
         }
     })
 
+    @Test fun aStartingHostCanAdvertiseChannelsBeforeSelectingTheFirstOne(): Unit = runBlocking {
+        var attempts = 0
+        val host = object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                assertEquals("channels", op)
+                if (++attempts == 1) throw DshRemoteException("gateway/not-ready", "starting")
+                return Json.parseToJsonElement("""{"channels":[],"targets":[{"backend":"codex"}]}""")
+            }
+        }
+        val data = (readAgentChannels(host) as AgentChannels.Ready).data
+        val strings = L10n.forTag("zh")
+        assertEquals(strings.channelOfficial, data.agentRouteLabel("codex", strings))
+        assertNull(data.agentRouteLabel("acp:custom", strings))
+        assertSame(AgentChannels.Failed, readAgentChannels(host) { false })
+        assertEquals(2, attempts)
+    }
+
     @Test fun summariesUseOnlyActiveSingleRoutesAndAllPiMemberships(): Unit = runBlocking {
         directory = """{"channels":[
             {"id":"a","name":"A","transport":"gateway","uses":["acp:pi","claude"]},

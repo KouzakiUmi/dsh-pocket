@@ -11,6 +11,21 @@ import org.junit.Test
 
 class AgentLoginTest {
     @Test
+    fun aCustomServiceOnTheOfficialUrlKeepsItsOwnNameAndPiShowsTheFullModelList() {
+        val keys = AgentKeys(Json.parseToJsonElement("""{"active":"a","keys":[
+            {"id":"a","name":"Team","baseUrl":"https://api.openai.com/v1","keyTail":"masked1234"},
+            {"id":"b","name":"OpenAI","baseUrl":"https://api.openai.com/v1/"},
+            {"id":"c","name":"Endpoint","model":"first[1m], second, third[1m]"}]}""").jsonObject)
+        val presets = agentKeyPresets("codex")
+        assertNull(presets.initialPreset(keys.activeRow))
+        assertEquals("OpenAI", presets.initialPreset(keys.rows[1])?.name)
+        assertEquals("API Key …1234", keys.rows.first().detail)
+        assertEquals("API Key · first, second, third", keys.rows.last().detail)
+        assertEquals("Team", agentKeyName(" Team ", "https://api.openai.com/v1", false))
+        assertEquals("example.org", agentKeyName("", "https://example.org/v1", false))
+    }
+
+    @Test
     fun onlyAnUnambiguousActiveRowCanCompleteAKeyBasedChoice() {
         fun active(json: String) = AgentKeys(Json.parseToJsonElement(json).jsonObject).hasActiveKey()
         assertEquals(false, active("""{"keys":[{"id":"a"}]}"""))
