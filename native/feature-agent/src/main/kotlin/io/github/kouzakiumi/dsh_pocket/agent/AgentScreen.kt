@@ -132,6 +132,8 @@ data class AgentControlActions(
     val onEffort: (String?) -> Unit = {},
     /** The flag says the person confirmed the risk of skipping permission prompts. */
     val onMode: (String, Boolean) -> Unit = { _, _ -> },
+    /** Saves the current permission choice for future conversations only. */
+    val onDefaultMode: (String, Boolean) -> Unit = { _, _ -> },
 )
 
 class AgentChannelActions(
@@ -723,7 +725,7 @@ private fun ChatPage(
         val live = page.live.singleOrNull { it.backendId == chat.backendId && it.key == chat.key }
         val name = if (live != null) live.activeChannel?.text("name")
             else chat.channelName ?: info?.activeChannel?.text("name")
-        ControlsDialog(chat, strings, actions.controls, channel = name,
+        ControlsDialog(chat, strings, actions.controls, channel = name, backend = backend,
             onChannel = if (routes) ::chooseChannel else null,
             onSettings = if (info == null) null else ({
                 if (controls && current()) {

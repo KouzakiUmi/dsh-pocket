@@ -45,6 +45,7 @@ object AgentControlTags {
     const val Open = "agent-controls"
     const val Mode = "agent-controls-mode"
     const val Dialog = "agent-controls-dialog"
+    const val SetDefault = "agent-controls-mode-default"
     fun model(id: String) = "agent-model-$id"
     fun effort(id: String?) = "agent-effort-${id ?: "default"}"
     fun mode(id: String) = "agent-mode-$id"
@@ -143,15 +144,20 @@ internal fun AgentControlChip(
     }
 }
 
+private class RiskyMode(val mode: String, val confirmed: (String, Boolean) -> Unit)
+
 @Composable
 internal fun ControlsDialog(
     chat: AgentChat, strings: L10n, actions: AgentControlActions,
-    channel: String? = null, onChannel: (() -> Unit)? = null, onSettings: (() -> Unit)? = null, onClose: () -> Unit,
+    channel: String? = null, onChannel: (() -> Unit)? = null, onSettings: (() -> Unit)? = null,
+    backend: String = chat.backendId, onClose: () -> Unit,
 ) {
     val capabilities = chat.capabilities
-    val enabled = !chat.configuring && !chat.sending
-    var risky by remember(chat.activity.attachment, capabilities.mode, capabilities.modes, enabled) {
-        mutableStateOf<String?>(null)
+    val choice = chat.modeDefault
+    val enabled = !chat.configuring && !chat.sending && !chat.stopping && choice?.saving != true
+    var risky by remember(chat.draftKey, chat.activity.attachment, chat.activity.inputTurn,
+        chat.timeline.composerQuestion?.ticket, capabilities, enabled, choice) {
+        mutableStateOf<RiskyMode?>(null)
     }
 
     AlertDialog(
@@ -163,7 +169,9 @@ internal fun ControlsDialog(
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (chat.configuring) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (chat.configuring || choice?.saving == true) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
                 if (onChannel != null) {
                     Section(strings.channelCurrent)
                     TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled) {
@@ -207,6 +215,26 @@ internal fun ControlsDialog(
                     if (capabilities.syntheticBypass && isBypassMode(capabilities.mode)) {
                         Text(strings.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (choice?.unreadable == true) {
+                        Text(strings.featuresLoadFailed, color = DshThemeTokens.colors.danger)
+                    } else if (choice != null) {
+                        val mode = choice.mode
+                        val label = if (mode == null) strings.agentSettingsDefaultChoice(backend)
+                            else capabilities.modes.firstOrNull { it.id == mode }?.label ?: mode
+                        Text(strings.nearbyNewChatDefault(label), style = MaterialTheme.typography.bodySmall)
+                        if (choice.saveFailed) Text(strings.commonSaveFailedRetry, color = DshThemeTokens.colors.danger)
+                        val active = chat.currentMode
+                        if (active != null && active != mode && chat.connection == AgentConnection.Connected) {
+                            val bypass = isBypassMode(active)
+                            TextButton({
+                                if (bypass) risky = RiskyMode(active, actions.onDefaultMode)
+                                else actions.onDefaultMode(active, false)
+                            }, Modifier.testTag(AgentControlTags.SetDefault), enabled = enabled) {
+                                Text(strings.nearbySetAsDefault, color = if (bypass && enabled) DshThemeTokens.colors.danger
+                                    else androidx.compose.material3.LocalContentColor.current)
+                            }
+                        }
+                    }
                     for (option in capabilities.modes) {
                         val description = option.description?.takeIf { it.isNotBlank() }
                         Choice(
@@ -217,12 +245,12 @@ internal fun ControlsDialog(
                             } else {
                                 description ?: agentModeHint(strings, chat.backendId, option.id)
                             },
-                            option.id == capabilities.mode,
+                            option.id == chat.currentMode,
                             enabled,
                             AgentControlTags.mode(option.id),
                         ) {
                             if (isBypassMode(option.id) && option.id != capabilities.mode) {
-                                risky = option.id
+                                risky = RiskyMode(option.id, actions.onMode)
                             } else {
                                 actions.onMode(option.id, false)
                             }
@@ -246,8 +274,10 @@ internal fun ControlsDialog(
         confirmButton = {
             TextButton(
                 {
-                    risky = null
-                    actions.onMode(pending, true)
+                    if (risky === pending) {
+                        risky = null
+                        pending.confirmed(pending.mode, true)
+                    }
                 },
                 enabled = enabled,
             ) { Text(strings.riskFullAccessAction) }
