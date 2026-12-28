@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -36,6 +37,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+/** The host owns the only app bar when the browser is a session tab. The active
+ * location lends it the same up action that handles Android Back. */
+class WorkspaceBrowserNavigation {
+    internal var up: (() -> Unit)? = null
+    fun back(close: () -> Unit) = (up ?: close).invoke()
+}
+
 // The public boundaries must reach the referential owner check even when two
 // carrier instances compare equal. A reconnect is never the same file reader.
 @NonRestartableComposable
@@ -55,6 +63,8 @@ fun WorkspaceBrowser(
     renderMarkdown: (@Composable (String) -> Unit)?,
     sessionFiles: (() -> List<String>)? = null,
     initialFile: String? = null,
+    navigation: WorkspaceBrowserNavigation? = null,
+    current: () -> Boolean = { true },
 ) {
     val owner = WorkspaceFileOwner(carrier, sessionId)
     if (initialFile != null) {
@@ -66,7 +76,8 @@ fun WorkspaceBrowser(
             return
         }
     }
-    BrowserForLogin(owner, strings, onBack, renderMarkdown, sessionFiles, initialFile)
+    BrowserForLogin(owner, strings, onBack, renderMarkdown, sessionFiles, initialFile, current,
+        navigation = navigation)
 }
 
 /** A typed selection from a loaded, finished turn. Ordinary inline chat links still go
@@ -104,6 +115,7 @@ private fun BrowserForLogin(
     initialFile: String?,
     ownerCurrent: () -> Boolean = { true },
     alreadyDownloaded: Boolean = false,
+    navigation: WorkspaceBrowserNavigation? = null,
 ) {
     key(owner, initialFile) {
         val carrier = owner.carrier
@@ -134,6 +146,11 @@ private fun BrowserForLogin(
             }
         }
         BackHandler { up() }
+        DisposableEffect(navigation, request) {
+            val handler = ::up
+            navigation?.up = handler
+            onDispose { if (navigation?.up === handler) navigation?.up = null }
+        }
 
         val reloads = remember(request) { Channel<Unit>(Channel.CONFLATED) }
         var refreshing by remember(request) { mutableStateOf(false) }
@@ -213,10 +230,15 @@ private fun BrowserForLogin(
         // Keep the text field mounted while the search request changes. Navigating
         // to a different directory or text window starts the lazy list at the top.
         WorkspaceRefreshFrame(target, refreshing, ::refresh) {
-            DshSettingsScaffold(
-                title = target.path.substringAfterLast('/').ifEmpty { strings.catalogFiles },
-                onNavigateBack = ::up,
-                backContentDescription = strings.commonBack,
+            WorkspacePageSurface(
+                title = target.path.substringAfterLast('/').ifEmpty {
+                    if (navigation == null) strings.catalogFiles else strings.botsWorkspace
+                },
+                strings = strings, embedded = navigation != null, up = ::up,
+                search = if (!target.folder || !reader.files.canSearch) null else ({ modifier ->
+                    WorkspaceSearch(target.query, strings.botsSearchFiles, strings.commonClear, !actions.busy,
+                        modifier.testTag("workspace-search")) { state.search(request, it) }
+                }),
                 actions = {
                     if (!target.folder && canDownload) {
                         if (!alreadyDownloaded && stat?.absolutePath?.startsWith("/sdcard/Download/") != true) {
@@ -224,17 +246,17 @@ private fun BrowserForLogin(
                                 actions.download(target.path, stat)
                             }
                         }
-                        TextButton(
+                        IconButton(
                             modifier = Modifier.testTag("workspace-save"),
                             enabled = !actions.busy && page != null && page != WorkspacePage.Changed,
                             onClick = { actions.save(target.path, stat) },
-                        ) { Text(strings.commonSave) }
+                        ) { DshGlyph(0xe041, strings.commonSave, color = LocalContentColor.current) }
                     }
-                    TextButton(
+                    IconButton(
                         modifier = Modifier.testTag("workspace-refresh"),
-                        enabled = !actions.busy,
+                        enabled = !actions.busy && !refreshing,
                         onClick = ::refresh,
-                    ) { Text(strings.webRefresh) }
+                    ) { DshGlyph(0xe024, strings.webRefresh, color = LocalContentColor.current) }
                 },
                 bottomBar = {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -247,23 +269,6 @@ private fun BrowserForLogin(
                     }
                 },
             ) {
-                if (target.folder && reader.files.canSearch) {
-                    item(key = "search", contentType = "field") {
-                        OutlinedTextField(
-                            value = target.query,
-                            onValueChange = { state.search(request, it) },
-                            singleLine = true,
-                            enabled = !actions.busy,
-                            label = { Text(strings.botsSearchFiles) },
-                            trailingIcon = if (target.query.isEmpty()) null else ({
-                                IconButton(onClick = { state.search(request, "") }) {
-                                    Icon(DshIcons.Close, strings.commonClear)
-                                }
-                            }),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("workspace-search"),
-                        )
-                    }
-                }
                 if (target.path.isNotEmpty()) {
                     item(key = "path", contentType = "path") {
                         WorkspaceFileBreadcrumbs(target, strings, !actions.busy, onFolder = { path ->
@@ -275,6 +280,7 @@ private fun BrowserForLogin(
                 if (target.path.isEmpty() && target.query.isBlank() && sessionFiles != null) {
                     item(key = "session-files", contentType = "action") {
                         DshSettingsRow(strings.viewShareChatFile, enabled = !actions.busy,
+                            leading = { DshGlyph(0xe0b3, color = MaterialTheme.colorScheme.primary) },
                             onClick = { if (current()) showSessionFiles = true })
                     }
                 }
@@ -283,6 +289,7 @@ private fun BrowserForLogin(
                         DshSettingsRow(
                             strings.fileUploadToHost,
                             modifier = Modifier.testTag("workspace-upload"),
+                            leading = { DshGlyph(0xe044, color = MaterialTheme.colorScheme.primary) },
                             subtitle = strings.fileUploadToHostHint,
                             enabled = !actions.busy,
                             onClick = actions.pickUpload,
@@ -362,11 +369,10 @@ private fun BrowserForLogin(
                     is WorkspacePage.Archive -> {
                         val entries = page.listing.entries
                         item(key = "archive-filter") {
-                            OutlinedTextField(
-                                value = filter, onValueChange = { if (it.length <= 128) filter = it },
-                                label = { Text(strings.viewZipFilter) }, singleLine = true,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("workspace-archive-filter"),
-                            )
+                            WorkspaceSearch(filter, strings.viewZipFilter, strings.commonClear, true,
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("workspace-archive-filter")) {
+                                if (it.length <= 128) filter = it
+                            }
                         }
                         val visible = filtered.orEmpty()
                         if (filtered == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -395,6 +401,7 @@ private fun BrowserForLogin(
                     else -> LazyColumn {
                         items(files) { path ->
                             DshSettingsRow(path.substringAfterLast('/'), subtitle = path.substringBeforeLast('/', ""),
+                                leading = { DshGlyph(0xe08f) },
                                 onClick = {
                                     if (showSessionFiles && current() && !actions.busy) {
                                         showSessionFiles = false
@@ -410,11 +417,12 @@ private fun BrowserForLogin(
             val entry = selected.entry
             WorkspaceEntrySheet(onDismiss = { menu = null }) {
                 SelectionContainer { Text(entry.path, Modifier.padding(horizontal = 16.dp)) }
-                DshSettingsRow(if (entry.directory) strings.commonOpen else strings.viewSharePreview, onClick = {
+                DshSettingsRow(if (entry.directory) strings.commonOpen else strings.viewSharePreview,
+                    leading = { DshGlyph(if (entry.directory) 0xe01c else 0xe02e) }, onClick = {
                     menu = null
                     openEntry(entry)
                 })
-                DshSettingsRow(strings.botsCopyPath, onClick = {
+                DshSettingsRow(strings.botsCopyPath, leading = { DshGlyph(0xe01e) }, onClick = {
                     menu = null
                     actions.copy(entry.path)
                 })
@@ -426,22 +434,71 @@ private fun BrowserForLogin(
                             send(entry.path, selected.stat, share)
                         }
                         DshSettingsRow(strings.commonOpenWith, modifier = Modifier.testTag("workspace-open-with"),
-                            onClick = { sendSelected(false) })
+                            leading = { DshGlyph(0xe00a) }, onClick = { sendSelected(false) })
                         DshSettingsRow(strings.commonShare, modifier = Modifier.testTag("workspace-share"),
-                            onClick = { sendSelected(true) })
+                            leading = { DshGlyph(0xe020) }, onClick = { sendSelected(true) })
                     }
                     DshSettingsRow(strings.chatSaveToDownloads, modifier = Modifier.testTag("workspace-download"),
                         subtitle = strings.chatDownloadsFolderHint, leading = { DshGlyph(0xe02d) }, onClick = {
                             menu = null
                             actions.download(entry.path, null)
                         })
-                    DshSettingsRow(strings.pluginsSaveAsFile, onClick = {
+                    DshSettingsRow(strings.pluginsSaveAsFile, leading = { DshGlyph(0xe041) }, onClick = {
                         menu = null
                         actions.save(entry.path, null)
                     })
                 }
                 Spacer(Modifier.navigationBarsPadding())
             }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSearch(
+    value: String, hint: String, clear: String, enabled: Boolean, modifier: Modifier, change: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    TextField(value, change, modifier = modifier, singleLine = true, enabled = enabled,
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        textStyle = MaterialTheme.typography.bodyMedium, shape = DshThemeTokens.style.cardShape(),
+        leadingIcon = { DshGlyph(0xe03a, size = 20, color = scheme.onSurfaceVariant) },
+        trailingIcon = if (value.isEmpty()) null else ({
+            IconButton({ change("") }, enabled = enabled) { DshGlyph(0xe002, clear, 18, LocalContentColor.current) }
+        }),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = scheme.surfaceContainerHigh, unfocusedContainerColor = scheme.surfaceContainer,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+        ))
+}
+
+@Composable
+private fun WorkspacePageSurface(
+    title: String, strings: L10n, embedded: Boolean, up: () -> Unit,
+    search: (@Composable (Modifier) -> Unit)?, actions: @Composable RowScope.() -> Unit,
+    bottomBar: @Composable () -> Unit, content: LazyListScope.() -> Unit,
+) {
+    if (embedded) {
+        Column(Modifier.fillMaxSize().testTag("workspace-embedded")) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (search != null) search(Modifier.weight(1f))
+                else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                actions()
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp),
+                content = content)
+            bottomBar()
+        }
+    } else {
+        DshSettingsScaffold(title, onNavigateBack = up, backContentDescription = strings.commonBack,
+            itemSpacing = 0.dp, actions = actions, bottomBar = bottomBar) {
+            if (search != null) item(key = "search", contentType = "field") {
+                search(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            content()
         }
     }
 }
@@ -531,11 +588,11 @@ private fun WorkspaceEntryRow(
     DshSettingsRow(entry.name,
         modifier = Modifier.testTag("file-${entry.path}").combinedClickable(enabled = enabled,
             onLongClickLabel = strings.botsMoreActions, onLongClick = more, onClick = open),
-        enabled = enabled, subtitle = subtitle, showChevron = entry.directory,
+        enabled = enabled, subtitle = subtitle, showChevron = false,
         leading = { WorkspaceEntryGlyph(entry, kind, picture) },
         trailing = {
-            TextButton(modifier = Modifier.testTag("workspace-menu-${entry.path}"), enabled = enabled, onClick = more) {
-                Text(strings.commonMore)
+            IconButton(modifier = Modifier.testTag("workspace-menu-${entry.path}"), enabled = enabled, onClick = more) {
+                DshGlyph(0xe004, "${strings.botsMoreActions} · ${entry.name}", color = LocalContentColor.current)
             }
         })
 }
@@ -577,8 +634,8 @@ private fun WorkspaceFileBreadcrumbs(
     val crumbs = remember(folder) { if (folder.isEmpty()) emptyList() else folder.split('/') }
     LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         item {
-            TextButton(onClick = copy, enabled = enabled, modifier = Modifier.testTag("workspace-copy")) {
-                Text(strings.botsCopyPath)
+            IconButton(onClick = copy, enabled = enabled, modifier = Modifier.testTag("workspace-copy")) {
+                DshGlyph(0xe01e, strings.botsCopyPath, 19, color = LocalContentColor.current)
             }
         }
         item {

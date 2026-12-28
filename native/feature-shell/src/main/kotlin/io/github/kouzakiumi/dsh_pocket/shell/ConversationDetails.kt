@@ -121,6 +121,8 @@ internal fun ConversationDetails(
     val page = presentation == DetailPresentation.Page
     val sheet = presentation == DetailPresentation.Sheet
     val scroll = remember(chat) { DetailHeaderScroll() }
+    val files = remember(visit) { WorkspaceBrowserNavigation() }
+    val up = { files.back(back) }
     val scope = rememberCoroutineScope()
     val details = @Composable {
         Surface(Modifier.fillMaxSize().testTag("session-detail")) {
@@ -129,7 +131,7 @@ internal fun ConversationDetails(
                 Column(Modifier.fillMaxSize().then(if (hero) Modifier.nestedScroll(scroll) else Modifier)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = if (page) 56.dp else 48.dp)
                         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (presentation != DetailPresentation.Panel) IconButton(back, Modifier.testTag("detail-back")) {
+                        if (presentation != DetailPresentation.Panel) IconButton(up, Modifier.testTag("detail-back")) {
                             ChatGlyph(0xe000, strings.commonBack)
                         }
                         Text(if (page) title else strings.hubSessionDetails,
@@ -162,7 +164,8 @@ internal fun ConversationDetails(
                                         { if (active()) jump(it) }, initialTurn = initialTurn)
                                     DetailTab.Changes -> ChangesTab(frame, strings)
                                     DetailTab.Files -> WorkspaceBrowser(carrier, chat.id, strings, back, renderMarkdown,
-                                        sessionFiles = { chatWorkspaceFiles(chat.session.state.value) })
+                                        sessionFiles = { chatWorkspaceFiles(chat.session.state.value) },
+                                        navigation = files, current = { current() && pager.settledPage == index })
                                     DetailTab.Progress -> key(frame.actions) {
                                         val registration = frame.actions
                                         SessionProgressPage(carrier, chat.id, strings, back, frame.running,
@@ -198,7 +201,7 @@ internal fun ConversationDetails(
         CompositionLocalProvider(LocalSessionClockSkew provides skew) { details() }
     }
     when (presentation) {
-        DetailPresentation.Page -> Dialog(onDismissRequest = back,
+        DetailPresentation.Page -> Dialog(onDismissRequest = up,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { content() }
         DetailPresentation.Sheet -> ModalBottomSheet(onDismissRequest = back,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) { content() }

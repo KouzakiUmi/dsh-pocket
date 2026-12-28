@@ -22,6 +22,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentNode
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentRow
 import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDetailTab
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDetailTabs
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -29,10 +31,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import kotlin.math.abs
-import androidx.compose.ui.graphics.Color
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
-import androidx.compose.ui.text.style.TextOverflow
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
 import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
 import io.github.kouzakiumi.dsh_pocket.chat.SessionOverviewFigures
@@ -193,28 +193,14 @@ internal fun ConversationQuickPanel(
             }
             Row(Modifier.padding(top = 12.dp, bottom = 8.dp, start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                SecondaryTabRow(
-                    selectedTabIndex = if (plugins) 1 else 0,
-                    modifier = Modifier.weight(1f),
-                    containerColor = Color.Transparent,
-                ) {
-                    for (section in listOf(false, true)) {
-                        Tab(
-                            selected = plugins == section,
-                            onClick = {
-                                if (plugins != section) {
-                                    feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    plugins = section
-                                    view?.overviewPlugins = section
-                                }
-                            },
-                            modifier = Modifier.testTag(if (section) "panel-plugins" else "panel-overview"),
-                            text = {
-                                Text(if (section) s.hubPlugins else s.shellPanelOverview,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                        )
-                    }
+                ChatDetailTabs(
+                    listOf(ChatDetailTab("panel-overview", s.shellPanelOverview, 0xe062),
+                        ChatDetailTab("panel-plugins", s.hubPlugins, 0xe0a0)),
+                    if (plugins) 1 else 0, Modifier.weight(1f),
+                ) { index ->
+                    feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    plugins = index == 1
+                    view?.overviewPlugins = plugins
                 }
                 IconButton(terminal, Modifier.testTag("panel-terminal")) { ChatGlyph(0xe04d, s.hubTerminal) }
                 IconButton({ details(DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {

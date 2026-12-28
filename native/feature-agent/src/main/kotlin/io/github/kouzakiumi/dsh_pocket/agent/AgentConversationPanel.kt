@@ -9,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.testTag
@@ -138,16 +137,18 @@ private fun AgentPanelContent(
             }
             IconButton(close, Modifier.testTag("agent-pane-close")) { ChatGlyph(0xe002, strings.commonClose) }
         }
-        if (panes.size > 1) SecondaryScrollableTabRow(
-            selectedTabIndex = panes.indexOfFirst { it.first == active }, edgePadding = 0.dp,
-            containerColor = Color.Transparent, minTabWidth = 64.dp,
-        ) {
-            panes.forEach { (option, title) ->
-                Tab(selected = option == active, onClick = { selected = option },
-                    text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.testTag("agent-pane-" + option.name.lowercase()))
-            }
-        }
+        if (panes.size > 1) ChatDetailTabs(
+            panes.map { (pane, title) ->
+                ChatDetailTab("agent-pane-" + pane.name.lowercase(), title, when (pane) {
+                    AgentPane.Info -> 0xe062
+                    AgentPane.Progress -> 0xe02a
+                    AgentPane.Lanes -> 0xe0a3
+                    AgentPane.Changes -> 0xe091
+                    AgentPane.Usage -> 0xe0bd
+                })
+            },
+            panes.indexOfFirst { it.first == active }, Modifier.padding(horizontal = DshSheetGutter),
+        ) { selected = panes[it].first }
         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp)) {
             when (active) {
                 AgentPane.Info -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
