@@ -11,6 +11,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebHomeTest {
+    @Test fun layoutScriptSetsCompactAttributeOnlyForCompactChrome() {
+        val compact = WebViewport(WebChrome.Compact, keyboard = 0).layout()
+        assertTrue(compact, "html.toggleAttribute('data-dsh-app-compact',true);" in compact)
+        for (chrome in listOf(WebChrome.Seat, WebChrome.Bar, WebChrome.Drawer, WebChrome.Desktop)) {
+            val script = WebViewport(chrome, keyboard = 0).layout()
+            assertTrue(chrome.name, "html.toggleAttribute('data-dsh-app-compact',false);" in script)
+        }
+    }
+
     @Test fun feedbackAndMailLinksLeaveThePageWithoutHandingOffLocalOrUnsafeTargets() {
         val root = "http://127.0.0.1:4567/"
         assertTrue(webExternalLink(root, "https://forms.example.org/form?q=ok"))

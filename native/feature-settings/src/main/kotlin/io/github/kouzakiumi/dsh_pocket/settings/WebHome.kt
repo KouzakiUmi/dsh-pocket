@@ -160,7 +160,7 @@ internal fun WebViewport.layout(): String {
         if (!html || !document.head) return;
         if (!'$mode') html.removeAttribute('data-dsh-app-layout');
         else if (html.getAttribute('data-dsh-app-layout') !== '$mode') html.setAttribute('data-dsh-app-layout','$mode');
-        html.toggleAttribute('data-dsh-app-compact',${this == WebChrome.Compact});
+        html.toggleAttribute('data-dsh-app-compact',${chrome == WebChrome.Compact});
         function sheet(id,css){
             var style=document.getElementById(id);
             if (!style) {

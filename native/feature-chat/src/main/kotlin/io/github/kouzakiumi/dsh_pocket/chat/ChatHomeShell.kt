@@ -168,6 +168,10 @@ object ChatHomeTags {
     const val Features = "home-features"
     const val AddWorkspace = "home-add-workspace"
     const val EmptyContent = "home-empty-content"
+    const val EngineBar = "home-engine-bar"
+    const val EngineManage = "home-engine-manage"
+    fun engine(backendId: String?) = "home-engine-" + (backendId ?: "dsh")
+    fun engineTone(backendId: String) = "home-engine-tone-$backendId"
     fun filter(filter: ChatHomeFilter) = "home-filter-${filter.name}"
     fun session(id: String) = "home-session-$id"
 }
@@ -229,6 +233,11 @@ fun ChatHomeShell(
     drawerActions: ChatDrawerActions? = null,
     onShare: ((SessionSummary) -> Unit)? = null,
     onWorkspaceLongPress: ((Workspace) -> Unit)? = null,
+    engineOptions: List<ChatEngineOption> = emptyList(),
+    engineChosenId: String? = null,
+    engineTones: Map<String, ChatEngineTone> = emptyMap(),
+    onSelectEngine: ((String?) -> Unit)? = null,
+    onManageEngines: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -351,6 +360,11 @@ fun ChatHomeShell(
             onOpenFeatures = leave(onOpenFeatures),
             onAddWorkspace = onAddWorkspace,
             onWorkspaceLongPress = onWorkspaceLongPress,
+            engineOptions = engineOptions,
+            engineChosenId = engineChosenId,
+            engineTones = engineTones,
+            onSelectEngine = onSelectEngine,
+            onManageEngines = leave(onManageEngines),
             leading = leading.takeIf { state.filter == ChatHomeFilter.All && query.isBlank() },
             closeDrawer = closeDrawer,
         )
@@ -464,6 +478,11 @@ private fun Sidebar(
     onOpenFeatures: (() -> Unit)?,
     onAddWorkspace: (() -> Unit)?,
     onWorkspaceLongPress: ((Workspace) -> Unit)?,
+    engineOptions: List<ChatEngineOption>,
+    engineChosenId: String?,
+    engineTones: Map<String, ChatEngineTone>,
+    onSelectEngine: ((String?) -> Unit)?,
+    onManageEngines: (() -> Unit)?,
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)?,
     closeDrawer: () -> Unit,
 ) {
@@ -511,6 +530,13 @@ private fun Sidebar(
                 if (!workspaceBar && selection != null) DrawerOptionsKey(selection)
             }
         } else SearchField(state.search, labels)
+        if (engineOptions.isNotEmpty()) {
+            AgentEngineBar(
+                options = engineOptions, chosenId = engineChosenId, tones = engineTones, labels = labels,
+                onSelect = { id -> if (onSelectEngine != null) onSelectEngine(id) },
+                onManage = onManageEngines,
+            )
+        }
         if (workspaceBar) {
             val workspace = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
             val title = if (state.workspaceId == null) labels.allChats
@@ -531,7 +557,7 @@ private fun Sidebar(
                 if (selection != null) DrawerOptionsKey(selection)
             }
         }
-        if (rows.isNotEmpty() || state.filter != ChatHomeFilter.All) {
+        if (engineChosenId == null && (rows.isNotEmpty() || state.filter != ChatHomeFilter.All)) {
             val pending = remember(rows, pendingIds) { rows.count { it.sessionId in pendingIds } }
             val unread = remember(rows, unreadIds) { rows.count { it.sessionId in unreadIds } }
             Row(
@@ -734,6 +760,77 @@ internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = 
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
             color = if (active) colors.surface else colors.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+/** agent_engine_bar.dart: horizontal engine capsules plus a manage gear; selecting never leaves the drawer. */
+@Composable
+private fun AgentEngineBar(
+    options: List<ChatEngineOption>, chosenId: String?, tones: Map<String, ChatEngineTone>, labels: ChatHomeLabels,
+    onSelect: (String?) -> Unit, onManage: (() -> Unit)?,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp)
+            .testTag(ChatHomeTags.EngineBar),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (option in options) {
+                    val id = option.backendId
+                    val selected = chosenId == id
+                    EngineCapsule(
+                        option = option, selected = selected,
+                        tone = if (id != null) tones[id] else null,
+                        onClick = { if (!selected) onSelect(id) },
+                    )
+                }
+            }
+            if (onManage != null) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onManage)
+                        .testTag(ChatHomeTags.EngineManage)
+                        .semantics { contentDescription = labels.manageAgents },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatGlyph(0xe03c, labels.manageAgents, size = 18, color = DshThemeTokens.colors.textTertiary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineCapsule(
+    option: ChatEngineOption, selected: Boolean, tone: ChatEngineTone?, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val style = DshThemeTokens.style
+    val shape = CircleShape
+    val idleFill = if (style.pack != null) DshThemeTokens.surfaces.pill.fallbackFill
+        else colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    Row(
+        Modifier.height(32.dp).clip(shape).background(if (selected) colors.onSurface else idleFill)
+            .then(if (selected) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+            .semantics { this.selected = selected }.testTag(ChatHomeTags.engine(option.backendId))
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            option.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
+            color = if (selected) colors.surface else colors.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (tone != null && option.backendId != null) {
+            val dot = if (tone == ChatEngineTone.Warn) Color(0xFFD9822B) else Color(0xFF2E9E5B)
+            Box(
+                Modifier.padding(start = 6.dp).size(6.dp).background(dot, CircleShape)
+                    .testTag(ChatHomeTags.engineTone(option.backendId)),
+            )
+        }
     }
 }
 

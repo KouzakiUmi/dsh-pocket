@@ -20,6 +20,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -149,6 +150,57 @@ class ChatHomeShellTest {
     }
 
     private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    @Test fun engineBarSwitchesCapsulesWithoutClosingDrawerShowsDotsAndHidesFilters() {
+        var chosen by mutableStateOf<String?>("claude")
+        val picked = mutableListOf<String?>()
+        val eventsList = mutableListOf<String>()
+        val options = listOf(
+            ChatEngineOption(null, "dsh", "DSH"),
+            ChatEngineOption("claude", "claude", "Claude"),
+            ChatEngineOption("codex", "codex", "Codex"),
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1100.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    ChatHomeShell(
+                        sessions = listOf(session("a", "Alpha")), labels = labels, onOpenSession = { eventsList += "open:$it" },
+                        onNewSession = {}, onOpenSettings = {}, workspaces = emptyList(), currentSessionId = "a",
+                        onManageWorkspaces = {}, engineOptions = options, engineChosenId = chosen,
+                        engineTones = mapOf("claude" to ChatEngineTone.Busy, "codex" to ChatEngineTone.Warn),
+                        onSelectEngine = { id -> picked += id; chosen = id },
+                        onManageEngines = { eventsList += "manage" },
+                    ) { }
+                }
+            }
+        }
+        compose.waitForIdle()
+        tag(ChatHomeTags.EngineBar).assertIsDisplayed()
+        tag(ChatHomeTags.engine("claude")).assertIsSelected()
+        // External engine chosen: status filter capsules yield to the agent list (sessions_drawer.dart).
+        tag(ChatHomeTags.filter(ChatHomeFilter.All)).assertDoesNotExist()
+        compose.onNodeWithTag(ChatHomeTags.engineTone("claude"), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(ChatHomeTags.engineTone("codex"), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(ChatHomeTags.engineTone("dsh"), useUnmergedTree = true).assertDoesNotExist()
+
+        tag(ChatHomeTags.engine("codex")).performClick()
+        compose.waitForIdle()
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed()
+        tag(ChatHomeTags.EngineBar).assertIsDisplayed()
+        tag(ChatHomeTags.engine("codex")).assertIsSelected()
+        org.junit.Assert.assertEquals(listOf<String?>("codex"), picked)
+
+        tag(ChatHomeTags.engine("dsh")).performClick()
+        compose.waitForIdle()
+        tag(ChatHomeTags.engine("dsh")).assertIsSelected()
+        tag(ChatHomeTags.filter(ChatHomeFilter.All)).assertIsDisplayed()
+        org.junit.Assert.assertEquals(listOf<String?>("codex", null), picked)
+        org.junit.Assert.assertTrue(eventsList.isEmpty())
+
+        tag(ChatHomeTags.EngineManage).performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("manage"), eventsList)
+    }
 
     @Test fun drawerEmptyPlacementMatchesGeneralBiasAndFilterTopInset() {
         var filter by mutableStateOf(ChatHomeFilter.All)

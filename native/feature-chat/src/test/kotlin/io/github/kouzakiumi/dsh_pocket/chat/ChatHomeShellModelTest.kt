@@ -280,4 +280,42 @@ class ChatHomeShellModelTest {
             assertEquals(56f, spec.topPaddingDp!!)
         }
     }
+
+    private fun engineBackend(id: String, installed: Boolean = true, label: String = id) =
+        io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo(
+            id = id, label = label, acp = id.startsWith("acp:"), installed = installed,
+        )
+
+    @Test fun chatEngineOptionsFollowFlutterDshAndKnownAgentResolution() {
+        assertTrue(resolveChatEngineOptions(emptyList(), "DSH", hasNativeDsh = true).isEmpty())
+        assertTrue(resolveChatEngineOptions(listOf(engineBackend("acp:dsh")), "DSH", hasNativeDsh = true).isEmpty())
+
+        val agentOnlyDsh = resolveChatEngineOptions(listOf(engineBackend("acp:dsh")), "DSH", hasNativeDsh = false)
+        assertEquals(listOf(ChatEngineOption("acp:dsh", "acp:dsh", "DSH")), agentOnlyDsh)
+
+        val mixed = resolveChatEngineOptions(
+            listOf(engineBackend("acp:dsh"), engineBackend("claude", label = "Claude"), engineBackend("codex", installed = false),
+                engineBackend("acp:gemini", label = "Gemini")),
+            dshLabel = "DSH", hasNativeDsh = true, disabled = setOf("acp:qwen"),
+        )
+        assertEquals(listOf(ChatEngineOption(null, "dsh", "DSH"), ChatEngineOption("claude", "claude", "Claude")), mixed)
+
+        val disabledFiltered = resolveChatEngineOptions(
+            listOf(engineBackend("claude"), engineBackend("codex")), "DSH", hasNativeDsh = true, disabled = setOf("codex"),
+        )
+        assertEquals(listOf<String?>(null, "claude"), disabledFiltered.map { it.backendId })
+        assertEquals("agent_backend.local.local", chatEnginePreferenceKey("local", "local"))
+        assertEquals("agent_backend.computer.pc-1", chatEnginePreferenceKey("computer", "pc-1"))
+    }
+
+    @Test fun chatEngineTonesGiveRequiresActionPriorityOverRunningAndIgnoreIdle() {
+        fun live(id: String, backend: String, status: String) = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession(
+            key = "$backend/$id", backendId = backend, sessionId = id, cwd = "/w", status = status,
+        )
+        val tones = chatEngineTones(listOf(
+            live("1", "claude", "running"), live("2", "claude", "requires-action"),
+            live("3", "codex", "running"), live("4", "acp:idle", "idle"),
+        ))
+        assertEquals(mapOf("claude" to ChatEngineTone.Warn, "codex" to ChatEngineTone.Busy), tones)
+    }
 }

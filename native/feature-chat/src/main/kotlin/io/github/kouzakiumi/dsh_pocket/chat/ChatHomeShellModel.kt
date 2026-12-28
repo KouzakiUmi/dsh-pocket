@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import java.time.DayOfWeek
@@ -25,6 +27,60 @@ internal data class DrawerEmptySpec(val centerBiasY: Float, val topPaddingDp: Fl
 internal fun drawerEmptySpec(filter: ChatHomeFilter): DrawerEmptySpec =
     if (filter != ChatHomeFilter.All) DrawerEmptySpec(centerBiasY = 0f, topPaddingDp = 56f)
     else DrawerEmptySpec(centerBiasY = -0.4f, topPaddingDp = null)
+
+/** One capsule in the drawer's engine switcher; a null [backendId] is native DSH. */
+data class ChatEngineOption(
+    val backendId: String?,
+    val iconId: String,
+    val label: String,
+    val signInMissing: Boolean = false,
+)
+
+enum class ChatEngineTone { Warn, Busy }
+
+internal const val CHAT_ACP_DSH_BACKEND = "acp:dsh"
+
+/** SharedPreferences key from agent_backend_state.dart (`agent_backend.<kind>.<id>`). */
+fun chatEnginePreferenceKey(hostKind: String, hostId: String): String = "agent_backend.$hostKind.$hostId"
+
+/**
+ * agent_known_state.dart `resolveAgentEngineOptions`: one DSH entry plus installed,
+ * non-disabled non-DSH agents. Omit `acp:dsh` when native DSH is present; use `acp:dsh`
+ * as the DSH entry on agent-only computers where it is installed.
+ */
+fun resolveChatEngineOptions(
+    known: List<AgentBackendInfo>,
+    dshLabel: String,
+    hasNativeDsh: Boolean,
+    disabled: Set<String> = emptySet(),
+): List<ChatEngineOption> {
+    if (known.isEmpty()) return emptyList()
+    val visible = known.filter { it.installed && it.id != "acp:gemini" && it.id !in disabled }.distinctBy { it.id }
+    val acpDsh = visible.firstOrNull { it.id == CHAT_ACP_DSH_BACKEND }
+    val others = visible.filter { it.id != CHAT_ACP_DSH_BACKEND }
+    if (others.isEmpty() && (hasNativeDsh || acpDsh == null)) return emptyList()
+    val dsh = if (!hasNativeDsh && acpDsh != null) {
+        ChatEngineOption(backendId = acpDsh.id, iconId = acpDsh.id, label = dshLabel, signInMissing = acpDsh.signInMissing)
+    } else {
+        ChatEngineOption(backendId = null, iconId = "dsh", label = dshLabel)
+    }
+    return listOf(dsh) + others.map {
+        ChatEngineOption(backendId = it.id, iconId = it.id, label = it.label, signInMissing = it.signInMissing)
+    }
+}
+
+/** agent_engine_bar.dart `toneOf`: `requires-action` (warn) wins over `running` (busy). */
+fun chatEngineTone(statuses: List<String>): ChatEngineTone? = when {
+    "requires-action" in statuses -> ChatEngineTone.Warn
+    "running" in statuses -> ChatEngineTone.Busy
+    else -> null
+}
+
+fun chatEngineTones(live: List<AgentLiveSession>): Map<String, ChatEngineTone> =
+    live.asSequence().map { it.backendId }.distinct().mapNotNull { id ->
+        val tone = chatEngineTone(live.filter { it.backendId == id }.map { it.status })
+        if (tone != null) id to tone else null
+    }.toMap()
 
 /**
  * One login owns the baseline, not the composable drawer (which unmounts when closed).
