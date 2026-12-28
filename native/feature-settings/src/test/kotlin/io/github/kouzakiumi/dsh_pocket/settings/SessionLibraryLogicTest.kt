@@ -56,6 +56,8 @@ class SessionLibraryLogicTest {
         val archiveCalls = mutableListOf<Pair<String, Boolean?>>()
         val unarchiveCalls = mutableListOf<String>()
         val searchCalls = mutableListOf<String>()
+        var onMore: suspend (List<String>) -> SessionSearchPage = { error("Unexpected continuation") }
+        override suspend fun continueSearch(query: String, seen: List<String>) = onMore(seen)
 
         override suspend fun listSessions(): List<SessionSummary> = sessions
 
@@ -147,6 +149,34 @@ class SessionLibraryLogicTest {
             filter = SessionLibraryFilter.Archived,
         )
         assertEquals(listOf("s2"), archivedOnly.map { it.session.sessionId })
+    }
+
+    @Test(timeout = 5_000) fun aFailedContinuationKeepsHitsAndAnOldButtonCannotAdvanceAnotherQuery() = runBlocking {
+        val gateway = FakeGateway(onSearch = { SessionSearchPage(listOf(SessionSearchHit("a", it)), true, true) })
+        val controller = SessionLibraryController(gateway, this, searchDebounceMs = 0)
+        var attempts = 0
+        gateway.onMore = {
+            assertEquals(listOf("a"), it)
+            if (++attempts == 1) error("offline")
+            SessionSearchPage(listOf(SessionSearchHit("b", "next")), false)
+        }
+        controller.updateQuery("old")
+        yield()
+        val old = controller.state.value
+        controller.loadMore(old)
+        controller.loadMore(old)
+        yield()
+        assertEquals(SessionContentSearchStatus.Failed, controller.state.value.contentSearchStatus)
+        assertEquals(old.contentHits, controller.state.value.contentHits)
+        controller.loadMore(controller.state.value)
+        yield()
+        assertEquals(listOf("a", "b"), controller.state.value.contentHits.map { it.sessionId })
+        controller.updateQuery("new")
+        yield()
+        controller.loadMore(old)
+        yield()
+        assertEquals(2, attempts)
+        controller.cancel()
     }
 
     @Test fun fullWidthTermsAndFolderNamesRespectVisibilityAndHostRanking() {

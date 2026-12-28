@@ -5,6 +5,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -28,6 +29,42 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class SessionDirectoryTest {
+    @Test(timeout = 5_000) fun streamedSearchContinuesWithAllSeenIdsAndRejectsRepeatedPages(): Unit = runBlocking {
+        val carrier = WorkspaceFeedTest.FakeCarrier()
+        val first = async { carrier.searchSessionWindow("needle") }
+        val link = carrier.awaitLink()
+        val open = link.awaitOpen()
+        assertEquals("session/searchStream", open.endpoint)
+        assertEquals(Json.parseToJsonElement("""{"args":{"request":{"query":"needle","archived":"include"}}}"""), open.payload)
+        val hits = Json.parseToJsonElement("""{"type":"matches","items":[{"sessionId":"a"},{"sessionId":"b"}]}""")
+        link.item(open.streamId, hits)
+        link.item(open.streamId, hits)
+        val done = Json.parseToJsonElement("""{"type":"done","hasMore":true}""")
+        link.item(open.streamId, done)
+        val page = first.await()
+        assertEquals(listOf("a", "b"), page.items.map { it.sessionId })
+        assertTrue(page.canLoadMore)
+        assertEquals(listOf(open.streamId), link.cancelled)
+        val next = async { carrier.searchSessionWindow("needle", page.items.map { it.sessionId }) }
+        val second = carrier.awaitLink()
+        val continuation = second.awaitOpen()
+        assertEquals(Json.parseToJsonElement("""{"args":{"request":{"query":"needle","archived":"include",
+            "continuation":true,"expanded":true,"seen":["a","b"]}}}"""), continuation.payload)
+        second.item(continuation.streamId, hits)
+        second.item(continuation.streamId, done)
+        assertEquals(SessionSearchPage(emptyList(), false), next.await())
+        assertEquals(0, carrier.calls)
+    }
+
+    @Test(timeout = 5_000) fun missingDoneIsNotAnEmptyResultAndNeverFallsBackToTheFirstPage(): Unit = runBlocking {
+        val carrier = WorkspaceFeedTest.FakeCarrier()
+        val request = async { runCatching { carrier.searchSessionWindow("needle", listOf("a")) }.exceptionOrNull() }
+        val link = carrier.awaitLink()
+        link.end(link.awaitOpen().streamId)
+        assertTrue(request.await() is DshProtocolException)
+        assertEquals(0, carrier.calls)
+    }
+
     private data class RecordedCall(val endpoint: String, val args: JsonObject)
 
     private class FakeRpc(

@@ -52,6 +52,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonMore
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
@@ -142,6 +144,7 @@ fun SessionLibrary(
         onQueryChange = controller::updateQuery,
         onFilterChange = controller::setFilter,
         onRetry = controller::reload,
+        onMore = controller::loadMore,
         onOpenActiveSession = { sessionId ->
             if (controller.canOpen(sessionId, epoch)) currentOnOpenSession(sessionId)
         },
@@ -175,6 +178,7 @@ internal fun SessionLibraryContent(
     modifier: Modifier = Modifier,
     checkDeletion: suspend () -> Boolean = { false },
     onDelete: (SessionSummary, Long) -> Unit = { _, _ -> },
+    onMore: (SessionLibraryState) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -264,7 +268,7 @@ internal fun SessionLibraryContent(
                     state.contentSearchStatus == SessionContentSearchStatus.Searching -> strings.shellSearchingMessages
                     state.contentSearchStatus == SessionContentSearchStatus.Unsupported -> strings.shellHostTitleSearchOnly
                     state.contentSearchStatus == SessionContentSearchStatus.Failed -> strings.shellContentSearchFailed
-                    state.contentSearchStatus == SessionContentSearchStatus.Ok && state.contentHasMore ->
+                    state.contentSearchStatus == SessionContentSearchStatus.Ok && state.contentHasMore && !state.canLoadMore ->
                         strings.shellContentSearchLimit
                     else -> null
                 }
@@ -437,6 +441,17 @@ internal fun SessionLibraryContent(
                         }
                     }
                 }
+            }
+        }
+        if (state.canLoadMore && state.workspaceReady) item(key = "search-more") {
+            TextButton(onClick = { onMore(state) }, enabled = state.contentSearchStatus != SessionContentSearchStatus.Searching,
+                modifier = Modifier.fillMaxWidth().testTag("session-library-more"),
+                shape = io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens.style.pillShape(40f)) {
+                Text(when {
+                    state.contentSearchStatus == SessionContentSearchStatus.Failed -> strings.commonRetry
+                    state.contentHasMore -> strings.commonMore
+                    else -> strings.pluginsRefresh
+                })
             }
         }
     }

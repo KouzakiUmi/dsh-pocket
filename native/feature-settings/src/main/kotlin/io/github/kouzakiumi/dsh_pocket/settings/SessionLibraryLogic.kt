@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSearchPage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.protocol.workspaceFeed
+import io.github.kouzakiumi.dsh_pocket.core.protocol.searchSessionWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -24,6 +25,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal interface SessionLibraryGateway {
     suspend fun listSessions(): List<SessionSummary>
     suspend fun searchSessionsPage(query: String): SessionSearchPage
+    suspend fun continueSearch(query: String, seen: List<String>): SessionSearchPage =
+        error("Search continuation is not supported")
     suspend fun archiveSession(sessionId: String, stopActivity: Boolean? = null): List<String>
     suspend fun unarchiveSession(sessionId: String): List<String>
     fun workspaceFeed(onReset: () -> Unit): Flow<WorkspaceSnapshot>
@@ -37,7 +40,10 @@ internal class CarrierSessionLibraryGateway(
     override suspend fun listSessions(): List<SessionSummary> = directory.listSessions()
 
     override suspend fun searchSessionsPage(query: String): SessionSearchPage =
-        directory.searchSessionsPage(query)
+        carrier.searchSessionWindow(query)
+
+    override suspend fun continueSearch(query: String, seen: List<String>): SessionSearchPage =
+        carrier.searchSessionWindow(query, seen)
 
     override suspend fun archiveSession(sessionId: String, stopActivity: Boolean?): List<String> =
         directory.archiveSession(sessionId, stopActivity = stopActivity)
@@ -80,6 +86,7 @@ data class SessionLibraryState(
     val filter: SessionLibraryFilter = SessionLibraryFilter.All,
     val contentHits: List<SessionSearchHit> = emptyList(),
     val contentHasMore: Boolean = false,
+    val canLoadMore: Boolean = false,
     val contentSearchStatus: SessionContentSearchStatus = SessionContentSearchStatus.Idle,
     val loading: Boolean = false,
     val error: String? = null,
@@ -177,8 +184,14 @@ internal class SessionLibraryController(
         baselineDeadline?.cancel()
         val gen = ++feedGeneration
         fun reset(failed: Boolean) {
-            if (!cancelled && gen == feedGeneration) _state.update {
-                it.copy(workspaceReady = false, workspaceFailed = failed, epoch = it.epoch + 1, busySessionIds = emptySet())
+            if (!cancelled && gen == feedGeneration) {
+                ++searchGeneration
+                searchJob?.cancel()
+                _state.update {
+                    it.copy(workspaceReady = false, workspaceFailed = failed, epoch = it.epoch + 1,
+                        busySessionIds = emptySet(), contentHits = emptyList(), contentHasMore = false,
+                        canLoadMore = false, contentSearchStatus = SessionContentSearchStatus.Idle)
+                }
             }
         }
         reset(false)
@@ -192,6 +205,9 @@ internal class SessionLibraryController(
                     if (cancelled || gen != feedGeneration) return@collect
                     baselineDeadline?.cancel()
                     _state.update { it.copy(archivedIds = snapshot.archivedIds, workspaceReady = true, workspaceFailed = false) }
+                    val shown = _state.value
+                    if (shown.query.isNotBlank() && shown.contentSearchStatus == SessionContentSearchStatus.Idle)
+                        updateQuery(shown.query)
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -233,6 +249,32 @@ internal class SessionLibraryController(
         _state.update { it.copy(filter = filter) }
     }
 
+    fun loadMore(shown: SessionLibraryState) {
+        val state = _state.value
+        if (cancelled || !state.canLoadMore || state.contentSearchStatus == SessionContentSearchStatus.Searching ||
+            state.epoch != shown.epoch || state.contentHits !== shown.contentHits ||
+            !sameLibraryQuery(state.query, shown.query)) return
+        val gen = ++searchGeneration
+        val seen = state.contentHits.map { it.sessionId }
+        _state.update { it.copy(contentSearchStatus = SessionContentSearchStatus.Searching) }
+        searchJob = scope.launch {
+            try {
+                val page = withTimeoutOrNull(20_000) { gateway.continueSearch(state.query.trim(), seen) }
+                    ?: error("Search timed out")
+                if (cancelled || searchGeneration != gen) return@launch
+                val hits = (state.contentHits + page.items).distinctBy { it.sessionId }
+                val progressed = hits.size > state.contentHits.size
+                _state.update { it.copy(contentHits = hits, contentHasMore = progressed && page.hasMore,
+                    canLoadMore = progressed && page.canLoadMore, contentSearchStatus = SessionContentSearchStatus.Ok) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (!cancelled && gen == searchGeneration)
+                    _state.update { it.copy(contentSearchStatus = SessionContentSearchStatus.Failed) }
+            }
+        }
+    }
+
     fun updateQuery(query: String) {
         if (cancelled) return
         val previous = _state.value
@@ -250,6 +292,7 @@ internal class SessionLibraryController(
                 it.copy(
                     query = query,
                     contentHits = emptyList(),
+                    canLoadMore = false,
                     contentHasMore = false,
                     contentSearchStatus = SessionContentSearchStatus.Idle,
                 )
@@ -260,6 +303,7 @@ internal class SessionLibraryController(
             it.copy(
                 query = query,
                 contentHits = emptyList(),
+                canLoadMore = false,
                 contentHasMore = false,
                 contentSearchStatus = SessionContentSearchStatus.Searching,
             )
@@ -275,6 +319,7 @@ internal class SessionLibraryController(
                     it.copy(
                         contentHits = page.items,
                         contentHasMore = page.hasMore,
+                        canLoadMore = page.canLoadMore,
                         contentSearchStatus = SessionContentSearchStatus.Ok,
                     )
                 }
