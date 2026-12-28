@@ -2,8 +2,16 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal enum class ComponentState { Running, Off, Failed, Loading, Waiting, Idle, Conditional }
@@ -21,13 +29,14 @@ internal fun ComponentState.label(s: L10n) = when (this) {
 internal data class InventoryComponent(
     val entryId: String, val module: String, val title: String, val description: String?, val system: Boolean,
     val state: ComponentState, val source: String?, val version: String?, val condition: String?,
-    val metadataError: String?, val enabledIn: List<String>,
+    val metadataError: String?, val enabledIn: List<String>, val icon: String? = null,
 ) {
     val rowId get() = entryId.removePrefix("include:")
 
-    fun matches(query: String): Boolean {
+    fun matches(query: String, status: String? = null): Boolean {
         if (query.isBlank()) return true
-        val hay = listOfNotNull(title, description, module, entryId, source).joinToString("\n").lowercase()
+        val hay = listOfNotNull(title, description, module, entryId, source, version, status, condition)
+            .joinToString("\n").lowercase()
         return query.trim().lowercase().split(Regex("\\s+")).all { it in hay }
     }
 }
@@ -36,10 +45,15 @@ internal data class InventoryPreset(val id: String, val label: String, val isDef
 internal data class PluginInventory(
     val global: List<InventoryComponent>, val presets: List<InventoryPreset>,
     val configuration: List<PluginConfigEntrySummary>,
-)
+    val sourcesFailed: Boolean = false, val configurationFailed: Boolean = false,
+) {
+    fun hasSettings(row: InventoryComponent): Boolean = !configurationFailed && configuration.any {
+        it.entryId == row.rowId && (it.configurable || enginePage(it.entryId) in enginePages)
+    }
+}
 
 internal fun PluginInventory.groups(s: L10n, query: String): Pair<List<Pair<String, List<InventoryComponent>>>, List<InventoryComponent>> {
-    val (failed, rest) = global.filter { it.matches(query) }.partition { it.state == ComponentState.Failed }
+    val (failed, rest) = global.filter { it.matches(query, it.state.label(s)) }.partition { it.state == ComponentState.Failed }
     val (system, named) = rest.partition { it.system }
     val byBundle = named.groupBy { it.source to it.version }.toMutableMap()
     val other = byBundle.remove(null to null)
@@ -73,7 +87,7 @@ private fun PluginBundle.sourceLabel(s: L10n) = when (name) {
     "@deepseek-ai/dsh-sdk-minimal", "@deepseek-ai/dsh-sdk-app" -> "SDK"
     "@deepseek-ai/dsh-headless" -> s.stateBundleHeadless
     "@deepseek-ai/dsh-acp-app" -> "ACP"
-    else -> meta?.title?.resolve("zh")?.takeUnless { it == name || it.isBlank() } ?: shortModule(name)
+    else -> meta?.title?.resolve(s.locale.tag)?.takeUnless { it == name || it.isBlank() } ?: shortModule(name)
 }
 
 private val configEntryId = Regex("[0-9a-f]{6,}")
@@ -92,15 +106,18 @@ internal fun inventoryOf(
             }
         }
     }
-    val owners = bundles.sortedByDescending { it.enabled }
+    val byEntry = mutableMapOf<String, PluginBundle>()
+    val byModule = mutableMapOf<String, PluginBundle>()
+    for (bundle in bundles.sortedByDescending { it.enabled }) for (row in bundle.rows) {
+        row.entryId?.let { byEntry.putIfAbsent(it, bundle) }
+        if (row.moduleName.isNotBlank()) byModule.putIfAbsent(row.moduleName, bundle)
+    }
     fun component(row: JsonObject, preset: Boolean): InventoryComponent {
         val entry = PluginEntry.fromJson(row)
         val module = entry.moduleName
         val entryId = row.field("entryId")
         val ownerId = if (preset) entryId?.let { "include:$it" } else entryId
-        val owner = owners.firstOrNull { bundle ->
-            bundle.rows.any { ownerId != null && it.entryId == ownerId || it.moduleName == module }
-        }
+        val owner = ownerId?.let(byEntry::get) ?: byModule[module]
         val title = entry.meta?.title.inventoryName()
         val status = when {
             entry.fiberPhase == "failed" -> ComponentState.Failed
@@ -116,6 +133,7 @@ internal fun inventoryOf(
             title == null, status, owner?.sourceLabel(s) ?: s.stateConfigFile.takeIf { configEntryId.matches(ownerId.orEmpty()) },
             owner?.version, row.field("condition"), entry.meta?.error,
             if (!preset && !entry.enabled) provided[module].orEmpty() else emptyList(),
+            icon = entry.meta?.icon ?: owner?.meta?.icon,
         )
     }
     return PluginInventory(
@@ -133,24 +151,66 @@ internal fun inventoryOf(
     )
 }
 
-internal suspend fun readInventory(carrier: DshCarrier, s: L10n, current: () -> Boolean): PluginInventory {
-    val gateway = CarrierPluginSettingsGateway(carrier, current)
-    suspend fun listEntries(): JsonObject = buildJsonObject {
-        put("entries", gateway.call(CarrierPluginSettingsGateway.EP_LIST_PLUGINS, JsonObject(emptyMap())) as JsonArray)
+private const val INVENTORY = "pluginInventory/list"
+
+private fun DshRemoteException.missingInventory(): Boolean {
+    val endpoint = details?.field("endpoint")
+    if (endpoint != null && endpoint != INVENTORY) return false
+    return when (code) {
+        "gateway/not-found", "gateway/method-not-found", "remote/method-not-found", "remote/unknown-method" -> true
+        "gateway/invocation-unavailable" -> endpoint == INVENTORY
+        else -> false
     }
-    val raw = if (!carrier.allowsEndpoint("pluginInventory/list")) listEntries() else try {
-        gateway.call("pluginInventory/list", JsonObject(emptyMap())) as JsonObject
+}
+
+internal suspend fun readInventory(
+    carrier: DshCarrier, s: L10n, onRoster: ((PluginInventory) -> Unit)? = null, current: () -> Boolean,
+): PluginInventory = coroutineScope {
+    val gateway = CarrierPluginSettingsGateway(carrier, current)
+    val capabilities = gateway.capabilities()
+    suspend fun listEntries(): JsonObject = readWhenReady(current) {
+        val entries = gateway.call(CarrierPluginSettingsGateway.EP_LIST_PLUGINS, JsonObject(emptyMap()))
+            as? JsonArray ?: throw DshProtocolException("Invalid plugin list")
+        buildJsonObject { put("entries", entries) }
+    }
+    val raw = if (!carrier.allowsEndpoint(INVENTORY)) listEntries() else try {
+        readWhenReady(current) {
+            gateway.call(INVENTORY, JsonObject(emptyMap())) as? JsonObject
+                ?: throw DshProtocolException("Invalid plugin inventory")
+        }
     } catch (old: DshRemoteException) {
-        if (!gateway.capabilities().canListPlugins) throw old
+        if (!capabilities.canListPlugins || !old.missingInventory()) throw old
+        listEntries()
+    } catch (old: DshHttpException) {
+        if (!capabilities.canListPlugins || old.statusCode != 404) throw old
         listEntries()
     }
-    require(raw["entries"] is JsonArray)
-    val bundles = try {
-        if (gateway.capabilities().canListBundles) gateway.listBundles() else emptyList()
-    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
-    val configuration = try {
-        gateway.listPluginConfig().orEmpty()
-    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
-    check(current())
-    return inventoryOf(raw, bundles, configuration, s)
+    if (raw["entries"] !is JsonArray) throw DshProtocolException("Missing plugin inventory entries")
+
+    // A missing optional API is normal. A failed supported lookup needs its own retry indication
+    // and must never hide the roster or make a stale configuration action available.
+    suspend fun <T> supplement(supported: Boolean, read: suspend () -> List<T>): List<T>? {
+        if (!supported) return emptyList()
+        return try {
+            readWhenReady(current, read)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (closed: DshClosedException) { throw closed }
+        catch (_: Exception) { null }
+    }
+    val sources = async { supplement(capabilities.canListBundles) { gateway.listBundles() } }
+    val settings = async { supplement(capabilities.canConfigure) { gateway.listPluginConfig().orEmpty() } }
+    if (onRoster != null && (capabilities.canListBundles || capabilities.canConfigure)) {
+        val basic = withContext(Dispatchers.Default) { inventoryOf(raw, emptyList(), emptyList(), s) }
+        if (!current()) throw DshClosedException()
+        if (!sources.isCompleted || !settings.isCompleted) onRoster(basic)
+    }
+    val bundles = sources.await()
+    val configuration = settings.await()
+    val result = withContext(Dispatchers.Default) {
+        inventoryOf(raw, bundles.orEmpty(), configuration.orEmpty(), s).copy(
+            sourcesFailed = bundles == null, configurationFailed = configuration == null,
+        )
+    }
+    if (!current()) throw DshClosedException()
+    result
 }
