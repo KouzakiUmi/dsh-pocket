@@ -427,7 +427,7 @@ export function createAgentCommands(hub, {
       return hub.account(str(message.key, 1024) ?? '');
     },
     async commands(message) {
-      return { commands: await hub.commands(str(message.key, 1024) ?? '') };
+      return hub.commandInventory(str(message.key, 1024) ?? '');
     },
     async inventory(message) {
       return hub.inventory(str(message.key, 1024) ?? '');
