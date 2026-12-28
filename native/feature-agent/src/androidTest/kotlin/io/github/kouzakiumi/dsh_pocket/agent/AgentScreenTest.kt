@@ -10,10 +10,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -28,8 +32,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeLabels
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeShell
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -66,6 +74,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -289,6 +298,69 @@ class AgentScreenTest {
         compose.waitUntil(5_000) { events.isNotEmpty() }
         assertEquals(listOf("acp:pi"), recorded())
         assertEquals(listOf("status", "login", "status"), calls)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun embeddedDrawerUsesTheSelectedBackendAndDirectoryOnTheRouteChannelAndNeverReopensCurrent() {
+        val calls = CopyOnWriteArrayList<JsonObject>()
+        fun JsonObject.field(name: String) = get(name)?.jsonPrimitive?.content
+        fun opens() = calls.filter { it.field("op") == "open" }
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No open has completed")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val request = args.getValue("request").jsonObject
+                calls += request
+                val reply = when (request.field("op")) {
+                    "list" -> """{"backends":[{"id":"claude","installed":true,"resumable":true}]}"""
+                    "sessions" -> """{"sessions":[{"id":"history","title":"Saved","cwd":"/project"}]}"""
+                    // Keep the host reply pending. A second tap must not issue another open
+                    // even before the first live snapshot arrives.
+                    "open" -> awaitCancellation()
+                    else -> error("Unexpected request")
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        var current = true
+        val drawer = AgentDrawerBinding("claude", "/project")
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1100.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    ChatHomeShell(emptyList(), ChatHomeLabels.from(strings), onOpenSession = { error("DSH") },
+                        onNewSession = { error("DSH") }, onOpenSettings = {}, engineChosenId = "claude",
+                        agentSessions = drawer.source(emptyList())) {
+                        AgentRoute(carrier, strings, onBack = {}, current = { current }, initialBackend = "claude",
+                            newChatCwd = { "/project" }, agentDrawer = drawer)
+                    }
+                }
+            }
+        }
+        val tag = "home-agent-session-history"
+        compose.waitUntil(5_000) { opens().size == 1 && compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        val read = calls.single { it.field("op") == "sessions" }
+        assertEquals("claude", read.field("backend"))
+        assertEquals("/project", read.field("cwd"))
+        assertEquals(strings.locale.tag, read.field("lang"))
+        compose.onNodeWithTag(tag).performClick()
+        compose.waitUntil(5_000) { opens().size == 2 }
+        compose.onNodeWithTag(tag).assertIsSelected().performClick()
+        val resume = opens().last().getValue("target").jsonObject
+        assertEquals("resume", resume.field("kind"))
+        assertEquals("history", resume.field("sessionId"))
+        compose.onNodeWithTag(ChatHomeTags.NewChat).performClick()
+        compose.waitUntil(5_000) { opens().size == 3 }
+        compose.runOnIdle { current = false }
+        compose.onNodeWithTag(tag).performClick()
+        compose.onNodeWithTag(ChatHomeTags.NewChat).performClick()
+        compose.waitForIdle()
+        assertEquals(1, calls.count { it.field("op") == "list" })
+        assertEquals(1, calls.count { it.field("op") == "sessions" })
+        assertEquals(listOf("create", "resume", "create"), opens().map { it.getValue("target").jsonObject.field("kind") })
+        for (request in opens()) {
+            assertEquals("claude", request.field("backend"))
+            assertEquals("/project", request.getValue("target").jsonObject.field("cwd"))
+        }
     }
 
     @Test fun channelEntrySurvivesMissingNativeDshAndLoginUsesTheHostTargetRatherThanAnOauthHint() {
