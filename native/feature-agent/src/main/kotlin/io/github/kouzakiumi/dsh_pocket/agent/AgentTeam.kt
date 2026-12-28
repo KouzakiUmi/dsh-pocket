@@ -39,6 +39,7 @@ internal data class TeamMember(
     val duty: String?,
     val mode: String = "unknown",
     val updatedAt: Instant? = null,
+    val selectedModel: io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection? = null,
 )
 
 internal data class TeamTask(
@@ -81,9 +82,9 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             val identity = row?.projections?.values?.get("subagent") as? JsonObject
             val entry = catalog?.rows("subagentCatalog")?.singleOrNull { it.text("id") == id }
             val mode = if (row?.isSubagent == true && row.parentSessionId == lead)
-                childMode(entry, identity) else "unknown"
+                childModelMode(entry, identity) else "unknown"
             add(TeamMember(id, name, id == lead, phase, error, row?.running == true,
-                row?.projections?.nextModel?.model, identity?.text("label"), mode, row?.updatedAt))
+                row?.projections?.nextModel?.model, identity?.text("label"), mode, row?.updatedAt, row?.projections?.nextModel))
         }
         if (roster.isNotEmpty() || enabled != true) {
             for (row in roster) {
@@ -93,8 +94,9 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
         } else {
             member(lead, "lead", "active", null)
             for (entry in catalog?.rows("subagentCatalog").orEmpty()) {
-                if (entry.text("mode") != "continuable") continue
                 val id = entry.text("id")?.takeIf { it.isNotBlank() } ?: continue
+                val identity = sessions[id]?.projections?.values?.get("subagent") as? JsonObject
+                if (childModelMode(entry, identity) != "continuable") continue
                 val name = entry.text("name")?.trim()?.ifEmpty { null } ?: entry.text("label")?.trim()?.ifEmpty { null }
                 member(id, name ?: id, "active", null)
             }

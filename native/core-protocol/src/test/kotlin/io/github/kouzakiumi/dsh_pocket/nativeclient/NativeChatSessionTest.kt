@@ -33,12 +33,15 @@ class NativeChatSessionTest {
                 emit("credentials/reference-updated", "key")
                 emit("settings/document-updated", "llm-pi-ai")
                 emit("llm/adapters-updated", "adapter")
+                emit("llm/models-updated", "provider")
+                emit("credentials/record-updated", "account")
+                emit("auxiliary-model/changed", "task")
                 emit("settings/document-updated", "agent-default-model")
                 // A later host event is the barrier, even if extra revisions were published.
                 peer.item(host, JSONObject().put("type", "emit").put("event", "api-session/status")
                     .put("args", JSONArray().put("other").put(true)))
                 awaitCondition { chat.hostWork.value.hasWork(emptyList(), "s") }
-                assertEquals(5L, chat.modelCatalogRevision.value)
+                assertEquals(8L, chat.modelCatalogRevision.value)
             }
         }
     }
