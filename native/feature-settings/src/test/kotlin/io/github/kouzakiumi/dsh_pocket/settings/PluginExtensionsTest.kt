@@ -297,6 +297,31 @@ class PluginExtensionsTest {
         assertEquals("https://cdn.example.org/second.png", second.getValue("status").stripAvatar)
     }
 
+    @Test fun onlyActiveThirdPartyModelRowsCanOpenTheCurrentSessionsModelMenu() {
+        val installed = listOf(PluginBundle("tools", enabled = true, installed = true))
+        val inventory = json("""{"v":1,"slots":{
+            "conversation.input.model.options":[{"package":"tools","cell":"lost","active":false},
+                {"package":"tools","cell":"official","official":true},
+                {"package":"tools","cell":"inferred","inferred":true},
+                {"package":"absent","cell":"no"},{"package":"tools","cell":"ok","label":"Modes"}],
+            "conversation.input.model.pane":[{"package":"tools","cell":"pane"}]
+        }}""")
+        val panes = conversationPluginsFrom(installed, inventory, null, "en")
+        val option = panes.modelOptions.single()
+        assertEquals("Modes", option.title)
+        assertEquals("ok", option.cell)
+        assertTrue(panes.pages.isEmpty())
+        assertTrue(panes.newComposerOnly().modelOptions.isEmpty())
+        val island = option.island("current")
+        assertTrue(island.valid(inventory))
+        assertFalse(island.copy(cell = "lost").valid(inventory))
+        assertFalse(island.maskOfficial)
+        assertEquals(json("""{"session":"current","then":{"modelMenu":true}}"""), island.target())
+        assertTrue(runCatching { island.copy(session = null).target() }.isFailure)
+        assertTrue(runCatching { island.copy(cell = "").target() }.isFailure)
+        assertTrue(runCatching { island.copy(slot = "conversation.input.model.pane").target() }.isFailure)
+    }
+
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val native = json("""{"v":1,"plugins":[

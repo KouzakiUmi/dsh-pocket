@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 
 internal const val TAB = "sidebar.right.pane.tab"
 internal const val VIEW = "conversation.view"
+internal const val MODEL_OPTIONS = "conversation.input.model.options"
 internal const val MAIN = "main"
 internal val chatSlots = listOf(
     "conversation.session.header.actions", "conversation.session.header.utilities",
@@ -60,6 +61,7 @@ internal data class ConversationPlugins(
     val overlays: List<PluginIsland> = emptyList(),
     val issues: Map<String, List<String>> = emptyMap(),
     val probeBoot: String? = null,
+    val modelOptions: List<ConversationWebPage> = emptyList(),
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -202,7 +204,8 @@ internal fun conversationPluginsFrom(
         val cell = row.field("cell")?.takeIf { !row.flag("inferred") && it.isNotBlank() } ?: return@mapNotNull null
         PluginIsland(OVERLAY, pkg, cell, null)
     }
-    return declared.copy(sources = sources, pages = visible, globalPages = global, webSlots = slots, overlays = overlays)
+    return declared.copy(sources = sources, pages = visible, globalPages = global, webSlots = slots, overlays = overlays,
+        modelOptions = pages(MODEL_OPTIONS).filter { it.cell.isNotBlank() && validPluginName(it.pkg) })
 }
 
 internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)

@@ -57,9 +57,11 @@ internal fun WithChatExtensions(
         if (chat == null) model.error = strings.plugslotsNeedsChat
         else model.extensionCommand(chat, line, strings.chatCommandFailed)
     }
-    val extensions = key(chat, draft) {
+    val grant = model.pluginEntryGrant
+    val extensions = if (grant == null) null else key(chat, draft, grant) {
         rememberConversationExtensions(
-            host, chat?.id, strings, ::live, model.managedLocal, remember(host) { model.pluginWeb(host) },
+            host, chat?.id, strings, { model.pluginEntryGrant === grant && live() }, model.managedLocal,
+            rememberStablePluginWeb(model, host, grant.web),
             model.safeMode, model.pluginPreferenceHost, onInsert = ::insert, onCommand = ::command,
             onOpenPage = { if (live()) { reveal(); openPage(it) } },
         )
@@ -94,6 +96,7 @@ internal fun WithChatExtensions(
             })
     }
     CompositionLocalProvider(LocalHostUiAction provides invoke, LocalConversationExtensions provides extensions,
+        LocalChatModelOptions provides extensions?.modelOptions,
         LocalChatMessageActions provides messages) {
         content(editor)
     }
