@@ -4,6 +4,10 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.loginLocalEngine
 
 /** Only the application which owns the engine service can supply this interface. */
 interface ManagedEngineHost : EngineSettingsHost {
+    /** First observation only, off main. Allow the activity's startup policy to settle before
+     * interpreting an idle engine as a request for manual controls. Never issue a second start. */
+    fun readAtLaunch(): EngineReport = read()
+
     /** Called off the main thread. Never derive a run from launch extras or a host's self-report. */
     fun currentRun(): ManagedEngineRun?
 }

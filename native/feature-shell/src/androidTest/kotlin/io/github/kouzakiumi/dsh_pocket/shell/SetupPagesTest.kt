@@ -49,6 +49,73 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun localHomeWaitsForTheRunAndRetriesRejectedLoginWithoutMountingSettings() {
+        val starting = EngineReport("starting", "arm64", "2", "2", false, true, false)
+        var report by mutableStateOf<EngineReport?>(null)
+        var first by mutableStateOf(true)
+        var connecting by mutableStateOf(false)
+        var rejected by mutableStateOf(false)
+        var attempts = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ManagedHomeLogin(strings, first, report, active = false, failed = false,
+                    connecting = connecting, loginFailed = rejected, connect = {
+                        attempts++
+                        first = false
+                        connecting = true
+                        rejected = false
+                    }, chooseControls = {}) {
+                    SideEffect { fail("Normal startup must not open engine settings") }
+                }
+            }
+        }
+        compose.onNodeWithTag("home-login-progress").assertIsDisplayed()
+        compose.runOnIdle { report = starting }
+        compose.onNodeWithTag("home-login-controls").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, attempts)
+            report = starting.copy(phase = "running")
+        }
+        compose.onNodeWithTag("home-login-progress").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, attempts)
+            connecting = false
+            rejected = true
+        }
+        compose.onNodeWithTag("home-login-retry").assertIsDisplayed()
+        compose.runOnIdle { report = starting.copy(phase = "running", generation = 2) }
+        compose.runOnIdle { assertEquals(1, attempts) }
+        compose.onNodeWithTag("home-login-retry").performClick()
+        compose.runOnIdle { assertEquals(2, attempts) }
+        compose.onNodeWithTag("home-login-retry").assertDoesNotExist()
+    }
+
+    @Test fun localHomeKeepsManualAndRecoveryChoicesEvenWhenTheRuntimeChanges() {
+        val normal = EngineReport("running", "arm64", "2", "2", false, true, false)
+        val cases = listOf(normal.copy(phase = "installed"), normal.copy(phase = "error"),
+            normal.copy(safe = true), normal.copy(maintenance = true), normal.copy(rootProgress = RootProgress.Review),
+            normal) // Returning from the remote picker or signing out.
+        var index by mutableIntStateOf(0)
+        var settled by mutableStateOf(false)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                key(index) {
+                    ManagedHomeLogin(strings, index != cases.lastIndex, if (settled) normal else cases[index],
+                        active = false, failed = false, connecting = false, loginFailed = false,
+                        connect = { fail("Wait for the user's start or sign-in choice") }, chooseControls = {}) {
+                        androidx.compose.material3.Text("Manual controls")
+                    }
+                }
+            }
+        }
+        for (i in cases.indices) {
+            compose.runOnIdle { index = i; settled = false }
+            compose.onNodeWithText("Manual controls").assertIsDisplayed()
+            compose.runOnIdle { settled = true }
+            compose.onNodeWithText("Manual controls").assertIsDisplayed()
+        }
+    }
+
     @Test fun backDismissesCandidatesAndArgumentHintsBeforeLeavingTheConversation() {
         var left = false
         var stage by mutableIntStateOf(0)

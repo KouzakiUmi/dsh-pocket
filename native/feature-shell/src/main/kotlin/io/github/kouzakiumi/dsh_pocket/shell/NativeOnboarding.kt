@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.platform.testTag
@@ -179,6 +180,52 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
     }
 }
 
+
+/** Home already observes the managed runtime through SetupRuntime. Do not open the settings
+ * screen (and its separate repair, log and capability readers) to start a normal login. */
+@Composable
+internal fun ManagedHomeLogin(
+    strings: L10n, firstLaunch: Boolean, report: EngineReport?, active: Boolean, failed: Boolean,
+    connecting: Boolean, loginFailed: Boolean, connect: () -> Unit, chooseControls: () -> Unit,
+    controls: @Composable () -> Unit,
+) {
+    // beginLogin consumes firstLogin immediately. Keep this attempt through authentication and
+    // rotation, but never replace manual controls while their own command is running.
+    var manual by rememberSaveable { mutableStateOf(!firstLaunch) }
+    val needsControls = failed || report?.safe == true || report?.maintenance == true || report?.rootProgress != null ||
+        (!active && report != null && report.phase != "starting" && report.phase != "running")
+    if (manual || needsControls) {
+        if (!manual) SideEffect { manual = true }
+        controls()
+        return
+    }
+
+    val ready = !active && report?.phase == "running"
+    if (ready && !connecting && !loginFailed) {
+        // The login owner becomes visible at START. A cancelled background attempt can resume
+        // here, while a rejected login always waits for an explicit retry.
+        LifecycleResumeEffect(report?.generation) {
+            connect()
+            onPauseOrDispose {}
+        }
+    }
+    OnboardingScaffold {
+        if (ready && loginFailed) {
+            Text(strings.remoteErrSignIn, color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(16.dp))
+            SetupButton(strings.commonRetry, "home-login-retry", !connecting, connect)
+        } else {
+            CircularProgressIndicator(Modifier.testTag("home-login-progress"))
+            Spacer(Modifier.height(16.dp))
+            Text(if (ready || connecting) strings.chatConnecting else strings.phoneEngineStarting)
+        }
+        if (!connecting && (!ready || loginFailed)) {
+            TextButton(onClick = { chooseControls(); manual = true }, modifier = Modifier.testTag("home-login-controls")) {
+                Text(strings.phoneEngineTitle)
+            }
+        }
+    }
+}
 
 private val accountSetupWrites = Mutex()
 

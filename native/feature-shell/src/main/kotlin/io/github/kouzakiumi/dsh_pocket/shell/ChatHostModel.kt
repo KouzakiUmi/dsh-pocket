@@ -455,6 +455,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                        account: Boolean = false, automatic: Boolean = false) {
         beginLogin(owner, configure = configure, account = account, automatic = automatic) {
             val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
+            // The observed normal run may have been replaced by safe mode before acquisition.
+            if (automatic) check(run?.safeMode == false)
             val port = run?.port ?: manualPort
             val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
             currentCoroutineContext().ensureActive()
