@@ -242,6 +242,48 @@ class PaletteAndFontsTest {
     }
 
     @Test
+    fun squircleShapeProducesContinuousOutlineAndRespectsCornerStyles() {
+        val squircle = DshShapeTokens.cornerShape(20f, style = ThemeCornerStyle.squircle)
+        val round = DshShapeTokens.cornerShape(20f, style = ThemeCornerStyle.round)
+        val bevel = DshShapeTokens.cornerShape(20f, style = ThemeCornerStyle.bevel)
+        assertTrue(squircle is SquircleShape)
+        assertTrue(round is androidx.compose.foundation.shape.RoundedCornerShape)
+        assertTrue(bevel is androidx.compose.foundation.shape.CutCornerShape)
+
+        val normal = SquircleShape.squircleReaches(120f, 80f, 20f, 20f, 20f, 20f)
+        assertEquals(25.6f, normal[0], 0.001f)
+        assertTrue(normal.all { it in 0f..40f })
+
+        // Tight bounds normalize adjacent reaches so curves never overlap.
+        val tight = SquircleShape.squircleReaches(36f, 28f, 20f, 20f, 4f, 20f)
+        assertTrue(tight[0] + tight[1] <= 36.001f)
+        assertTrue(tight[2] + tight[3] <= 36.001f)
+        assertTrue(tight[0] + tight[3] <= 28.001f)
+        assertTrue(tight[1] + tight[2] <= 28.001f)
+
+        val density = androidx.compose.ui.unit.Density(2f)
+        val zero = DshShapeTokens.cornerShape(0f, style = ThemeCornerStyle.squircle)
+        assertTrue(
+            zero.createOutline(
+                androidx.compose.ui.geometry.Size(40f, 40f),
+                androidx.compose.ui.unit.LayoutDirection.Ltr,
+                density,
+            ) is androidx.compose.ui.graphics.Outline.Rectangle,
+        )
+
+        // Outlined header over wallpaper gains translucent backing for readability.
+        val terminalStyle = DshThemeStyle.build(ThemePack.TERMINAL_NOIR, darkTheme = true)
+        val terminalScheme = applyThemePackScheme(DshPalette.darkScheme(DshAccent.fromThemePack(ThemePack.TERMINAL_NOIR)), ThemePack.TERMINAL_NOIR, true)
+        val wallpaperSurfaces = applyThemePackSurfaces(
+            DshSurfaces.dark(DshAccent.fromThemePack(ThemePack.TERMINAL_NOIR)),
+            ThemePack.TERMINAL_NOIR,
+            true,
+            true,
+        ).copy(hasWallpaper = true)
+        assertEquals(0.80f, terminalStyle.headerGlass(terminalScheme, wallpaperSurfaces)?.fill?.alpha ?: 0f, 0.001f)
+    }
+
+    @Test
     fun assetFileAndLocalizedCopyEnforceFolderBoundsAndIgnoreBlanks() {
         val tempRoot = Files.createTempDirectory("dsh-theme-asset-test").toFile()
         val packDir = File(tempRoot, "pack").apply { mkdirs() }

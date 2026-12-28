@@ -69,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
+import io.github.kouzakiumi.dsh_pocket.chat.ChatChromeFrame
+import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSecondLook
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatSecondLook
@@ -209,16 +211,11 @@ fun AgentScreen(
     state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier,
     drafts: AgentDrafts? = null,
 ) {
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else MaterialTheme.colorScheme.background)
-            .safeDrawingPadding(),
-    ) {
-        val chat = state.chat
-        val history = state.history
-        val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
-        if (chat != null) {
+    val chat = state.chat
+    val history = state.history
+    val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
+    if (chat != null) {
+        Box(modifier.fillMaxSize()) {
             key(drafts, chat.draftKey) {
                 ChatPage(chat, backendName(chat.backendId), state, strings, actions, drafts ?: remember { AgentDrafts() })
                 if (history != null) DshBottomSheet(
@@ -226,8 +223,15 @@ fun AgentScreen(
                     closeContentDescription = strings.commonClose, onDismissRequest = actions.onCloseHistory,
                 ) { HistoryPage(history, strings, actions) }
             }
-            return@Column
         }
+        return
+    }
+    Column(
+        modifier
+            .fillMaxSize()
+            .chatBackdrop()
+            .safeDrawingPadding(),
+    ) {
         when {
             history != null -> Header(
                 title = strings.agentBackendHistoryTitle(backendName(history.backendId)),
@@ -645,14 +649,6 @@ private fun ChatPage(
     val pickerDirectory = actions.workspacePicker
     val canChoose = welcome && chat.canChooseWorkspace && !images.busy && actions.onWorkspace != null && pickerDirectory != null
     var pickingDirectory by remember(chat.activity.attachment, canChoose) { mutableStateOf(false) }
-    if (pickingDirectory && pickerDirectory != null) {
-        pickerDirectory(chat.cwd.ifBlank { null }, { path ->
-            if (pickingDirectory && actions.ownsComposer(chat) && !images.busy) {
-                pickingDirectory = false
-                actions.onWorkspace?.invoke(chat, path)
-            }
-        }, { pickingDirectory = false })
-    }
     val config = LocalConfiguration.current
     val narrow = config.screenWidthDp < 540
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
@@ -738,176 +734,212 @@ private fun ChatPage(
         AgentControlChip(chat, strings, mode = false, channelAvailable = routes, onOpen = ::openControls)
     }) else null
 
-    Column(Modifier.fillMaxSize()) {
-        if (!typingLandscape) ChatTopBar(
-            state = chat.header(strings, backend, narrow),
-            strings = strings,
-            onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
-            onOpenDrawer = actions.onOpenDrawer,
-            menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
-            onTitle = { details = true },
-            modelPicker = if (modelInHeader) modelPicker else null,
-            headerActions = actions.hive?.let { button -> { button(chat.key) } },
-        )
-        val disconnected = chat.connection == AgentConnection.Disconnected
-        NoticeBar(notice, strings, actions.onDismissNotice,
-            onRetry = actions.onReconnect.takeIf { disconnected && notice is AgentNotice.Failed })
-        if (disconnected && notice !is AgentNotice.Failed) {
-            AgentReadError(strings.agentBackendOffline, strings, actions.onReconnect)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            when {
-                log.items.isEmpty() && chat.awaitingHistory -> Loading()
-                welcome -> AgentWelcome(chat, backend, strings, onSuggestion = {
-                    draft.setTextAndPlaceCursorAtEnd(it)
-                    focus.requestFocus()
-                }, onControls = ::openControls, onResetMode = ::resetMode,
-                    onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }))
-                log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
-                else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
-                    ChatTimeline(
-                        log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
-                        state = timeline,
-                        peerSelf = chat.backendId,
-                        replyMenu = agentReplyMenu(chat, actions) { sharing = it },
-                        reader = ChatReaderSource(
-                            owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
-                            running = log.running, agent = true,
-                            waiting = when {
-                                log.permissions.isNotEmpty() -> strings.activityWaitingApproval
-                                log.questions.isNotEmpty() -> strings.activityWaitingAnswer
-                                else -> null
+    val available = (config.screenHeightDp.dp - keyboard).coerceAtLeast(0.dp)
+    val takesImages = chat.capabilities.imageLimits != null
+    val takesFiles = actions.onSendAttachments != null
+    var picking by remember(takesImages, takesFiles) { mutableStateOf(false) }
+    if (picking) ChatAttachmentSheet(strings, images, includeFiles = takesFiles, onDismiss = { picking = false },
+        tools = {
+            TextButton(onClick = {
+                picking = false
+                actions.activity.open(chat, AgentPanel.Usage)
+            }, modifier = Modifier.fillMaxWidth().testTag("agent-attachment-usage")) {
+                val usage = chat.timeline.usage
+                val progress = agentContextFraction(usage.used, usage.max)
+                Text(if (progress == null) strings.activityUsageContext
+                    else strings.activityUsageContext + " · " + (progress * 100).toInt() + "%")
+            }
+        },
+        current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
+
+    val veiled = !welcome && log.items.isNotEmpty()
+    ChatChromeFrame(
+        timelineState = timeline,
+        veiled = veiled,
+        hideHeader = typingLandscape,
+        sessionKey = chat.draftKey,
+        showJump = !timeline.pinned && log.items.isNotEmpty(),
+        jumpContent = { jumpModifier ->
+            ChatJumpToBottom(timeline, strings, pending, jumpModifier)
+        },
+        header = {
+            ChatTopBar(
+                state = chat.header(strings, backend, narrow),
+                strings = strings,
+                onNavigateBack = if (actions.onOpenDrawer != null) null else actions.onLeaveChat,
+                onOpenDrawer = actions.onOpenDrawer,
+                menuTag = if (actions.onOpenDrawer != null) "open-session-list" else "chat-drawer",
+                onTitle = { details = true },
+                modelPicker = if (modelInHeader) modelPicker else null,
+                headerActions = actions.hive?.let { button -> { button(chat.key) } },
+            )
+        },
+        body = { contentPadding ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    log.items.isEmpty() && chat.awaitingHistory -> Box(Modifier.padding(contentPadding)) { Loading() }
+                    welcome -> Box(Modifier.fillMaxSize().padding(contentPadding)) {
+                        AgentWelcome(chat, backend, strings, onSuggestion = {
+                            draft.setTextAndPlaceCursorAtEnd(it)
+                            focus.requestFocus()
+                        }, onControls = ::openControls, onResetMode = ::resetMode,
+                            onWorkspace = if (!canChoose) null else ({ if (current()) pickingDirectory = true }))
+                    }
+                    log.items.isEmpty() && log.running && pending == 0 ->
+                        Text(strings.chatReplying, Modifier.padding(contentPadding))
+                    else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
+                        ChatTimeline(
+                            log.items, remember(strings) { buildChatTimelineLabels(strings) },
+                            Modifier.fillMaxSize().chatScrollEdges(timeline),
+                            state = timeline,
+                            contentPadding = contentPadding,
+                            peerSelf = chat.backendId,
+                            replyMenu = agentReplyMenu(chat, actions) { sharing = it },
+                            reader = ChatReaderSource(
+                                owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
+                                running = log.running, agent = true,
+                                waiting = when {
+                                    log.permissions.isNotEmpty() -> strings.activityWaitingApproval
+                                    log.questions.isNotEmpty() -> strings.activityWaitingAnswer
+                                    else -> null
+                                },
+                                current = { actions.ownsComposer(chat) },
+                            ),
+                            onQuote = { passage ->
+                                if (passage.isNotBlank() && actions.ownsComposer(chat)) {
+                                    quote = passage
+                                    focus.requestFocus()
+                                }
                             },
-                            current = { actions.ownsComposer(chat) },
-                        ),
-                        onQuote = { passage ->
-                            if (passage.isNotBlank() && actions.ownsComposer(chat)) {
-                                quote = passage
-                                focus.requestFocus()
-                            }
-                        },
-                        onLink = ::openWebPage,
-                        onImage = ::openWebPage,
-                        onTool = { openAgentTool(chat, it, actions.activity) },
-                        loadImage = actions.loadImage,
-                    )
-                }
-            }
-            if (!timeline.pinned && log.items.isNotEmpty()) {
-                ChatJumpToBottom(timeline, strings, pending, Modifier.align(Alignment.BottomEnd))
-            }
-        }
-        val available = (config.screenHeightDp.dp - keyboard).coerceAtLeast(0.dp)
-        if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
-        if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
-        Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
-        if (attachFailed) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.agentImagesTooLarge, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton({ attachFailed = false }) { Text(strings.commonClose) }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!typingLandscape && !welcome && chat.showsMode) {
-                Box(Modifier.widthIn(max = 160.dp)) {
-                    AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
-                        onReset = ::resetMode, onOpen = ::openControls)
-                }
-            }
-            if (!details && (!typingLandscape || chat.activity.panel != null)) {
-                AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
-            }
-        }
-        val takesImages = chat.capabilities.imageLimits != null
-        val takesFiles = actions.onSendAttachments != null
-        var picking by remember(takesImages, takesFiles) { mutableStateOf(false) }
-        if (picking) ChatAttachmentSheet(strings, images, includeFiles = takesFiles, onDismiss = { picking = false },
-            tools = {
-                TextButton(onClick = {
-                    picking = false
-                    actions.activity.open(chat, AgentPanel.Usage)
-                }, modifier = Modifier.fillMaxWidth().testTag("agent-attachment-usage")) {
-                    val usage = chat.timeline.usage
-                    val progress = agentContextFraction(usage.used, usage.max)
-                    Text(if (progress == null) strings.activityUsageContext
-                        else strings.activityUsageContext + " · " + (progress * 100).toInt() + "%")
-                }
-            },
-            current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
-        val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
-        if (query != null && palette != null) {
-            palette.Candidates(chat, info, draft, query, current = {
-                actions.activity.canRunCommand(chat) && !expanded && quote == null &&
-                    images.attachments.isEmpty() && !images.busy && draft.selection.collapsed
-            }) { name, app ->
-                if (!app || name == "login" && chat.capabilities.login) {
-                    draft.setTextAndPlaceCursorAtEnd("/$name")
-                    send(picked = true)
-                } else {
-                    draft.clearText()
-                    when (name) {
-                        "new" -> actions.onNew(chat.backendId)
-                        "channel" -> chooseChannel()
-                        "login" -> if (info != null) actions.onSignIn?.invoke(info)
-                        "model", "mode", "permissions", "approvals" -> openControls()
-                        "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
-                        "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
-                        "mcp" -> inventory = InventoryPart.Mcp
-                        "settings" -> inventory = InventoryPart.Settings
-                        "compact" -> actions.activity.askCompact(chat)
-                        "goal" -> goalEditor = true
-                        "init" -> actions.onInit(chat)
-                        "status" -> details = true
-                        "resume" -> actions.onHistory(chat.backendId)
+                            onLink = ::openWebPage,
+                            onImage = ::openWebPage,
+                            onTool = { openAgentTool(chat, it, actions.activity) },
+                            loadImage = actions.loadImage,
+                        )
                     }
                 }
             }
-        }
-        ChatComposer(
-            draft = draft,
-            onExpand = { expanded = it },
-            onPreviewKey = palette?.let { it::key },
-            labels = remember(strings) { ChatComposerLabels.from(strings) },
-            focusRequester = focus,
-            placeholder = strings.agentBackendPlaceholder(backend),
-            waitHint = when {
-                log.permissions.isNotEmpty() -> null
-                answer != null -> strings.chatAnswerHint
-                log.questions.isNotEmpty() -> strings.commonWaitingAnswer
-                else -> null
-            },
-            runningHint = when {
-                actions.busySteer && chat.steers -> null
-                actions.busySteer && actions.onInterrupt != null -> strings.agentRunningHintInterrupt
-                chat.takesInputNow -> strings.agentRunningHintQueue
-                actions.onInterrupt != null -> strings.agentRunningHintBusy
-                else -> strings.agentBackendBusy
-            },
-            onSend = { send() },
-            sendMenu = sendMenu,
-            onSendOptions = if (turn != null && (canSelect || actions.onInterrupt != null) && !images.busy) {
-                { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
-            } else null,
-            onStop = { if (actions.ownsComposer(chat)) actions.onStop() },
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            status = ChatComposerStatus(
-                // An ended session takes the next message by resuming first.
-                connected = chat.connection == AgentConnection.Connected || chat.connection == AgentConnection.Ended,
-                sessionReady = chat.connection != AgentConnection.Opening,
-                running = chat.timeline.running,
-                busy = chat.sending || chat.configuring || images.busy ||
-                    (answer != null && answer.requestId in chat.answering),
-                stopping = chat.stopping,
-                waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),
-            ),
-            attachments = images.attachments,
-            onRemoveAttachment = { if (actions.ownsComposer(chat)) images.remove(it) },
-            quote = quote,
-            onRemoveQuote = { if (actions.ownsComposer(chat)) quote = null },
-            footer = if (modelInHeader) null else modelPicker,
-            onPlus = if (takesImages || takesFiles) ({ if (actions.ownsComposer(chat)) picking = true }) else null,
-            onReceiveImages = if (takesImages) ({ if (actions.ownsComposer(chat)) images.receive(it) }) else null,
-        )
+        },
+        bottom = {
+            Column(Modifier.fillMaxWidth()) {
+                val disconnected = chat.connection == AgentConnection.Disconnected
+                NoticeBar(notice, strings, actions.onDismissNotice,
+                    onRetry = actions.onReconnect.takeIf { disconnected && notice is AgentNotice.Failed })
+                if (disconnected && notice !is AgentNotice.Failed) {
+                    AgentReadError(strings.agentBackendOffline, strings, actions.onReconnect)
+                }
+                if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
+                if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
+                Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
+                if (attachFailed) {
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.agentImagesTooLarge, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton({ attachFailed = false }) { Text(strings.commonClose) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!typingLandscape && !welcome && chat.showsMode) {
+                        Box(Modifier.widthIn(max = 160.dp)) {
+                            AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
+                                onReset = ::resetMode, onOpen = ::openControls)
+                        }
+                    }
+                    if (!details && (!typingLandscape || chat.activity.panel != null)) {
+                        AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
+                    }
+                }
+                val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
+                if (query != null && palette != null) {
+                    palette.Candidates(chat, info, draft, query, current = {
+                        actions.activity.canRunCommand(chat) && !expanded && quote == null &&
+                            images.attachments.isEmpty() && !images.busy && draft.selection.collapsed
+                    }) { name, app ->
+                        if (!app || name == "login" && chat.capabilities.login) {
+                            draft.setTextAndPlaceCursorAtEnd("/$name")
+                            send(picked = true)
+                        } else {
+                            draft.clearText()
+                            when (name) {
+                                "new" -> actions.onNew(chat.backendId)
+                                "channel" -> chooseChannel()
+                                "login" -> if (info != null) actions.onSignIn?.invoke(info)
+                                "model", "mode", "permissions", "approvals" -> openControls()
+                                "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
+                                "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
+                                "mcp" -> inventory = InventoryPart.Mcp
+                                "settings" -> inventory = InventoryPart.Settings
+                                "compact" -> actions.activity.askCompact(chat)
+                                "goal" -> goalEditor = true
+                                "init" -> actions.onInit(chat)
+                                "status" -> details = true
+                                "resume" -> actions.onHistory(chat.backendId)
+                            }
+                        }
+                    }
+                }
+                Box(
+                    Modifier.fillMaxWidth().padding(
+                        start = io.github.kouzakiumi.dsh_pocket.core.design.DshSpace.floatInset,
+                        end = io.github.kouzakiumi.dsh_pocket.core.design.DshSpace.floatInset,
+                        top = io.github.kouzakiumi.dsh_pocket.core.design.DshSpace.xs,
+                        bottom = io.github.kouzakiumi.dsh_pocket.core.design.DshSpace.sm,
+                    ),
+                ) {
+                    ChatComposer(
+                        draft = draft,
+                        onExpand = { expanded = it },
+                        onPreviewKey = palette?.let { it::key },
+                        labels = remember(strings) { ChatComposerLabels.from(strings) },
+                        focusRequester = focus,
+                        placeholder = strings.agentBackendPlaceholder(backend),
+                        waitHint = when {
+                            log.permissions.isNotEmpty() -> null
+                            answer != null -> strings.chatAnswerHint
+                            log.questions.isNotEmpty() -> strings.commonWaitingAnswer
+                            else -> null
+                        },
+                        runningHint = when {
+                            actions.busySteer && chat.steers -> null
+                            actions.busySteer && actions.onInterrupt != null -> strings.agentRunningHintInterrupt
+                            chat.takesInputNow -> strings.agentRunningHintQueue
+                            actions.onInterrupt != null -> strings.agentRunningHintBusy
+                            else -> strings.agentBackendBusy
+                        },
+                        onSend = { send() },
+                        sendMenu = sendMenu,
+                        onSendOptions = if (turn != null && (canSelect || actions.onInterrupt != null) && !images.busy) {
+                            { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
+                        } else null,
+                        onStop = { if (actions.ownsComposer(chat)) actions.onStop() },
+                        status = ChatComposerStatus(
+                            // An ended session takes the next message by resuming first.
+                            connected = chat.connection == AgentConnection.Connected || chat.connection == AgentConnection.Ended,
+                            sessionReady = chat.connection != AgentConnection.Opening,
+                            running = chat.timeline.running,
+                            busy = chat.sending || chat.configuring || images.busy ||
+                                (answer != null && answer.requestId in chat.answering),
+                            stopping = chat.stopping,
+                            waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),
+                        ),
+                        attachments = images.attachments,
+                        onRemoveAttachment = { if (actions.ownsComposer(chat)) images.remove(it) },
+                        quote = quote,
+                        onRemoveQuote = { if (actions.ownsComposer(chat)) quote = null },
+                        footer = if (modelInHeader) null else modelPicker,
+                        onPlus = if (takesImages || takesFiles) ({ if (actions.ownsComposer(chat)) picking = true }) else null,
+                        onReceiveImages = if (takesImages) ({ if (actions.ownsComposer(chat)) images.receive(it) }) else null,
+                    )
+                }
+            }
+        },
+    )
+    if (pickingDirectory && pickerDirectory != null) {
+        pickerDirectory(chat.cwd.ifBlank { null }, { path ->
+            if (pickingDirectory && actions.ownsComposer(chat) && !images.busy) {
+                pickingDirectory = false
+                actions.onWorkspace?.invoke(chat, path)
+            }
+        }, { pickingDirectory = false })
     }
 }
 

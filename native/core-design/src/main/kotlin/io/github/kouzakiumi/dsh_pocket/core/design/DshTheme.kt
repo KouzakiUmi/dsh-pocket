@@ -110,6 +110,22 @@ data class DshThemeStyle(
         )
     }
 
+    /** Header glass aware of wallpaper readability (matches Flutter glass.dart outlined-over-wallpaper rule). */
+    fun headerGlass(colors: ColorScheme, surfaces: DshSurfaces): GlassStyle? {
+        val base = headerGlass(colors) ?: return null
+        if (surfaces.hasWallpaper && components.headerStyle == ThemeHeaderStyle.outlined) {
+            val seed = if (base.fill.alpha == 0f) surfaces.chrome.fill else base.fill
+            val tint = seed.copy(alpha = 0.80f)
+            return base.copy(
+                fill = tint,
+                fallbackFill = tint.compositeOver(surfaces.backdropTop.copy(alpha = 1f)),
+                blurSigmaDp = surfaces.chrome.blurSigmaDp,
+                hairline = colors.onSurface.copy(alpha = 0.22f).compositeOver(surfaces.backdropTop.copy(alpha = 1f)),
+            )
+        }
+        return base
+    }
+
     /** Composer material shared by chat and room inputs, respecting pack fill/border overrides. */
     fun composerGlass(colors: ColorScheme, surfaces: DshSurfaces): GlassStyle {
         val base = when (components.composerStyle) {

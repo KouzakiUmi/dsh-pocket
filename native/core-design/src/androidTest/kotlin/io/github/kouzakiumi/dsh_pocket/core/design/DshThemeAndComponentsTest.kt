@@ -317,6 +317,26 @@ class DshThemeAndComponentsTest {
     }
 
     @Test
+    fun squircleShapeCreatesValidContinuousOutlinesOnAndroid() {
+        val density = androidx.compose.ui.unit.Density(2f)
+        val squircle = DshShapeTokens.cornerShape(20f, style = ThemeCornerStyle.squircle)
+        val normal = squircle.createOutline(
+            androidx.compose.ui.geometry.Size(120f, 80f),
+            androidx.compose.ui.unit.LayoutDirection.Ltr,
+            density,
+        )
+        assertTrue(normal is androidx.compose.ui.graphics.Outline.Generic)
+
+        val tail = DshShapeTokens.cornerShape(20f, 20f, 4f, 20f, style = ThemeCornerStyle.squircle)
+        val rtl = tail.createOutline(
+            androidx.compose.ui.geometry.Size(36f, 28f),
+            androidx.compose.ui.unit.LayoutDirection.Rtl,
+            density,
+        )
+        assertTrue(rtl is androidx.compose.ui.graphics.Outline.Generic)
+    }
+
+    @Test
     fun settingsSwitchRowExposesSingleToggleNodeAndTogglesOptimistically() {
         var value by mutableStateOf(true)
         rule.setContent {

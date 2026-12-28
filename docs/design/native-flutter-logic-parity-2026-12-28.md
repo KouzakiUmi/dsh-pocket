@@ -129,6 +129,9 @@
 | 工作区管理全页路由 | 待后续 | 仍为底部面板；返回栈与进程恢复承载不同。 |
 | Agent API Key 表单、插件详情操作分组 | 已完成 | 已拆分已保存 Key 与回退账号/新增分组，API Key 表单按 BasicInfo/Connection 分组；插件详情增加启用开关卡片并合并操作卡片。 |
 | 窄屏内嵌 Agent 菜单按钮 | 已完成 | `EmbeddedAgentSurface` 窄屏列表与聊天顶栏透传 `onOpenDrawer` 并提供 `open-session-list` 按钮。 |
+| G2 连续曲率超椭圆圆角（`SquircleShape`） | 已完成 | [Shapes.kt](../../native/core-design/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/design/Shapes.kt) 与 `DshSheets.kt` 实现基于 `SQUIRCLE_REACH_FACTOR`/`SQUIRCLE_CONTROL_RATIO` 与边长归一化的 `SquircleShape`，区分 `squircle` / `round` / `bevel`。 |
+| 玻璃边缘高光与 API 31+ 实时局部模糊 | 已完成（待真机核验） | [DshBackdrop.kt](../../native/core-design/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/design/DshBackdrop.kt) 增加 `recordGlassBackdrop` 与 `dshGlassSurface`（45% 顶缘高光 + 细描边 + API 31+ 局部 `BlurEffect`），[DshTheme.kt](../../native/core-design/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/design/DshTheme.kt) 补齐壁纸下 `outlined` 顶栏半透底托，接入 `ChatTopBar` 与 `ChatComposer`。 |
+| 壁纸/主题包上下边缘纯色遮罩带 & `AgentScreen` 悬浮框架 | 已完成 | 抽取共享 [ChatChromeFrame](../../native/feature-chat/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/chat/ChatChrome.kt) 用 `BlendMode.DstIn` 反向透明渐隐替代纯色色带（消除壁纸/纹理断带）；`ChatScreen` 与 `AgentScreen`（含 `.chatBackdrop()`）共用同一套悬浮顶栏、12dp overlap、顶/底羽化框架。 |
 
 ### 既有 Pocket Flutter 补丁复核（相对本地 `main`）
 
@@ -147,10 +150,10 @@
 1. **AgentEngineBar 缺失登录直达**：引擎图标与渠道 chip 已补齐；`signInMissing → AgentSignInPage(choose: true)` 直达仍待后续对齐。
 2. **工作区管理全页路由**：仍使用底部面板；`ShellPage.menuRoute()` 的 `Workspaces` 自映射也未注册 `composable<ShellPage>`，目前由兜底逻辑承接。
 3. **UnknownResults**：当前协议/状态没有对应未送达结果模型，未虚构 UI。
-4. **底 veil 模糊**：保留原生 `.chatScrollEdges`，未叠加 Flutter 分离的第二层 blur shader。
+4. **API 31+ 实时局部毛玻璃与高刷手感**：代码已落地，因本机模拟器为 Android 11（API 30），实际毛玻璃观感与小米 15 120Hz 帧率需真机核验。
 5. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
 
 ### 验证边界
 
-- 本轮在 Windows 本机完成离线 Gradle 与隔离 Android 11 模拟器（`DshParity26` / `emulator-5582`）验证：4 个受影响模块 JVM 单测 1,125/1,125 通过（`feature-chat` 271、`feature-agent` 117、`feature-settings` 393 含 1 项既有 Windows 符号链接跳过、`feature-shell` 344），`tooling/test_check_native_results.py` 与 CI 注册检查通过；模拟器 Compose 用例 136/136 通过（`ChatHomeShellTest`+`ChatScreenTest` 50/50、`AgentScreenTest`+`AgentActivityScreenTest` 42/42、`AgentSettingsTest`+`PluginSettingsTest` 17/17、`SetupPagesTest`+`AboutPageTest` 27/27）。
-- 本文件仍不代表真机验收通过；完整 Linux CI、签名 Release APK、小米 15 高刷上滑手势与真机回归均待推送后 CI 与真机完成。
+- 主题与会话渲染修复轮（`fix/h25-theme-chat-rendering`）已在 Windows 本机完成离线 Gradle 与隔离 Android 11 模拟器（`DshParity26` / `emulator-5582`）验证：4 个受影响模块 JVM 单测 **753/753** 通过（`core-design` 20、`feature-chat` 272、`feature-agent` 117、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；模拟器 Compose 用例 **163/163** 通过（`DshThemeAndComponentsTest` 13/13、`ChatScreenTest`+`ChatComposerTest`+`ChatHomeShellTest`+`ChatMarkdownTest` 99/99、`AgentScreenTest`+`AgentActivityScreenTest` 43/43、`AppearanceSettingsTest`+`ThemeStudioSheetTest` 8/8）。
+- 本文件仍不代表真机验收通过；API 31+ 实时局部毛玻璃观感、完整 Linux CI、签名 Release APK、小米 15 高刷上滑手势与真机回归均待推送后 CI 与真机完成。

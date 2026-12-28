@@ -127,6 +127,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
@@ -677,10 +678,7 @@ private fun ComposerSurface(
         val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
         Column(
             Modifier.fillMaxWidth().testTag(ChatComposerTags.Root)
-                .dshShadows(shape, glass)
-                .clip(shape)
-                .background(glass.effectiveFill(surfaces.blurEnabled))
-                .border(glass.hairlineWidthDp.dp, glass.hairline, shape),
+                .dshGlassSurface(shape, glass, surfaces.blurEnabled),
         ) {
             content(open) { trailingWidth = it }
         }

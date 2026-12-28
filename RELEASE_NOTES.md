@@ -15,6 +15,7 @@
 - **Web 与壳层**　WebHome 全屏绘制并处理安全区、镜像左右和 IME；设置搜索支持引擎焦点定位；子代理全屏路由、插件入口、引导页固定顶栏与切步动画完成接线。
 - **插件协议**　设置与 features 面板使用单一滚动所有者；子资源 401 不再卸载整页；目录部分失败保留可用摘要；ACK 按普通→文件→媒体顺序并继承 deferred 手势窗口；补 stale/changed/end/失联重读、代际隔离、`effectPanel` 扩展调用、options/document 身份和冷启动 slots probe。
 - **补丁与 UI 逻辑进一步对齐**　复核既有 Pocket Flutter 补丁后补齐 AGY 登录状态对账（`956401960`/`42bda51b6`）与直装 CLI 宿主能力对齐（`b0ef1d2c1`）；抽屉 `AgentEngineBar` 补齐引擎图标与渠道 chip；窄屏内嵌 Agent 列表和聊天顶栏增加抽屉菜单按钮；SafeMode/RootMaintenance 横幅改为经 `ChatScreenCallbacks.composerBanners` 无条件渲染（不受自定义 `headerActions` 影响），并补齐试用期提示横幅、停止中文案、点击查看引擎详情和「帮我修复」草稿按钮；Agent API Key 列表/表单与插件详情页完成分组卡片对齐。
+- **主题与会话渲染对齐**　实现 G2 连续曲率超椭圆圆角 `SquircleShape` 并接入默认圆角与底部面板；新增 `dshGlassSurface`（顶缘高光、细描边与 API 31+ 局部实时背景模糊）及壁纸下 `outlined` 顶栏半透底托，接入 `ChatTopBar` 与 `ChatComposer`；抽取共享 `ChatChromeFrame`，以 `BlendMode.DstIn` 反向透明渐隐替代顶/底纯色遮罩带（消除壁纸与主题包背景断带），并将 `AgentScreen` 聊天页统一迁移至 `ChatChromeFrame` 与 `.chatBackdrop()`。
 
 ## 修复
 
@@ -34,7 +35,7 @@
 - AgentEngineBar 的胶囊、状态点、管理齿轮、原地切换、引擎图标和渠道 chip 已完成；`signInMissing` 直达登录页仍待后续对齐。
 - 工作区管理仍使用底部面板，尚未改为 Flutter 的全页路由。
 - `UnknownResults` 因当前原生协议没有对应模型而跳过；子代理顶栏模型胶囊已核实窄屏与 Flutter 一致，未重复添加。
-- 本机（Windows PC）已完成离线验证：最新一轮补丁与 UI 对齐覆盖 4 个受影响模块 JVM 单测 1,125/1,125 通过（`feature-chat` 271、`feature-agent` 117、`feature-settings` 393 含 1 项既有 Windows 符号链接跳过、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；Android 11 模拟器（`DshParity26`）通过 `ChatHomeShellTest`+`ChatScreenTest`（50/50）、`AgentScreenTest`+`AgentActivityScreenTest`（42/42）、`AgentSettingsTest`+`PluginSettingsTest`（17/17）、`SetupPagesTest`+`AboutPageTest`（27/27）。此前 2.3.29 全量原生 15 个模块（1,929/1,929）、`:smoke:testDebugUnitTest`、`NativeChatDeviceTest`（43/43）与 `app/android` 运行时单测（`InstallAlertTest` 4/4、`Issue75HeapOomTest` 7/7、`LaunchStartTest` 4/4、`RuntimeServiceRecoveryTest` 16/16、`SafePolicyTest` 7/9）亦已记录。**完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
+- 本机（Windows PC）已完成离线验证：最新一轮主题与会话渲染对齐覆盖 4 个受影响模块 JVM 单测 753/753 通过（`core-design` 20、`feature-chat` 272、`feature-agent` 117、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；Android 11 模拟器（`DshParity26`）通过 `DshThemeAndComponentsTest`（13/13）、`ChatScreenTest`+`ChatComposerTest`+`ChatHomeShellTest`+`ChatMarkdownTest`（99/99）、`AgentScreenTest`+`AgentActivityScreenTest`（43/43）、`AppearanceSettingsTest`+`ThemeStudioSheetTest`（8/8）。此前补丁/UI 对齐轮（1,125/1,125 单测、136/136 模拟器用例）、2.3.29 全量原生 15 个模块（1,929/1,929）、`:smoke:testDebugUnitTest`、`NativeChatDeviceTest`（43/43）与 `app/android` 运行时单测（`InstallAlertTest` 4/4、`Issue75HeapOomTest` 7/7、`LaunchStartTest` 4/4、`RuntimeServiceRecoveryTest` 16/16、`SafePolicyTest` 7/9）亦已记录。**API 31+ 实时局部毛玻璃观感、完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
 
 ## 升级注意
 

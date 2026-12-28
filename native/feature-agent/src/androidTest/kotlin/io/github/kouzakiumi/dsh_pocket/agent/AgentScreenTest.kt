@@ -542,4 +542,22 @@ class AgentScreenTest {
         compose.onNodeWithTag("open-session-list").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(2, opened) }
     }
+
+    @Test fun agentChromeOverlaysTimelineLikeMainChat() {
+        val log = AgentTimelineSnapshot(items = listOf(
+            UserChatItem(seq = 1, time = 1L, text = "hello agent chrome", images = emptyList(), files = emptyList()),
+        ))
+        show(AgentUiState(chat = chat(log)))
+        val timelineBox = compose.onNodeWithTag("chat_timeline").fetchSemanticsNode().boundsInRoot
+        val barBox = compose.onNodeWithTag("chat-top-bar").fetchSemanticsNode().boundsInRoot
+        val composerBox = compose.onNodeWithTag(ChatComposerTags.Field).fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(
+            "agent timeline top ${timelineBox.top} should reach above header bottom ${barBox.bottom}",
+            timelineBox.top < barBox.bottom,
+        )
+        org.junit.Assert.assertTrue(
+            "agent timeline bottom ${timelineBox.bottom} should reach below composer top ${composerBox.top}",
+            timelineBox.bottom > composerBox.top,
+        )
+    }
 }

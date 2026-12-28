@@ -89,6 +89,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatViewChatDetails
@@ -425,7 +426,6 @@ fun ChatScreen(
         ChatScreenContent(
             modifier = modifier
                 .fillMaxSize()
-                .chatBackdrop()
                 .testTag(ChatScreenTags.Root),
             change = selectedChange,
             openChange = if (signedOut || callbacks.onFileChange != null) null else { change ->
@@ -439,12 +439,6 @@ fun ChatScreen(
             onClose = { selectedChange = null },
         ) { narrow ->
             val viewport = currentChatViewport(narrow)
-            val ld = LocalDensity.current
-            val statusBarTopPx = WindowInsets.statusBars.getTop(ld)
-            var topBarHeightPx by remember(state.sessionKey) {
-                mutableIntStateOf(statusBarTopPx + with(ld) { 68.dp.toPx() }.toInt())
-            }
-            var bottomHeightPx by remember(state.sessionKey) { mutableIntStateOf(0) }
             val localDrafts = remember(state.sessionKey) { QuestionDraftStore() }
             val draftStore = state.questionDrafts ?: localDrafts
             LaunchedEffect(draftStore, state.pendingRequests) {
@@ -472,148 +466,17 @@ fun ChatScreen(
                 )
             } else null
 
-            val density = ld.density
-            val edgeFractions by remember(timelineState, density) {
-                derivedStateOf {
-                    val (before, after) = timelineState.listState.edgeDistances()
-                    (before / (24f * density)).coerceIn(0f, 1f) to (after / (24f * density)).coerceIn(0f, 1f)
-                }
-            }
-            val (topProgress, bottomProgress) = edgeFractions
             val veiled = state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty()
-            val topInsetDp = with(ld) {
-                (if (viewport.hideHeader) statusBarTopPx else topBarHeightPx).toDp()
-            }
-            val topContentPadding = topInsetDp + DshSpace.sm
-            val bottomColumnHeightDp = with(ld) { bottomHeightPx.toDp() }
-            val gutter = DshThemeTokens.style.shapes.gutter.dp
-            val surfaces = DshThemeTokens.surfaces
-
-            // 1. Message list fills the whole frame (under floating header and composer).
-            androidx.compose.runtime.CompositionLocalProvider(
-                LocalVisualReplyImmediate provides (sendVisualReply != null),
-                LocalVisualRepair provides (sendVisualReply != null),
-            ) {
-                ChatTimeline(
-                    items = state.items,
-                    backgroundTasks = state.backgroundTasks,
-                    labels = timelineLabels.copy(turnAction = callbacks.turnAction),
-                    state = timelineState,
-                    historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
-                        ChatHistoryHeader(
-                            history = state.history,
-                            requested = requestedHistory,
-                            enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
-                            strings = strings,
-                            onLoadHistory = callbacks.onLoadHistory,
-                        )
-                    }) else null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .chatScrollEdges(timelineState),
-                    contentPadding = PaddingValues(
-                        start = gutter,
-                        end = gutter,
-                        top = topContentPadding,
-                        bottom = bottomColumnHeightDp + DshSpace.sm,
-                    ),
-                    onFork = callbacks.onFork,
-                    onEdit = callbacks.onEdit,
-                    onQuote = { text ->
-                        localQuote = text
-                        currentCallbacks.onQuote?.invoke(text)
-                    },
-                    onLink = callbacks.onLink,
-                    onImage = callbacks.onImage,
-                    onTool = callbacks.onTool,
-                    workspaceCwd = callbacks.workspaceCwd,
-                    onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
-                    onNotice = callbacks.onNotice,
-                    onFileChange = callbacks.onFileChange,
-                    onImageAttachment = callbacks.onImageAttachment,
-                    onFileAttachment = callbacks.onFileAttachment,
-                    loadImage = callbacks.loadImage,
-                    replyActions = callbacks.replyActions,
-                    replyMenu = if (signedOut) null else callbacks.replyMenu,
-                    reader = if (signedOut) null else callbacks.reader,
-                    turnFootnotes = callbacks.turnFootnotes,
-                    visualOwner = visualOwner,
-                    onVisualDraft = { answer ->
-                        val now = currentState
-                        if (attached.get() && visualOwner != null && visualOwner === now.answerableReply() &&
-                            state.sessionKey == now.sessionKey) {
-                            if (sendVisualReply != null) sendVisualReply(visualOwner, answer)
-                            else if (appliedRevision == now.draftRevision) appendVisualAnswer(draftState.text.toString(), answer)?.let {
-                                draftState.setTextAndPlaceCursorAtEnd(it)
-                            }
-                        }
-                    },
-                    requestActions = requestActions,
-                    pendingPrompts = inlineBridge.pendingPrompts,
-                    pendingHandlers = inlineBridge.pendingHandlers,
-                )
-            }
-
-            // 2. Bottom veil: solid from composerTop + overlap down, feathered above into the 8dp rest gap.
-            if (veiled && bottomHeightPx > 0) {
-                val solidPx = chatBottomSolidPx(bottomHeightPx.toFloat(), with(ld) { CHAT_OVERLAP_DP.dp.toPx() })
-                val featherPx = chatBottomFeatherPx(
-                    bottomProgress,
-                    with(ld) { CHAT_BOTTOM_REST_FEATHER_DP.dp.toPx() },
-                    with(ld) { CHAT_BOTTOM_FEATHER_DP.dp.toPx() },
-                )
-                val bandPx = solidPx + featherPx
-                val stops = remember(solidPx, featherPx) {
-                    bottomVeilAlphaStops(if (bandPx > 0f) featherPx / bandPx else 0f)
-                }
-                val backdropTop = surfaces.backdropTop
-                val backdropBottom = surfaces.backdropBottom
-                Box(
-                    Modifier.fillMaxSize().testTag("chat-bottom-veil").drawBehind {
-                        if (bandPx <= 0f || size.height <= 0f) return@drawBehind
-                        val bandTopY = (size.height - bandPx).coerceAtLeast(0f)
-                        val brush = Brush.verticalGradient(
-                            colorStops = veilColorStops(stops, bandTopY, bandPx, size.height, backdropTop, backdropBottom).toTypedArray(),
-                            startY = bandTopY,
-                            endY = size.height,
-                        )
-                        drawRect(brush = brush, topLeft = Offset(0f, bandTopY), size = Size(size.width, size.height - bandTopY))
-                    },
-                )
-            }
-
-            // 3. Top fade appears only once content scrolls under the floating header.
-            if (!viewport.hideHeader && topProgress > 0.001f) {
-                val fadeHeight = with(ld) { topBarHeightPx.toDp() } + 24.dp
-                val featherDp = minOf(fadeHeight, 56.dp)
-                val fadeFraction = (featherDp / fadeHeight).coerceIn(0f, 1f)
-                val fadeStops = remember(fadeFraction) { topFadeAlphaStops(fadeFraction) }
-                val backdropTop = surfaces.backdropTop
-                val fadeColorStops = remember(fadeStops, backdropTop) {
-                    fadeStops.map { (stop, alpha) -> stop to backdropTop.copy(alpha = alpha) }
-                }
-                Box(
-                    Modifier.fillMaxWidth().height(fadeHeight).align(Alignment.TopCenter)
-                        .graphicsLayer { alpha = topProgress }
-                        .testTag("chat-top-fade")
-                        .drawBehind {
-                            if (size.height <= 0f) return@drawBehind
-                            val brush = Brush.verticalGradient(
-                                colorStops = fadeColorStops.toTypedArray(),
-                                startY = 0f,
-                                endY = size.height,
-                            )
-                            drawRect(brush = brush)
-                        },
-                )
-            }
-
-            // 4. Floating glass header above veil/fade.
-            if (!viewport.hideHeader) {
-                Box(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                        .onSizeChanged { size -> if (topBarHeightPx != size.height) topBarHeightPx = size.height },
-                ) {
+            ChatChromeFrame(
+                timelineState = timelineState,
+                veiled = veiled,
+                hideHeader = viewport.hideHeader,
+                sessionKey = state.sessionKey,
+                showJump = timelineState.showJump && veiled,
+                jumpContent = { jumpModifier ->
+                    ChatJumpToBottom(timelineState, strings, state.pendingRequests.size, jumpModifier)
+                },
+                header = {
                     ChatTopBar(
                         onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
                         modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
@@ -624,70 +487,54 @@ fun ChatScreen(
                         onOpenDrawer = callbacks.onOpenDrawer,
                         onNewChat = callbacks.onNewChat,
                     )
-                }
-            }
-
-            if (timelineState.showJump && (state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty())) {
-                ChatJumpToBottom(
-                    timelineState, strings, state.pendingRequests.size,
-                    Modifier.align(Alignment.BottomEnd).padding(bottom = bottomColumnHeightDp),
-                )
-            }
-
-            // 5. Floating composer column: banners, bridge banners (safe/root), queue bar, dock, composer.
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .onSizeChanged { size -> if (bottomHeightPx != size.height) bottomHeightPx = size.height },
-            ) {
-                if (banner != null) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
-                    ) {
-                        ChatStatusBanner(
-                            banner = banner,
-                            strings = strings,
-                            onAction = when (banner.action) {
-                                ChatBannerAction.SignIn -> callbacks.onSignInAgain
-                                ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
-                                ChatBannerAction.Retry -> callbacks.onRetry
-                                null -> null
-                            },
-                            onDismiss = callbacks.onDismissError,
-                        )
-                    }
-                }
-                if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
-                val activeComposerBanners = callbacks.composerBanners ?: inlineBridge.composerBanners
-                activeComposerBanners?.let { banners ->
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
-                    ) { banners() }
-                }
-                androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
-                    currentCallbacks.queuedPrompts?.invoke()
-                }
-                if (!viewport.hideHeader) currentCallbacks.progressDock?.invoke()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = DshSpace.floatInset,
-                            end = DshSpace.floatInset,
-                            top = DshSpace.xs,
-                            bottom = DshSpace.sm,
-                        ),
-                ) {
-                    ChatComposer(
-                        draft = draftState,
-                        labels = composerLabels,
-                        onSend = submitDraft,
-                        onStop = callbacks.onStop,
+                },
+                bottom = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (banner != null) {
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
+                            ) {
+                                ChatStatusBanner(
+                                    banner = banner,
+                                    strings = strings,
+                                    onAction = when (banner.action) {
+                                        ChatBannerAction.SignIn -> callbacks.onSignInAgain
+                                        ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
+                                        ChatBannerAction.Retry -> callbacks.onRetry
+                                        null -> null
+                                    },
+                                    onDismiss = callbacks.onDismissError,
+                                )
+                            }
+                        }
+                        if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
+                        val activeComposerBanners = callbacks.composerBanners ?: inlineBridge.composerBanners
+                        activeComposerBanners?.let { banners ->
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
+                            ) { banners() }
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
+                            currentCallbacks.queuedPrompts?.invoke()
+                        }
+                        if (!viewport.hideHeader) currentCallbacks.progressDock?.invoke()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = DshSpace.floatInset,
+                                    end = DshSpace.floatInset,
+                                    top = DshSpace.xs,
+                                    bottom = DshSpace.sm,
+                                ),
+                        ) {
+                            ChatComposer(
+                                draft = draftState,
+                                labels = composerLabels,
+                                onSend = submitDraft,
+                                onStop = callbacks.onStop,
                         status = state.composerStatus(),
                         attachments = state.attachments,
                         onRemoveAttachment = callbacks.onRemoveAttachment,
@@ -712,6 +559,68 @@ fun ChatScreen(
                     )
                 }
             }
+                },
+                body = { contentPadding ->
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalVisualReplyImmediate provides (sendVisualReply != null),
+                        LocalVisualRepair provides (sendVisualReply != null),
+                    ) {
+                        ChatTimeline(
+                            items = state.items,
+                            backgroundTasks = state.backgroundTasks,
+                            labels = timelineLabels.copy(turnAction = callbacks.turnAction),
+                            state = timelineState,
+                            historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
+                                ChatHistoryHeader(
+                                    history = state.history,
+                                    requested = requestedHistory,
+                                    enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
+                                    strings = strings,
+                                    onLoadHistory = callbacks.onLoadHistory,
+                                )
+                            }) else null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .chatScrollEdges(timelineState),
+                            contentPadding = contentPadding,
+                            onFork = callbacks.onFork,
+                            onEdit = callbacks.onEdit,
+                            onQuote = { text ->
+                                localQuote = text
+                                currentCallbacks.onQuote?.invoke(text)
+                            },
+                            onLink = callbacks.onLink,
+                            onImage = callbacks.onImage,
+                            onTool = callbacks.onTool,
+                            workspaceCwd = callbacks.workspaceCwd,
+                            onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
+                            onNotice = callbacks.onNotice,
+                            onFileChange = callbacks.onFileChange,
+                            onImageAttachment = callbacks.onImageAttachment,
+                            onFileAttachment = callbacks.onFileAttachment,
+                            loadImage = callbacks.loadImage,
+                            replyActions = callbacks.replyActions,
+                            replyMenu = if (signedOut) null else callbacks.replyMenu,
+                            reader = if (signedOut) null else callbacks.reader,
+                            turnFootnotes = callbacks.turnFootnotes,
+                            visualOwner = visualOwner,
+                            onVisualDraft = { answer ->
+                                val now = currentState
+                                if (attached.get() && visualOwner != null && visualOwner === now.answerableReply() &&
+                                    state.sessionKey == now.sessionKey) {
+                                    if (sendVisualReply != null) sendVisualReply(visualOwner, answer)
+                                    else if (appliedRevision == now.draftRevision) appendVisualAnswer(draftState.text.toString(), answer)?.let {
+                                        draftState.setTextAndPlaceCursorAtEnd(it)
+                                    }
+                                }
+                            },
+                            requestActions = requestActions,
+                            pendingPrompts = inlineBridge.pendingPrompts,
+                            pendingHandlers = inlineBridge.pendingHandlers,
+                        )
+                    }
+                },
+            )
         }
         }
     }
@@ -739,81 +648,6 @@ private fun ChatScreenContent(
     }
 }
 
-// Flutter ChatLayout constants (app/lib/ui/chat/chat_chrome.dart).
-internal const val CHAT_OVERLAP_DP = 12f
-internal const val CHAT_BOTTOM_REST_FEATHER_DP = 20f
-internal const val CHAT_BOTTOM_FEATHER_DP = 44f
-
-internal fun chatEaseInOutCubic(t: Float): Float {
-    val x = t.coerceIn(0f, 1f)
-    return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f) * (-2f * x + 2f) * (-2f * x + 2f) / 2f
-}
-
-internal fun chatBottomSolidPx(bottomColumnHeightPx: Float, overlapPx: Float): Float =
-    (bottomColumnHeightPx - overlapPx).coerceAtLeast(0f)
-
-internal fun chatBottomFeatherPx(bottomProgress: Float, restFeatherPx: Float, maxFeatherPx: Float): Float =
-    restFeatherPx + (maxFeatherPx - restFeatherPx) * bottomProgress.coerceIn(0f, 1f)
-
-/** Bottom veil (fromTop = false) mask alpha stops from top (transparent) to bottom (opaque). */
-internal fun bottomVeilAlphaStops(featherFraction: Float): List<Pair<Float, Float>> {
-    val fade = featherFraction.coerceIn(0f, 1f)
-    if (fade <= 0f) return listOf(0f to 1f, 1f to 1f)
-    val result = ArrayList<Pair<Float, Float>>(18)
-    for (i in 0..16) {
-        val t = i / 16f
-        result.add((fade * t) to chatEaseInOutCubic(t))
-    }
-    result.add(1f to 1f)
-    return result
-}
-
-/** Top fade mask alpha stops from top (opaque) to bottom (transparent). */
-internal fun topFadeAlphaStops(featherFraction: Float): List<Pair<Float, Float>> {
-    val fade = featherFraction.coerceIn(0f, 1f)
-    if (fade <= 0f) return listOf(0f to 1f, 1f to 1f)
-    val solid = 1f - fade
-    val result = ArrayList<Pair<Float, Float>>(18)
-    result.add(0f to 1f)
-    result.add(solid to 1f)
-    for (i in 1..16) {
-        val t = i / 16f
-        result.add((solid + fade * t) to (1f - chatEaseInOutCubic(t)))
-    }
-    return result
-}
-
-private fun veilColorStops(
-    alphas: List<Pair<Float, Float>>,
-    bandTopY: Float,
-    bandHeightPx: Float,
-    pageHeightPx: Float,
-    topColor: Color,
-    bottomColor: Color,
-): List<Pair<Float, Color>> {
-    val page = pageHeightPx.coerceAtLeast(1f)
-    return alphas.map { (stop, alpha) ->
-        val pageFraction = ((bandTopY + stop * bandHeightPx) / page).coerceIn(0f, 1f)
-        stop to lerp(topColor, bottomColor, pageFraction).copy(alpha = alpha)
-    }
-}
-
-private fun LazyListState.edgeDistances(): Pair<Int, Int> {
-    val info = layoutInfo
-    val last = info.visibleItemsInfo.lastOrNull()
-    val before = when {
-        !canScrollBackward -> 0
-        firstVisibleItemIndex > 0 -> Int.MAX_VALUE
-        else -> firstVisibleItemScrollOffset
-    }
-    val after = when {
-        !canScrollForward || last == null -> 0
-        last.index < info.totalItemsCount - 1 -> Int.MAX_VALUE
-        else -> last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
-    }
-    return before to after
-}
-
 @Composable
 fun ChatTopBar(
     state: ChatScreenState,
@@ -833,29 +667,32 @@ fun ChatTopBar(
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
-    val chrome = style.headerGlass(colors) ?: surfaces.chrome
+    val chrome = style.headerGlass(colors, surfaces) ?: surfaces.chrome
     val pillShape = style.pillShape(44f)
-    val pillFill = chrome.effectiveFill(surfaces.blurEnabled)
     val status = when {
         state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
         state.connection == ChatConnectionState.Disconnected -> DshThemeTokens.colors.warning
         state.connection != ChatConnectionState.Connected || !state.sessionReady -> DshThemeTokens.colors.textTertiary
         else -> DshThemeTokens.colors.success
     }
-    val rim = if (chrome.hairline.alpha > 0f && chrome.hairlineWidthDp > 0f) {
-        BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline)
-    } else null
-    val pill = Modifier.dshShadows(pillShape, chrome)
     @Composable fun modelKey(modifier: Modifier) {
-        Surface(modifier = modifier.then(pill), shape = pillShape, color = pillFill, border = rim) {
+        Surface(
+            modifier = modifier.dshGlassSurface(pillShape, chrome, surfaces.blurEnabled),
+            shape = pillShape,
+            color = Color.Transparent,
+        ) {
             Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                 modelPicker?.invoke()
             }
         }
     }
     @Composable fun roundKey(tag: String, icon: Int, label: String, click: () -> Unit) {
-        Surface(onClick = click, shape = pillShape, color = pillFill,
-            modifier = pill.size(44.dp).testTag(tag), border = rim) {
+        Surface(
+            onClick = click,
+            shape = pillShape,
+            color = Color.Transparent,
+            modifier = Modifier.size(44.dp).dshGlassSurface(pillShape, chrome, surfaces.blurEnabled).testTag(tag),
+        ) {
             Box(contentAlignment = Alignment.Center) { ChatGlyph(icon, label) }
         }
     }
@@ -876,7 +713,11 @@ fun ChatTopBar(
                 val click = if (onTitle == null) Modifier else Modifier.clickable(
                     role = Role.Button, onClickLabel = strings.chatViewChatDetails, onClick = onTitle,
                 )
-                Surface(modifier = pill, shape = pillShape, color = pillFill, border = rim) {
+                Surface(
+                    modifier = Modifier.dshGlassSurface(pillShape, chrome, surfaces.blurEnabled),
+                    shape = pillShape,
+                    color = Color.Transparent,
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
                             .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
