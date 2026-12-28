@@ -4,10 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -104,7 +108,7 @@ class ScheduleSettingsTest {
                 mode = SchedulePageMode.Detail,
                 selectedTask = activeTask,
                 history = ScheduleHistory(
-                    runs = listOf(ScheduleRun("2026-12-26T09:00:00Z", "2026-12-26T09:00:01Z", "Done")),
+                    runs = List(12) { ScheduleRun("2026-12-26T09:00:00Z", "2026-12-26T09:00:01Z", "Done #$it") },
                 ),
             ),
         )
@@ -140,14 +144,24 @@ class ScheduleSettingsTest {
             }
         }
 
-        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performScrollTo().assertIsDisplayed().performClick()
-        rule.onNodeWithTag(ScheduleSettingsTags.ConfirmDialog).assertIsDisplayed()
+        fun requestDelete() {
+            // The delete section is a separate lazy item after the run history.
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ScheduleSettingsTags.DeleteButton))
+            rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton)
+                .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            rule.onNodeWithTag(ScheduleSettingsTags.ConfirmDialog).assertIsDisplayed()
+            rule.runOnIdle { assertEquals(0, confirmed) }
+        }
+        requestDelete()
         rule.onNodeWithTag(ScheduleSettingsTags.ConfirmCancel).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.ConfirmDialog).assertDoesNotExist()
         assertEquals(0, confirmed)
         assertEquals(1, cancelled)
 
-        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performScrollTo().assertIsDisplayed().performClick()
+        requestDelete()
         rule.onNodeWithTag(ScheduleSettingsTags.ConfirmAccept).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.ConfirmDialog).assertDoesNotExist()
         assertEquals(1, confirmed)
+        assertEquals(1, cancelled)
     }
 }

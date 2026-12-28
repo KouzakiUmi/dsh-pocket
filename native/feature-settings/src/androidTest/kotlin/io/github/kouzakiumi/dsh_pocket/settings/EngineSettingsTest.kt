@@ -93,23 +93,37 @@ class EngineSettingsTest {
     }
 
     @Test fun runtimeRejectedSaveRetainsDraftAndResetWaitsForConfirmation() {
+        fun openLimit() {
+            // This is the first and only field in this fixture. Let the asynchronous
+            // describe finish before clicking, without polling a lazy-list scroll action.
+            val field = "engine.field.agent-loop.maxParallelToolCalls"
+            visible(field)
+            rule.onNodeWithTag(field).assertIsDisplayed().assertIsEnabled().performClick()
+            rule.onNodeWithTag("engine.input").assertIsDisplayed()
+        }
+
         first.reject = true
         show("agent-loop")
-        tap("engine.field.agent-loop.maxParallelToolCalls")
+        openLimit()
         rule.onNodeWithTag("engine.input").performTextReplacement("4")
         rule.onNodeWithTag("engine.apply").performClick()
         visible("engine.editor.error")
+        assertEquals(1, first.writes.size)
+        assertEquals(2, first.limit)
         rule.onNodeWithTag("engine.input").assertTextContains("4")
         rule.onNodeWithText("untrusted detail", substring = true).assertDoesNotExist()
         first.reject = false
         rule.onNodeWithTag("engine.apply").performClick()
         visible("engine.saved")
         assertEquals(4, first.limit)
-        tap("engine.field.agent-loop.maxParallelToolCalls")
-        rule.onNodeWithTag("engine.reset").performClick()
+        openLimit()
+        rule.onNodeWithTag("engine.reset").performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithText(s.commonConfirm).assertIsDisplayed()
         assertEquals(2, first.writes.size)
+        assertEquals(4, first.limit)
         rule.onNodeWithText(s.commonConfirm).performClick()
         visible("engine.saved")
+        assertEquals(3, first.writes.size)
         assertEquals(2, first.limit)
         assertEquals("unset", first.writes.last().getValue("ops").jsonArray.single().jsonObject.engineText("op"))
     }
