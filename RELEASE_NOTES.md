@@ -35,7 +35,7 @@
 - AgentEngineBar 的胶囊、状态点、管理齿轮、原地切换、引擎图标和渠道 chip 已完成；`signInMissing` 直达登录页仍待后续对齐。
 - 工作区管理仍使用底部面板，尚未改为 Flutter 的全页路由。
 - `UnknownResults` 因当前原生协议没有对应模型而跳过；子代理顶栏模型胶囊已核实窄屏与 Flutter 一致，未重复添加。
-- 本机（Windows PC）已完成离线验证：最新一轮主题与会话渲染对齐覆盖 4 个受影响模块 JVM 单测 753/753 通过（`core-design` 20、`feature-chat` 272、`feature-agent` 117、`feature-shell` 344），`tooling/test_check_native_results.py` 通过；Android 11 模拟器（`DshParity26`）通过 `DshThemeAndComponentsTest`（13/13）、`ChatScreenTest`+`ChatComposerTest`+`ChatHomeShellTest`+`ChatMarkdownTest`（99/99）、`AgentScreenTest`+`AgentActivityScreenTest`（43/43）、`AppearanceSettingsTest`+`ThemeStudioSheetTest`（8/8）。此前补丁/UI 对齐轮（1,125/1,125 单测、136/136 模拟器用例）、2.3.29 全量原生 15 个模块（1,929/1,929）、`:smoke:testDebugUnitTest`、`NativeChatDeviceTest`（43/43）与 `app/android` 运行时单测（`InstallAlertTest` 4/4、`Issue75HeapOomTest` 7/7、`LaunchStartTest` 4/4、`RuntimeServiceRecoveryTest` 16/16、`SafePolicyTest` 7/9）亦已记录。**API 31+ 实时局部毛玻璃观感、完整 Linux CI、签名 Release APK 与真机行为（含小米 15 高刷上滑手势）仍待 CI 与真机验证。**
+- Android 12 及以上版本的实时模糊效果、小米 15 高刷新率下的上滑手势和插件设置首次加载时的滚动位置仍待真机核验。
 
 ## 升级注意
 
