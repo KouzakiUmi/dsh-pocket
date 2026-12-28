@@ -5,10 +5,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
@@ -570,6 +573,34 @@ class SetupPagesTest {
         // Existing action row still keeps its own distinct testTag (running exposes STOP row).
         compose.onNodeWithTag("engine-stop").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("engine-start").assertDoesNotExist()
+    }
+
+    @Test fun engineHeroRingStaysStillWhenTheAnimationPreferenceIsOff() {
+        val host = object : EngineSettingsHost {
+            override fun read() = EngineReport("starting", "arm64", "1", "1", false, true, false)
+            override fun observe(onChange: () -> Unit): () -> Unit = { }
+            override fun automaticSafeMode(enabled: Boolean) = Unit
+            override suspend fun perform(action: EngineAction, expected: EngineReport) = Unit
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                    EngineStatus(host, strings, back = {})
+                }
+            }
+        }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-hero-ring").fetchSemanticsNodes().isNotEmpty()
+        }
+        val ring = compose.onNodeWithTag("engine-hero-ring").assertIsDisplayed()
+        val before = ring.captureToImage().toPixelMap()
+        compose.mainClock.advanceTimeBy(550L)
+        val after = ring.captureToImage().toPixelMap()
+        assertEquals(before.width, after.width)
+        assertEquals(before.height, after.height)
+        assertTrue((0 until before.height).all { y ->
+            (0 until before.width).all { x -> before[x, y] == after[x, y] }
+        })
     }
 
     @Test fun engineDownStartCapsuleRunsStartCommandBesideExistingStartRow() {
