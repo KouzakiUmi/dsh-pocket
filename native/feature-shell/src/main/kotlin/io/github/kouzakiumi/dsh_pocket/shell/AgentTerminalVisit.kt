@@ -15,9 +15,16 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun rememberAgentTerminal(model: ChatHostModel, carrier: DshCarrier, current: () -> Boolean): AgentTerminalVisit {
-    val scope = rememberCoroutineScope()
-    val active by rememberUpdatedState(current)
-    return remember(model, carrier) { AgentTerminalVisit(model, carrier, scope) { active() } }
+    val login = model.loginIdentity
+    return key(model, login, carrier) {
+        val scope = rememberCoroutineScope()
+        val active by rememberUpdatedState(current)
+        remember {
+            AgentTerminalVisit(model, carrier, scope) {
+                scope.isActive && model.loginIdentity == login && model.owns(carrier) && active()
+            }
+        }
+    }
 }
 
 /** An Agent terminal is a transient destination, never a saved route containing input or cwd. */
@@ -44,20 +51,27 @@ internal class AgentTerminalVisit(
         val token = Any()
         request = token
         var legacy = false
+        var handedOff = false
         fun active() = request === token && current() && scope.isActive && (!legacy || model.selection === selected)
+        // Opening the terminal removes the composer. It must authorize the entire handshake,
+        // then the terminal retains the same route/login owner until the user closes it.
+        fun authorized() = active() && (handedOff || valid())
         opening = true
         scope.launch {
             try {
                 if (!active() || !valid()) return@launch
-                val terminal = agentTerminal(carrier, folder, command, ::active) {
+                val terminal = agentTerminal(carrier, folder, command, ::authorized) {
                     legacy = true
                     model.terminalSession(carrier, selected) { active() && valid() }
                 }
-                if (active() && valid()) target = terminal
+                if (authorized()) {
+                    handedOff = true
+                    target = terminal
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (active()) denied = failure is DshRemoteException || failure is DshCarrierRefusedException ||
+                if (active() && valid()) denied = failure is DshRemoteException || failure is DshCarrierRefusedException ||
                     failure is DshHttpException && failure.statusCode in setOf(401, 403)
             } finally {
                 opening = false

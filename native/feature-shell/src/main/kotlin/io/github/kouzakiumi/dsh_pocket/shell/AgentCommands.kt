@@ -3,7 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.key.KeyEvent
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
 import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
@@ -12,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.agent.hasContextInfo
 import io.github.kouzakiumi.dsh_pocket.agent.hasUsageInfo
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import kotlinx.coroutines.isActive
 
 private data class Face(val title: String, val detail: String, val glyph: Int)
 
@@ -105,17 +110,30 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
     }
 }
 
+/** A fresh picker belongs to the current login and visit, even when the Agent is embedded in Home. */
+@Composable
+internal fun rememberAgentCommandPalette(
+    model: ChatHostModel, strings: L10n, terminal: AgentTerminalVisit, current: () -> Boolean,
+): AgentPalette = key(model, model.loginIdentity, strings, terminal) {
+    val scope = rememberCoroutineScope()
+    val live by rememberUpdatedState(current)
+    val login = model.loginIdentity
+    remember {
+        AgentCommandPalette(model, strings, terminal) { scope.isActive && model.loginIdentity == login && live() }
+    }
+}
+
 internal class AgentCommandPalette(
     private val model: ChatHostModel,
     private val strings: L10n,
+    private val terminal: AgentTerminalVisit,
     private val active: () -> Boolean,
-    private val open: (AgentChat, String, () -> Boolean) -> Unit,
 ) : AgentPalette {
     private val picker = ComposerPicker()
     override fun key(event: KeyEvent) = picker.key(event)
     override fun pick() = picker.pick()
     override fun destination(chat: AgentChat, name: String, current: () -> Boolean) {
-        if (active() && current()) open(chat, name, current)
+        if (name == "terminal" && active() && current()) terminal.open(chat.cwd, { active() && current() })
     }
 
     @Composable
