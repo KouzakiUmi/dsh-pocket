@@ -272,6 +272,31 @@ class PluginExtensionsTest {
         assertEquals(listOf("meter", "extra"), catalog.rows(false, native, s, true).mapNotNull { it.config?.entryId })
     }
 
+    @Test fun composerIconsUseThePluginVocabularyAndOnlyTheCurrentBundleMaySupplyAnImage() {
+        val contributions = json("""{"v":1,"plugins":[{"pkg":"tools","icon":"workflow","contributes":{
+            "composer.tools":[{"id":"folder","icon":"folder-open","label":"Folder"}],
+            "composer.actions":[{"id":"reply","icon":"shield","label":"Reply"}],
+            "composer.strip":[{"id":"stats","text":"Ready","live":true,"icon":"copy"}]
+        }},{"pkg":"meter","contributes":{"composer.strip":[{"id":"status","text":"Meter"}]}}]}""")
+        fun actions(image: String) = conversationPluginsFrom(listOf("tools", "meter").map {
+            PluginBundle(it, enabled = true, installed = true, meta = PluginDisplayMeta(icon = image))
+        }, null, contributions, "en").newComposerOnly().actions.associateBy { it.id }
+        val first = actions("https://cdn.example.org/first.png")
+        assertEquals("folder-open", first.getValue("folder").icon)
+        assertNull(first.getValue("folder").stripAvatar)
+        assertEquals("workflow", first.getValue("reply").icon)
+        val spec = first.getValue("stats")
+        assertEquals(PluginStripLine("Ready", 0xe01e), pluginStripLine(spec, null))
+        assertEquals(PluginStripLine("Now", 0xe0c4),
+            pluginStripLine(spec, json("""{"text":"Now","icon":"robot"}""")))
+        val invalid = json("""{"text":"Now","icon":"https://external.example.org/hidden.png"}""")
+        assertEquals(0xe01e, pluginStripLine(spec, invalid).glyph)
+        assertNull(pluginStripLine(first.getValue("status"), invalid).glyph)
+        assertEquals("https://cdn.example.org/first.png", first.getValue("status").stripAvatar)
+        val second = actions("https://cdn.example.org/second.png")
+        assertEquals("https://cdn.example.org/second.png", second.getValue("status").stripAvatar)
+    }
+
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val native = json("""{"v":1,"plugins":[

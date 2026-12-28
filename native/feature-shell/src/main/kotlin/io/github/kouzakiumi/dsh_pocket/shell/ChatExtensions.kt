@@ -119,7 +119,7 @@ internal fun ComposerExtensions(
             }
         }
         for (action in actions) key(action.key) {
-            ChatComposerAction(action.label, hostUiIcon(action.icon), Modifier.testTag(action.key),
+            ChatComposerAction(action.label, action.glyph, Modifier.testTag(action.key),
                 enabled = enabled, busy = action.busy) { action.invoke(draft = draft()) }
         }
         if (plugins != null && !ui.hides("pluginCapsule") && actions.isNotEmpty()) {
@@ -133,7 +133,7 @@ internal fun composerTools(draft: () -> String): List<ChatAttachmentTool> {
     val tools = LocalConversationExtensions.current?.composerTools.orEmpty()
     val latest = rememberUpdatedState(tools)
     return tools.mapIndexed { index, action ->
-        ChatAttachmentTool(action.key, action.label, hostUiIcon(action.icon) ?: 0xe0a0, enabled = !action.busy,
+        ChatAttachmentTool(action.key, action.label, action.glyph ?: 0xe0a0, enabled = !action.busy,
             available = { latest.value.getOrNull(index) === action && !action.busy }) {
             action.invoke(draft = draft())
         }
