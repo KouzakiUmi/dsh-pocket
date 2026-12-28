@@ -272,7 +272,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
         inboxByTarget[event.target] = list
     }
 
-    /// Merges an older page from `session/page` (`beforeSeq = oldestSeq`).
+    /// Merges an older page from `session/events` (`beforeSeq = oldestSeq`).
     fun prependHistory(page: HistoryPage) {
         for (e in page.events) log[e.seq] = e
         hasMoreHistory = page.hasMore

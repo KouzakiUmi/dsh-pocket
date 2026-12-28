@@ -3,7 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.nativeclient
 import org.json.JSONObject
 
 /**
- * Strict decoder for a `session/page` success envelope, matching the Dart
+ * Strict decoder for a `session/events` success envelope, matching the Dart
  * carrier and session history contract. Errors, mismatched rpcIds and
  * malformed envelopes return null; event payloads are never logged.
  */

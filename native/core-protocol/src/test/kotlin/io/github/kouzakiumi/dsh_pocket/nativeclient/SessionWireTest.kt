@@ -71,7 +71,7 @@ class SessionWireTest {
 
         assertEquals("client-request", frame.getString("type"))
         assertEquals("rpc-1", frame.getString("rpcId"))
-        assertEquals("session/page", frame.getString("method"))
+        assertEquals("session/events", frame.getString("method"))
 
         val request = frame.getJSONObject("payload")
             .getJSONObject("args")

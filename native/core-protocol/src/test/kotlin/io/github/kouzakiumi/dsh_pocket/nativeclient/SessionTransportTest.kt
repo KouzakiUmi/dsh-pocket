@@ -46,7 +46,11 @@ class SessionTransportTest {
         }
     }
 
-    @Test fun emittedFramesAndHttpPathsStayWithinReadOnlyWhitelist() {
+    @Test fun emittedFramesAndHttpPathsStayWithinReadOnlyWhitelist() = historyRead(false)
+
+    @Test fun aMissingEventsExportReadsTheSameLegacyWindow() = historyRead(true)
+
+    private fun historyRead(legacy: Boolean) {
         MockWebServer().use { server ->
             val initial = SessionPeer(server)
             val next = SessionPeer(server)
@@ -71,9 +75,18 @@ class SessionTransportTest {
                     )))
                 repeat(2) { assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path) }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals("/api/session/page", page.path)
+                assertEquals("/api/session/events", page.path)
                 val body = JSONObject(page.body.readUtf8())
-                assertEquals("session/page", body.getString("method"))
+                assertEquals("session/events", body.getString("method"))
+                if (legacy) {
+                    server.enqueue(MockResponse().setResponseCode(404))
+                    val old = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertEquals("/api/session/page", old.path)
+                    val fallback = JSONObject(old.body.readUtf8())
+                    assertEquals("session/page", fallback.getString("method"))
+                    assertEquals(body.getString("rpcId"), fallback.getString("rpcId"))
+                    assertEquals(body.getJSONObject("payload").toString(), fallback.getJSONObject("payload").toString())
+                }
                 val value = JSONObject().put("records", JSONArray().put(
                     JSONObject().put("type", "event").put("event", JSONObject()
                         .put("type", "test").put("seq", 2)),

@@ -4,6 +4,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpUnary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSender
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SESSION_EVENTS
+import io.github.kouzakiumi.dsh_pocket.core.protocol.LEGACY_SESSION_PAGE
 import io.github.kouzakiumi.dsh_pocket.core.protocol.httpRequiresSignIn
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
@@ -565,8 +567,14 @@ class SessionTransport(
                 pages[id] = tunnel.page(action, ::completePage)
                 return
             }
-            val request = request("api/session/page")
-                .post(action.body.toString().toRequestBody(JSON)).build()
+            sendPage(action, SESSION_EVENTS, ::completePage)
+        }
+
+        private fun sendPage(action: Action.Page, endpoint: String, done: (Int?, JSONObject?) -> Unit) {
+            val id = action.rpcId
+            val body = if (endpoint == SESSION_EVENTS) action.body else
+                JSONObject(action.body.toString()).put("method", endpoint)
+            val request = request("api/$endpoint").post(body.toString().toRequestBody(JSON)).build()
             val call = pageClient.newCall(request)
             pages[id] = call::cancel
             call.enqueue(object : Callback {
@@ -585,7 +593,16 @@ class SessionTransport(
                     complete(response.code, data)
                 }
 
-                private fun complete(status: Int?, data: JSONObject?) = post { completePage(status, data) }
+                private fun complete(status: Int?, data: JSONObject?) = post {
+                    if (active !== this@Connection || !pages.containsKey(id)) return@post
+                    val result = data?.optJSONObject("result")
+                    val error = result?.optJSONObject("error")
+                    val absent = status == 404 || (data?.opt("type") == "server-response" && data.opt("rpcId") == id &&
+                        result?.opt("ok") == false && error?.opt("code") == "gateway/invocation-unavailable" &&
+                        error.optJSONObject("details")?.opt("endpoint") == SESSION_EVENTS)
+                    if (endpoint == SESSION_EVENTS && absent) sendPage(action, LEGACY_SESSION_PAGE, done)
+                    else done(status, data)
+                }
             })
         }
     }

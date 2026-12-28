@@ -73,6 +73,25 @@ class CarrierSessionTest {
         override suspend fun close() { closed.incrementAndGet() }
     }
 
+    @Test fun onlyMissingEventsCanReadTheLegacyWindowAndOnlyWhileOwned(): Unit = runBlocking {
+        val args = buildJsonObject { putJsonObject("request") { put("throughSeq", 7) } }
+        val host = Host()
+        var live = true
+        fun absent(endpoint: String) = DshRpcResult.Error(DshRemoteException("gateway/invocation-unavailable",
+            "missing", buildJsonObject { put("endpoint", endpoint) }))
+        host.answer = { if (it == "session/events") absent(it) else DshRpcResult.Ok(null) }
+        assertTrue(host.sessionEvents(args) is DshRpcResult.Ok)
+        assertEquals(listOf("session/events" to args, "session/page" to args), host.calls)
+        host.calls.clear()
+        host.answer = { absent("other") }
+        assertTrue(host.sessionEvents(args) is DshRpcResult.Error)
+        host.answer = { throw DshHttpException(403, "denied") }
+        assertTrue(runCatching { host.sessionEvents(args) }.exceptionOrNull() is DshHttpException)
+        host.answer = { live = false; throw DshHttpException(404, "absent") }
+        assertTrue(runCatching { host.sessionEvents(args) { live } }.exceptionOrNull() is DshClosedException)
+        assertEquals(List(3) { "session/events" to args }, host.calls)
+    }
+
     private fun scenario(block: suspend CoroutineScope.(Host, NativeChatSession) -> Unit) = runBlocking {
         withTimeout(8_000) {
             val host = Host()
@@ -89,7 +108,7 @@ class CarrierSessionTest {
         val ticket = actions.pending.first { it.isNotEmpty() }.single()
         host.answer = { method ->
             DshRpcResult.Ok(when (method) {
-                "session/page" -> Json.parseToJsonElement("""{"hasMore":false,"records":[{"event":{
+                "session/events" -> Json.parseToJsonElement("""{"hasMore":false,"records":[{"event":{
                     "seq":1,"time":4,"type":"user/message","data":{"role":"user","source":{"kind":"user"},
                     "content":[{"type":"text","text":"earlier"}]}}}]}""")
                 "fileUploads/upload" -> buildJsonObject { put("receiptId", "r") }
@@ -101,7 +120,7 @@ class CarrierSessionTest {
         assertEquals("r", actions.commands.stageFile("test.txt", byteArrayOf(7)))
         actions.respond(ticket, HostOutcome.AllowOnce)
         assertTrue(runCatching { actions.respond(ticket, HostOutcome.AllowOnce) }.isFailure)
-        assertEquals(listOf("session/page", "fileUploads/upload", "\$events/result"), host.calls.map { it.first })
+        assertEquals(listOf("session/events", "fileUploads/upload", "\$events/result"), host.calls.map { it.first })
         assertEquals(JsonPrimitive("first"), host.calls.last().second["clientId"])
         assertEquals(1, link.requests.count { it == "session/follow" })
         chat.close()

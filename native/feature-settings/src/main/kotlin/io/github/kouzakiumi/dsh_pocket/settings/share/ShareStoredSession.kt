@@ -19,7 +19,7 @@ internal class ShareStoredSession(
     private val source = object : DshCarrier by carrier {
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             currentCoroutineContext().ensureActive()
-            check(endpoint in setOf("session/list", "session/projections", "session/page", "session/attachment"))
+            check(endpoint in setOf("session/list", "session/projections", "session/events", "session/page", "session/attachment"))
             check(current() && carrier.allowsEndpoint(endpoint))
             val result = carrier.call(endpoint, args, timeout)
             currentCoroutineContext().ensureActive()
@@ -55,7 +55,7 @@ internal class ShareStoredSession(
                     put("maxMessages", 500)
                 }
             }
-            val page = when (val result = source.call("session/page", args)) {
+            val page = when (val result = source.sessionEvents(args, current = current)) {
                 is DshRpcResult.Error -> throw result.error
                 is DshRpcResult.Ok -> result.value as? JsonObject ?: error("Missing page")
             }

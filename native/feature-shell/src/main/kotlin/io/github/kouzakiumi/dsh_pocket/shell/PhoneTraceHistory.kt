@@ -105,7 +105,7 @@ internal fun ChatHostModel.traceHistory(): PhoneTraceHistory? {
 
 internal class PhoneTraceHistory(private val source: DshCarrier, private val current: (String) -> Boolean) {
     fun eligible(turn: PhoneTraceTurn) = source.kind == "http" && current(turn.session) &&
-        source.allowsEndpoint("session/page") && source.allowsEndpoint("session/projections")
+        source.allowsSessionHistory() && source.allowsEndpoint("session/projections")
 
     /** Same fixed projection boundary as drawer sharing. Fail closed on gaps, duplicate calls or an incomplete turn. */
     suspend fun read(turn: PhoneTraceTurn): List<PhoneTraceAttempt>? {
@@ -137,7 +137,7 @@ internal class PhoneTraceHistory(private val source: DshCarrier, private val cur
                     put("maxMessages", 500)
                 }
             }
-            val result = source.call("session/page", args) as? DshRpcResult.Ok ?: return null
+            val result = source.sessionEvents(args, current = ::live) as? DshRpcResult.Ok ?: return null
             if (!live()) return null
             val page = result.value as? JsonObject ?: return null
             val rows = page["records"] as? JsonArray ?: return null

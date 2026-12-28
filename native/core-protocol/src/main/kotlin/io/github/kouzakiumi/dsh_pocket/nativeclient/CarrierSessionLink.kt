@@ -76,9 +76,8 @@ internal class CarrierSessionLink(
             var code: Int? = null
             val response = try {
                 val args = action.body.getJSONObject("payload").getJSONObject("args")
-                if (!carrier.allowsEndpoint("session/page")) throw DshCarrierRefusedException("unavailable", "No history")
                 val value = withTimeout(pageTimeoutMs) {
-                    carrier.call("session/page", Json.parseToJsonElement(args.toString()).jsonObject, pageTimeoutMs.milliseconds)
+                    carrier.sessionEvents(Json.parseToJsonElement(args.toString()).jsonObject, pageTimeoutMs.milliseconds)
                 }
                 val result = when (value) {
                     is DshRpcResult.Ok -> JSONObject().put("ok", true).put("value", value.value?.toWireValue())
