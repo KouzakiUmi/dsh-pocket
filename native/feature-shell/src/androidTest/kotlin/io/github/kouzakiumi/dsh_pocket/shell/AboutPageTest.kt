@@ -6,8 +6,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -25,6 +27,64 @@ class AboutPageTest {
     private val pages = mutableListOf<ShellPage>()
     private val beats = mutableListOf<DshBeat>()
     private val saved = mutableListOf<AboutKeepsakes>()
+
+    @Test fun settingsHelpOffersOverviewFirstOnlyWhenAnAskGuideIsAvailable() {
+        val requested = mutableListOf<Pair<GuideTopic, String?>>()
+        val available = mutableStateOf<AskGuide?>(null)
+        val simple = mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalAskGuide provides available.value) {
+                    val links = SettingsAvailability(true, true, true, simple.value).visibleLinks(SettingsGroup.Help)
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        SettingsGroupRows(SettingsGroup.Help, s, links, null) { page, _, _ ->
+                            Text(page.name, Modifier.testTag("link-" + page.name))
+                        }
+                    }
+                }
+            }
+        }
+        val ask = rule.onNodeWithTag("settings-ask-ai")
+        ask.assertDoesNotExist()
+        rule.onNodeWithTag("link-Community").assertExists()
+        rule.runOnIdle { available.value = AskGuide { topic, query -> requested.add(topic to query) } }
+        ask.assertHasClickAction().assertTextContains(s.askAiHelpTitle).assertTextContains(s.askAiTooltip)
+        assertTrue(ask.getUnclippedBoundsInRoot().top < rule.onNodeWithTag("link-Community").getUnclippedBoundsInRoot().top)
+        ask.performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(GuideTopic.Overview to null), requested)
+            simple.value = true
+        }
+        rule.onNodeWithTag("link-Community").assertDoesNotExist()
+        ask.assertExists()
+        rule.runOnIdle { available.value = null }
+        ask.assertDoesNotExist()
+        rule.onNodeWithTag("link-Diagnostics").assertExists()
+        rule.onNodeWithTag("link-About").assertExists()
+    }
+
+    @Test fun pluginRowsFollowTheirManagementLinkInsideAbilitiesOnly() {
+        val entries = PluginEntries(null) { management ->
+            management?.invoke(3)
+            Text("Plugin form", Modifier.testTag("form"))
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (group in listOf(SettingsGroup.Ai, SettingsGroup.Abilities)) {
+                        SettingsGroupRows(group, s, group.links, entries) { page, _, count ->
+                            Text(page.name + (count?.let { s.hubValuePlugins(it.toLong()) } ?: ""), Modifier.testTag("link-" + page.name))
+                        }
+                    }
+                }
+            }
+        }
+        val form = rule.onNodeWithTag("form")
+        val link = rule.onNodeWithTag("link-Plugins").assertTextContains("Plugins" + s.hubValuePlugins(3))
+        form.assert(hasAnyAncestor(hasTestTag("settings-group-Abilities")))
+        assertTrue(link.getUnclippedBoundsInRoot().top < form.getUnclippedBoundsInRoot().top)
+    }
+
     private val feedback = object : DshFeedback {
         override fun emit(beat: DshBeat, haptic: Boolean, sound: Boolean) {
             if (haptic) beats.add(beat)

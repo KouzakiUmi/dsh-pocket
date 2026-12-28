@@ -33,6 +33,8 @@ internal data class PluginHostRow(
 internal data class PluginHostCatalog(
     val bundles: List<PluginBundle> = emptyList(), val plugins: ConversationPlugins = ConversationPlugins(),
     val configs: List<PluginConfigEntrySummary> = emptyList(), val failed: Boolean = false,
+    // Include installed bundles without a visible settings page. A panel count would under-report these.
+    val installed: Int? = null,
 ) {
     fun rows(features: Boolean, seats: PluginSeats, s: L10n, web: Boolean): List<PluginHostRow> {
         val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
@@ -120,9 +122,10 @@ private fun pluginHostCatalog(
         try {
             host.verify()
             val api = CarrierPluginSettingsGateway(host.carrier, host::live)
-            val bundles = if (api.capabilities().canListBundles) api.listBundles().filter { it.canOpenInPane() } else emptyList()
+            val installed = if (api.capabilities().canListBundles) api.listBundles() else emptyList()
+            val bundles = installed.filter { it.canOpenInPane() }
             if (bundles.isEmpty()) {
-                value = PluginHostCatalog()
+                value = PluginHostCatalog(installed = installed.size)
                 return@produceState
             }
             var failed = false
@@ -155,7 +158,7 @@ private fun pluginHostCatalog(
                 ConversationPlugins()
             }
             host.verify()
-            value = PluginHostCatalog(bundles, plugins, configs, failed)
+            value = PluginHostCatalog(bundles, plugins, configs, failed, installed.size)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -168,9 +171,13 @@ private fun pluginHostCatalog(
 @Composable
 fun PluginHostTiles(
     carrier: DshCarrier, strings: L10n, current: () -> Boolean, local: Boolean, web: PluginWebHost?,
-    safeMode: Boolean, preferenceHost: String?, features: Boolean, onOpen: (PluginHostPage) -> Unit,
+    safeMode: Boolean, preferenceHost: String?, features: Boolean,
+    management: (@Composable (Int?) -> Unit)? = null, onOpen: (PluginHostPage) -> Unit,
 ) {
-    if (safeMode || !current() || features && web == null) return
+    if (safeMode || !current() || features && web == null) {
+        management?.invoke(null)
+        return
+    }
     val scope = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
     val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
     key(scope, web, features) {
@@ -195,15 +202,34 @@ fun PluginHostTiles(
                 }
             }
         }
-        if (rows.isNotEmpty() || catalog?.failed == true) DshSettingsSection(title = strings.catalogPlugins) {
-            if (catalog?.failed == true) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
-                onClick = { if (host.live()) retry++ })
-            for (row in rows) DshSettingsRow(row.title, Modifier.testTag("plugin-seat:" + row.id),
-                subtitle = row.subtitle, value = if (row.seam?.webOnly == true) strings.commonWeb else null,
-                leading = { PluginIcon(20) },
-                onClick = { if (host.live()) onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, row.id)) })
+        PluginHostRows(strings, catalog, rows, management, retry = { if (host.live()) retry++ }) { id ->
+            if (host.live()) onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, id))
         }
     }
+}
+
+/** The hub owns the capabilities section. Only the standalone catalogue needs a section of its own. */
+@Composable
+internal fun PluginHostRows(
+    strings: L10n, catalog: PluginHostCatalog?, rows: List<PluginHostRow>,
+    management: (@Composable (Int?) -> Unit)?, retry: () -> Unit, open: (String) -> Unit,
+) {
+    management?.invoke(catalog?.installed?.takeIf { it > 0 })
+    val failed = catalog?.failed == true
+    if (rows.isEmpty() && !failed) return
+    val entries: @Composable () -> Unit = {
+        if (failed) {
+            if (management != null) DshSettingsDivider(indented = true)
+            DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = retry)
+        }
+        for (row in rows) {
+            if (management != null) DshSettingsDivider(indented = true)
+            DshSettingsRow(row.title, Modifier.testTag("plugin-seat:" + row.id),
+                subtitle = row.subtitle, value = if (row.seam?.webOnly == true) strings.commonWeb else null,
+                leading = { PluginIcon(20) }, onClick = { open(row.id) })
+        }
+    }
+    if (management != null) entries() else DshSettingsSection(title = strings.catalogPlugins) { entries() }
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +76,18 @@ class NativeSettingsSearchIndexTest {
     }
 
     private val full = SettingsAvailability(engine = true, device = true, launcher = true, simple = false)
+
+    @Test fun agentSummaryNeverShowsAnUnknownBackendIdOrClaimsDshOnAnAgentOnlyHost() {
+        val s = L10n.forTag("en")
+        val row = AgentBackendInfo("agent-id", "Agent label", acp = true, installed = true)
+        assertEquals(s.agentBackendDsh, settingsAgentLabel(s, null, listOf(row), false))
+        assertNull(settingsAgentLabel(s, null, listOf(row), true))
+        assertEquals("Agent label", settingsAgentLabel(s, row.id, listOf(row), true))
+        assertNull(settingsAgentLabel(s, row.id, emptyList(), false))
+        assertNull(settingsAgentLabel(s, "another-host", listOf(row), false))
+        assertNull(settingsAgentLabel(s, row.id, listOf(row.copy(label = " ")), false))
+        assertNull(settingsAgentLabel(s, row.id, listOf(row.copy(label = "bad\nlabel")), false))
+    }
 
     @Test fun androidHubKeepsItsOriginalGroupOrderAndNestedDestinations() {
         assertEquals(listOf(0, 4, 1, 5, 6, 7), SettingsGroup.entries.map { it.hue })
