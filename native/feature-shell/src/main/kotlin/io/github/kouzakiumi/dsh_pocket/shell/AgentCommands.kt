@@ -148,12 +148,16 @@ internal fun withAgentAlias(s: L10n, commands: List<ComposerCommand>, query: Str
 @Composable
 internal fun rememberAgentCommandPalette(
     model: ChatHostModel, strings: L10n, terminal: AgentTerminalVisit, current: () -> Boolean,
-): AgentPalette = key(model, model.loginIdentity, strings, terminal) {
+): AgentPalette = key(model, model.loginIdentity, model.agentCommandInventory, strings, terminal) {
     val scope = rememberCoroutineScope()
     val live by rememberUpdatedState(current)
     val login = model.loginIdentity
+    val inventory = model.agentCommandInventory
     remember {
-        AgentCommandPalette(model, strings, terminal) { scope.isActive && model.loginIdentity == login && live() }
+        AgentCommandPalette(model, strings, terminal) {
+            // A grant can be replaced between a touch and its dispatch, before recomposition.
+            scope.isActive && model.loginIdentity == login && model.agentCommandInventory === inventory && live()
+        }
     }
 }
 
