@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
+import io.github.kouzakiumi.dsh_pocket.agent.AgentTimelineSnapshot
+import io.github.kouzakiumi.dsh_pocket.agent.AgentUsage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import org.junit.Assert.*
@@ -15,6 +17,17 @@ class AgentCommandsTest {
             AgentCommand("status"), AgentCommand("review"), AgentCommand("bad name"), AgentCommand("/inject")),
         compact = true, init = true, login = true,
     )
+
+    @Test fun capacityAloneNeverCreatesAContextActionAndVendorUsageCanStillRun() {
+        val host = AgentBackendInfo("acp:probe", "Probe", true, true, auth = "ok")
+        val chat = AgentChat(host.id, timeline = AgentTimelineSnapshot(usage = AgentUsage(max = 5000)),
+            capabilities = AgentSessionCapabilities(commands = listOf(AgentCommand("usage"))))
+        val commands = agentCommands(strings, chat, host)
+        assertFalse(commands.any { it.name == "context" || it.name == "login" })
+        assertFalse(commands.single { it.name == "usage" }.app)
+        val measured = chat.copy(timeline = AgentTimelineSnapshot(usage = AgentUsage(used = 0, max = 5000)))
+        assertTrue(agentCommands(strings, measured, host).single { it.name == "context" }.app)
+    }
 
     @Test fun acpVendorRowsWinExceptModelAndMode() {
         val chat = AgentChat("acp:test", key = "acp:test/1", capabilities = caps)

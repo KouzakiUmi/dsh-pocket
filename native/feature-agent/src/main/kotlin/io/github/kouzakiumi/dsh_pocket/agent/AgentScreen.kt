@@ -635,14 +635,17 @@ private fun BoxWithConstraintsScope.ChatPage(
     var picking by remember(takesImages, takesFiles) { mutableStateOf(false) }
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = takesFiles, onDismiss = { picking = false },
         tools = {
-            TextButton(onClick = {
+            if (chat.hasUsageInfo) TextButton(onClick = {
                 picking = false
                 actions.activity.open(chat, AgentPanel.Usage)
             }, modifier = Modifier.fillMaxWidth().testTag("agent-attachment-usage")) {
                 val usage = chat.timeline.usage
                 val progress = agentContextFraction(usage.used, usage.max)
-                Text(if (progress == null) strings.activityUsageContext
-                    else strings.activityUsageContext + " · " + (progress * 100).toInt() + "%")
+                Text(when {
+                    progress != null -> strings.activityUsageContext + " · " + agentPercent(progress)
+                    chat.hasContextInfo -> strings.activityUsageContext
+                    else -> strings.activityUsage
+                })
             }
         },
         current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })

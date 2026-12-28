@@ -8,6 +8,9 @@ import androidx.compose.ui.input.key.KeyEvent
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
 import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
 import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
+import io.github.kouzakiumi.dsh_pocket.agent.hasContextInfo
+import io.github.kouzakiumi.dsh_pocket.agent.hasUsageInfo
+import io.github.kouzakiumi.dsh_pocket.agent.offerSignIn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 
@@ -54,7 +57,6 @@ private fun face(name: String, s: L10n): Face? =
 /** Agent commands come from the attachment, never commands/list or skills/list of the selected DSH chat. */
 internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?): List<ComposerCommand> {
     val caps = chat.capabilities
-    val usage = chat.timeline.usage
     val acp = chat.backendId.startsWith("acp:")
     val mode = when (chat.backendId) {
         "codex" -> "approvals"
@@ -65,13 +67,13 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
         add("new")
         if (caps.models.isNotEmpty() || caps.efforts.isNotEmpty() || acp && chat.key != null) add("model")
         if (caps.modes.isNotEmpty()) add(mode)
-        if (caps.context || caps.compact || usage.max != null || usage.limits.isNotEmpty()) add("context")
+        if (chat.hasContextInfo) add("context")
         if (caps.goals) add("goal")
         if (caps.compact) add("compact")
         if (caps.init) add("init")
         add("status")
         add("resume")
-        if (caps.login || backend != null) add("login")
+        if (caps.login || backend?.offerSignIn == true) add("login")
         if (backend?.hasSharedChannels == true) add("channel")
         add("terminal")
         add("settings")
@@ -89,7 +91,8 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
             val name = command.name
             if (if (acp) name == "model" || name == "mode" else name in own) continue
             val opens = !acp && when (name) {
-                "cost", "usage", "agents", "mcp" -> true
+                "cost", "usage" -> chat.hasUsageInfo
+                "agents", "mcp" -> true
                 "mode", "permissions", "approvals" -> caps.modes.isNotEmpty()
                 else -> false
             }
@@ -121,8 +124,7 @@ internal class AgentCommandPalette(
         chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
         current: () -> Boolean, run: (String, Boolean) -> Unit,
     ) {
-        val usage = chat.timeline.usage
-        val commands = remember(chat.backendId, chat.key, chat.capabilities, usage.max, usage.limits, backend) {
+        val commands = remember(chat.backendId, chat.key, chat.capabilities, chat.hasContextInfo, chat.hasUsageInfo, backend) {
             agentCommands(strings, chat, backend)
         }
         ComposerCandidates(picker, model, null, field, strings, query, commands, true,

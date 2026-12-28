@@ -19,7 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
 
-internal val AgentBackendInfo.offerSignIn: Boolean get() =
+val AgentBackendInfo.offerSignIn: Boolean get() =
     installed && apiKey == null && activeChannel == null && !localCliReady &&
         (id != "acp:agy" || signInMissing) && oauth != "ok" && auth != "ok" &&
         (id in setOf("claude", "codex", "acp:agy", "acp:pi") || loginCommand(id, false) != null)
