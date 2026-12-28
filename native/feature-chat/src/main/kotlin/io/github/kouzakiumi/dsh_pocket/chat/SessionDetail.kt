@@ -160,12 +160,14 @@ internal fun SessionChangesList(files: List<SessionChange>, s: L10n, modifier: M
         }
         itemsIndexed(files, key = { _, file -> file.change.path }) { index, file ->
             val change = file.change
-            val top = if (file === files.first()) 18.dp else 0.dp
-            val bottom = if (file === files.last()) 18.dp else 0.dp
-            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(top, top, bottom, bottom),
+            val style = DshThemeTokens.style
+            val top = if (file === files.first()) style.groupRadius else 0f
+            val bottom = if (file === files.last()) style.groupRadius else 0f
+            val path = change.path.replace('\\', '/')
+            Surface(shape = DshShapeTokens.cornerShape(top, top, bottom, bottom, style.shapes.cornerStyle),
                 color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled)) {
-                DshSettingsRow(change.path.substringAfterLast('/'), modifier = Modifier.testTag("session-change-" + change.path),
-                    subtitle = listOfNotNull(change.path.substringBeforeLast('/', "").ifBlank { null },
+                DshSettingsRow(path.substringAfterLast('/'), modifier = Modifier.testTag("session-change-" + change.path),
+                    subtitle = listOfNotNull(path.substringBeforeLast('/', "").ifBlank { null },
                         file.lastTurn?.let { s.hubSessionTurn(it.toLong()) },
                         if (file.edits > 1) s.hubSessionEditCount(file.edits.toLong()) else null).joinToString(" · "),
                     leading = {

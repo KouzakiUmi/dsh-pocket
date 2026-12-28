@@ -4,7 +4,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -138,9 +138,12 @@ internal fun ChatAppCard(
         }
     }
 
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
     Surface(modifier = Modifier.fillMaxWidth().testTag("chat-app-card").onGloballyPositioned {
         app.visible = !it.boundsInWindow().isEmpty
-    }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    }, shape = style.cardShape(), color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column {
             header(false)
             when {

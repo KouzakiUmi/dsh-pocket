@@ -5,7 +5,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +32,8 @@ import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
+import io.github.kouzakiumi.dsh_pocket.chat.chatPanelShape
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
 import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
@@ -101,8 +103,12 @@ internal fun ChatSidePanel(
         BoxWithConstraints(Modifier.fillMaxSize().openChatPanel(close = true, action = onClose)) {
             Box(Modifier.fillMaxSize().clickable(onClick = onClose, onClickLabel = strings.commonClose))
             val panelWidth = minOf((maxWidth - 56.dp).coerceAtLeast(0.dp), if (chat == null) 260.dp else 360.dp)
+            val style = DshThemeTokens.style
+            val surfaces = DshThemeTokens.surfaces
             Surface(Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight().testTag("chat-side-panel"),
-                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)) {
+                shape = style.chatPanelShape(fromStart = false),
+                border = BorderStroke(style.borderWidth, surfaces.sheet.hairline),
+                color = surfaces.sheet.effectiveFill(surfaces.blurEnabled)) {
                 Column(Modifier.safeDrawingPadding().padding(horizontal = 10.dp)) {
                     Row(Modifier.padding(start = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.commonMore,

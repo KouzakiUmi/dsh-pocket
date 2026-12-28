@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 
@@ -277,7 +276,7 @@ internal fun ChatMarkdownDisplayMath(
             .semantics(mergeDescendants = true) {
                 contentDescription = description
             },
-        shape = DshShapeTokens.radiusMd,
+        shape = style.cardShape(),
         color = colors.codeWellBg,
         border = BorderStroke(style.borderWidth, colors.codeWellBorder),
         tonalElevation = 0.dp,

@@ -3,7 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -205,8 +205,11 @@ internal fun SessionUsageContent(usage: SessionUsage, turns: List<SessionTurn>, 
 
 @Composable
 private fun UsageCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = style.groupShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content)
     }

@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -17,12 +20,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 
 @Composable
 private fun AgentPromptCard(tag: String, title: String, question: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag(tag)) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag(tag),
+        shape = style.groupShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (question.isNotBlank()) Text(question, style = MaterialTheme.typography.bodyMedium)
@@ -44,33 +57,38 @@ internal fun AgentPlanReviewCard(
         if (enabled) answer(listOf(AgentQuestionAnswer(listOf(label), custom)))
     }
     AgentPromptCard("agent-plan-review", item.header?.takeIf { it.isNotBlank() } ?: s.agentPlanReviewTitle, item.question) {
+        val style = DshThemeTokens.style
+        val button = style.pillShape(44f)
         item.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
-            Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
-                if (expanded) ChatMarkdown(text, Modifier.padding(10.dp))
-                else Text(text, Modifier.padding(10.dp), maxLines = 6, overflow = TextOverflow.Ellipsis)
-            }
-            TextButton({ expanded = !expanded }) {
+            // Keep the collapse target and decision buttons outside the plan's scroller.
+            TextButton({ expanded = !expanded }, Modifier.testTag("agent-plan-toggle"), shape = button) {
                 Text(if (expanded) s.agentPlanReviewCollapse else s.agentPlanReviewExpand)
+            }
+            Surface(Modifier.fillMaxWidth(), color = DshThemeTokens.colors.codeWellBg, shape = style.cardShape()) {
+                if (expanded) ChatMarkdown(text, Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+                    .padding(10.dp).testTag("agent-plan-detail"),
+                    labels = ChatMarkdownLabels.fromL10n(s, s.chatWrapLines, s.chatUnwrapLines))
+                else Text(text, Modifier.padding(10.dp), maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
         }
         val revise = plan.decline?.takeIf { it.isNotBlank() }
         if (revising && revise != null) {
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().testTag("agent-plan-note"),
-                enabled = enabled, placeholder = { Text(s.agentPlanReviewNoteHint) }, maxLines = 5)
+                enabled = enabled, placeholder = { Text(s.agentPlanReviewNoteHint) }, maxLines = 5, shape = style.cardShape())
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton({ revising = false }, Modifier.weight(1f), enabled) { Text(s.commonCancel) }
-                Button({ submit(revise, note.trim().ifEmpty { null }) }, Modifier.weight(1f), enabled) {
+                OutlinedButton({ revising = false }, Modifier.weight(1f), enabled, shape = button) { Text(s.commonCancel) }
+                Button({ submit(revise, note.trim().ifEmpty { null }) }, Modifier.weight(1f), enabled, shape = button) {
                     Text(s.agentPlanReviewSendNote)
                 }
             }
         } else {
             plan.approve?.takeIf { it.isNotBlank() }?.let { choice ->
-                Button({ submit(choice) }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled) { Text(choice) }
+                Button({ submit(choice) }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled, shape = button) { Text(choice) }
             }
             for (choice in plan.alternatives) {
-                OutlinedButton({ submit(choice) }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled) { Text(choice) }
+                OutlinedButton({ submit(choice) }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled, shape = button) { Text(choice) }
             }
-            if (revise != null) TextButton({ revising = true }, Modifier.fillMaxWidth(), enabled) { Text(revise) }
+            if (revise != null) TextButton({ revising = true }, Modifier.fillMaxWidth(), enabled, shape = button) { Text(revise) }
         }
     }
 }
@@ -94,14 +112,16 @@ internal fun AgentAuthCard(
         if (request.secret) entry = ""
     }
     AgentPromptCard("agent-auth", item.header?.takeIf { it.isNotBlank() } ?: s.agentAuthTitle, item.question) {
+        val style = DshThemeTokens.style
+        val button = style.pillShape(44f)
         item.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { SelectionContainer { Text(it) } }
         request.link?.takeIf { it.startsWith("https://") && ChatMarkdownParser.isSafeLinkUrl(it) }?.let { link ->
             OutlinedButton({
                 if (current()) runCatching { urls.openUri(link) }
-            }, Modifier.fillMaxWidth(), enabled) { Text(s.agentAuthOpenLink) }
+            }, Modifier.fillMaxWidth(), enabled, shape = button) { Text(s.agentAuthOpenLink) }
         }
         for (option in item.options) {
-            OutlinedButton({ submit(option.label) }, Modifier.fillMaxWidth(), enabled) {
+            OutlinedButton({ submit(option.label) }, Modifier.fillMaxWidth(), enabled, shape = button) {
                 Column {
                     Text(option.label)
                     option.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -110,7 +130,7 @@ internal fun AgentAuthCard(
         }
         if (free) {
             OutlinedTextField(entry, { entry = it }, Modifier.fillMaxWidth().testTag("agent-auth-input"),
-                enabled = enabled, placeholder = { Text(s.agentAuthInputHint) }, singleLine = true,
+                enabled = enabled, placeholder = { Text(s.agentAuthInputHint) }, singleLine = true, shape = style.cardShape(),
                 visualTransformation = if (request.secret) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = if (request.secret) KeyboardType.Password else KeyboardType.Text,
@@ -119,8 +139,10 @@ internal fun AgentAuthCard(
                 keyboardActions = KeyboardActions(onDone = { submit() }))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton({ answer(null) }, Modifier.weight(1f), enabled) { Text(s.commonCancel) }
-            if (free) Button({ submit() }, Modifier.weight(1f), enabled && entry.isNotBlank()) { Text(s.agentAuthSubmit) }
+            OutlinedButton({ answer(null) }, Modifier.weight(1f), enabled, shape = button) { Text(s.commonCancel) }
+            if (free) Button({ submit() }, Modifier.weight(1f), enabled && entry.isNotBlank(), shape = button) {
+                Text(s.agentAuthSubmit)
+            }
         }
     }
 }

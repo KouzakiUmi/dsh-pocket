@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -955,7 +954,7 @@ private fun ImageAttachmentTile(
     val modifier = Modifier
         .size(width = (side * minOf(aspect, 1f)).coerceAtLeast(1.dp),
             height = (side / maxOf(aspect, 1f)).coerceAtLeast(1.dp))
-        .clip(RoundedCornerShape(12.dp))
+        .clip(DshThemeTokens.style.cardShape())
         .background(MaterialTheme.colorScheme.surfaceVariant)
         .testTag("attachment-thumb-$index")
         .then(if (onClick != null) Modifier.combinedClickable(onClick = onClick,
@@ -997,8 +996,10 @@ private fun FileAttachmentTile(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        color = DshThemeTokens.surfaces.let { it.card.effectiveFill(it.blurEnabled) },
+        border = androidx.compose.foundation.BorderStroke(DshThemeTokens.style.borderWidth,
+            DshThemeTokens.surfaces.card.hairline),
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Row(

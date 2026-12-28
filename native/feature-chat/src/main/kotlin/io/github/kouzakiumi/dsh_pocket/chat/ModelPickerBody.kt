@@ -224,7 +224,7 @@ private fun Channels(
                 val color = if (selected) colors.primary else colors.onSurface
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp).height(rowHeight)
-                        .testTag(ChatModelSheetTags.channelItem(group.id)).clip(DshShapeTokens.radiusSm)
+                        .testTag(ChatModelSheetTags.channelItem(group.id)).clip(MaterialTheme.shapes.small)
                         .background(if (selected) colors.primary.copy(alpha = if (DshThemeTokens.isDark) 0.16f else 0.1f)
                             else Color.Transparent)
                         .selectable(selected, role = Role.RadioButton) { onChoose(group.id) }

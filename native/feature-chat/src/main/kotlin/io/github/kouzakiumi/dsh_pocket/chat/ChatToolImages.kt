@@ -4,7 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -84,7 +83,7 @@ internal fun ToolImageStrip(
                         throw cancelled
                     } catch (_: Exception) { null }
                 }
-                Box(Modifier.size(22.dp).clip(RoundedCornerShape(5.dp))
+                Box(Modifier.size(22.dp).clip(MaterialTheme.shapes.extraSmall)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .testTag("chat-tool-image-" + index).clickable(onClickLabel = picture.source.name) {
                         if (onClick != null && picture.attachment != null) onClick(picture.attachment)
