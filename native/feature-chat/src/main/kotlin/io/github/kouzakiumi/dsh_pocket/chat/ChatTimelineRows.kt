@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Only the transcript that supplied these turn boundaries may use them. */
 class ChatTurnLayout internal constructor(
-    internal val items: List<ChatItem>,
+    val items: List<ChatItem>,
     internal val turns: List<SessionTurn>,
     internal val running: Boolean,
     internal val foldCompletedTurns: Boolean,
@@ -26,6 +26,36 @@ fun rememberChatTurnLayout(frame: NativeChatFrame, foldCompletedTurns: Boolean =
     return remember(frame.items, turns, frame.running, foldCompletedTurns) {
         ChatTurnLayout(frame.items, turns, frame.running, foldCompletedTurns)
     }
+}
+
+/** Agent event positions belong to the same local sequence as its projected messages. */
+data class AgentTurnBoundary(
+    val turn: Int, val startSeq: Int, val start: Long,
+    val endSeq: Int? = null, val end: Long? = null, val reason: String? = null,
+)
+
+// Some backends commit an empty assistant message for each tool call. They must not
+// split a run of calls or displace the actual final reply. Keep a live animation slot.
+internal fun agentDisplayItems(items: List<ChatItem>, fluid: Boolean): List<ChatItem> {
+    fun hidden(item: ChatItem) = item is AssistantChatItem && item.images.isEmpty() &&
+        !item.interrupted && !(fluid && item.streaming) && item.text.isBlank() && item.reasoning.isBlank()
+    val first = items.indexOfFirst(::hidden)
+    if (first < 0) return items
+    return buildList {
+        addAll(items.subList(0, first))
+        for (index in first + 1 until items.size) if (!hidden(items[index])) add(items[index])
+    }
+}
+
+@Composable
+fun rememberAgentTurnLayout(items: List<ChatItem>, turns: List<AgentTurnBoundary>, running: Boolean): ChatTurnLayout {
+    val fluid = currentChatMotion().fluid
+    val fold = LocalChatPreferences.current.foldCompletedTurns
+    val display = remember(items, fluid) { agentDisplayItems(items, fluid) }
+    val traces = remember(turns) {
+        turns.map { SessionTurn(it.turn, it.startSeq, it.endSeq, it.start, it.end, it.reason, emptyList()) }
+    }
+    return remember(display, traces, running, fold) { ChatTurnLayout(display, traces, running, fold) }
 }
 
 internal sealed interface TimelineDisclosure {

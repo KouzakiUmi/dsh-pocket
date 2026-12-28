@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentTurnBoundary
 import io.github.kouzakiumi.dsh_pocket.chat.chatPatchPaths
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
@@ -131,6 +132,7 @@ data class AgentTimelineSnapshot(
     val queue: List<AgentQueued> = emptyList(),
     val goal: AgentGoal? = null,
     val todos: List<NativeProgressTodo> = emptyList(),
+    val turns: List<AgentTurnBoundary> = emptyList(),
 ) {
     val composerQuestion: AgentQuestionRequest?
         get() = questions.singleOrNull()?.takeIf {
@@ -148,6 +150,9 @@ private const val TOOL_OUTPUT_TAIL = 4096
 class AgentTimeline(private val lane: Boolean = false) {
     private var activity = if (lane) null else AgentActivityLog()
     private val rows = LinkedHashMap<String, ChatItem>()
+    private val turns = mutableListOf<AgentTurnBoundary>()
+    private var turnView: List<AgentTurnBoundary>? = null
+    private val openTurn get() = turns.lastOrNull()?.takeIf { it.endSeq == null }
     private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
     private data class PermissionCall(val id: String, val prompt: AgentPermissionRequest)
     private val permissionCalls = HashMap<String, PermissionCall>()
@@ -159,6 +164,8 @@ class AgentTimeline(private val lane: Boolean = false) {
     fun reset() {
         if (!lane) activity = AgentActivityLog()
         rows.clear()
+        turns.clear()
+        turnView = null
         permissions.clear()
         permissionCalls.clear()
         questions.clear()
@@ -187,6 +194,7 @@ class AgentTimeline(private val lane: Boolean = false) {
 
     fun snapshot() = AgentTimelineSnapshot(
         items = rows.values.toList(),
+        turns = turnView ?: turns.toList().also { turnView = it },
         permissions = permissions.values.toList(),
         questions = questions.values.toList(),
         title = title,
@@ -206,14 +214,41 @@ class AgentTimeline(private val lane: Boolean = false) {
             activity?.child(parent, event)
             return
         }
+        // A late end for a previous turn must not settle the current draft or usage.
+        if (type == "turn.end") {
+            val number = event.turnNumber()
+            val current = openTurn
+            if (current != null && number != null && number != current.turn) return
+        }
         activity?.apply(type, event)
         when (type) {
             "session.ready" -> event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
             "session.title" -> title = event.text("title")
             "session.reset" -> reset()
             "session.status" -> status = event.text("status") ?: status
-            "turn.start" -> markRunning()
-            "turn.end" -> turnEnd(event)
+            "turn.start" -> {
+                val number = event.turnNumber() ?: ((turns.lastOrNull()?.turn ?: 0) + 1)
+                turns.add(AgentTurnBoundary(number, ++cursor, event.long("time") ?: System.currentTimeMillis()))
+                turnView = null
+                markRunning()
+            }
+            "turn.end" -> {
+                val turn = openTurn
+                turnEnd(event)
+                if (turn != null) {
+                    // The Agent protocol defaults a bare turn.end to completed. An idle
+                    // status or a page beginning halfway through a turn is insufficient.
+                    val reason = event["reason"]
+                    turns[turns.lastIndex] = turn.copy(
+                        endSeq = ++cursor, end = event.long("time") ?: System.currentTimeMillis(),
+                        reason = when {
+                            reason == null || (reason is JsonObject && "kind" !in reason) -> "completed"
+                            else -> (reason as? JsonObject)?.text("kind")
+                        },
+                    )
+                    turnView = null
+                }
+            }
             "user.message" -> userMessage(event)
             "assistant.attempt.start" -> {
                 draft(event)
@@ -264,6 +299,8 @@ class AgentTimeline(private val lane: Boolean = false) {
     private fun markRunning() {
         if (status == "idle") status = "running"
     }
+
+    private fun JsonObject.turnNumber() = long("turn")?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
 
     private fun notice(kind: String, text: String, key: String? = null) {
         val existing = key?.let { rows[it] as? NoticeChatItem }
@@ -318,7 +355,8 @@ class AgentTimeline(private val lane: Boolean = false) {
         val attempt = event.text("attemptId").orEmpty()
         val key = "a:$attempt"
         if (key !in rows) {
-            rows[key] = AssistantChatItem(id = "d$attempt", text = "", reasoning = "", streaming = true, rowKey = key)
+            rows[key] = AssistantChatItem(id = "d$attempt", text = "", reasoning = "", streaming = true,
+                turn = event.turnNumber() ?: openTurn?.turn, rowKey = key)
         }
         return key
     }
@@ -355,6 +393,7 @@ class AgentTimeline(private val lane: Boolean = false) {
             reasoning = if (keep) previous!!.reasoning else join("reasoning"),
             seq = seq,
             time = event.long("time"),
+            turn = event.turnNumber() ?: previous?.turn ?: openTurn?.turn,
             interrupted = event.flag("interrupted") == true,
             model = event.text("model"),
             rowKey = key,
@@ -482,6 +521,7 @@ private fun AssistantChatItem.with(
     reasoning = reasoning,
     seq = seq,
     time = time,
+    turn = turn,
     streaming = streaming,
     interrupted = interrupted,
     model = model,

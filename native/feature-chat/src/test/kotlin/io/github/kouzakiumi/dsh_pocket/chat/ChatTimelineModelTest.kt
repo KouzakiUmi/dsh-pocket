@@ -22,6 +22,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun agentProjectionDropsOnlyEmptyPlaceholdersAndKeepsTheAnimatingDraft() {
+        val draft = AssistantChatItem("draft", "", "", streaming = true)
+        val blank = AssistantChatItem("blank", "  ", "\n")
+        val visible = listOf(
+            AssistantChatItem("thought", "", "thinking"),
+            AssistantChatItem("stop", "", "", interrupted = true),
+            AssistantChatItem("text", "answer", ""),
+        )
+        assertTrue(visible === agentDisplayItems(visible, fluid = false))
+        val items = listOf(blank) + visible + draft
+        assertEquals(visible, agentDisplayItems(items, fluid = false))
+        assertEquals(visible + draft, agentDisplayItems(items, fluid = true))
+        assertEquals(5, items.size)
+    }
+
     @Test fun sessionRenderCacheHasAnIndependentLifetimeAndEvictsOldLargeReplies() {
         val text = "# Heading\n\n" + "table value ".repeat(500)
         val cache = TimelineMarkdownCache()
