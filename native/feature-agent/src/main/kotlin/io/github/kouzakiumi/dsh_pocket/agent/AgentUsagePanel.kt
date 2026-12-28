@@ -74,7 +74,9 @@ private fun category(strings: L10n, name: String): String {
 }
 
 @Composable
-internal fun AgentUsagePanel(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
+internal fun AgentUsagePanel(
+    chat: AgentChat, strings: L10n, actions: AgentActivityController, openDetails: (() -> Unit)? = null,
+) {
     val usage = chat.timeline.usage
     val compacting = usage.compacting || chat.activity.compacting
     val clock = remember(strings) {
@@ -89,7 +91,7 @@ internal fun AgentUsagePanel(chat: AgentChat, strings: L10n, actions: AgentActiv
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val live = agentContextFraction(usage.used, usage.max)
                 if (live != null) UsageMeter(live, "${usage.used} / ${usage.max}")
-                if (chat.capabilities.context) {
+                if (openDetails == null && chat.capabilities.context) {
                     key(usage.revision) {
                         AgentRead(strings, strings.chatReadFailed, { actions.context(chat) }) { context, refresh ->
                             if (live == null) {
@@ -109,7 +111,9 @@ internal fun AgentUsagePanel(chat: AgentChat, strings: L10n, actions: AgentActiv
                 usage.compactionError?.let {
                     Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
                 }
-                if (chat.capabilities.compact) {
+                if (openDetails != null && (chat.capabilities.context || chat.capabilities.compact)) {
+                    TextButton(openDetails) { Text(strings.shellPanelOpenFull) }
+                } else if (chat.capabilities.compact) {
                     TextButton(
                         { actions.ask(chat, AgentAction.Compact(usage.revision, chat.capabilities.model)) },
                         Modifier.testTag(AgentActivityTags.Compact),

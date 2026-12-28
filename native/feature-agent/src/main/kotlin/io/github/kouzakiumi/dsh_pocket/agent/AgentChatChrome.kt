@@ -111,7 +111,6 @@ internal fun AgentDetails(
     onHandoff: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    val header = chat.header(strings, narrow = false, backend = backend)
     val connected = chat.connection == AgentConnection.Connected
     DshBottomSheet(
         title = strings.hubSessionDetails,
@@ -120,26 +119,37 @@ internal fun AgentDetails(
         onDismissRequest = onDismiss,
     ) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            DshSheetGroup {
-                DshSettingsRow(header.title, subtitle = header.subtitle, leading = { AgentMark(chat.backendId, backend) })
-                if (chat.cwd.isNotBlank()) DshSettingsRow(strings.engineFieldCwd, subtitle = chat.cwd)
-                val caps = chat.capabilities
-                val model = listOfNotNull(caps.model, caps.effort).joinToString(" · ")
-                if (chat.hasModelPicker || model.isNotBlank()) {
-                    DshSettingsRow(strings.agentControlModel, subtitle = model.ifBlank { null },
-                        onClick = onControls.takeIf { connected && chat.hasModelPicker })
-                }
-                if (chat.showsMode) {
-                    DshSettingsRow(strings.agentControlMode,
-                        subtitle = caps.modes.firstOrNull { it.id == caps.mode }?.label ?: caps.mode,
-                        danger = isBypassMode(caps.mode), onClick = onControls.takeIf { connected && caps.modes.isNotEmpty() })
-                }
-                if (connected && chat.key != null && onHandoff != null) {
-                    DshSettingsRow(strings.agentHandoffTitle, Modifier.testTag(AgentHandoffTags.Open),
-                        enabled = !chat.sending && !chat.configuring, onClick = onHandoff)
-                }
-            }
+            AgentOverviewRows(chat, backend, strings, onControls, onHandoff)
             if (connected) AgentActivityButtons(chat, strings, onActivity)
+        }
+    }
+}
+
+@Composable
+internal fun AgentOverviewRows(
+    chat: AgentChat, backend: String, strings: L10n, onControls: () -> Unit, onHandoff: (() -> Unit)?,
+    hostLabel: String? = null,
+) {
+    val header = chat.header(strings, narrow = false, backend = backend)
+    val connected = chat.connection == AgentConnection.Connected
+    DshSheetGroup {
+        DshSettingsRow(header.title, subtitle = header.subtitle, leading = { AgentMark(chat.backendId, backend) })
+        if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel)
+        if (chat.cwd.isNotBlank()) DshSettingsRow(strings.engineFieldCwd, subtitle = chat.cwd)
+        val caps = chat.capabilities
+        val model = listOfNotNull(caps.model, caps.effort).joinToString(" · ")
+        if (chat.hasModelPicker || model.isNotBlank()) {
+            DshSettingsRow(strings.agentControlModel, subtitle = model.ifBlank { null },
+                onClick = onControls.takeIf { connected && chat.hasModelPicker })
+        }
+        if (chat.showsMode) {
+            DshSettingsRow(strings.agentControlMode,
+                subtitle = caps.modes.firstOrNull { it.id == caps.mode }?.label ?: caps.mode,
+                danger = isBypassMode(caps.mode), onClick = onControls.takeIf { connected && caps.modes.isNotEmpty() })
+        }
+        if (connected && chat.key != null && onHandoff != null) {
+            DshSettingsRow(strings.agentHandoffTitle, Modifier.testTag(AgentHandoffTags.Open),
+                enabled = !chat.sending && !chat.configuring, onClick = onHandoff)
         }
     }
 }

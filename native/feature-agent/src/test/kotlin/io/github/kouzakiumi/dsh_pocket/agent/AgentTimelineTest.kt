@@ -16,6 +16,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentTimelineTest {
+    @Test fun panelSettlesByDistanceUnlessTheLastFlingGivesAnExplicitDirection() {
+        assertFalse(agentPanelTarget(.49f, 0f))
+        assertTrue(agentPanelTarget(.50f, 0f))
+        assertTrue(agentPanelTarget(.1f, 60f))
+        assertFalse(agentPanelTarget(.9f, -60f))
+        assertTrue(agentPanelTarget(.9f, -40f))
+    }
+
     @Test fun persistentRulesNeverLoseTheBackendScopeOrImplyFullSessionApproval() {
         for (lang in listOf("en", "zh")) {
             val s = L10n.forTag(lang)

@@ -148,7 +148,7 @@ private fun ConversationSummary(chat: Conversation, strings: L10n) {
     HorizontalDivider()
 }
 
-private val QuickPanelDestination.icon: Int get() = when (this) {
+internal val QuickPanelDestination.icon: Int get() = when (this) {
     QuickPanelDestination.Web -> 0xe07c
     QuickPanelDestination.Remote -> 0xe07b
     QuickPanelDestination.Plugins -> 0xe0a0

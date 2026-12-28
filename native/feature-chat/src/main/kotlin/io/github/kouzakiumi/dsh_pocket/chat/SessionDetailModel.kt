@@ -57,7 +57,7 @@ internal fun String.sessionPath(): String {
     return path.removePrefix("/root/workspace/")
 }
 
-internal fun sessionChangedPaths(tools: List<ToolChatItem>) = buildSet {
+fun sessionChangedPaths(tools: List<ToolChatItem>) = buildSet {
     for (tool in tools) for (change in chatFileChanges(tool, includeDiff = false)) {
         val path = change.path.sessionPath()
         if (path.isNotBlank()) add(path)

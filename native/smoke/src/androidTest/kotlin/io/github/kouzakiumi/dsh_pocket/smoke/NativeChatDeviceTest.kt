@@ -12,6 +12,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -211,6 +212,9 @@ class NativeChatDeviceTest {
                 "settings" -> JSONObject().put("idleMinutes", 10).put("maxLive", 2)
                 "channels" -> JSONObject().put("channels", JSONArray()).put("targets", JSONArray())
                 "commands" -> JSONObject().put("commands", JSONArray())
+                "sessions" -> JSONObject().put("sessions", JSONArray()
+                    .put(JSONObject().put("id", "fixture-session").put("title", "Old title").put("cwd", "/root/workspace"))
+                    .put(JSONObject().put("id", "fixture-saved").put("title", "Saved Claude chat").put("cwd", "/root/other")))
                 "open" -> {
                     opens.add(request)
                     JSONObject().put("key", key)
@@ -1248,6 +1252,14 @@ class NativeChatDeviceTest {
         fun assertDraft(text: String) {
             node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text)))
         }
+        fun swipeAgentBody(right: Boolean) {
+            // Start inside the embedded chat, clear of the screen edges, header and composer.
+            node("chat-welcome").assertIsDisplayed().performTouchInput {
+                val left = Offset(width * .16f, height * .16f)
+                val rightEdge = Offset(width * .84f, height * .16f)
+                if (right) swipe(left, rightEdge, durationMillis = 350L) else swipe(rightEdge, left, durationMillis = 350L)
+            }
+        }
         fun openHostPicker() {
             if (gone("home-sidebar")) node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
             node("home-host").performClick()
@@ -1303,6 +1315,31 @@ class NativeChatDeviceTest {
                 node("agent-workspace").assertExists()
                 assertDraft("")
                 compose.waitUntil(10_000) { prefs.getString(engine, null) == "claude" }
+
+                compose.waitUntil(10_000) { gone("home-sidebar") }
+                swipeAgentBody(right = false)
+                node("agent-quick-panel").assertIsDisplayed()
+                node("agent-pane-history").assertIsDisplayed()
+                compose.onNodeWithTag("quick-panel").assertDoesNotExist()
+                compose.onNodeWithTag("chat-side-panel").assertDoesNotExist()
+                compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+                node("agent-quick-panel").performTouchInput { swipeRight() }
+                compose.waitUntil(10_000) { gone("agent-quick-panel") && gone("agent-pane-history") }
+                compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
+
+                swipeAgentBody(right = true)
+                node("home-sidebar").assertIsDisplayed()
+                node("home-agent-session-fixture-saved").assertIsDisplayed().assert(hasText("Saved Claude chat")).assertIsNotSelected()
+                compose.onNodeWithTag("home-session-main").assertDoesNotExist()
+                compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+                val history = host.calls.single { it.optString("op") == "sessions" }
+                assertEquals("claude", history.getString("backend"))
+                assertFalse(history.has("cwd"))
+                node("home-agent-session-fixture-session").assertIsDisplayed().assertIsSelected()
+                    .assert(hasText("Controlled chat")).performClick()
+                compose.waitUntil(10_000) { gone("home-sidebar") }
+                assertDraft("")
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
 
                 openHostPicker()
                 enabledNode("switcher-agent-claude").assertIsSelected()

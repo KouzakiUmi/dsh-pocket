@@ -196,6 +196,9 @@ data class AgentScreenActions(
     val replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
     val ownsReply: (AgentChat, AssistantChatItem) -> Boolean = { _, _ -> false },
     val onPickEngine: (() -> Unit)? = null,
+    val quickPanelEnabled: Boolean = true,
+    val quickLinks: List<AgentQuickLink> = emptyList(),
+    val hostLabel: String? = null,
 )
 
 object AgentTags {
@@ -765,7 +768,12 @@ private fun ChatPage(
 
     val turnLayout = rememberAgentTurnLayout(log.items, log.turns, log.running)
     val veiled = !welcome && turnLayout.items.isNotEmpty()
+    val slideEnabled = actions.quickPanelEnabled && page.history == null && chat.activity.panel == null &&
+        chat.activity.confirmation == null && !details && !controls && !picking && !pickingDirectory &&
+        handoff == null && !choosingChannel && !reviewing && !goalEditor && sharing == null && inventory == null
+    val slide = rememberAgentSlide(chat, slideEnabled)
     ChatChromeFrame(
+        modifier = AgentSlideGesture(slide, slideEnabled),
         timelineState = timeline,
         veiled = veiled,
         hideHeader = typingLandscape,
@@ -977,6 +985,8 @@ private fun ChatPage(
             }
         },
     )
+    AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls,
+        if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() }))
     if (pickingDirectory && pickerDirectory != null) {
         pickerDirectory(chat.cwd.ifBlank { null }, { path ->
             if (pickingDirectory && actions.ownsComposer(chat) && !images.busy) {

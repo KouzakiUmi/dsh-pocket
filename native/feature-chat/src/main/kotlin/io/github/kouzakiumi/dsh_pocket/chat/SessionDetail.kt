@@ -101,6 +101,18 @@ internal fun SessionEmpty(icon: Int, title: String, hint: String, modifier: Modi
     }
 }
 
+/** Agent tools share the file grouping, patch viewer and raw-copy path with the main timeline. */
+@Composable
+fun AgentChangesTab(tools: List<ToolChatItem>, strings: L10n) {
+    val files by produceState<List<SessionChange>?>(null, tools) {
+        value = withContext(Dispatchers.Default) { sessionChanges(tools, emptyList()) }
+    }
+    val rows = files
+    if (rows == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(18.dp))
+    } else SessionChangesList(rows, strings)
+}
+
 @Composable
 fun ChangesTab(frame: NativeChatFrame, strings: L10n, modifier: Modifier = Modifier) {
     key(frame.session, frame.artifactLog == null) {
