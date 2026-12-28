@@ -44,6 +44,7 @@ internal class AgentKeys(data: JsonObject) {
         AgentKeyRow(id, row.text("name")?.takeIf { it.isNotBlank() } ?: id, row)
     }
     fun owns(row: AgentKeyRow) = rows.singleOrNull { it.id == row.id } === row
+    fun hasActiveKey() = active != null && rows.singleOrNull { it.id == active } != null
 }
 
 /** Backend-scoped API keys are managed only by the authenticated Host. */

@@ -84,6 +84,13 @@ fun rememberAgentChannelLabel(channel: AgentChannel, backend: String, s: L10n, d
     }
 }
 
+/** A stale active id alone cannot authorize a choice. */
+internal fun ChannelDirectory.hasAgentRoute(backend: String): Boolean {
+    val target = targets[backend] ?: return false
+    val used = rows.filter { target.uses(backend, it) }
+    return if (target.many) used.isNotEmpty() else used.size == 1
+}
+
 internal fun ChannelDirectory.agentRouteLabel(backend: String, s: L10n): String? {
     val target = targets[backend] ?: return null
     val used = rows.filter { target.uses(backend, it) }

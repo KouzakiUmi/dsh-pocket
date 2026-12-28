@@ -39,6 +39,40 @@ class AgentSettingsLogicTest {
             .also { it.load() }
 
     @Test
+    fun authenticationIsScopedToOneVisitAndRetiredWhenTheHostIsRechecked() {
+        val controller = controller()
+        controller.select("claude")
+        controller.authentication(AgentAuthPage.Choose)
+        val first = checkNotNull(controller.state.value.authentication)
+        controller.authentication(AgentAuthPage.Login)
+        assertTrue(controller.state.value.authentication === first)
+        controller.checkingChannel(first, true)
+        val checking = checkNotNull(controller.state.value.authentication)
+        assertTrue(checking !== first && checking.awaitingChannel)
+        controller.checkingChannel(first, false)
+        assertTrue(controller.state.value.authentication === checking)
+        controller.authentication(null)
+        controller.authentication(AgentAuthPage.Choose)
+        val second = checkNotNull(controller.state.value.authentication)
+        assertTrue(second !== first && !second.awaitingChannel)
+        controller.load(refresh = true)
+        assertNull(controller.state.value.authentication)
+    }
+
+    @Test
+    fun choosingNeedsAnActualChannelForTheRequestedBackend() {
+        val row = ChannelSummary("active", "Work", emptyMap(), emptyList(), setOf("acp:pi"), setOf("claude"), true)
+        val target = ChannelTarget("Claude", null, "retired", false)
+        fun directory(assigned: ChannelTarget) = ChannelDirectory(listOf(row), mapOf(
+            "claude" to assigned, "acp:pi" to ChannelTarget("Pi", null, null, true)))
+        assertTrue(!directory(target).hasAgentRoute("claude"))
+        assertTrue(!directory(target).hasAgentRoute("codex"))
+        assertTrue(!directory(target.copy(active = null)).hasAgentRoute("claude"))
+        assertTrue(directory(target.copy(active = "active")).hasAgentRoute("claude"))
+        assertTrue(directory(target).hasAgentRoute("acp:pi"))
+    }
+
+    @Test
     fun installAndRepairRespectTheAdvertisedInstallerAndTimeout() {
         val missing = AgentBackendInfo("acp:pi", "Pi", acp = true, installed = false, installVersion = "1")
         assertTrue(missing.supports(AgentMaintenance.Install))

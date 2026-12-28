@@ -54,7 +54,10 @@ internal val AGENT_MAX_LIVE_CHOICES = (1..8).toList()
 
 internal enum class AgentSettingsPhase { Loading, Ready, Unsupported, Failed }
 
-internal enum class AgentAuthPage { Login, Keys }
+internal enum class AgentAuthPage { Login, Keys, Choose }
+
+/** Owned by one settings binding, even while the channel manager replaces the composition. */
+internal class AgentAuthVisit(val page: AgentAuthPage, val awaitingChannel: Boolean = false)
 
 internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext }
 
@@ -87,7 +90,7 @@ internal data class AgentSettingsState(
     val notice: AgentNotice? = null,
     val detection: Int = 0,
     val detail: String? = null,
-    val authentication: AgentAuthPage? = null,
+    val authentication: AgentAuthVisit? = null,
     val maintenance: AgentMaintenance? = null,
     val outcome: AgentMaintenanceResult? = null,
 )
@@ -155,7 +158,17 @@ internal class AgentSettingsController(
 
     /** Preserve only the visible subpage while channel management covers this host's settings. */
     fun authentication(page: AgentAuthPage?) {
-        mutableState.update { it.copy(authentication = page) }
+        mutableState.update {
+            if (page != null && it.authentication != null) it
+            else it.copy(authentication = page?.let { mode -> AgentAuthVisit(mode) })
+        }
+    }
+
+    fun checkingChannel(visit: AgentAuthVisit, pending: Boolean) {
+        mutableState.update {
+            if (it.authentication !== visit || visit.page != AgentAuthPage.Choose || visit.awaitingChannel == pending) it
+            else it.copy(authentication = AgentAuthVisit(visit.page, awaitingChannel = pending))
+        }
     }
 
     /** One explicit action against the displayed host snapshot. A lost acknowledgement only triggers a read. */

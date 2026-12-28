@@ -38,6 +38,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLoginSignedIn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
@@ -54,6 +55,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -128,6 +130,118 @@ class AgentScreenTest {
         assertEquals(listOf("goal:Resume:null"), recorded())
     }
 
+    private fun showChoosingLogin(pi: Boolean = false, pending: Boolean = false, current: () -> Boolean = { true }): List<String> {
+        val calls = CopyOnWriteArrayList<String>()
+        val id = if (pi) "acp:pi" else "claude"
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val request = args.getValue("request").jsonObject
+                val op = request.getValue("op").jsonPrimitive.content
+                val action = if (op == "auth") request.getValue("action").jsonPrimitive.content else op
+                calls += action
+                val reply = when {
+                    action == "api-keys" -> """{"backend":"claude","active":"a","keys":[{"id":"a"}]}"""
+                    action == "cancel" -> """{"backend":"claude","state":"cancelled"}"""
+                    action == "login" && pi -> """{"backend":"acp:pi","state":"done","provider":"fixture"}"""
+                    pending && (action == "login" || "loginId" in request) ->
+                        """{"backend":"claude","loginId":"attempt","state":"starting"}"""
+                    action == "login" -> """{"backend":"claude","state":"completed"}"""
+                    action == "status" && pi -> """{"backend":"acp:pi","login":true,"providers":[
+                        {"id":"fixture","name":"Fixture","signIn":"browser"}]}"""
+                    action == "status" -> """{"backend":"claude","auth":"missing","login":true}"""
+                    else -> error("Unexpected operation: $action")
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        val backend = AgentBackendInfo(id, if (pi) "Pi" else "Claude", acp = pi, installed = true, auth = "missing")
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSignInPage(carrier, backend, strings, local = false, current = current, onTerminal = null,
+                    onChannels = null, back = {}, onChoose = { events += id })
+            }
+        }
+        return calls
+    }
+
+    private fun loginRow(tag: String) = compose.onNodeWithTag(tag).also { row ->
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(tag))
+                row.assertIsEnabled()
+            }.isSuccess
+        }
+    }
+
+    @Test fun useAnywayRequiresTheCurrentOwnerAndConsumesOnlyOneTap() {
+        var current = true
+        val calls = showChoosingLogin { current }
+        val tap = checkNotNull(loginRow("agent-sign-in-use-anyway").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            current = false
+            tap()
+            assertEquals(emptyList<String>(), events)
+            current = true
+            tap()
+            tap()
+        }
+        assertEquals(listOf("claude"), recorded())
+        assertEquals(listOf("status"), calls)
+    }
+
+    @Test fun completedLoginSelectsOnceAfterShowingSuccessDespiteStaleAccountRecheck() {
+        val calls = showChoosingLogin()
+        loginRow("agent-login-account").performClick()
+        compose.waitUntil(5_000) { calls.count { it == "status" } == 2 }
+        compose.onNodeWithTag("agent-login-account").assertTextContains(strings.agentLoginSignedIn("Claude"))
+        compose.mainClock.advanceTimeBy(1_200)
+        compose.waitUntil(5_000) { events.isNotEmpty() }
+        assertEquals(listOf("claude"), recorded())
+        assertEquals(listOf("status", "login", "status"), calls)
+    }
+
+    @Test fun losingTheHostDuringThePostLoginRecheckRetiresTheDelayedChoice() {
+        var calls: List<String> = emptyList()
+        calls = showChoosingLogin { calls.count { it == "status" } < 2 }
+        loginRow("agent-login-account").performClick()
+        compose.waitUntil(5_000) { calls.count { it == "status" } == 2 }
+        compose.onNodeWithTag("agent-login-account").assertTextContains(strings.agentLoginSignedIn("Claude"))
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun abandoningAPendingLoginNeverSelectsTheBackend() {
+        val calls = showChoosingLogin(pending = true)
+        loginRow("agent-login-account").performClick()
+        val cancel = loginRow("agent-login-cancel")
+        compose.onNodeWithTag("agent-sign-in-use-anyway").assertDoesNotExist()
+        cancel.performClick()
+        loginRow("agent-sign-in-use-anyway").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(2_100)
+        assertEquals(emptyList<String>(), recorded())
+        assertEquals(1, calls.count { it == "cancel" })
+    }
+
+    @Test fun returningFromKeysSelectsOnlyAfterTheHostConfirmsTheActiveEntry() {
+        val calls = showChoosingLogin()
+        loginRow("agent-login-keys").performClick()
+        loginRow("agent-key-0").assertIsDisplayed()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        compose.waitUntil(5_000) { events.isNotEmpty() }
+        assertEquals(listOf("claude"), recorded())
+        assertEquals(listOf("status", "api-keys", "api-keys"), calls)
+    }
+
+    @Test fun piChoosesAfterTheSelectedProviderConnectsAndIsRechecked() {
+        val calls = showChoosingLogin(pi = true)
+        loginRow("agent-provider-oauth-fixture").performClick()
+        compose.waitUntil(5_000) { events.isNotEmpty() }
+        assertEquals(listOf("acp:pi"), recorded())
+        assertEquals(listOf("status", "login", "status"), calls)
+    }
+
     @Test fun channelEntrySurvivesMissingNativeDshAndLoginUsesTheHostTargetRatherThanAnOauthHint() {
         val carrier = object : DshCarrier {
             override val kind = "fake"
@@ -179,6 +293,7 @@ class AgentScreenTest {
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithTag("sign-in-channels").assertIsEnabled() }.isSuccess }
         compose.runOnIdle { stale() }
         compose.onNodeWithTag("agent-login-keys").assertDoesNotExist()
+        compose.onNodeWithTag("agent-sign-in-use-anyway").assertDoesNotExist()
         compose.onNodeWithTag("sign-in-channels").assertTextContains("Work").performClick()
         compose.runOnIdle { current = false }
         compose.onNodeWithTag("sign-in-channels").performClick()
