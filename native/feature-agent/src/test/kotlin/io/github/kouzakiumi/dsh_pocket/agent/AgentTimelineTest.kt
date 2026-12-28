@@ -267,6 +267,97 @@ class AgentTimelineTest {
             timeline.snapshot().items.filterIsInstance<ToolChatItem>().map { it.name })
     }
 
+    @Test fun claudeAndAcpCallsUseSharedNamesAndStructuredResultsWithoutTrustingArbitraryTitles() {
+        apply(
+            """{"type":"tool.call","callId":"b","name":"Bash","argsJson":"{\"cmd\":\"pwd\"}"}""",
+            """{"type":"tool.output","callId":"b","text":"partial"}""",
+            """{"type":"tool.call","callId":"r","name":"Read","argsJson":"{\"path\":\"src/app.kt\",\"offset\":2}"}""",
+            """{"type":"tool.call","callId":"g","name":"Grep","argsJson":"{\"query\":\"needle\"}"}""",
+            """{"type":"tool.call","callId":"w","name":"WebFetch","presentation":{"title":"https://example.test/"}}""",
+            """{"type":"tool.call","callId":"x","name":"custom.tool","presentation":{"title":"Bash","displayKey":"tool-name-read"}}""",
+        )
+        val before = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        assertEquals(listOf("bash", "read", "grep", "web_fetch", "custom.tool"), before.map { it.name })
+        fun args(index: Int) = Json.parseToJsonElement(before[index].arguments).jsonObject
+        assertEquals("pwd", args(0).text("command"))
+        assertEquals("partial", before[0].resultText)
+        assertEquals("src/app.kt", args(1).text("file_path"))
+        assertEquals(2L, args(1).long("offset"))
+        assertEquals("needle", args(2).text("pattern"))
+        assertEquals("https://example.test/", args(3).text("url"))
+        assertEquals("Bash", args(4).text("description"))
+        apply(
+            """{"type":"tool.result","callId":"b","text":"raw","presentation":{"card":"terminal","output":"/tmp","exitCode":2}}""",
+            """{"type":"tool.output","callId":"b","text":"late output"}""",
+            """{"type":"tool.result","callId":"r","text":"raw","presentation":{"card":"read","content":[{"text":"first"},{"text":"\nnext"}]}}""",
+            """{"type":"tool.result","callId":"g","text":"raw","presentation":{"card":"search","truncated":true,"total":8,
+                "files":[{"path":"a.txt","matches":[{"lineNumber":4,"line":"needle"}]}]}}""",
+            """{"type":"tool.result","callId":"w","isError":true,"errorText":"failed","presentation":{"card":"terminal","output":"ignored"}}""",
+            """{"type":"tool.result","callId":"x","text":"keep raw","presentation":{"card":"search","files":[]}}""",
+        )
+        val after = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        assertEquals(before.map { it.key }, after.map { it.key })
+        assertEquals(listOf("/tmp\n[exit 2]", "first\nnext", "a.txt\n  4: needle\n… 8", "failed", "keep raw"), after.map { it.resultText })
+        assertEquals(ToolStatus.FAILED, after[3].status)
+    }
+
+    @Test fun codexPresentationIsForDisplayOnlyRegardlessOfPermissionOrdering() {
+        val call = """{"type":"tool.call","callId":"r","name":"shell","argsJson":"{\"command\":[\"cat\",\"src/file.kt\"]}",
+            "presentation":{"card":"generic","displayKey":"tool-name-read","title":"file.kt"}}"""
+        val request = """{"type":"permission.request","request":{"requestId":"p","callId":"r","toolName":"shell"}}"""
+        for (first in listOf(true, false)) {
+            timeline.reset()
+            if (first) apply(request, call) else apply(call, request)
+            val state = timeline.snapshot()
+            val tool = state.items.single() as ToolChatItem
+            assertEquals("read", tool.name)
+            assertEquals("file.kt", Json.parseToJsonElement(tool.arguments).jsonObject.text("file_path"))
+            assertEquals(ToolStatus.AWAITING_APPROVAL, tool.status)
+            assertEquals("bash", state.permissions.single().title)
+            assertEquals("cat src/file.kt", state.permissions.single().detail)
+        }
+        timeline.reset()
+        apply(request)
+        assertEquals(null, timeline.snapshot().permissions.single().detail)
+        apply(
+            """{"type":"tool.call","callId":"g","name":"user_shell","presentation":{"displayKey":"tool-name-grep","title":"needle"}}""",
+            """{"type":"tool.call","callId":"l","name":"shell","presentation":{"displayKey":"tool-name-glob","title":"src"}}""",
+            """{"type":"tool.call","callId":"t","name":"shell","argsJson":"{\"command\":[\"git\",\"status\"]}"}""",
+            """{"type":"tool.call","callId":"i","name":"view_image","argsJson":"{\"path\":\"a.png\"}"}""",
+            """{"type":"tool.call","callId":"a","name":"collab_agent","argsJson":"{\"tool\":\"wait\"}"}""",
+        )
+        val rows = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        assertEquals(listOf("grep", "glob", "bash", "read_image", "subagent"), rows.map { it.name })
+        assertEquals("needle", Json.parseToJsonElement(rows[0].arguments).jsonObject.text("pattern"))
+        assertEquals("git status", Json.parseToJsonElement(rows[2].arguments).jsonObject.text("command"))
+        assertEquals(mapOf("collab" to "wait"), rows[4].meta)
+    }
+
+    @Test fun toolDiffsSurviveStreamingAndDoNotReplaceAClaudeEditSnippetWithAWholeFile() {
+        apply(
+            """{"type":"tool.call","callId":"a","name":"apply_patch","presentation":{"card":"diff",
+                "diffs":[{"path":"added.txt","oldText":null,"newText":"new file"}]}}""",
+            """{"type":"tool.output","callId":"a","text":"working"}""",
+            """{"type":"tool.result","callId":"a","text":"ok"}""",
+            """{"type":"tool.call","callId":"u","name":"apply_patch","presentation":{"card":"diff","title":"change",
+                "diffs":[{"path":"u.kt","patch":"--- a/u.kt\n+++ b/u.kt\n@@ -1 +1 @@\n-old\n+new\n@@ -10 +10 @@\n-last\n+end\n"}]}}""",
+            """{"type":"tool.result","callId":"u","text":""}""",
+            """{"type":"tool.call","callId":"c","name":"Edit","argsJson":"{\"path\":\"c.kt\",\"old_string\":\"a\",\"new_string\":\"b\"}"}""",
+            """{"type":"tool.result","callId":"c","structured":{"diffs":[{"path":"c.kt","oldText":"whole a","newText":"whole b"}]}}""",
+            """{"type":"tool.call","callId":"d","name":"MultiEdit","argsJson":"{\"file_path\":\"d.kt\"}"}""",
+            """{"type":"tool.result","callId":"d","presentation":{"card":"diff","diffs":[{"path":"d.kt","oldText":"x","newText":"y"}]}}""",
+        )
+        val rows = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        assertEquals(listOf("write", "edit", "edit", "edit"), rows.map { it.name })
+        assertEquals("create", (rows[0].meta as Map<*, *>)["operation"])
+        assertEquals("new file", Json.parseToJsonElement(rows[0].arguments).jsonObject.text("content"))
+        val hunks = (rows[1].meta as Map<*, *>)["diffs"] as List<*>
+        assertEquals(listOf("new", "end"), hunks.map { (it as Map<*, *>)["newText"] })
+        assertEquals(null, rows[2].meta)
+        assertEquals("c.kt", Json.parseToJsonElement(rows[2].arguments).jsonObject.text("file_path"))
+        assertEquals(listOf(mapOf("path" to "d.kt", "oldText" to "x", "newText" to "y")), (rows[3].meta as Map<*, *>)["diffs"])
+    }
+
     @Test fun toolsWaitForPermissionAndShowTheirResult() {
         apply(
             """{"type":"tool.call","callId":"c","name":"shell","argsJson":"{\"command\":\"ls\"}"}""",

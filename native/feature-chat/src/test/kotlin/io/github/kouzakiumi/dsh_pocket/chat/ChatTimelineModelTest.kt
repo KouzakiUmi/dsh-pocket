@@ -80,6 +80,22 @@ class ChatTimelineModelTest {
         assertNull(child("send_message", args = """{"agent":123}"""))
     }
 
+    @Test fun agentAliasesHaveTheSameLocalizedLabelsIconsAndTonesAsNativeActions() {
+        val aliases = mapOf(
+            "Bash" to "bash", "PowerShell" to "bash", "execute" to "bash", "user_shell" to "bash",
+            "Read" to "read", "Edit" to "edit", "MultiEdit" to "edit", "NotebookEdit" to "edit", "Write" to "write",
+            "Glob" to "glob", "Grep" to "grep", "search" to "grep", "WebSearch" to "web_search", "WebFetch" to "web_fetch",
+            "Agent" to "subagent", "Task" to "subagent", "collab_agent" to "subagent", "view_image" to "read_image",
+            "TodoWrite" to "todo_write", "AskUserQuestion" to "ask_user_question", "Skill" to "skill",
+        )
+        for (language in listOf("en", "zh")) {
+            val s = L10n.forTag(language)
+            for ((alias, name) in aliases) assertEquals(alias, toolHeading(name, s, "{}"), toolHeading(alias, s, "{}"))
+            assertEquals("vendor.Read", toolHeading("vendor.Read", s, "{}").label)
+            assertEquals("Read", toolHeading("mcp__files__Read", s, "{}").label)
+        }
+    }
+
     @Test fun processRowsLabelKnownActionsAndOnlyRemoveTheHostIncompleteSearchNote() {
         val en = L10n.forTag("en")
         assertEquals("Run", toolHeading("bash", en, "{}").label)

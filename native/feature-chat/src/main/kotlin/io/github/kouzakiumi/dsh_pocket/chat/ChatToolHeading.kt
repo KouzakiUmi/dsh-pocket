@@ -12,7 +12,31 @@ import org.json.JSONObject
 internal data class ToolHeading(val label: String, val icon: Int, val tone: ToolTone)
 fun chatToolLabel(name: String, s: L10n, arguments: String) = toolHeading(name, s, arguments).label
 
-internal fun toolHeading(name: String, s: L10n, arguments: String): ToolHeading = when (name) {
+/** The same aliases are used by live Agent rows and by tool headings outside a transcript. */
+fun chatToolName(name: String, displayKey: String? = null): String = when (name) {
+    "Bash", "PowerShell", "execute", "exec_command", "shell_command" -> "bash"
+    "shell", "user_shell" -> when (displayKey) {
+        "tool-name-read" -> "read"
+        "tool-name-grep" -> "grep"
+        "tool-name-glob" -> "glob"
+        else -> "bash"
+    }
+    "Read" -> "read"
+    "Write" -> "write"
+    "Edit", "MultiEdit", "NotebookEdit" -> "edit"
+    "Glob" -> "glob"
+    "Grep", "search" -> "grep"
+    "WebFetch", "fetch" -> "web_fetch"
+    "WebSearch" -> "web_search"
+    "Agent", "Task", "collab_agent" -> "subagent"
+    "TodoWrite", "update_steps" -> "todo_write"
+    "AskUserQuestion" -> "ask_user_question"
+    "Skill" -> "skill"
+    "view_image" -> "read_image"
+    else -> name
+}
+
+internal fun toolHeading(name: String, s: L10n, arguments: String): ToolHeading = when (chatToolName(name)) {
     "bash" -> ToolHeading(s.botsGlyphRun, 0xe04d, ToolTone.terminal)
     "pwsh" -> ToolHeading(s.botsGlyphRun, 0xe04d, ToolTone.terminal)
     "job_output" -> ToolHeading(s.botsGlyphJobOutput, 0xe0a7, ToolTone.terminal)
@@ -44,11 +68,11 @@ internal fun toolHeading(name: String, s: L10n, arguments: String): ToolHeading 
     "subagent_fork" -> ToolHeading(s.teamToolFork, 0xe0a3, ToolTone.agent)
     "list_agents" -> ToolHeading(s.teamToolList, 0xe0a3, ToolTone.agent)
     "wait_agent" -> ToolHeading(s.teamToolWait, 0xe0a3, ToolTone.agent)
-    "team_task_create" -> ToolHeading(s.teamToolCreate, 0xe0c9, ToolTone.agent)
-    "team_task_list" -> ToolHeading(s.teamToolBoard, 0xe0c9, ToolTone.agent)
-    "team_task_get" -> ToolHeading(s.teamToolGet, 0xe0c9, ToolTone.agent)
-    "team_task_update" -> ToolHeading(s.teamToolUpdate, 0xe0c9, ToolTone.agent)
-    "send_message" -> ToolHeading(s.botsGlyphMessageAgent, 0xe0a3, ToolTone.agent)
+    "team_task_create", "TaskCreate" -> ToolHeading(s.teamToolCreate, 0xe0c9, ToolTone.agent)
+    "team_task_list", "TaskList" -> ToolHeading(s.teamToolBoard, 0xe0c9, ToolTone.agent)
+    "team_task_get", "TaskGet" -> ToolHeading(s.teamToolGet, 0xe0c9, ToolTone.agent)
+    "team_task_update", "TaskUpdate" -> ToolHeading(s.teamToolUpdate, 0xe0c9, ToolTone.agent)
+    "send_message", "SendMessage" -> ToolHeading(s.botsGlyphMessageAgent, 0xe0a3, ToolTone.agent)
     "interrupt_agent" -> ToolHeading(s.botsGlyphInterruptAgent, 0xe0a3, ToolTone.agent)
     "list_subagent_models" -> ToolHeading(s.botsGlyphListModels, 0xe0b4, ToolTone.agent)
     "workflow" -> ToolHeading(s.botsGlyphWorkflow, 0xe0a4, ToolTone.agent)
