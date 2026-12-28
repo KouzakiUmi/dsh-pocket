@@ -112,18 +112,21 @@ private fun overlay(value: JsonElement?, base: JsonElement?, user: JsonElement?)
 }
 
 /** Project a redacted namespace once. Never expose raw documents or credential-reference rows to the UI. */
-internal fun readEngineSections(data: JsonObject, locale: String, mediaOnly: Boolean = false): Map<String, EngineSection> {
+internal fun readEngineSections(
+    data: JsonObject, locale: String, mediaOnly: Boolean = false, scoped: Set<String>? = null,
+): Map<String, EngineSection> {
     val records = data["namespaces"] as? JsonArray ?: engineFailure(EngineIssue.Malformed)
     val sections = linkedMapOf<String, EngineSection>()
     val all = mutableSetOf<String>()
     for (record in records) {
         val row = record as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val ns = row.engineText("ns")?.takeIf(::validEngineKey) ?: engineFailure(EngineIssue.Malformed)
+        if (scoped != null && ns !in scoped) continue
         if (!all.add(ns)) engineFailure(EngineIssue.Malformed)
         val mediaName = ns == "media" || ns == "dsh-media"
         if (ns in privateNamespaces && !(mediaOnly && mediaName) || ns.startsWith("llm-")) continue
         val curated = enginePages.values.any { ns in it }
-        if (!mediaOnly && !curated && ns !in setOf("cot-translation", "plugin-market") &&
+        if (scoped == null && !mediaOnly && !curated && ns !in setOf("cot-translation", "plugin-market") &&
             row["autoGenerate"] == JsonPrimitive(false)) continue
         val schema = row["schema"] as? JsonObject ?: continue
         val root = EngineSchema(schema, locale).read()

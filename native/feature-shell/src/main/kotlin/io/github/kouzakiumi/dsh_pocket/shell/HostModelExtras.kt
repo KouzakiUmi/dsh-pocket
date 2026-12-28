@@ -4,6 +4,8 @@ import io.github.kouzakiumi.dsh_pocket.agent.setTeamMode
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelExtras
 import io.github.kouzakiumi.dsh_pocket.chat.ModelTeamMode
 import io.github.kouzakiumi.dsh_pocket.chat.PersonalWindow
+import io.github.kouzakiumi.dsh_pocket.chat.TeamDefault
+import io.github.kouzakiumi.dsh_pocket.settings.teamModeDefault
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -57,6 +59,17 @@ internal class HostModelExtras(
         checkVisit()
         check(root(sessionId) && setTeamMode(carrier, sessionId, enabled))
         return checkNotNull(readTeam(sessionId)).also { check(it.enabled == enabled) }
+    }
+
+    override suspend fun readTeamDefault(sessionId: String): TeamDefault? {
+        checkVisit()
+        if (!root(sessionId)) return null
+        return optionalEndpoint { teamModeDefault(carrier) { active() && root(sessionId) } }
+    }
+
+    override suspend fun setTeamDefault(sessionId: String, shown: TeamDefault, enabled: Boolean): TeamDefault {
+        check(shown.writable && shown.enabled != enabled && readTeam(sessionId) != null)
+        return checkNotNull(teamModeDefault(carrier, shown, enabled) { active() && root(sessionId) })
     }
 
     private suspend fun bridge(provider: String, model: String, shown: PersonalWindow? = null, id: String? = null): PersonalWindow {

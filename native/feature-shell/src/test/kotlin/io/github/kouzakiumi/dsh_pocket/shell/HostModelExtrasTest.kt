@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.chat.ModelTeamMode
 import io.github.kouzakiumi.dsh_pocket.chat.PersonalWindow
+import io.github.kouzakiumi.dsh_pocket.chat.TeamDefault
 import io.github.kouzakiumi.dsh_pocket.chat.WindowChoice
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlin.time.Duration
@@ -24,6 +25,9 @@ class HostModelExtrasTest {
         var root = true
         var deny = ""
         var mode = false
+        var teamDefault = false
+        var revision = 1
+        var conflict = false
         var history = "null"
         var projectionKind = "sequenced"
         var child = false
@@ -49,6 +53,21 @@ class HostModelExtrasTest {
                 "agentTeams/setEnabled" -> {
                     writes += args
                     if (!ignore) mode = args.getValue("enabled").jsonPrimitive.boolean
+                    null
+                }
+                "settings/describe" -> Json.parseToJsonElement("""{"namespaces":[{"ns":"agent-team",
+                    "revision":$revision,"autoGenerate":false,"schema":{"type":"object",
+                    "dict":{"defaultEnabled":{"type":"boolean"}}},"base":{"defaultEnabled":false},
+                    "user":{"defaultEnabled":$teamDefault},"value":{"defaultEnabled":$teamDefault}}]}""")
+                "settings/mutate" -> {
+                    writes += args
+                    if (conflict) throw DshRemoteException("settings/conflict", "conflict")
+                    assertEquals("agent-team", args["ns"]?.jsonPrimitive?.content)
+                    assertEquals(revision, args["expectedRevision"]?.jsonPrimitive?.int)
+                    val op = args.getValue("ops").jsonArray.single().jsonObject
+                    assertEquals(Json.parseToJsonElement("""["defaultEnabled"]"""), op["path"])
+                    teamDefault = op["value"]?.jsonPrimitive?.boolean ?: false
+                    revision++
                     null
                 }
                 "appAuth/modelWindow" -> {
@@ -78,6 +97,29 @@ class HostModelExtrasTest {
         assertTrue(runCatching { extras.setTeam("s", ModelTeamMode(true, true), false) }.isFailure)
         assertEquals(2, h.writes.size)
         assertTrue(h.mode)
+    }
+
+    @Test fun explicitTeamDefaultHasItsOwnRevisionAndNeverReplaysOrChangesTheCurrentSession(): Unit = runBlocking {
+        val host = Host()
+        val extras = host.extras()
+        assertNull(extras.readTeamDefault("child"))
+        val shown = checkNotNull(extras.readTeamDefault("s"))
+        assertEquals(TeamDefault(false, 1, true), shown)
+        assertTrue(host.writes.isEmpty())
+        host.revision++
+        assertTrue(runCatching { extras.setTeamDefault("s", shown, true) }.isFailure)
+        assertTrue(host.writes.isEmpty())
+        val updated = checkNotNull(extras.readTeamDefault("s"))
+        val saved = extras.setTeamDefault("s", updated, true)
+        assertEquals(TeamDefault(true, 3, true), saved)
+        assertFalse(host.mode)
+        host.conflict = true
+        assertTrue(runCatching { extras.setTeamDefault("s", saved, false) }.isFailure)
+        assertEquals(2, host.calls.count { it == "settings/mutate" })
+        assertFalse("agentTeams/setEnabled" in host.calls)
+        host.active = false
+        assertTrue(runCatching { extras.setTeamDefault("s", saved, false) }.isFailure)
+        assertEquals(2, host.writes.size)
     }
 
     @Test fun childUnsequencedUnknownHistoryAndUnsupportedEndpointsCannotSwitchTeams(): Unit = runBlocking {

@@ -23,6 +23,7 @@ data class PersonalWindow(
 }
 
 data class ModelTeamMode(val enabled: Boolean, val hasRequests: Boolean?)
+data class TeamDefault(val enabled: Boolean, val revision: Long, val writable: Boolean)
 
 interface ChatModelExtras {
     val local: Boolean
@@ -30,6 +31,9 @@ interface ChatModelExtras {
     suspend fun chooseWindow(provider: String, model: String, shown: PersonalWindow, id: String): PersonalWindow
     suspend fun readTeam(sessionId: String): ModelTeamMode?
     suspend fun setTeam(sessionId: String, shown: ModelTeamMode, enabled: Boolean): ModelTeamMode
+    suspend fun readTeamDefault(sessionId: String): TeamDefault? = null
+    suspend fun setTeamDefault(sessionId: String, shown: TeamDefault, enabled: Boolean): TeamDefault =
+        error("Team default unavailable")
 }
 
 val LocalChatModelExtras = staticCompositionLocalOf<ChatModelExtras?> { null }
