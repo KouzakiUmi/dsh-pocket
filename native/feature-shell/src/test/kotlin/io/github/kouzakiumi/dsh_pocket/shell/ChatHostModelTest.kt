@@ -56,6 +56,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun returningFromAgentSettingsKeepsOnlyTheSameHostEngineAndVisit() {
+        val store = EmbeddedAgentStore()
+        val engine = ChatEngineChoice("codex")
+        val first = Any()
+        val second = Any()
+        val before = checkNotNull(store.owner(engine, first))
+        assertSame(before, store.owner(engine, first))
+        val changed = checkNotNull(store.owner(engine, second))
+        assertNotEquals(before, changed)
+        engine.select("codex", fromLogin = second)
+        val loggedIn = checkNotNull(store.owner(engine, second))
+        assertNotEquals(changed, loggedIn)
+        engine.select("claude")
+        assertNotEquals(loggedIn, store.owner(engine, second))
+        engine.select(null)
+        assertNull(store.owner(engine, second))
+        engine.select("codex")
+        assertNotEquals(loggedIn, store.owner(engine, second))
+        assertNull(store.owner(engine, null))
+    }
+
     @Test fun explicitRecoveryReusesOneRequestAndReleasesOnARealNewRunOrAChangedEnding(): Unit = runBlocking {
         val ledger = ComposerPromptLedger<RecoveryTarget>()
         val target = RecoveryTarget(9, "error", 2, 100, 200)

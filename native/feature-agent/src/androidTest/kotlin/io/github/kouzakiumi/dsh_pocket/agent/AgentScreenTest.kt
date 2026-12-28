@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemant
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModeBypass
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelOfficial
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresLoadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
@@ -91,6 +93,7 @@ import kotlin.time.Duration
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -464,7 +467,7 @@ class AgentScreenTest {
         compose.setContent {
             DshTheme(darkTheme = true) {
                 AgentRoute(carrier, strings, onBack = {}, onDetected = { detections++ },
-                    onBackendSettings = { events += it }, onBackendChannels = {})
+                    onBackendSettings = { events += it.id }, onBackendChannels = {})
             }
         }
         compose.waitUntil(5_000) { detections == 1 }
@@ -480,6 +483,42 @@ class AgentScreenTest {
         assertEquals(listOf("claude"), recorded())
         login.performScrollTo().performClick()
         compose.onNodeWithTag("agent-login-page").assertIsDisplayed()
+    }
+
+    @Test fun liveInventoryUsesTheHostDirectoryAndOwnSettingsCallbacksWithoutASlashPalette() {
+        val active = chat()
+        val missing = AgentBackendInfo("claude", "Claude", acp = false, installed = true, auth = "missing")
+        var backend by mutableStateOf(missing)
+        var route by mutableStateOf<String?>(strings.channelOfficial)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val actions = AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    keyPage = { _, _, _ -> Text("editor") },
+                    inventoryActions = AgentInventoryActions(
+                        channelLabel = { route }, channels = { events += "channels" },
+                        settings = { events += "settings" }, signIn = { events += "login" },
+                    ))
+                AgentInventoryPage(active, backend, InventoryPart.Settings, strings, actions) {}
+            }
+        }
+        val login = compose.onNodeWithTag("agent-inventory-login")
+        val old = checkNotNull(login.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        login.performScrollTo().performClick()
+        compose.onNodeWithTag("agent-settings-keys").assertDoesNotExist()
+        compose.onNodeWithTag("agent-settings-channels").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-inventory-settings").performScrollTo().performClick()
+        compose.runOnIdle { backend = missing.copy(auth = "ok") }
+        login.assertDoesNotExist()
+        compose.runOnIdle {
+            old()
+            route = null
+            backend = missing.copy(apiKey = buildJsonObject {})
+        }
+        login.assertDoesNotExist()
+        compose.onNodeWithTag("agent-settings-channels").assertDoesNotExist()
+        compose.onNodeWithTag("agent-settings-keys").performScrollTo().performClick()
+        compose.onNodeWithText("editor").assertExists()
+        assertEquals(listOf("login", "channels", "settings"), recorded())
     }
 
     @Test fun backendsOfferWhatTheyCanDo() {

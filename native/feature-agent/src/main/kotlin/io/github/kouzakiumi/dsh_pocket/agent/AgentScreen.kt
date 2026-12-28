@@ -204,6 +204,7 @@ data class AgentScreenActions(
     val quickPanelEnabled: Boolean = true,
     val quickLinks: List<AgentQuickLink> = emptyList(),
     val hostLabel: String? = null,
+    val inventoryActions: AgentInventoryActions? = null,
 )
 
 object AgentTags {
@@ -585,6 +586,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         choosingChannel = true
     }
     val picker = actions.channelPicker
+    val chatSignIn = actions.inventoryActions?.signIn
     if (choosingChannel && routes && picker != null) {
         fun valid() = choosingChannel && current()
         picker(AgentChannelActions(chat.backendId, ::valid, switched = {
@@ -598,10 +600,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                 choosingChannel = false
                 actions.onRestart?.invoke(chat, sessions, name)
             }
-        }, login = if (info == null || actions.onSignIn == null) null else ({
+        }, login = if (chatSignIn == null) null else ({
             if (valid()) {
                 choosingChannel = false
-                actions.onSignIn.invoke(info)
+                chatSignIn()
             }
         }), dismiss = { choosingChannel = false }))
     }
@@ -798,7 +800,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             when (name) {
                                 "new" -> actions.onNew(chat.backendId)
                                 "channel" -> chooseChannel()
-                                "login" -> if (info != null) actions.onSignIn?.invoke(info)
+                                "login" -> chatSignIn?.invoke()
                                 "model" -> openControls()
                                 "mode", "permissions", "approvals" -> openControls(permissions = true)
                                 "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)

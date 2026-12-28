@@ -810,11 +810,11 @@ private fun HostDestinations(
                     },
                     initialBackend = visit?.backend, initialLive = visit?.live,
                     takeLoginChoice = { id -> visit?.takeLoginChoice(agentHost, id) == true },
-                    onBackendSettings = { id ->
+                    onBackendSettings = { row ->
                         if (current()) {
                             nav.navigate(AgentSettingsPage)
                             nav.currentBackStackEntry?.takeIf { it !== entry }?.let {
-                                AgentVisit.of(it).select(agentHost, id)
+                                AgentVisit.of(it).select(agentHost, row.id)
                             }
                         }
                     },
@@ -1696,6 +1696,8 @@ private fun ChatListContent(
         val agentSocket = model.agentCarrier
         val engineChoice = view.engine.selected.takeIf { agentSocket != null }
         val agentVisit = view.engine.visit
+        val embeddedStore: EmbeddedAgentStore = viewModel { EmbeddedAgentStore() }
+        val agentOwner = embeddedStore.owner(view.engine, agentSocket)
         val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
         val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
             remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd) {
@@ -1967,14 +1969,14 @@ private fun ChatListContent(
                             ChatBackgroundNotice(model, strings, inbox)
                             val chosenEngine = engineChoice
                             val agentHostNow = model.agentCarrier
-                            if (chosenEngine != null && agentHostNow != null) {
+                            if (chosenEngine != null && agentHostNow != null && agentOwner != null) {
                                 key(chosenEngine, agentHostNow, agentVisit) {
                                     fun ownsAgent() = model.owns(selectedHost) && model.chatView === view &&
                                         model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine &&
                                         view.engine.visit == agentVisit
                                     EmbeddedAgentSurface(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
-                                        backendId = chosenEngine, strings = strings,
+                                        backendId = chosenEngine, strings = strings, storeOwner = agentOwner,
                                         takeLoginChoice = { ownsAgent() && view.engine.takeLoginChoice(it, agentHostNow) },
                                         agentDrawer = agentDrawer, hostLabel = hostLabel,
                                         quickPanelEnabled = quick.canOpen(true) && !shell.sidebarPersistent && !shell.overlayVisible,
@@ -1991,7 +1993,7 @@ private fun ChatListContent(
                                         },
                                         current = ::ownsAgent,
                                         onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
-                                        openRoute = { route -> if (model.owns(selectedHost)) navigate(route) },
+                                        openRoute = { route -> if (ownsAgent()) navigate(route) },
                                     )
                                 }
                             } else if (chat == null) {
@@ -2429,20 +2431,46 @@ private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strin
 
 /** In-place Agent chat for the drawer's chosen engine; keeps its own ViewModelStore per backend so
  * switching capsules cannot reuse a controller bound to the previous backend. Inner NavHost stack is untouched. */
+/** The Home back stack entry outlives its composition while a settings destination is on top.
+ * Keep the same AgentRouteModel for this visit only. Replacing the Host or engine closes its socket. */
+internal class EmbeddedAgentStore : androidx.lifecycle.ViewModel() {
+    private var engine: ChatEngineChoice? = null
+    private var host: Any? = null
+    private var backend: String? = null
+    private var visit = 0
+    private var owner: androidx.lifecycle.ViewModelStoreOwner? = null
+
+    fun owner(choice: ChatEngineChoice, carrier: Any?): androidx.lifecycle.ViewModelStoreOwner? {
+        if (engine !== choice || host !== carrier || backend != choice.selected || visit != choice.visit) {
+            owner?.viewModelStore?.clear()
+            engine = choice
+            host = carrier
+            backend = choice.selected
+            visit = choice.visit
+            owner = if (carrier == null || backend == null) null else object : androidx.lifecycle.ViewModelStoreOwner {
+                override val viewModelStore = androidx.lifecycle.ViewModelStore()
+            }
+        }
+        return owner
+    }
+
+    override fun onCleared() {
+        owner?.viewModelStore?.clear()
+        owner = null
+        host = null
+        engine = null
+    }
+}
+
 @Composable
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
+    storeOwner: androidx.lifecycle.ViewModelStoreOwner,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
     takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
     agentDrawer: AgentDrawerBinding?, quickPanelEnabled: Boolean, quickLinks: List<AgentQuickLink>, hostLabel: String,
 ) {
     val context = LocalContext.current
-    val storeOwner: androidx.lifecycle.ViewModelStoreOwner = remember(backendId) {
-        object : androidx.lifecycle.ViewModelStoreOwner {
-            override val viewModelStore = androidx.lifecycle.ViewModelStore()
-        }
-    }
-    DisposableEffect(storeOwner) { onDispose { storeOwner.viewModelStore.clear() } }
     val availability = remember(agentHost, model.chatView?.hostId) {
         val profile = model.chatView?.hostId
         profile?.let {
@@ -2474,6 +2502,7 @@ private fun EmbeddedAgentSurface(
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,
             onBackendChannels = { if (current()) openRoute(AgentChannelsPage(it)) },
+            onBackendSettings = { row -> if (current()) openRoute(SelectedBackend(row, details = true)) },
             onProviders = if (model.agentOnly || model.safeMode) null else ({ if (current()) openRoute(ProviderSettingsPage) }),
             newChatCwd = extras.newChatCwd, workspacePicker = extras.workspacePicker,
             shareReply = extras.shareReply, replyReader = extras.replyReader,
