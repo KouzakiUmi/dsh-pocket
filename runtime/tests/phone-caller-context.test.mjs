@@ -310,7 +310,7 @@ async function nodeRuntime(f) {
     ['dsh-subprocess-local'], ['dsh-sandbox-local'],
     ['dsh-working-directory', { defaultDirectory: process.cwd() }],
     ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: process.cwd() }],
-    ['dsh-ptc-runtime-node', { executionMode: 'per-call', maxOldGenerationSizeMb: 96 }],
+    ['dsh-ptc-runtime-node', { maxOldGenerationSizeMb: 96 }],
   ]) await f.ctx.plugin((await load(name)).default, config);
   return f.ptc();
 }

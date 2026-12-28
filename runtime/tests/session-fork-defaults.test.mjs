@@ -3,6 +3,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, events } from './fixtures/input-receipts-runtime.mjs';
 
+// The public fork RPC always produces an independent session in 0.4.
+// Side branches pass their lineage through the host's fork plan.
+function fork(controller, sessionId, origin) {
+  if (!origin) return controller.fork({ sessionId });
+  return controller.forkSession(sessionId, () => ({
+    cut: { kind: 'latest-completed-turn' }, meta: { origin, parentSession: sessionId },
+  }));
+}
+
 for (const origin of [undefined, 'side']) for (const reasoningEffort of [undefined, 'max']) {
   test(`fork ${origin ?? 'ordinary'} without a recorded model uses default effort ${reasoningEffort ?? 'unset'}`, { timeout: 5000 }, async t => {
     const f = await fixture(t), live = await f.open();
@@ -15,7 +24,7 @@ for (const origin of [undefined, 'side']) for (const reasoningEffort of [undefin
     let reads = 0;
     const selected = { ...configured, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
     live.ctx.agentDefaultModel.currentSelection = () => { reads++; return { ...selected }; };
-    const result = await live.controller.fork({ sessionId: f.id, ...(origin === undefined ? {} : { origin }) });
+    const result = await fork(live.controller, f.id, origin);
     const child = live.ctx.agents.get(result.sessionId);
     assert.ok(child);
     assert.notEqual(child.id, source.id);
@@ -42,7 +51,7 @@ for (const origin of [undefined, 'side']) test(`fork ${origin ?? 'ordinary'} pre
   await live.submit('recorded-source'); await live.agent.whenIdle();
   live.ctx.agentDefaultModel.currentSelection = () => ({ ...selection, reasoningEffort: 'max' });
   const before = events(live.agent);
-  const result = await live.controller.fork({ sessionId: f.id, ...(origin === undefined ? {} : { origin }) });
+  const result = await fork(live.controller, f.id, origin);
   assert.deepEqual(live.ctx.agents.get(result.sessionId).model.current(), selection, 'logged model state has precedence over route fallback');
   assert.deepEqual(events(live.agent), before);
 });

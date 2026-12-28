@@ -1,5 +1,5 @@
-// Real 0.3 auth/account/credential services and the bridge's existing HTTP routes.
-// DSH_PREFIX=<verified 0.3 prefix> node --test runtime/tests/bridge-speech-auth-runtime.test.mjs
+// Real 0.4 auth/account/credential services and the bridge's existing HTTP routes.
+// DSH_PREFIX=<verified 0.4 prefix> node --test runtime/tests/bridge-speech-auth-runtime.test.mjs
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -12,15 +12,15 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { createSpeechRoutes } from '../bridge/dsh-go-bridge/lib/speech.js';
 
-assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the actual 0.3 runtime; missing dependencies are not skipped');
+assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the actual 0.4 runtime; missing dependencies are not skipped');
 const require = createRequire(join(process.env.DSH_PREFIX, 'package.json'));
 const expected = {
-  cordis: ['4.2.0', '22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243'],
-  'dsh-deepseek-auth': ['0.3.0-rc.1', '1ffa573f7818e45866f66532dc9183f1379a1330ba94835db1ec5a5fdfa1e346'],
-  'dsh-deepseek-account': ['0.3.0-rc.1', '23f282775261fc30c27c6283245f57a03db6bd2c0916ddc6dda2828e4c689742'],
-  'dsh-credentials-local': ['0.3.0-rc.1', 'a76638918c0c9d81350abc9c5b61325a58bb8a64b6af4262dd7bc467cbc69957'],
-  'dsh-credentials': ['0.3.0-rc.1', '6155be56e9d428fa707d2dbc4a51d90d5ea5c9ce5ae4b9157a3778b454ae3da0'],
-  'dsh-authorization': ['0.3.0-rc.1', 'ef2905155609f020cd3daf697ee5232c7c8c8cea9c87dbad02aa80ef43954f38'],
+  cordis: ['4.3.0', '5d3acc3f1bb007f78b615e1b192cfd7354691e1dd9395a6fea18c9a49a4defc8'],
+  'dsh-deepseek-auth': ['0.4.0-rc.1', '73bf773e8f9b0f27390b3ae942a9f1823f90c0c80c0b8d4863d4988c33de9669'],
+  'dsh-deepseek-account': ['0.4.0-rc.1', '23f282775261fc30c27c6283245f57a03db6bd2c0916ddc6dda2828e4c689742'],
+  'dsh-credentials-local': ['0.4.0-rc.1', '52081754cd2506442e454d6c39a5d1c2da325ea9740eeb699bb28d4c47fbe9ea'],
+  'dsh-credentials': ['0.4.0-rc.1', '6155be56e9d428fa707d2dbc4a51d90d5ea5c9ce5ae4b9157a3778b454ae3da0'],
+  'dsh-authorization': ['0.4.0-rc.1', '59931affbc93cab07771ba6bdcb3196f2d5fc77425585815a40e354f8ceac663'],
 };
 const modules = {};
 for (const [name, [version, sha256]] of Object.entries(expected)) {
@@ -164,7 +164,7 @@ async function fixture(t, options = {}) {
   };
 }
 
-test('real 0.3 key normalization does not widen the bridge raw-key contract', async t => {
+test('real 0.4 key normalization does not widen the bridge raw-key contract', async t => {
   const f = await fixture(t, { account: false, key: ' ' + KEY + ' ' });
   const publicAuth = await f.ctx.deepseekAuth.authorize({ consumer: 'fixture', accepts: ['api-key'], billing: 'api-key',
     destination: { path: '/v1/tools/tts' }, connections: { 'api-key': { baseURL: f.keyOrigin, reference: f.keyRef } } });
@@ -177,7 +177,7 @@ test('real 0.3 key normalization does not widen the bridge raw-key contract', as
   assert.equal(f.state.requests.length, 0);
 });
 
-test('real 0.3 environment fallback does not bypass the bridge credentials-service requirement', async t => {
+test('real 0.4 environment fallback does not bypass the bridge credentials-service requirement', async t => {
   const f = await fixture(t, { account: false, credentials: false, envKey: KEY });
   const publicAuth = await f.ctx.deepseekAuth.authorize({ consumer: 'fixture', accepts: ['api-key'], billing: 'api-key',
     destination: { path: '/v1/tools/tts' }, connections: { 'api-key': { baseURL: f.keyOrigin, reference: f.keyRef } } });
@@ -188,7 +188,7 @@ test('real 0.3 environment fallback does not bypass the bridge credentials-servi
   assert.equal(f.state.requests.length, 0);
 });
 
-test('real 0.3 account authorization sends its full headers and keeps canonical GET separate', async t => {
+test('real 0.4 account authorization sends its full headers and keeps canonical GET separate', async t => {
   const f = await fixture(t, { key: KEY });
   const released = await f.ctx.deepseekAccount.resolveRequestCredential(f.accountOrigin + '/v1/tools/tts');
   assert.ok(released);
@@ -208,7 +208,7 @@ test('real 0.3 account authorization sends its full headers and keeps canonical 
   assert.equal(f.state.privateReads, 0);
 });
 
-test('real 0.3 key fallback selects its own origin and the bridge reference exactly once', async t => {
+test('real 0.4 key fallback selects its own origin and the bridge reference exactly once', async t => {
   const f = await fixture(t, { key: KEY });
   await f.ctx.credentials.deleteRecord(ACCOUNT_KEY);
   const result = await f.request();
@@ -221,7 +221,7 @@ test('real 0.3 key fallback selects its own origin and the bridge reference exac
 });
 
 for (const change of ['reload', 'new login', 'unmounted', 'store failure']) {
-  test(`real 0.3 account rejection after ${change} preserves the old response and the correct grant`, async t => {
+  test(`real 0.4 account rejection after ${change} preserves the old response and the correct grant`, async t => {
     const arrived = deferred(), release = deferred(); t.after(release.resolve);
     const f = await fixture(t, { key: KEY, upstream: async (_req, res) => {
       arrived.resolve(); await release.promise;
@@ -251,7 +251,7 @@ for (const change of ['reload', 'new login', 'unmounted', 'store failure']) {
   });
 }
 
-test('real 0.3 sign-out revokes a speech request after its listeners and before headers', async t => {
+test('real 0.4 sign-out revokes a speech request after its listeners and before headers', async t => {
   const arrived = deferred(), closed = deferred();
   const f = await fixture(t, { upstream: async (_req, res) => {
     res.once('close', closed.resolve); arrived.resolve(); await closed.promise;
@@ -269,7 +269,7 @@ test('real 0.3 sign-out revokes a speech request after its listeners and before 
   assert.equal(f.state.privateReads, 0);
 });
 
-test('real 0.3 sign-out during an account read blocks the late billable request', async t => {
+test('real 0.4 sign-out during an account read blocks the late billable request', async t => {
   const reading = deferred(), release = deferred(); t.after(release.resolve);
   const f = await fixture(t);
   const readRecord = f.ctx.credentials.readRecord.bind(f.ctx.credentials);

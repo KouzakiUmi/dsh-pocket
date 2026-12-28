@@ -27,16 +27,16 @@ for (const id of ['ordinary', 'constructor', 'toString']) {
       await ctx.loader.root.update([{ id, name: timer }]);
       const entry = ctx.loader.resolve(id);
       await entry.fiber.await();
-      assert.ok(ctx.get('timer'), 'a legitimate own-key entry starts the official service');
+      assert.ok(ctx.get('std:timer'), 'a legitimate own-key entry starts the official service');
       await ctx.loader.root.update([{ id, name: timer, disabled: true }]);
       assert.equal(ctx.loader.resolve(id), entry);
-      assert.equal(Boolean(ctx.get('timer')), false);
+      assert.equal(Boolean(ctx.get('std:timer')), false);
       await ctx.loader.root.update([{ id, name: timer, disabled: false }]);
       await entry.fiber.await();
-      assert.ok(ctx.get('timer'));
+      assert.ok(ctx.get('std:timer'));
       await ctx.loader.root.update([]);
       assert.throws(() => ctx.loader.resolve(id), 'deleted config entry must leave the tree');
-      assert.equal(Boolean(ctx.get('timer')), false, 'removed official service must be unloaded');
+      assert.equal(Boolean(ctx.get('std:timer')), false, 'removed official service must be unloaded');
       if (typeof builtin === 'function') assert.deepEqual(Object.getOwnPropertyDescriptor(builtin, 'id'), originalId);
     } finally {
       await ctx.fiber.dispose();

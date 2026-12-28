@@ -125,7 +125,7 @@ test('deleted released-v3 history stays fenced after the 0.3 storage plugin reop
   assert.equal((await readdir(f.directory)).some(name => /^session\.v[34]\.jsonl/.test(name)), false);
 });
 
-test('real schedule v1-to-v2 storage retains deletion blocking for targets and involved Sessions', async t => {
+test('real schedule v1-to-v3 storage retains deletion blocking for targets and involved Sessions', async t => {
   const { JsonStorageBackend } = await load('dsh-storage-json');
   const { DomainFacility } = await load('dsh-storage-domain');
   const { ScheduleService, scheduleDomain, createAfterScheduleRecord } = await load('dsh-schedule');
@@ -147,7 +147,7 @@ test('real schedule v1-to-v2 storage retains deletion blocking for targets and i
   const task = domain.table('tasks').get(record.id);
   assert.deepEqual(task.target, { kind: 'session', sessionId: 'old-target' });
   await domain.table('tasks').put(record.id, { ...task, target: { kind: 'new_once', sessionId: 'reserved-target', create: {} }, involvedSessionIds: ['old-target', 'actor', 'reserved-target'] });
-  assert.equal(JSON.parse(await readFile(path, 'utf8')).unit.version, 2);
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).unit.version, 3);
   for (const id of ['old-target', 'actor', 'reserved-target']) assert.equal(await service.dshGoInspectDeletion(id), true, id);
   assert.equal(await service.dshGoInspectDeletion('unrelated'), false);
   await domain.table('tasks').delete(record.id);

@@ -1,4 +1,4 @@
-// Actual 0.3 Agent factory, SessionData, SessionStore, Loop and optional JSONL.
+// Actual 0.4 Agent factory, SessionData, SessionStore, Loop and optional JSONL.
 // Only the remote model response is deterministic; recovery and ownership run unchanged.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -58,7 +58,12 @@ export async function fixture(t, { persisted = true } = {}) {
   await mount('dsh-agent-loop', {});
   const own = async pending => { const owner = await pending; owners.add(owner); return owner; };
   return { ctx, root, id, adapter, cleanup,
-    create: (options = {}) => own(ctx.agents.create({ sessionId: id, agentOptions: selection, ...options })),
+    async create({ sessionId = id, seed, inheritedEventCount, meta = {}, ...options } = {}) {
+      const settings = { agentOptions: selection, ...options };
+      if (seed === undefined) return own(ctx.agents.create({ sessionId, meta, ...settings }));
+      const data = await ctx.sessionData.create(sessionId, meta, { seed, inheritedEventCount });
+      return own(ctx.agents.createFromData(data, settings));
+    },
     resume: (sessionId = id, options = {}) => own(ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: selection, ...options })),
     async retire(owner) { owners.delete(owner); await owner.dispose(); },
     async seed(sessionId, seed, meta = {}) {

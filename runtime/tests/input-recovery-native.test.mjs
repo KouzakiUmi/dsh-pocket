@@ -1,4 +1,4 @@
-// Actual 0.3 services and Agent factory; only the remote model is a deterministic adapter.
+// Actual 0.4 services and Agent factory; only the remote model is a deterministic adapter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -345,11 +345,11 @@ test('a fork clears inherited claims while preserving the inherited pending queu
   assert.ok(cut > 0);
   const prefix = events.slice(0, cut);
   const repaired = [...prefix, ...interruptedTurnClosers(prefix)];
-  const handle = await f.ctx.agents.create({
-    sessionId: 'fork-with-unadmitted-parent',
+  const data = await f.ctx.sessionData.create('fork-with-unadmitted-parent', { isSeeded: true }, {
     seed: buildForkSeed(repaired, SessionSeq(repaired.length - 1)),
-    inheritedEventCount: SessionLogOffset(repaired.length), meta: { isSeeded: true }, agentOptions,
+    inheritedEventCount: SessionLogOffset(repaired.length),
   });
+  const handle = await f.ctx.agents.createFromData(data, { agentOptions });
   assert.deepEqual(handle.agent.inbox.nextTurn, [queued]);
   const fresh = message('child-owned');
   handle.agent.followup(fresh);

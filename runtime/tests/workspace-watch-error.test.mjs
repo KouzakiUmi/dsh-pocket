@@ -31,7 +31,7 @@ async function fixture(t, { uncancellableStat = false, setupError } = {}) {
     return stat(target, uncancellableStat ? new AbortController().signal : signal);
   });
   const files = new WorkspaceFiles(ctx, WorkspaceFiles.Config({}));
-  iterator = files.changes({ workspaceRoot: root }, 'file.txt', control.signal);
+  iterator = files.changes({ roots: [{ host: { kind: 'local' }, rootDir: root }] }, { path: join(root, 'file.txt') }, control.signal);
   return { iterator, control, ctx, entered, release, stopped,
     hold: () => { held = true; }, emit: error => emit(error), unwatches: () => unwatches };
 }
