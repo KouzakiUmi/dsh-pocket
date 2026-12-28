@@ -1508,16 +1508,19 @@ class NativeChatDeviceTest {
                 node("composer-candidates").assertIsDisplayed()
                 checkNotNull(device.wait(Until.findObject(By.descStartsWith("/rev")), 5_000L))
                 val (socket, stream) = take(host.streams)
-                val previous = host.calls.count { it.optString("op") == "commands" }
+                fun reads() = host.calls.count { it.optString("op") == "commands" && it.optString("key") == host.key }
+                val previous = reads()
                 host.commands = JSONArray().put(JSONObject().put("name", "review"))
                 val changed = JSONObject().put("op", "events").put("key", host.key)
                     .put("events", JSONArray().put(JSONObject().put("type", "commands.changed")))
                 assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", stream)
                     .put("value", changed).toString()))
 
+                // Pump Compose frames through both the watch callback and AndroidView update.
+                // Blocking here in UiDevice.wait can leave the old row on screen for the whole timeout.
+                compose.waitUntil(10_000) { reads() > previous }
+                compose.waitUntil(10_000) { device.hasObject(By.descStartsWith("/review")) }
                 // The replacement is visible and would be executable, but was never selected.
-                checkNotNull(device.wait(Until.findObject(By.descStartsWith("/review")), 10_000L))
-                assertTrue(host.calls.count { it.optString("op") == "commands" } > previous)
                 enabledNode("composer-primary").performClick()
                 node("agent-command-error").assertIsDisplayed()
                 node("composer-field").assert(SemanticsMatcher.expectValue(
