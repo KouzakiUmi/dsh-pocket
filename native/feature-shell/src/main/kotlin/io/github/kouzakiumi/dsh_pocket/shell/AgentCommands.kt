@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -10,6 +9,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.key.KeyEvent
 import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
+import io.github.kouzakiumi.dsh_pocket.agent.AgentCommandKind
 import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
 import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
 import io.github.kouzakiumi.dsh_pocket.agent.hasContextInfo
@@ -59,8 +59,11 @@ private fun face(name: String, s: L10n): Face? =
     }
 
 /** Agent commands come from the attachment, never commands/list or skills/list of the selected DSH chat. */
-internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?): List<ComposerCommand> {
+internal fun agentCommands(
+    s: L10n, chat: AgentChat, backend: AgentBackendInfo?, terminalSupported: Boolean = true,
+): List<ComposerCommand> {
     val caps = chat.capabilities
+    val source = backend?.takeIf { it.id == chat.backendId }
     val acp = chat.backendId.startsWith("acp:")
     val mode = when (chat.backendId) {
         "codex" -> "approvals"
@@ -77,23 +80,24 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
         if (caps.init) add("init")
         add("status")
         add("resume")
-        if (caps.login || backend?.offerSignIn == true) add("login")
-        if (backend?.hasSharedChannels == true) add("channel")
-        add("terminal")
+        if (caps.login || source?.offerSignIn == true) add("login")
+        if (source?.hasSharedChannels == true) add("channel")
+        if (terminalSupported) add("terminal")
         add("settings")
     }
     val vendor = caps.commands.filter { command ->
         command.name.isNotBlank() && command.name.none { it.isWhitespace() || it.isISOControl() || it == '/' }
-    }.distinctBy { it.name }
+    }.distinctBy { it.name.lowercase() }
     return buildList {
         for (name in own) {
-            if (acp && name != "model" && name != mode && vendor.any { it.name == name }) continue
+            if (acp && name != "model" && name != mode && vendor.any { it.name.equals(name, true) }) continue
             val label = face(name, s) ?: continue
             add(ComposerCommand(name, label.title, label.detail, app = true, group = s.agentSlashGroupApp, glyph = label.glyph))
         }
         for (command in vendor) {
-            val name = command.name
-            if (if (acp) name == "model" || name == "mode" else name in own) continue
+            val name = command.name.lowercase()
+            if (name == "model" || name == "terminal" && !terminalSupported ||
+                (if (acp) name == "mode" else name in own)) continue
             val opens = !acp && when (name) {
                 "cost", "usage" -> chat.hasUsageInfo
                 "agents", "mcp" -> true
@@ -104,10 +108,40 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
             val detail = command.description.orEmpty().trim()
             val localized = detail.isEmpty() || !s.locale.tag.startsWith("en") && detail.none { it in '㐀'..'鿿' }
             val hint = command.argumentHint?.trim()?.takeIf { !opens && it.isNotEmpty() }
-            add(ComposerCommand(name, label?.title ?: name, if (localized && label != null) label.detail else detail,
-                hint, app = opens, group = backend?.label ?: chat.backendId, glyph = label?.glyph))
+            val wire = if (opens) name else command.name
+            add(ComposerCommand(wire, label?.title ?: wire, if (localized && label != null) label.detail else detail,
+                hint, app = opens, group = source?.label ?: chat.backendId, glyph = label?.glyph))
         }
     }
+}
+
+/** Only an exact wire name can authorize a submission. Localized labels and fuzzy results are display aids. */
+internal fun agentCommandKind(commands: List<ComposerCommand>, name: String): AgentCommandKind {
+    val match = commands.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    if (match != null) return when {
+        match.app -> AgentCommandKind.App
+        match.hint != null -> AgentCommandKind.Argument
+        else -> AgentCommandKind.Vendor
+    }
+    return when (name.lowercase()) {
+        "clear" -> AgentCommandKind.App
+        "mode", "permissions", "approvals" -> if (commands.any {
+                it.app && it.name in setOf("mode", "permissions", "approvals")
+            }) AgentCommandKind.App else AgentCommandKind.Unsupported
+        "new", "model", "context", "usage", "cost", "agents", "mcp", "compact", "goal", "init",
+        "status", "resume", "login", "terminal", "channel", "settings" -> AgentCommandKind.Unsupported
+        else -> AgentCommandKind.Unknown
+    }
+}
+
+/** Keep aliases out of the default menu but show their exact local action when typed. */
+internal fun withAgentAlias(s: L10n, commands: List<ComposerCommand>, query: String): List<ComposerCommand> {
+    val alias = query.lowercase()
+    if (alias !in setOf("clear", "permissions", "mode", "approvals") ||
+        commands.any { it.name.equals(alias, true) } || agentCommandKind(commands, alias) != AgentCommandKind.App) return commands
+    val label = face(alias, s) ?: return commands
+    return commands + ComposerCommand(alias, label.title, label.detail, app = true, group = s.agentSlashGroupApp,
+        glyph = label.glyph)
 }
 
 /** A fresh picker belongs to the current login and visit, even when the Agent is embedded in Home. */
@@ -130,10 +164,16 @@ internal class AgentCommandPalette(
     private val active: () -> Boolean,
 ) : AgentPalette {
     private val picker = ComposerPicker()
+    override fun resolve(chat: AgentChat, backend: AgentBackendInfo?, name: String): AgentCommandKind {
+        if (!active()) return AgentCommandKind.Unsupported
+        return agentCommandKind(agentCommands(strings, chat, backend, terminal.available), name)
+    }
     override fun key(event: KeyEvent) = picker.key(event)
     override fun pick() = picker.pick()
     override fun destination(chat: AgentChat, name: String, current: () -> Boolean) {
-        if (name == "terminal" && active() && current()) terminal.open(chat.cwd, { active() && current() })
+        if (name == "terminal" && terminal.available && active() && current()) {
+            terminal.open(chat.cwd, { active() && current() })
+        }
     }
 
     @Composable
@@ -141,16 +181,20 @@ internal class AgentCommandPalette(
         chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
         current: () -> Boolean, run: (String, Boolean) -> Unit,
     ) {
-        val commands = remember(chat.backendId, chat.key, chat.capabilities, chat.hasContextInfo, chat.hasUsageInfo, backend) {
-            agentCommands(strings, chat, backend)
+        val terminalSupported = terminal.available
+        val catalog = remember(chat.backendId, chat.key, chat.capabilities, chat.hasContextInfo,
+            chat.hasUsageInfo, backend, terminalSupported) {
+            agentCommands(strings, chat, backend, terminalSupported)
         }
-        ComposerCandidates(picker, model, null, field, strings, query, commands, true,
-            agentCurrent = { active() && current() }) { name ->
-            val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
-            if (command.app && name == "terminal") {
-                field.clearText()
-                destination(chat, name, current)
-            } else run(name, command.app)
+        val commands = withAgentAlias(strings, catalog, query)
+        // Identical rows in the next session must not inherit a pending click or keyboard selection.
+        androidx.compose.runtime.key(field, chat.draftKey, chat.activity.attachment, chat.activity.inputTurn, chat.activity.visit, commands) {
+            val listing = rememberCoroutineScope()
+            ComposerCandidates(picker, model, null, field, strings, query, commands, true,
+                agentCurrent = { listing.isActive && active() && current() }) { name ->
+                val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
+                run(name, command.app)
+            }
         }
     }
 }

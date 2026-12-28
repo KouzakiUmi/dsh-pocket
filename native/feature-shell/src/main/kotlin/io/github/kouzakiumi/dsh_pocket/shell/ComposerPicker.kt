@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.kouzakiumi.dsh_pocket.chat.NativeComposerPalette
 import io.github.kouzakiumi.dsh_pocket.chat.slashCompletion
+import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
+import io.github.kouzakiumi.dsh_pocket.agent.AgentCommandKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBundledFontLoader
 import io.github.kouzakiumi.dsh_pocket.core.design.FontResolver
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -33,10 +35,32 @@ internal class ComposerPicker {
 
 private val revisions = AtomicInteger()
 
+/** Filter by the text before the caret. An argument hint only describes an empty first line. */
+internal data class AgentPickerInput(val text: String, val caret: Int) {
+    fun query(): String? {
+        if (caret !in 0..text.length) return null
+        val before = slashQuery(text.substring(0, caret)) ?: return null
+        val tail = before.dropWhile { !it.isWhitespace() }
+        if (tail.isEmpty()) return before
+        if (tail.isNotBlank() || text.substring(caret).isNotBlank() || '\n' in text || '\r' in text) return null
+        return before
+    }
+}
+
+internal fun agentCommandMatches(commands: List<ComposerCommand>, token: String): List<ComposerCommand> {
+    // Exact names always win over prefix matches (e.g. /review vs /review-pr).
+    val exact = commands.firstOrNull { it.name.equals(token, true) }
+    if (exact != null) return listOf(exact) + matchingCommands(commands, token).filterNot { it === exact }
+    // An unavailable command or an alias must not run a similarly named CLI command.
+    if (agentCommandKind(commands, token) != AgentCommandKind.Unknown) return emptyList()
+    return matchingCommands(commands, token)
+}
+
 /** The native palette dispatches an index including group headings. Reject taps from a retired listing. */
 @Composable
 internal fun PaletteView(
-    rows: List<Pair<Map<String, Any?>, Candidate?>>, dismiss: () -> Unit, choose: (Candidate, Boolean) -> Unit,
+    rows: List<Pair<Map<String, Any?>, Candidate?>>, dismiss: () -> Unit, input: AgentPickerInput? = null,
+    choose: (Candidate, Boolean) -> Unit,
 ) {
     androidx.activity.compose.BackHandler(onBack = dismiss)
     val colors = MaterialTheme.colorScheme
@@ -44,7 +68,7 @@ internal fun PaletteView(
     val icons = remember(assets) {
         runCatching { DshBundledFontLoader.loadBundledTypeface(assets, FontResolver.FAMILY_DSH_ICONS) }.getOrDefault(Typeface.DEFAULT)
     }
-    val revision = remember(rows, colors) { revisions.incrementAndGet() }
+    val revision = remember(rows, colors, input) { revisions.incrementAndGet() }
     val current by rememberUpdatedState(choose)
     var height by remember { mutableStateOf(52.dp) }
     val dispatch by rememberUpdatedState<(String, Map<String, Any>) -> Unit> { action, data ->
@@ -84,8 +108,16 @@ internal fun ComposerCandidates(
     // An external Agent never resolves mentions or files through a DSH conversation.
     val q = if (agentCurrent != null || !field.selection.collapsed || !carrier.supportsReferences()) null
         else referenceQuery(field.text.toString(), field.selection.end)
-    val command = if (q == null) slash else null
-    var dismissed by remember(q?.start, command) { mutableStateOf(false) }
+    val agentInput = if (agentCurrent == null) null else {
+        if (!field.selection.collapsed || slash == null) return
+        AgentPickerInput(field.text.toString(), field.selection.end)
+    }
+    val command = when {
+        agentInput != null -> agentInput.query()
+        q == null -> slash
+        else -> null
+    }
+    var dismissed by remember(q?.start, command, agentInput) { mutableStateOf(false) }
     if ((q == null && command == null) || dismissed) return
     val listing = if (q != null) {
         val source = remember(carrier, chat) { ReferenceSource(carrier, chat?.id, prefs) }
@@ -104,12 +136,15 @@ internal fun ComposerCandidates(
         val input = command.orEmpty()
         val token = input.takeWhile { !it.isWhitespace() }
         if (token != input) {
-            val exact = resolveCommand(commands, input)?.takeIf { it.hint != null } ?: return
+            val match = if (agentInput != null) commands.firstOrNull { it.name.equals(token, true) }
+                else resolveCommand(commands, input)
+            val exact = match?.takeIf { it.hint != null } ?: return
             PaletteView(listOf(mapOf("kind" to "hint", "title" to exact.title,
                 "detail" to (exact.hint?.takeIf(String::isNotBlank) ?: exact.description)) to null), dismiss = { dismissed = true }) { _, _ -> }
             return
         }
-        matchingCommands(commands, input).groupBy { it.group ?: s.activitySlashCommands }.map { (group, rows) ->
+        val matches = if (agentInput == null) matchingCommands(commands, input) else agentCommandMatches(commands, input)
+        matches.groupBy { it.group ?: s.activitySlashCommands }.map { (group, rows) ->
             CandidateSection(group, rows.map {
                 Candidate("cmd:" + it.name, ReferenceKind.Command, "/" + it.name, it.name,
                     listOf(it.title.takeUnless { label -> label == it.name }, it.description)
@@ -118,12 +153,15 @@ internal fun ComposerCandidates(
         }
     }
     val choices = listing.orEmpty().flatMap { it.items }
-    var index by remember(q, command, choices) { mutableIntStateOf(if (q?.text == "" || choices.isEmpty()) -1 else 0) }
+    var index by remember(q, command, choices, agentInput) {
+        mutableIntStateOf(if (q?.text == "" || choices.isEmpty() || agentInput != null && command == "") -1 else 0)
+    }
     val active = choices.getOrNull(index)
     fun choose(item: Candidate, drill: Boolean) {
-        if (!model.owns(carrier) || !choices.contains(item)) return
+        if (dismissed || !jobs.isActive || !model.owns(carrier) || item !in choices) return
         if (agentCurrent != null) {
-            if (!agentCurrent()) return
+            if (!agentCurrent() || agentInput == null || !field.selection.collapsed || agentInput.caret != field.selection.end ||
+                field.text.toString() != agentInput.text) return
         } else if (model.selection !== chat) return
         if (q != null) {
             if (!field.selection.collapsed || referenceQuery(field.text.toString(), field.selection.end) != q) return
@@ -143,6 +181,11 @@ internal fun ComposerCandidates(
             }
         } else {
             val c = commands.firstOrNull { it.name == item.wire } ?: return
+            if (agentInput != null) {
+                // The Agent editor owns suffix preservation, argument insertion, focus and dispatch.
+                run(c.name)
+                return
+            }
             val text = field.text.toString()
             if (text.trimStart() != "/" + command) return
             if (c.hint != null || c.skill) {
@@ -157,6 +200,8 @@ internal fun ComposerCandidates(
             choices.isEmpty() -> false
             event.key == Key.DirectionDown -> { index = (index + 1) % choices.size; true }
             event.key == Key.DirectionUp -> { index = if (index <= 0) choices.lastIndex else index - 1; true }
+            agentInput != null && active == null && command == "" &&
+                (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed -> true
             active == null || event.nativeKeyEvent.repeatCount != 0 || event.isShiftPressed -> false
             event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter -> {
                 choose(active, event.key == Key.Tab); true
@@ -166,9 +211,13 @@ internal fun ComposerCandidates(
     }
     val pick by rememberUpdatedState<() -> Boolean> {
         when {
+            agentInput != null -> {
+                val unchanged = !dismissed && agentInput.text == field.text.toString() &&
+                    field.selection.collapsed && agentInput.caret == field.selection.end
+                if (unchanged && active != null) choose(active, false)
+                unchanged && (active != null || command == "")
+            }
             field.composition != null -> false
-            agentCurrent != null && !command.isNullOrEmpty() && choices.isNotEmpty() &&
-                field.text.toString().trimStart() == "/" + command -> { choose(choices.first(), false); true }
             active == null || q == null || q.text.isEmpty() -> false
             else -> { choose(active, false); true }
         }
@@ -204,5 +253,5 @@ internal fun ComposerCandidates(
             }
         }
     }
-    PaletteView(rows, { dismissed = true }, ::choose)
+    PaletteView(rows, { dismissed = true }, agentInput, ::choose)
 }

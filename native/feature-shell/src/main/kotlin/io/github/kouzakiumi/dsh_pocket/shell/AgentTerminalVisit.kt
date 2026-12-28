@@ -39,10 +39,11 @@ internal class AgentTerminalVisit(
     private var denied by mutableStateOf<Boolean?>(null)
     private var request: Any? = null
     val showing get() = target != null
+    val available get() = carrier.canRequestAgentTerminal()
 
     val loginAction: ((String, () -> Boolean) -> Unit)?
-        get() = if (!carrier.canRequestAgentTerminal()) null else ({ command, valid ->
-            if (carrier.canRequestAgentTerminal()) open("", valid, command)
+        get() = if (!available) null else ({ command, valid ->
+            if (available) open("", valid, command)
         })
 
     fun open(folder: String, valid: () -> Boolean, command: String? = null) {
