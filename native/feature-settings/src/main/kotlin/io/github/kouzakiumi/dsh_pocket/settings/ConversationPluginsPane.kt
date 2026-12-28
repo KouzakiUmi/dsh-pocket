@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -356,13 +355,13 @@ private fun PaneChip(
     val feedback = LocalHapticFeedback.current
     CompositionLocalProvider(LocalContentColor provides if (selected) colors.onSurface else colors.onSurfaceVariant) {
         Row(
-            Modifier.testTag("pane-$id").clip(CircleShape)
+            Modifier.testTag("pane-$id").clip(DshThemeTokens.style.pillShape(36f))
                 .background(colors.onSurface.copy(alpha = if (selected) .10f else .04f))
-                .selectable(selected, role = Role.Button) {
+                .selectable(selected, role = Role.Tab) {
                     feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     select(id)
                 }
-                .heightIn(min = 32.dp).padding(horizontal = 10.dp),
+                .heightIn(min = 36.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {

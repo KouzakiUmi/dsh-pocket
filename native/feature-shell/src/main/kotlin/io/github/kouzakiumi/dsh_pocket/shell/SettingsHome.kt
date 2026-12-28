@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -190,7 +189,7 @@ internal fun SettingsHome(
                 Surface(
                     onClick = { navigate(ShellPage.Search) },
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("settings-search"),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = DshThemeTokens.style.pillShape(48f),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
