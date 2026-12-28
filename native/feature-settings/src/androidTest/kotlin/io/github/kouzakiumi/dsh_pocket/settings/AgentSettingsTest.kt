@@ -223,7 +223,8 @@ class AgentSettingsTest {
         rule.onNodeWithTag("switcher-dsh").assertDoesNotExist()
         val dsh = rule.onNodeWithTag("switcher-agent-acp:dsh").assertIsNotEnabled().assertIsSelected()
         val codex = rule.onNodeWithTag("switcher-agent-codex")
-        rule.onNodeWithTag("switcher-retry").performScrollTo().performClick()
+        rule.onNodeWithTag("switcher-retry").assert(hasText(strings.agentBackendDetectFailed))
+            .assert(!hasText(strings.commonRetry)).performScrollTo().performClick()
         rule.onNodeWithTag("switcher-detecting").assertExists()
         dsh.assertIsNotEnabled()
         rule.runOnIdle { loading = false }

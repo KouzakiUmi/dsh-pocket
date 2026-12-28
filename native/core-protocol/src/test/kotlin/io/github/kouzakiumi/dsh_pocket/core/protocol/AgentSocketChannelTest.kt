@@ -102,6 +102,38 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun startupErrorsSurviveBothEnvelopesOnlyForExplicitReads(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        var reads = 0
+        try {
+            carrier.callHandler = { _, _, _ ->
+                when (++reads) {
+                    1 -> DshRpcResult.Error(DshRemoteException("gateway/invocation-unavailable", "starting"))
+                    2 -> DshRpcResult.Ok(agentReply(errorCode = "not-ready"))
+                    else -> DshRpcResult.Ok(agentReply(result = JsonPrimitive("ready")))
+                }
+            }
+            val result = readWhenReady({ true }) { channel.request("list", JsonObject(emptyMap())) }
+            assertEquals(JsonPrimitive("ready"), result)
+            assertEquals(3, reads)
+            carrier.callHandler = { _, _, _ -> DshRpcResult.Error(DshRemoteException("unauthorized", "denied")) }
+            val denied = runCatching {
+                readWhenReady({ true }) { channel.request("capabilities", keyResult("s")) }
+            }.exceptionOrNull()
+            assertEquals("unauthorized", (denied as DshRemoteException).code)
+            assertEquals(4, carrier.calls.size)
+            carrier.callHandler = { _, _, _ ->
+                DshRpcResult.Error(DshRemoteException("gateway/invocation-unavailable", "unavailable"))
+            }
+            val write = runCatching { channel.request("mode", keyResult("s")) }.exceptionOrNull()
+            assertEquals("agent-backends/unsupported", (write as DshRemoteException).code)
+            assertEquals(5, carrier.calls.size)
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun attachReturnsSnapshotAndBuffersPushes(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }

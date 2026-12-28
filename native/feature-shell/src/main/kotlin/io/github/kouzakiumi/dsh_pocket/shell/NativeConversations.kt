@@ -1694,6 +1694,7 @@ private fun ChatListContent(
         // A drawer tap is an explicit in-place switch. Cached sign-in hints may be stale.
         val carrier = model.carrier
         val agentSocket = model.agentCarrier
+        val directory = model.agentDirectory
         val engineChoice = view.engine.selected.takeIf { agentSocket != null }
         val agentVisit = view.engine.visit
         val embeddedStore: EmbeddedAgentStore = viewModel { EmbeddedAgentStore() }
@@ -1705,35 +1706,45 @@ private fun ChatListContent(
             }
         }
         fun selectEngine(id: String?) {
-            if (carrier == null || (id != null && agentSocket == null)) return
+            if (carrier == null || model.connecting || model.agentDirectory !== directory ||
+                !model.owns(carrier) || model.chatView !== view || model.agentCarrier !== agentSocket) return
+            if (id != null) {
+                if (agentSocket == null) return
+                val verified = directory?.snapshot(strings.locale.tag)?.backends?.singleOrNull { it.id == id }
+                val disabled = model.disabledAgents
+                if (verified == null || !verified.installed || verified.unchecked || verified.stale ||
+                    disabled == null || id in disabled) {
+                    // A persisted row is a hint. Resolve disabled or missing engines in the live picker.
+                    pickingEngine = true
+                    return
+                }
+            }
             if (view.engine.select(id) {
                     model.owns(carrier) && model.chatView === view && model.agentCarrier === agentSocket
                 }) closePanels()
         }
         val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
-        var liveAgentSessions by remember(carrier) {
+        var liveAgentSessions by remember(directory, strings.locale.tag) {
             mutableStateOf(emptyList<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>())
         }
-        LaunchedEffect(agentSocket, engineDrawerShown, carrier) {
-            if (agentSocket == null || !engineDrawerShown || carrier == null) {
+        LaunchedEffect(directory, engineDrawerShown, strings.locale.tag, model.connecting) {
+            if (agentSocket == null || directory == null || !engineDrawerShown || carrier == null || model.connecting) {
                 liveAgentSessions = emptyList()
                 return@LaunchedEffect
             }
             model.refreshKnownAgents(carrier)
-            while (true) {
-                val channel = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel(agentSocket)
+            while (model.agentDirectory === directory && model.owns(carrier) && model.agentCarrier === agentSocket &&
+                agentSocket.allowsEndpoint("agentBackends/call")) {
                 try {
-                    if (agentSocket.allowsEndpoint("agentBackends/call")) {
-                        val snapshot = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations(channel)
-                            .list(strings.locale.tag, refresh = false)
-                        if (model.owns(carrier) && model.agentCarrier === agentSocket) liveAgentSessions = snapshot.live
-                    }
+                    val snapshot = directory.list(strings.locale.tag)
+                    model.rememberAgents(carrier, agentSocket, snapshot.backends)
+                    liveAgentSessions = snapshot.live
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    // Cached known agents keep the switcher usable while a live read fails.
-                } finally {
-                    channel.close()
+                    // A failed bounded read must not become an endless retry loop.
+                    liveAgentSessions = emptyList()
+                    return@LaunchedEffect
                 }
                 kotlinx.coroutines.delay(4_000L)
             }

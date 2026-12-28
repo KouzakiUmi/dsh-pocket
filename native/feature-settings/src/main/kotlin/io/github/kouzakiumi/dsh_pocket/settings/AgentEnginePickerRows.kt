@@ -88,7 +88,7 @@ fun AgentEnginePickerRows(
         if (loading) DshSettingsRow(strings.agentBackendDetecting, Modifier.testTag("switcher-detecting"),
             leading = { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) })
         else if (failed) DshSettingsRow(strings.agentBackendDetectFailed, Modifier.testTag("switcher-retry"),
-            leading = { DshGlyph(0xe024) }, value = strings.commonRetry.takeIf { onRetry != null },
+            leading = { DshGlyph(0xe024) },
             enabled = enabled, onClick = onRetry?.let { action -> ({ if (scope.isActive && retry) action() }) })
         for (item in options.featured) key(item.id) {
             AgentPickerRow(strings, item, selected == item.id, installing[item.id], ready, onPick, onSettings)
