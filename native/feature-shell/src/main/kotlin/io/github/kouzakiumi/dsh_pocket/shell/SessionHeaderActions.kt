@@ -14,18 +14,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.headerAgents
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatInlineBridge
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.hive.HiveHostView
 import io.github.kouzakiumi.dsh_pocket.hive.roomSummaries
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -52,6 +57,26 @@ private fun HeaderKey(
 internal fun SessionHeaderAgents(
     model: ChatHostModel, chat: Conversation, s: L10n, onTeam: () -> Unit, onChildren: () -> Unit,
 ) {
+    // Bridge composer-level maintenance/safe-mode banners once per conversation; single writer
+    // for composerBanners, no extra subscriptions (ChatSessionComposerBanners subscribes once).
+    val bridge = LocalChatInlineBridge.current
+    val composerBanners: @Composable () -> Unit = remember(model, s) {
+        { ChatSessionComposerBanners(model, s) }
+    }
+    val currentBanners by rememberUpdatedState(composerBanners)
+    SideEffect {
+        if (bridge != null && bridge.composerBanners !== composerBanners) {
+            bridge.composerBanners = composerBanners
+        }
+    }
+    DisposableEffect(bridge) {
+        onDispose {
+            if (bridge != null && bridge.composerBanners === currentBanners.value) {
+                bridge.composerBanners = null
+            }
+        }
+    }
+
     val state = remember(chat, model.hostSessions) { headerAgents(chat.id, model.hostSessions) }
     if (!state.team && state.children == 0) return
     val n = state.children.toLong()
@@ -65,6 +90,128 @@ internal fun SessionHeaderAgents(
         if (model.selection === chat && headerAgents(chat.id, model.hostSessions) == state) {
             if (state.team) onTeam() else onChildren()
         }
+    }
+}
+
+/**
+ * Flutter chat composer banner slots for SafeModeBanner and RootMaintenanceBanner
+ * (chat_screen.dart:2414-2416). Rendered above the composer via ChatInlineBridge.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatSessionComposerBanners(model: ChatHostModel, strings: L10n) {
+    val host = model.engine ?: return
+    var report by remember(host) { mutableStateOf<EngineReport?>(null) }
+    var busy by remember(host) { mutableStateOf(false) }
+    var failed by remember(host) { mutableStateOf(false) }
+    var dirty by remember(host) { mutableStateOf(true) }
+    var repair by remember(host) { mutableStateOf<EngineRecovery?>(null) }
+    var leaveMaintenance by remember(host) { mutableStateOf<Boolean?>(null) }
+    var askLeaveSafe by remember(host) { mutableStateOf(false) }
+
+    DisposableEffect(host) {
+        val unsubscribe = host.observe { dirty = true }
+        onDispose { unsubscribe() }
+    }
+    LaunchedEffect(host, dirty, busy) {
+        if (!dirty || busy) return@LaunchedEffect
+        dirty = false
+        val next = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() }
+        if (next != null) report = next
+    }
+    LaunchedEffect(host, repair, leaveMaintenance) {
+        val request = repair
+        val restartMaintenance = leaveMaintenance
+        if (request == null && restartMaintenance == null) return@LaunchedEffect
+        val expected = report
+        repair = null
+        leaveMaintenance = null
+        if (expected == null) return@LaunchedEffect
+        busy = true
+        failed = false
+        try {
+            withContext(Dispatchers.IO) {
+                if (restartMaintenance != null && host is RootMaintenanceHost) {
+                    val released = host.leaveMaintenance(expected)
+                    if (restartMaintenance && EngineAction.START in released.actions()) {
+                        host.perform(EngineAction.START, released)
+                    }
+                } else if (request != null && host is EngineRecoveryHost) {
+                    host.recover(expected, request)
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            busy = false
+            dirty = true
+        }
+    }
+
+    val snap = report ?: return
+    val safeActive = snap.safe && snap.phase !in setOf("notInstalled", "installing")
+    val maintenanceHost = host as? RootMaintenanceHost
+    val maintenanceActive = maintenanceHost != null && snap.maintenance
+    if (!safeActive && !maintenanceActive) return
+
+    val colors = DshThemeTokens.colors
+    val foreground = colors.onWarningContainer
+    Column(verticalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
+        if (safeActive) {
+            val subtitle = when (snap.phase) {
+                "starting" -> strings.phoneEngineStartingSafeEllipsis
+                "running" -> strings.phoneSafeBannerRunningHint
+                "error" -> strings.phoneSafeBannerFailedHint
+                else -> strings.phoneSafeBannerStoppedHint
+            }
+            val leaveRequest = SafeRepair.Profile(false)
+            val canLeave = host is EngineRecoveryHost && !snap.maintenance && snap.allows(leaveRequest)
+            Surface(
+                Modifier.fillMaxWidth().testTag("safe-mode-banner")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.warningContainer,
+                contentColor = foreground,
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Column(Modifier.padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 6.dp)) {
+                    Text(strings.phoneSafeBannerTitle, style = MaterialTheme.typography.titleSmall, color = foreground)
+                    Spacer(Modifier.height(2.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = foreground)
+                    if (failed) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(strings.commonFailedTryAgain, style = MaterialTheme.typography.bodySmall, color = foreground)
+                    }
+                    if (canLeave) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(
+                                onClick = { askLeaveSafe = true },
+                                enabled = !busy,
+                                colors = ButtonDefaults.textButtonColors(contentColor = foreground),
+                                modifier = Modifier.testTag("safe-mode-leave"),
+                            ) { Text(strings.phoneFailureStartNormal) }
+                        }
+                    }
+                }
+            }
+        }
+        if (maintenanceHost != null && maintenanceActive) {
+            RootMaintenanceBanner(maintenanceHost, strings, busy, failed) { restart ->
+                if (!busy) leaveMaintenance = restart
+            }
+        }
+    }
+    if (askLeaveSafe && safeActive) {
+        SafeRepairDialog(
+            strings,
+            SafeRepair.Profile(false),
+            dismiss = { askLeaveSafe = false },
+            confirm = { request ->
+                askLeaveSafe = false
+                if (!busy) repair = request
+            },
+        )
     }
 }
 

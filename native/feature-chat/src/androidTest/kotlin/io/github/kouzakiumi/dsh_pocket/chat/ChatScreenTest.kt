@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +13,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -16,6 +22,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -59,6 +66,7 @@ import java.io.Closeable
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -620,8 +628,9 @@ class ChatScreenTest {
         assertEquals(1, retried)
         assertEquals(1, addAttachmentCalls)
 
-        // While disconnected, approval card is displayed above composer but non-interactive.
-        rule.onNodeWithTag(ChatScreenTags.RequestsContainer).assertIsDisplayed()
+        // While disconnected, orphan approval is inline in the timeline above composer, not a bottom stack.
+        rule.onNodeWithTag(ChatScreenTags.RequestsContainer).assertDoesNotExist()
+        rule.onNodeWithTag("chat-inline-request").assertIsDisplayed()
         rule.onNodeWithTag("chat_request_approval_card").assertIsDisplayed()
         rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
 
@@ -689,5 +698,131 @@ class ChatScreenTest {
         screenState = screenState.copy(pendingRequests = emptyList())
         rule.waitForIdle()
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun chromeOverlaysTimelineAndStatusBannerSitsAboveComposer() {
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = ChatScreenState(
+                        sessionKey = "chrome",
+                        title = "Overlap",
+                        connection = ChatConnectionState.Disconnected,
+                        items = listOf(UserChatItem(seq = 1, time = 1L, text = "hello chrome", images = emptyList(), files = emptyList())),
+                    ),
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(onSend = {}, onRetry = {}),
+                )
+            }
+        }
+        val timelineBox = rule.onNodeWithTag(TIMELINE_TAG).fetchSemanticsNode().boundsInRoot
+        val barBox = rule.onNodeWithTag(ChatScreenTags.TopBar).fetchSemanticsNode().boundsInRoot
+        val bannerBox = rule.onNodeWithTag(ChatScreenTags.StatusBanner).fetchSemanticsNode().boundsInRoot
+        val composerBox = rule.onNodeWithTag(ChatComposerTags.Field).fetchSemanticsNode().boundsInRoot
+        // Timeline viewport runs under the floating header and down behind the composer.
+        assertTrue("timeline top ${timelineBox.top} should reach above header bottom ${barBox.bottom}", timelineBox.top < barBox.bottom)
+        assertTrue("timeline bottom ${timelineBox.bottom} should reach below composer top ${composerBox.top}", timelineBox.bottom > composerBox.top)
+        assertTrue("status banner should sit above composer", bannerBox.bottom <= composerBox.top)
+        assertTrue("status banner should sit below top bar", bannerBox.top >= barBox.bottom)
+    }
+
+    @Test
+    fun inlineApprovalsAttachToToolOrRenderOnceAsOrphanAndQueueBridgeShowsBubbles() {
+        val attachedRequest = ApprovalRequest(eventId = "ap-att", sessionId = "s", toolName = "bash")
+        val attachedTicket = pending("s", "ap-att", ApprovalRequestedEvent(attachedRequest))
+        val orphanTicket = pending("s", "ap-orphan", ApprovalRequestedEvent(ApprovalRequest("ap-orphan", "s", "bash")))
+        val tool = ToolChatItem(
+            callId = "t-att", name = "bash", arguments = "{}", status = ToolStatus.AWAITING_APPROVAL,
+            pendingApproval = attachedRequest,
+        )
+        var lastSent: String? = null
+        val handlers = ChatPendingPromptHandlers(
+            onSendNow = { lastSent = it }, onSteer = {}, onWithdraw = {}, onEditFailed = {},
+        )
+        var prompts by mutableStateOf(
+            listOf(
+                ChatPendingPrompt(
+                    key = "k1", promptId = "p1", text = "queued inline text", label = en.chatQueuedAfterTurn,
+                    canSendNow = true, sendNowLabel = en.chatSendNow, canWithdraw = true, withdrawLabel = en.chatWithdraw,
+                ),
+            ),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = ChatScreenState(
+                        sessionKey = "inline",
+                        title = "Inline",
+                        connection = ChatConnectionState.Connected,
+                        sessionReady = true,
+                        items = listOf(tool),
+                        pendingRequests = listOf(attachedTicket, orphanTicket),
+                    ),
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(
+                        onSend = {},
+                        queuedPrompts = {
+                            val bridge = LocalChatInlineBridge.current
+                            val current = prompts
+                            SideEffect {
+                                if (bridge != null && bridge.pendingPrompts != current) bridge.pendingPrompts = current
+                                if (bridge != null && bridge.pendingHandlers !== handlers) bridge.pendingHandlers = handlers
+                            }
+                        },
+                    ),
+                )
+            }
+        }
+
+        // Exactly two cards (attached + orphan), no bottom 280dp stack, no duplication.
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chat_request_approval_card").fetchSemanticsNodes().size == 2
+        }
+        rule.onNodeWithTag(ChatScreenTags.RequestsContainer).assertDoesNotExist()
+        rule.onAllNodesWithTag("chat_request_approval_card").assertCountEquals(2)
+        rule.onNodeWithTag("chat-attached-approval").assertIsDisplayed()
+        rule.onNodeWithTag("chat-inline-request").assertIsDisplayed()
+        val toolNode = rule.onNodeWithTag("$TIMELINE_ITEM_TAG-${tool.key}").fetchSemanticsNode().boundsInRoot
+        val attachedNode = rule.onNodeWithTag("chat-attached-approval").fetchSemanticsNode().boundsInRoot
+        assertTrue("attached approval (${attachedNode.top}) renders below its tool row (${toolNode.top})", attachedNode.top >= toolNode.top)
+
+        // Inline queue bubble published via bridge renders at the timeline tail and handles actions.
+        rule.onNodeWithTag("chat-pending-bubble").assertIsDisplayed()
+        rule.onNodeWithText("queued inline text").assertIsDisplayed()
+        rule.onNodeWithText(en.chatQueuedAfterTurn).assertIsDisplayed()
+        rule.onNodeWithTag("chat-pending-send-now").performClick()
+        rule.runOnIdle { assertEquals("p1", lastSent) }
+
+        rule.runOnIdle { prompts = emptyList() }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chat-pending-bubble").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onNodeWithTag("chat-pending-bubble").assertDoesNotExist()
+    }
+
+    @Test
+    fun welcomeContentIsBiasedAboveCenter() {
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Box(Modifier.size(400.dp, 800.dp)) {
+                    ChatWelcomeContent(
+                        ready = true,
+                        onSuggestion = {},
+                        suggestions = emptyList(),
+                        tips = emptyList(),
+                        title = "Welcome heading",
+                        subtitle = "",
+                        hero = {},
+                    )
+                }
+            }
+        }
+        val container = rule.onNodeWithTag("chat-welcome").fetchSemanticsNode().boundsInRoot
+        val heading = rule.onNodeWithText("Welcome heading").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "welcome heading center ${heading.center.y} should be above container center ${container.center.y}",
+            heading.center.y < container.center.y,
+        )
     }
 }

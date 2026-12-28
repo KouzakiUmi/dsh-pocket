@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,8 +30,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopAgents
@@ -62,8 +66,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -116,6 +127,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Event callbacks owned by the integrator layer (no network, ViewModel, or Activity inside). */
 @Immutable
@@ -293,6 +305,7 @@ fun ChatScreen(
             derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
         }
         val sendVisualReply = callbacks.onVisualReply
+        val inlineBridge = remember { ChatInlineBridge() }
         val visualOwner = if ((sendVisualReply != null || !commandDraft) && LocalChatPreferences.current.visualReplies)
             state.answerableReply() else null
         var localQuote by remember { mutableStateOf(state.quote) }
@@ -407,6 +420,7 @@ fun ChatScreen(
 
         val colors = MaterialTheme.colorScheme
 
+        androidx.compose.runtime.CompositionLocalProvider(LocalChatInlineBridge provides inlineBridge) {
         ChatScreenContent(
             modifier = modifier
                 .fillMaxSize()
@@ -424,160 +438,235 @@ fun ChatScreen(
             onClose = { selectedChange = null },
         ) { narrow ->
             val viewport = currentChatViewport(narrow)
-            if (viewport.hideHeader) Spacer(Modifier.statusBarsPadding().padding(top = 8.dp))
-            else ChatTopBar(
-                onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
-                modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
-                compactModel = callbacks.compactHeaderModel,
-                state = state,
-                strings = strings,
-                onNavigateBack = callbacks.onNavigateBack,
-                onOpenDrawer = callbacks.onOpenDrawer,
-                onNewChat = callbacks.onNewChat,
-            )
-
-            if (banner != null) {
-                ChatStatusBanner(
-                    banner = banner,
+            val ld = LocalDensity.current
+            val statusBarTopPx = WindowInsets.statusBars.getTop(ld)
+            var topBarHeightPx by remember(state.sessionKey) {
+                mutableIntStateOf(statusBarTopPx + with(ld) { 68.dp.toPx() }.toInt())
+            }
+            var bottomHeightPx by remember(state.sessionKey) { mutableIntStateOf(0) }
+            val localDrafts = remember(state.sessionKey) { QuestionDraftStore() }
+            val draftStore = state.questionDrafts ?: localDrafts
+            LaunchedEffect(draftStore, state.pendingRequests) {
+                draftStore.retainOnly(state.pendingRequests)
+            }
+            val requestActions = if (currentCallbacks.showRequests) {
+                val holdAction = currentCallbacks.onHoldQuestion
+                val watchAction = currentCallbacks.onWatchQuestionTimeout
+                val claimWaitAction = currentCallbacks.onClaimQuestionWait
+                val allowAction = callbacks.onAllowForChat
+                ChatTimelineRequestActions(
+                    requests = state.pendingRequests,
+                    continued = state.continuedQuestions,
+                    enabled = state.canRespondRequests,
                     strings = strings,
-                    onAction = when (banner.action) {
-                        ChatBannerAction.SignIn -> callbacks.onSignInAgain
-                        ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
-                        ChatBannerAction.Retry -> callbacks.onRetry
-                        null -> null
+                    draftStore = draftStore,
+                    onQuestionEdit = { ticket -> currentCallbacks.onQuestionEdit(ticket) },
+                    onAllowForChat = if (allowAction != null) ({ ticket -> allowAction(ticket) }) else null,
+                    onRespond = { ticket, outcome -> currentCallbacks.onRespond(ticket, outcome) },
+                    onAnswerContinued = { question, answers -> currentCallbacks.onAnswerContinued(question, answers) },
+                    onHold = if (holdAction != null) ({ ticket -> holdAction(ticket) }) else null,
+                    watchTimeout = if (watchAction != null) ({ ticket, listener -> watchAction(ticket, listener) }) else null,
+                    claimWait = if (claimWaitAction != null) ({ ticket, listener -> claimWaitAction(ticket, listener) }) else null,
+                    busyResetToken = state.statusError,
+                )
+            } else null
+
+            val density = ld.density
+            val edgeFractions by remember(timelineState, density) {
+                derivedStateOf {
+                    val (before, after) = timelineState.listState.edgeDistances()
+                    (before / (24f * density)).coerceIn(0f, 1f) to (after / (24f * density)).coerceIn(0f, 1f)
+                }
+            }
+            val (topProgress, bottomProgress) = edgeFractions
+            val veiled = state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty()
+            val topInsetDp = with(ld) {
+                (if (viewport.hideHeader) statusBarTopPx else topBarHeightPx).toDp()
+            }
+            val topContentPadding = topInsetDp + DshSpace.sm
+            val bottomColumnHeightDp = with(ld) { bottomHeightPx.toDp() }
+            val gutter = DshThemeTokens.style.shapes.gutter.dp
+            val surfaces = DshThemeTokens.surfaces
+
+            // 1. Message list fills the whole frame (under floating header and composer).
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalVisualReplyImmediate provides (sendVisualReply != null),
+                LocalVisualRepair provides (sendVisualReply != null),
+            ) {
+                ChatTimeline(
+                    items = state.items,
+                    backgroundTasks = state.backgroundTasks,
+                    labels = timelineLabels.copy(turnAction = callbacks.turnAction),
+                    state = timelineState,
+                    historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
+                        ChatHistoryHeader(
+                            history = state.history,
+                            requested = requestedHistory,
+                            enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
+                            strings = strings,
+                            onLoadHistory = callbacks.onLoadHistory,
+                        )
+                    }) else null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .chatScrollEdges(timelineState),
+                    contentPadding = PaddingValues(
+                        start = gutter,
+                        end = gutter,
+                        top = topContentPadding,
+                        bottom = bottomColumnHeightDp + DshSpace.sm,
+                    ),
+                    onFork = callbacks.onFork,
+                    onEdit = callbacks.onEdit,
+                    onQuote = { text ->
+                        localQuote = text
+                        currentCallbacks.onQuote?.invoke(text)
                     },
-                    onDismiss = callbacks.onDismissError,
+                    onLink = callbacks.onLink,
+                    onImage = callbacks.onImage,
+                    onTool = callbacks.onTool,
+                    workspaceCwd = callbacks.workspaceCwd,
+                    onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
+                    onNotice = callbacks.onNotice,
+                    onFileChange = callbacks.onFileChange,
+                    onImageAttachment = callbacks.onImageAttachment,
+                    onFileAttachment = callbacks.onFileAttachment,
+                    loadImage = callbacks.loadImage,
+                    replyActions = callbacks.replyActions,
+                    replyMenu = if (signedOut) null else callbacks.replyMenu,
+                    reader = if (signedOut) null else callbacks.reader,
+                    turnFootnotes = callbacks.turnFootnotes,
+                    visualOwner = visualOwner,
+                    onVisualDraft = { answer ->
+                        val now = currentState
+                        if (attached.get() && visualOwner != null && visualOwner === now.answerableReply() &&
+                            state.sessionKey == now.sessionKey) {
+                            if (sendVisualReply != null) sendVisualReply(visualOwner, answer)
+                            else if (appliedRevision == now.draftRevision) appendVisualAnswer(draftState.text.toString(), answer)?.let {
+                                draftState.setTextAndPlaceCursorAtEnd(it)
+                            }
+                        }
+                    },
+                    requestActions = requestActions,
+                    pendingPrompts = inlineBridge.pendingPrompts,
+                    pendingHandlers = inlineBridge.pendingHandlers,
                 )
             }
-            if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        LocalVisualReplyImmediate provides (sendVisualReply != null),
-                        LocalVisualRepair provides (sendVisualReply != null),
-                    ) {
-                    ChatTimeline(
-                        items = state.items,
-                        backgroundTasks = state.backgroundTasks,
-                        labels = timelineLabels.copy(turnAction = callbacks.turnAction),
-                        state = timelineState,
-                        historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
-                            ChatHistoryHeader(
-                                history = state.history,
-                                requested = requestedHistory,
-                                enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
-                                strings = strings,
-                                onLoadHistory = callbacks.onLoadHistory,
-                            )
-                        }) else null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .chatScrollEdges(timelineState),
-                        contentPadding = PaddingValues(
-                            horizontal = DshThemeTokens.style.shapes.gutter.dp,
-                            vertical = DshSpace.md,
-                        ),
-                        onFork = callbacks.onFork,
-                        onEdit = callbacks.onEdit,
-                        onQuote = { text ->
-                            localQuote = text
-                            currentCallbacks.onQuote?.invoke(text)
-                        },
-                        onLink = callbacks.onLink,
-                        onImage = callbacks.onImage,
-                        onTool = callbacks.onTool,
-                        workspaceCwd = callbacks.workspaceCwd,
-                        onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
-                        onNotice = callbacks.onNotice,
-                        onFileChange = callbacks.onFileChange,
-                        onImageAttachment = callbacks.onImageAttachment,
-                        onFileAttachment = callbacks.onFileAttachment,
-                        loadImage = callbacks.loadImage,
-                        replyActions = callbacks.replyActions,
-                        replyMenu = if (signedOut) null else callbacks.replyMenu,
-                        reader = if (signedOut) null else callbacks.reader,
-                        turnFootnotes = callbacks.turnFootnotes,
-                        visualOwner = visualOwner,
-                        onVisualDraft = { answer ->
-                            val now = currentState
-                            if (attached.get() && visualOwner != null && visualOwner === now.answerableReply() &&
-                                state.sessionKey == now.sessionKey) {
-                                if (sendVisualReply != null) sendVisualReply(visualOwner, answer)
-                                else if (appliedRevision == now.draftRevision) appendVisualAnswer(draftState.text.toString(), answer)?.let {
-                                    draftState.setTextAndPlaceCursorAtEnd(it)
-                                }
-                            }
-                        },
-                    )
-                    }
+            // 2. Bottom veil: solid from composerTop + overlap down, feathered above into the 8dp rest gap.
+            if (veiled && bottomHeightPx > 0) {
+                val solidPx = chatBottomSolidPx(bottomHeightPx.toFloat(), with(ld) { CHAT_OVERLAP_DP.dp.toPx() })
+                val featherPx = chatBottomFeatherPx(
+                    bottomProgress,
+                    with(ld) { CHAT_BOTTOM_REST_FEATHER_DP.dp.toPx() },
+                    with(ld) { CHAT_BOTTOM_FEATHER_DP.dp.toPx() },
+                )
+                val bandPx = solidPx + featherPx
+                val stops = remember(solidPx, featherPx) {
+                    bottomVeilAlphaStops(if (bandPx > 0f) featherPx / bandPx else 0f)
                 }
+                val backdropTop = surfaces.backdropTop
+                val backdropBottom = surfaces.backdropBottom
+                Box(
+                    Modifier.fillMaxSize().testTag("chat-bottom-veil").drawBehind {
+                        if (bandPx <= 0f || size.height <= 0f) return@drawBehind
+                        val bandTopY = (size.height - bandPx).coerceAtLeast(0f)
+                        val brush = Brush.verticalGradient(
+                            colorStops = veilColorStops(stops, bandTopY, bandPx, size.height, backdropTop, backdropBottom),
+                            startY = bandTopY,
+                            endY = size.height,
+                        )
+                        drawRect(brush = brush, topLeft = Offset(0f, bandTopY), size = Size(size.width, size.height - bandTopY))
+                    },
+                )
+            }
 
-                if (timelineState.showJump && (state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty())) {
-                    ChatJumpToBottom(timelineState, strings, state.pendingRequests.size, Modifier.align(Alignment.BottomEnd))
+            // 3. Top fade appears only once content scrolls under the floating header.
+            if (!viewport.hideHeader && topProgress > 0.001f) {
+                val fadeHeight = with(ld) { topBarHeightPx.toDp() } + 24.dp
+                val featherDp = minOf(fadeHeight, 56.dp)
+                val fadeFraction = (featherDp / fadeHeight).coerceIn(0f, 1f)
+                val fadeStops = remember(fadeFraction) { topFadeAlphaStops(fadeFraction) }
+                val backdropTop = surfaces.backdropTop
+                val fadeColorStops = remember(fadeStops, backdropTop) {
+                    fadeStops.map { (stop, alpha) -> stop to backdropTop.copy(alpha = alpha) }
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(fadeHeight).align(Alignment.TopCenter)
+                        .graphicsLayer { alpha = topProgress }
+                        .testTag("chat-top-fade")
+                        .drawBehind {
+                            if (size.height <= 0f) return@drawBehind
+                            val brush = Brush.verticalGradient(
+                                colorStops = fadeColorStops,
+                                startY = 0f,
+                                endY = size.height,
+                            )
+                            drawRect(brush = brush)
+                        },
+                )
+            }
+
+            // 4. Floating glass header above veil/fade.
+            if (!viewport.hideHeader) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .onSizeChanged { size -> if (topBarHeightPx != size.height) topBarHeightPx = size.height },
+                ) {
+                    ChatTopBar(
+                        onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
+                        modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
+                        compactModel = callbacks.compactHeaderModel,
+                        state = state,
+                        strings = strings,
+                        onNavigateBack = callbacks.onNavigateBack,
+                        onOpenDrawer = callbacks.onOpenDrawer,
+                        onNewChat = callbacks.onNewChat,
+                    )
                 }
             }
 
+            if (timelineState.showJump && (state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty())) {
+                ChatJumpToBottom(
+                    timelineState, strings, state.pendingRequests.size,
+                    Modifier.align(Alignment.BottomEnd).padding(bottom = bottomColumnHeightDp),
+                )
+            }
+
+            // 5. Floating composer column: banners, bridge banners (safe/root), queue bar, dock, composer.
             Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .imePadding()
+                    .onSizeChanged { size -> if (bottomHeightPx != size.height) bottomHeightPx = size.height },
             ) {
-                val localDrafts = remember(state.sessionKey) { QuestionDraftStore() }
-                val draftStore = state.questionDrafts ?: localDrafts
-                LaunchedEffect(draftStore, state.pendingRequests) {
-                    draftStore.retainOnly(state.pendingRequests)
-                }
-                if (currentCallbacks.showRequests && (state.pendingRequests.isNotEmpty() || state.continuedQuestions.isNotEmpty())) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
-                            .testTag(ChatScreenTags.RequestsContainer),
-                        verticalArrangement = Arrangement.spacedBy(if (LocalHostUiConfig.current.density == "compact") 4.dp else DshSpace.sm),
+                if (banner != null) {
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
                     ) {
-                        for (request in state.pendingRequests) {
-                            key(request) {
-                                val holdAction = currentCallbacks.onHoldQuestion
-                                val watchAction = currentCallbacks.onWatchQuestionTimeout
-                                val claimWaitAction = currentCallbacks.onClaimQuestionWait
-                                ChatRequestCard(
-                                    request = request,
-                                    strings = strings,
-                                    enabled = state.canRespondRequests,
-                                    onQuestionEdit = { currentCallbacks.onQuestionEdit(request) },
-                                    onAllowForChat = callbacks.onAllowForChat?.let { allow -> { allow(request) } },
-                                    onRespond = { outcome -> currentCallbacks.onRespond(request, outcome) },
-                                    draftStore = draftStore,
-                                    onHold = if (holdAction != null) ({ holdAction(request) }) else null,
-                                    watchTimeout = if (watchAction != null) ({ listener -> watchAction(request, listener) }) else null,
-                                    claimWait = if (claimWaitAction != null) ({ listener -> claimWaitAction(request, listener) }) else null,
-                                )
-                            }
-                        }
-                        for (continued in state.continuedQuestions) {
-                            key(continued) {
-                                ContinuedQuestionCard(
-                                    question = continued,
-                                    strings = strings,
-                                    enabled = state.canRespondRequests,
-                                    onAnswer = { answers: List<QuestionAnswer> ->
-                                        currentCallbacks.onAnswerContinued(continued, answers)
-                                    },
-                                )
-                            }
-                        }
+                        ChatStatusBanner(
+                            banner = banner,
+                            strings = strings,
+                            onAction = when (banner.action) {
+                                ChatBannerAction.SignIn -> callbacks.onSignInAgain
+                                ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
+                                ChatBannerAction.Retry -> callbacks.onRetry
+                                null -> null
+                            },
+                            onDismiss = callbacks.onDismissError,
+                        )
                     }
                 }
-
+                if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
+                inlineBridge.composerBanners?.let { banners ->
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = DshSpace.floatInset, vertical = DshSpace.xs),
+                    ) { banners() }
+                }
                 androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
                     currentCallbacks.queuedPrompts?.invoke()
                 }
@@ -622,6 +711,7 @@ fun ChatScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -633,7 +723,7 @@ private fun ChatScreenContent(
     openChange: ((ChatDiffSelection) -> Unit)?,
     strings: L10n,
     onClose: () -> Unit,
-    content: @Composable ColumnScope.(narrow: Boolean) -> Unit,
+    content: @Composable BoxScope.(narrow: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
         val narrow = maxWidth < 600.dp
@@ -641,10 +731,85 @@ private fun ChatScreenContent(
             Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
         }
         androidx.compose.runtime.CompositionLocalProvider(LocalDiffSelection provides openChange) {
-            Column(Modifier.fillMaxSize().then(covered)) { content(narrow) }
+            Box(Modifier.fillMaxSize().then(covered)) { content(narrow) }
         }
         if (change != null) ChatFileDiff(change.files, change.index, strings, onClose = onClose)
     }
+}
+
+// Flutter ChatLayout constants (app/lib/ui/chat/chat_chrome.dart).
+internal const val CHAT_OVERLAP_DP = 12f
+internal const val CHAT_BOTTOM_REST_FEATHER_DP = 20f
+internal const val CHAT_BOTTOM_FEATHER_DP = 44f
+
+internal fun chatEaseInOutCubic(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f) * (-2f * x + 2f) * (-2f * x + 2f) / 2f
+}
+
+internal fun chatBottomSolidPx(bottomColumnHeightPx: Float, overlapPx: Float): Float =
+    (bottomColumnHeightPx - overlapPx).coerceAtLeast(0f)
+
+internal fun chatBottomFeatherPx(bottomProgress: Float, restFeatherPx: Float, maxFeatherPx: Float): Float =
+    restFeatherPx + (maxFeatherPx - restFeatherPx) * bottomProgress.coerceIn(0f, 1f)
+
+/** Bottom veil (fromTop = false) mask alpha stops from top (transparent) to bottom (opaque). */
+internal fun bottomVeilAlphaStops(featherFraction: Float): List<Pair<Float, Float>> {
+    val fade = featherFraction.coerceIn(0f, 1f)
+    if (fade <= 0f) return listOf(0f to 1f, 1f to 1f)
+    val result = ArrayList<Pair<Float, Float>>(18)
+    for (i in 0..16) {
+        val t = i / 16f
+        result.add((fade * t) to chatEaseInOutCubic(t))
+    }
+    result.add(1f to 1f)
+    return result
+}
+
+/** Top fade mask alpha stops from top (opaque) to bottom (transparent). */
+internal fun topFadeAlphaStops(featherFraction: Float): List<Pair<Float, Float>> {
+    val fade = featherFraction.coerceIn(0f, 1f)
+    if (fade <= 0f) return listOf(0f to 1f, 1f to 1f)
+    val solid = 1f - fade
+    val result = ArrayList<Pair<Float, Float>>(18)
+    result.add(0f to 1f)
+    result.add(solid to 1f)
+    for (i in 1..16) {
+        val t = i / 16f
+        result.add((solid + fade * t) to (1f - chatEaseInOutCubic(t)))
+    }
+    return result
+}
+
+private fun veilColorStops(
+    alphas: List<Pair<Float, Float>>,
+    bandTopY: Float,
+    bandHeightPx: Float,
+    pageHeightPx: Float,
+    topColor: Color,
+    bottomColor: Color,
+): List<Pair<Float, Color>> {
+    val page = pageHeightPx.coerceAtLeast(1f)
+    return alphas.map { (stop, alpha) ->
+        val pageFraction = ((bandTopY + stop * bandHeightPx) / page).coerceIn(0f, 1f)
+        stop to lerp(topColor, bottomColor, pageFraction).copy(alpha = alpha)
+    }
+}
+
+private fun LazyListState.edgeDistances(): Pair<Int, Int> {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull()
+    val before = when {
+        !canScrollBackward -> 0
+        firstVisibleItemIndex > 0 -> Int.MAX_VALUE
+        else -> firstVisibleItemScrollOffset
+    }
+    val after = when {
+        !canScrollForward || last == null -> 0
+        last.index < info.totalItemsCount - 1 -> Int.MAX_VALUE
+        else -> last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
+    }
+    return before to after
 }
 
 @Composable

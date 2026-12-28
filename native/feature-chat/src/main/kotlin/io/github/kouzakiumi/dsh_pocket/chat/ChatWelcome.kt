@@ -144,7 +144,7 @@ fun ChatWelcomeContent(
     val editorial = spec.layout == ThemeEmptyLayout.editorial
     val collapsible = spec.suggestionsDisplay == ThemeSuggestionsDisplay.collapsible
     var expanded by remember(spec) { mutableStateOf(!collapsible) }
-    BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxSize().testTag("chat-welcome"), contentAlignment = Alignment(0f, -0.25f)) {
         val height = maxHeight
         Column(
             Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth().verticalScroll(rememberScrollState())

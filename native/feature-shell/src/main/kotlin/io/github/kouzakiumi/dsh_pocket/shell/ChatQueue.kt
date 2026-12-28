@@ -14,6 +14,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPrompt
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPromptHandlers
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatInlineBridge
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatQuote
 import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
 import io.github.kouzakiumi.dsh_pocket.chat.withoutAppNotes
@@ -23,28 +26,88 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
-private fun QueuedPrompt.preview(strings: L10n): String {
-    val attachments = message.parts.mapNotNull {
-        when (it) {
-            is ImagePart -> it.attachment.name ?: strings.chatImage
-            is FilePart -> it.attachment.name ?: strings.chatFile
-            else -> null
-        }
+private fun QueuedPrompt.attachmentNames(strings: L10n): List<String> = message.parts.mapNotNull {
+    when (it) {
+        is ImagePart -> it.attachment.name ?: strings.chatImage
+        is FilePart -> it.attachment.name ?: strings.chatFile
+        else -> null
     }
+}
+
+private fun QueuedPrompt.preview(strings: L10n): String {
+    val attachments = attachmentNames(strings)
     return (attachments + withoutAppNotes(text)).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 internal fun canReturnPrompt(draft: String, quote: String?, composerAvailable: Boolean, awaitingReceipt: Boolean) =
     draft.isEmpty() && quote == null && composerAvailable && !awaitingReceipt
 
+/** Plain input for mapping native queue/recovery rows to inline prompt bubbles (JVM-testable). */
+internal data class QueueInlineSource(
+    val id: String,
+    val text: String,
+    val attachments: List<String> = emptyList(),
+    val steering: Boolean = false,
+    val canSendNow: Boolean = false,
+    val canRetry: Boolean = false,
+)
+
+/** Order matches the queue sheet and Flutter pending rows: recovery items first, then queue. */
+internal fun buildChatPendingPrompts(
+    queue: List<QueueInlineSource>,
+    recovery: List<QueueInlineSource>,
+    running: Boolean,
+    actionsEnabled: Boolean,
+    recoveryLabel: String,
+    strings: L10n,
+): List<ChatPendingPrompt> {
+    val failedRows = recovery.map { row ->
+        ChatPendingPrompt(
+            key = "recovery-${row.id}",
+            promptId = row.id,
+            text = row.text,
+            attachments = row.attachments,
+            label = recoveryLabel,
+            failed = true,
+            canEditFailed = row.canRetry,
+            editFailedLabel = strings.chatEditFailedSubmission,
+            actionsEnabled = actionsEnabled,
+        )
+    }
+    val queuedRows = queue.map { item ->
+        val label = when {
+            !running -> strings.chatUnsent
+            item.steering -> strings.chatSteerNextStep
+            else -> strings.chatQueuedAfterTurn
+        }
+        ChatPendingPrompt(
+            key = "queue-${item.id}",
+            promptId = item.id,
+            text = withoutAppNotes(item.text),
+            attachments = item.attachments,
+            label = label,
+            failed = false,
+            canSendNow = item.canSendNow,
+            sendNowLabel = if (running) strings.chatSendNow else strings.commonSend,
+            canSteer = running && !item.steering,
+            steerLabel = strings.chatSwitchToSteer,
+            canWithdraw = true,
+            withdrawLabel = strings.chatWithdraw,
+            actionsEnabled = actionsEnabled,
+        )
+    }
+    return failedRows + queuedRows
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeChatFrame,
                        actions: SessionActions, strings: L10n, images: ChatImageInput? = null,
                        canRestore: () -> Boolean = { false }) {
-    var showQueue by remember { mutableStateOf(false) }
-    val quote by rememberUpdatedState(LocalChatQuote.current)
-    val available by rememberUpdatedState(canRestore)
+    val showQueueState = remember { mutableStateOf(false) }
+    var showQueue by showQueueState
+    val quoteState = rememberUpdatedState(LocalChatQuote.current)
+    val availableState = rememberUpdatedState(canRestore)
     val context = LocalContext.current
     val recovery = chat.queuedRecovery
     val queue = remember(frame.inbox, recovery) {
@@ -52,7 +115,12 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     }
     val first = queue.firstOrNull()
     val held = recovery.firstOrNull()
-    if (first == null && held == null) return
+    val enabled = !chat.busy && !chat.stopping
+    val selectedState = remember { mutableStateOf<QueuedPrompt?>(null) }
+    val failedState = remember { mutableStateOf<QueueDelivery?>(null) }
+    var selected by selectedState
+    var failed by failedState
+    var editing by remember { mutableStateOf(false) }
     val recoveryLabel = when {
         chat.stopping -> strings.chatStoppingTurn
         chat.movingQueue -> strings.chatSending
@@ -63,20 +131,8 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         item.steering -> strings.chatSteerNextStep
         else -> strings.chatQueuedAfterTurn
     }
-    TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth().testTag("chat-queue")) {
-        val preview = remember(first, held, strings) { held?.preview ?: first?.preview(strings).orEmpty() }
-        val status = if (held != null) recoveryLabel else label(checkNotNull(first))
-        Text(status + " (" + (queue.size + recovery.size) + ") · " + preview,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    if (!showQueue) return
-    val enabled = !chat.busy && !chat.stopping
-    var selected by remember { mutableStateOf<QueuedPrompt?>(null) }
-    var failed by remember { mutableStateOf<QueueDelivery?>(null) }
-    var editing by remember { mutableStateOf(false) }
-    fun readyToRestore() = canReturnPrompt(chat.draft, quote ?: chat.restoredQuote, available(), chat.retry != null)
+    fun readyToRestore() = canReturnPrompt(chat.draft, quoteState.value ?: chat.restoredQuote, availableState.value(), chat.retry != null)
     fun submit(item: QueuedPrompt, failure: String, work: suspend () -> Unit) {
-        if (!showQueue) return
         showQueue = false
         model.updateQueue(chat, actions, failure) {
             // Streaming leaves the Message intact. A splice can replace it under the same ID.
@@ -84,6 +140,89 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
             work()
         }
     }
+
+    // Publish inline bubble data to the per-conversation bridge (single writer: this ChatQueue).
+    val bridge = LocalChatInlineBridge.current
+    val latestQueue by rememberUpdatedState(queue)
+    val latestRecovery by rememberUpdatedState(recovery)
+    val latestImages by rememberUpdatedState(images)
+    val latestStrings by rememberUpdatedState(strings)
+    val handlers = remember(model, chat, actions) {
+        ChatPendingPromptHandlers(
+            onSendNow = { id ->
+                val item = latestQueue.firstOrNull { it.id == id } ?: return@ChatPendingPromptHandlers
+                if (!chat.busy && !chat.stopping && item.canReissue(latestImages)) {
+                    model.sendQueuedNow(chat, actions, item, latestImages, latestStrings) {
+                        canReturnPrompt(
+                            chat.draft, quoteState.value ?: chat.restoredQuote,
+                            availableState.value(), chat.retry != null,
+                        )
+                    }
+                }
+            },
+            onSteer = { id ->
+                val item = latestQueue.firstOrNull { it.id == id } ?: return@ChatPendingPromptHandlers
+                if (chat.busy || chat.stopping || !chat.session.state.value.running) return@ChatPendingPromptHandlers
+                model.updateQueue(chat, actions, latestStrings.stateChatSteerFailed) {
+                    check(chat.session.state.value.inbox.singleOrNull { it.id == item.id } == item)
+                    check(chat.session.state.value.running)
+                    actions.commands.steerQueueItem(item.id)
+                }
+            },
+            onWithdraw = { id ->
+                val item = latestQueue.firstOrNull { it.id == id } ?: return@ChatPendingPromptHandlers
+                failedState.value = null
+                selected = item
+                editing = false
+            },
+            onEditFailed = { id ->
+                val row = latestRecovery.firstOrNull { it.source.id == id } ?: return@ChatPendingPromptHandlers
+                selectedState.value = null
+                failed = row
+            },
+        )
+    }
+    val prompts = if (first == null && held == null) emptyList() else {
+        val queueSources = queue.map { item ->
+            QueueInlineSource(
+                id = item.id,
+                text = withoutAppNotes(item.text),
+                attachments = item.attachmentNames(strings),
+                steering = item.steering,
+                canSendNow = item.canReissue(images),
+            )
+        }
+        val recoverySources = recovery.map { row ->
+            QueueInlineSource(
+                id = row.source.id,
+                text = row.display,
+                attachments = row.payload?.attachments?.map { it.name }.orEmpty(),
+                canRetry = !chat.movingQueue && frame.inbox.none { it.id == row.source.id },
+            )
+        }
+        remember(queueSources, recoverySources, frame.running, enabled, recoveryLabel, strings) {
+            buildChatPendingPrompts(
+                queueSources, recoverySources, frame.running, enabled, recoveryLabel, strings,
+            )
+        }
+    }
+    SideEffect {
+        if (bridge != null) {
+            if (bridge.pendingPrompts != prompts) bridge.pendingPrompts = prompts
+            if (bridge.pendingHandlers !== handlers) bridge.pendingHandlers = handlers
+        }
+    }
+    DisposableEffect(bridge) {
+        onDispose {
+            if (bridge != null) {
+                bridge.pendingPrompts = emptyList()
+                bridge.pendingHandlers = null
+            }
+        }
+    }
+
+    if (first == null && held == null) return
+
     val recover = failed?.takeIf { it in recovery }
     if (recover != null) {
         var text by remember(recover) { mutableStateOf(recover.display) }
@@ -98,7 +237,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
             confirmButton = {
                 TextButton(enabled = enabled && (text.isNotBlank() || recover.payload != null),
                     modifier = Modifier.testTag("chat-queue-retry-send"), onClick = {
-                        if (failed !== recover || !showQueue) return@TextButton
+                        if (failed !== recover) return@TextButton
                         showQueue = false
                         model.retryQueued(chat, actions, recover, text, images, strings)
                     }) { Text(strings.commonSend) }
@@ -155,40 +294,50 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         return
     }
 
-    DshBottomSheet(onDismissRequest = { showQueue = false }, title = strings.chatQueue) {
-        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
-            items(recovery) { row ->
-                Text(recoveryLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(row.preview, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                if (!chat.movingQueue) TextButton(enabled = enabled && frame.inbox.none { it.id == row.source.id },
-                    onClick = { failed = row }, modifier = Modifier.testTag("chat-queue-retry-${row.source.id}")) {
-                    Text(strings.chatEditFailedSubmission)
+    // Batch management entry stays above the composer; prompts themselves render inline.
+    TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth().testTag("chat-queue")) {
+        val preview = remember(first, held, strings) { held?.preview ?: first?.preview(strings).orEmpty() }
+        val status = if (held != null) recoveryLabel else label(checkNotNull(first))
+        Text(status + " (" + (queue.size + recovery.size) + ") · " + preview,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    if (showQueue) {
+        DshBottomSheet(onDismissRequest = { showQueue = false }, title = strings.chatQueue) {
+            LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
+                items(recovery) { row ->
+                    Text(recoveryLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(row.preview, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    if (!chat.movingQueue) TextButton(enabled = enabled && frame.inbox.none { it.id == row.source.id },
+                        onClick = { failed = row }, modifier = Modifier.testTag("chat-queue-retry-${row.source.id}")) {
+                        Text(strings.chatEditFailedSubmission)
+                    }
                 }
-            }
-            items(queue) { item ->
-                Text(label(item), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(remember(item, strings) { item.preview(strings) }, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    if (item.canReissue(images)) TextButton(enabled = enabled,
-                        modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
-                            if (!showQueue) return@TextButton
-                            showQueue = false
-                            model.sendQueuedNow(chat, actions, item, images, strings, ::readyToRestore)
-                        }) { Text(if (frame.running) strings.chatSendNow else strings.commonSend) }
-                    if (remember(item) { item.canEditText }) TextButton(enabled = enabled, onClick = {
-                        selected = item
-                        editing = true
-                    }) { Text(strings.commonEdit) }
-                    if (frame.running && !item.steering) TextButton(enabled = enabled, onClick = {
-                        submit(item, strings.stateChatSteerFailed) {
-                            check(chat.session.state.value.running)
-                            actions.commands.steerQueueItem(item.id)
-                        }
-                    }) { Text(strings.chatSwitchToSteer) }
-                    TextButton(enabled = enabled, onClick = {
-                        selected = item
-                        editing = false
-                    }) { Text(strings.chatWithdraw) }
+                items(queue) { item ->
+                    Text(label(item), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(remember(item, strings) { item.preview(strings) }, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (item.canReissue(images)) TextButton(enabled = enabled,
+                            modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
+                                if (!showQueue) return@TextButton
+                                showQueue = false
+                                model.sendQueuedNow(chat, actions, item, images, strings, ::readyToRestore)
+                            }) { Text(if (frame.running) strings.chatSendNow else strings.commonSend) }
+                        if (remember(item) { item.canEditText }) TextButton(enabled = enabled, onClick = {
+                            selected = item
+                            editing = true
+                        }) { Text(strings.commonEdit) }
+                        if (frame.running && !item.steering) TextButton(enabled = enabled, onClick = {
+                            submit(item, strings.stateChatSteerFailed) {
+                                check(chat.session.state.value.running)
+                                actions.commands.steerQueueItem(item.id)
+                            }
+                        }) { Text(strings.chatSwitchToSteer) }
+                        TextButton(enabled = enabled, onClick = {
+                            selected = item
+                            editing = false
+                        }) { Text(strings.chatWithdraw) }
+                    }
                 }
             }
         }

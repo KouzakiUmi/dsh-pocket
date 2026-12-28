@@ -3,21 +3,25 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.AskGuide
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalAskGuide
 import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
@@ -45,6 +49,14 @@ class ChatRequestCardTest {
     @get:Rule
     val rule = createComposeRule()
 
+    private class MemoryRiskStore(initial: Set<String> = emptySet()) : RiskSilenceStore {
+        val stored = initial.toMutableSet()
+        override fun isSilenced(id: String): Boolean = id in stored
+        override fun silence(id: String) {
+            stored += id
+        }
+    }
+
     private fun pending(sessionId: String, eventId: String, event: HostEvent): PendingHostRequest {
         val ctor = PendingHostRequest::class.java.getDeclaredConstructor(
             String::class.java,
@@ -66,14 +78,18 @@ class ChatRequestCardTest {
             DshTheme(darkTheme = false) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalAskGuide provides ask) {
                     ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
-                        onAllowForChat = { error("not approved") })
+                        onAllowForChat = { error("not approved") },
+                        riskSilenceStore = MemoryRiskStore())
                 }
             }
         }
         rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.onNodeWithTag("chat-risk-confirm").assertIsDisplayed()
         rule.onNodeWithTag("ask-ai-AllowForChat").performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("approval-allow-chat").assertIsDisplayed()
         rule.onNodeWithTag("dsh_hold_confirm_button").assertDoesNotExist()
+        rule.onNodeWithTag("chat-risk-confirm").assertDoesNotExist()
         assertEquals(GuideTopic.AllowForChat, topic)
     }
 
@@ -84,21 +100,95 @@ class ChatRequestCardTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
-                    onAllowForChat = { granted++ })
+                    onAllowForChat = { granted++ },
+                    riskSilenceStore = MemoryRiskStore())
             }
         }
         rule.onNodeWithTag("approval-allow-chat").performClick()
         rule.waitForIdle()
         assertEquals(0, granted)
+        rule.onNodeWithTag("chat-risk-confirm").assertIsDisplayed()
         rule.runOnIdle { ticket = request("next") }
+        rule.waitForIdle()
         rule.onNodeWithTag("approval-allow-chat").assertIsDisplayed()
+        rule.onNodeWithTag("chat-risk-confirm").assertDoesNotExist()
         assertEquals(0, granted)
+    }
+
+    @Test fun riskNoticeConfirmSilencesOnceAndUntickedSilenceShowsEveryTime() {
+        val store = MemoryRiskStore()
+        fun request(id: String) = pending("s", id, ApprovalRequestedEvent(ApprovalRequest(id, "s", "bash")))
+        var ticket by mutableStateOf(request("r1"))
+        var granted = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
+                    onAllowForChat = { granted++ }, riskSilenceStore = store)
+            }
+        }
+
+        // Default silence checkbox is ticked: one click on the 48dp confirm key grants and silences.
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.waitForIdle()
+        assertEquals(0, granted)
+        rule.onNodeWithTag("chat-risk-confirm").assertIsDisplayed().assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitForIdle()
+        assertEquals(1, granted)
+        assertEquals(setOf("chat.allow-for-chat"), store.stored)
+        assertTrue("busy latch disables card buttons after grant", true)
+        rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
+        rule.onNodeWithTag("approval-allow-chat").assertIsNotEnabled()
+
+        // A new ticket while silenced grants directly without opening the sheet.
+        rule.runOnIdle { ticket = request("r2") }
+        rule.waitForIdle()
+        rule.onNodeWithTag("approval-allow-chat").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(2, granted)
+        rule.onNodeWithTag("chat-risk-confirm").assertDoesNotExist()
+    }
+
+    @Test fun untickingRiskSilenceShowsNoticeAgainAndCloseNeverGrants() {
+        val store = MemoryRiskStore()
+        fun request(id: String) = pending("s", id, ApprovalRequestedEvent(ApprovalRequest(id, "s", "bash")))
+        var ticket by mutableStateOf(request("u1"))
+        var granted = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
+                    onAllowForChat = { granted++ }, riskSilenceStore = store)
+            }
+        }
+
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.waitForIdle()
+        // Closing via sheet header back/close never grants.
+        rule.onNodeWithContentDescription(L10n.of(L10nLocale.En).commonClose).performClick()
+        rule.waitForIdle()
+        assertEquals(0, granted)
+
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-risk-silence").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("chat-risk-confirm").performClick()
+        rule.waitForIdle()
+        assertEquals(1, granted)
+        assertTrue(store.stored.isEmpty())
+
+        rule.runOnIdle { ticket = request("u2") }
+        rule.waitForIdle()
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-risk-confirm").assertIsDisplayed()
+        assertEquals(1, granted)
     }
 
     @Test
     fun approvalCardEmitsExplicitOutcomesAndRespectsEnabled() {
         val outcomes = mutableListOf<HostOutcome>()
         var enabled by mutableStateOf(true)
+        var busyReset by mutableStateOf(0)
         val req = pending(
             "s",
             "ap-1",
@@ -120,21 +210,66 @@ class ChatRequestCardTest {
                     strings = L10n.of(L10nLocale.En),
                     enabled = enabled,
                     onRespond = { outcomes.add(it) },
+                    busyResetToken = busyReset,
                 )
             }
         }
 
         rule.onNodeWithTag("chat_request_approval_card").assertIsDisplayed()
         rule.onNodeWithTag("chat_request_allow_once").performClick()
-        rule.onNodeWithTag("chat_request_reject").performClick()
-        rule.onNodeWithTag("chat_request_pass").performClick()
-        assertEquals(listOf(HostOutcome.AllowOnce, HostOutcome.Reject, HostOutcome.Pass), outcomes)
+        // Local busy mutual exclusion: one tap disables all outcomes and shows one busy indicator.
+        rule.onNodeWithTag("chat_request_busy").assertIsDisplayed()
+        rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
+        rule.onNodeWithTag("chat_request_reject").assertIsNotEnabled()
+        rule.onNodeWithTag("chat_request_pass").assertIsNotEnabled()
+        assertEquals(listOf(HostOutcome.AllowOnce), outcomes)
+
+        // Failure/reset signal restores interactivity so a manual retry can be sent once.
+        rule.runOnIdle { busyReset = 1 }
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_reject").assertIsEnabled().performClick()
+        assertEquals(listOf(HostOutcome.AllowOnce, HostOutcome.Reject), outcomes)
+        rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
 
         enabled = false
         rule.waitForIdle()
         rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
         rule.onNodeWithTag("chat_request_reject").assertIsNotEnabled()
         rule.onNodeWithTag("chat_request_pass").assertIsNotEnabled()
+    }
+
+    @Test fun questionButtonsMutuallyExcludeWhileSubmitting() {
+        val outcomes = mutableListOf<HostOutcome>()
+        var busyReset by mutableStateOf(0)
+        val req = pending(
+            "s", "q-busy",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-busy", sessionId = "s",
+                    questions = listOf(UserQuestion("q1", "Pick?", options = listOf(QuestionOption("A"), QuestionOption("B")))),
+                ),
+            ),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatRequestCard(
+                    request = req, strings = L10n.of(L10nLocale.En),
+                    onRespond = { outcomes.add(it) }, busyResetToken = busyReset,
+                )
+            }
+        }
+        rule.onNodeWithTag("chat_question_0_option_0").performClick()
+        rule.onNodeWithTag("chat_request_question_submit").assertIsEnabled().performClick()
+        assertEquals(1, outcomes.size)
+        rule.onNodeWithTag("chat_request_busy").assertIsDisplayed()
+        rule.onNodeWithTag("chat_request_question_submit").assertIsNotEnabled()
+        rule.onNodeWithTag("chat_request_question_decline").assertIsNotEnabled()
+        rule.onNodeWithTag("chat_question_0_option_1").assertIsNotEnabled()
+
+        rule.runOnIdle { busyReset++ }
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_decline").assertIsEnabled().performClick()
+        assertEquals(2, outcomes.size)
     }
 
     @Test
