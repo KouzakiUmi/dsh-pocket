@@ -9,6 +9,27 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun worktreeRequiresTheCurrentForgeModuleAndKeepsCreatedTreesOutOfCancellation() {
+        val module = PluginBundleRow("ui", WORKTREE_UI_MODULE)
+        val forge = PluginBundle("forge", enabled = true, rows = listOf(module))
+        assertTrue(listOf(forge).ownsWorktreeUi())
+        assertFalse(listOf(forge.copy(enabled = false)).ownsWorktreeUi())
+        assertFalse(listOf(forge.copy(rows = listOf(module.copy(moduleName = "forgePanel")))).ownsWorktreeUi())
+        val tree = WorktreeReading(json("""{"checkout":{"state":"ready"},"worktree":{
+            "request":{"name":"work"},"created":{"path":"/repo/work","branch":"work"}}}"""))
+        assertFalse(tree.requested)
+        assertTrue(tree.actions.isEmpty())
+        assertEquals("/repo/work", tree.location)
+        val blocked = WorktreeReading(json("""{"checkout":{"state":"ready"},
+            "worktree":{"editable":true,"blocker":"read-only"}}"""))
+        assertFalse(WorktreeAction.Request in blocked.actions)
+        val bases = worktreeBases(json("""{"remotes":[{"branches":[{"ref":"refs/remotes/a/main","name":"main"}]},
+            {"branches":[{"ref":"refs/remotes/b/main","name":"main"}]}]}"""))
+        assertEquals(listOf("refs/remotes/a/main", "refs/remotes/b/main"), bases.keys.toList())
+        assertEquals(json("""{"sessionId":"s","from":null,"name":null}"""), worktreeArgs(WorktreeAction.Request, "s"))
+        assertEquals(json("""{"sessionId":"s","fetch":false}"""), worktreeArgs(WorktreeAction.Fetched, "s"))
+    }
+
     @Test fun unsubmittedDraftOnlyOffersComposerActionsAndDoesNotInventASessionId() {
         val actions = listOf("composer.tools", "message.actions", "composer.actions", "session.actions", "composer.strip")
             .map { PluginActionSpec("tools", "Tools", it, "id", "Tool", null, emptySet(), emptyList(), null, false, true) }
