@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -83,6 +84,9 @@ fun DshSettingsScaffold(
     contentPadding: PaddingValues = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     showLargeTitle: Boolean = true,
+    backModifier: Modifier = Modifier,
+    listModifier: Modifier = Modifier,
+    itemSpacing: Dp = DshSettingsMetrics.groupGap,
     content: LazyListScope.() -> Unit,
 ) {
     val surfaces = DshThemeTokens.surfaces
@@ -119,7 +123,7 @@ fun DshSettingsScaffold(
                     },
                     navigationIcon = {
                         if (onNavigateBack != null) {
-                            IconButton(onClick = onNavigateBack) {
+                            IconButton(onClick = onNavigateBack, modifier = backModifier) {
                                 Icon(
                                     imageVector = DshIcons.ArrowBack,
                                     contentDescription = backContentDescription,
@@ -149,11 +153,11 @@ fun DshSettingsScaffold(
             ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
+                    modifier = listModifier
                         .widthIn(max = DshSpace.readingWidth)
                         .fillMaxWidth(),
                     contentPadding = contentPadding,
-                    verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 ) {
                     if (showLargeTitle) item(key = "dsh-settings-large-title") {
                         Text(

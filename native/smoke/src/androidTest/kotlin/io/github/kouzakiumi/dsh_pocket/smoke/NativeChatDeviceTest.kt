@@ -865,6 +865,25 @@ class NativeChatDeviceTest {
         assertWorkspaceChatUnchanged()
     }
 
+    private fun openWorkspaceActions(id: String) {
+        node("workspace-list").performScrollToNode(hasTestTag("workspace-row-$id"))
+        enabledNode("workspace-row-$id").assertIsDisplayed().performClick()
+        node("workspace-actions").assertIsDisplayed()
+    }
+
+    @Test fun workspacePageBackRestoresTheOpenChatAndItsUnsentDraftWithoutReplacingTheFeed() = withMainChat(1) {
+        workspacePublisher()
+        node("composer-field").performTextInput("stay in this chat")
+        openChatActions()
+        enabledNode("open-workspaces").performScrollTo().performClick()
+        node("workspace-manager").assertIsDisplayed()
+        node("workspace-browse").assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("workspace-manager") }
+        node("composer-field").assert(hasText("stay in this chat"))
+        assertWorkspaceChatUnchanged()
+    }
+
     @Test fun manageWorkspacesUsesLiveRowsAndConfirmsRemovalWithoutEndingTheChat() = withMainChat(1) {
         val publish = workspacePublisher()
         fun row(id: String, title: String) = JSONObject().put("workspaceId", id).put("title", title)
@@ -875,7 +894,9 @@ class NativeChatDeviceTest {
         openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
         node("workspace-manager").assertExists()
-        enabledNode("workspace-rename-alpha").performClick()
+        node("workspace-count").assertIsDisplayed()
+        openWorkspaceActions("alpha")
+        enabledNode("workspace-rename-alpha").performScrollTo().performClick()
         node("workspace-name").performTextReplacement("Renamed")
         val renamed = row("alpha", "Renamed")
         writeWorkspace("workspace-confirm-rename", "rename", JSONObject().put("workspace", renamed),
@@ -898,25 +919,32 @@ class NativeChatDeviceTest {
         }
         node("workspace-down-alpha").assertIsNotEnabled()
 
-        enabledNode("workspace-remove-alpha").performClick()
+        openWorkspaceActions("alpha")
+        enabledNode("workspace-remove-alpha").performScrollTo().performClick()
         node("workspace-confirm-remove").assertExists()
         node("workspace-cancel").performClick()
         compose.waitUntil(10_000) { gone("workspace-confirm-remove") }
         assertTrue(workspaceCalls.isEmpty())
-        enabledNode("workspace-remove-alpha").performClick()
+        openWorkspaceActions("alpha")
+        enabledNode("workspace-remove-alpha").performScrollTo().performClick()
         writeWorkspace("workspace-confirm-remove", "delete", JSONObject().put("deleted", true),
             "workspaceId" to "alpha")
         publish(JSONObject().put("type", "remove").put("workspaceId", "alpha"))
         compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-remove-alpha") }
         // A new access baseline must retire even a confirmation for an identical workspace.
-        enabledNode("workspace-remove-beta").performClick()
+        openWorkspaceActions("beta")
+        enabledNode("workspace-remove-beta").performScrollTo().performClick()
         val confirm = enabledNode("workspace-confirm-remove").fetchSemanticsNode()
         val staleClick = checkNotNull(confirm.config[SemanticsActions.OnClick].action)
         val replacement = JSONObject().put("items", JSONArray().put(row("beta", "Second")))
         publish(JSONObject().put("type", "replace").put("value", replacement))
-        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-manager") }
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-actions") }
+        // The page stays on the new baseline. The previous confirmation cannot affect it.
+        node("workspace-row-beta").assertIsDisplayed()
         compose.runOnIdle { staleClick() }
         assertTrue(workspaceCalls.isEmpty())
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") }
         assertWorkspaceChatUnchanged()
     }
 
@@ -942,7 +970,10 @@ class NativeChatDeviceTest {
         publish(JSONObject().put("type", "upsert").put("workspace", added))
         node("workspace-manager").assertExists()
         compose.onNodeWithTag("folder-picker").assertDoesNotExist()
+        openWorkspaceActions("picked")
         enabledNode("workspace-rename-picked").assertExists()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("workspace-actions") }
         node("workspace-close").performClick()
         compose.waitUntil(10_000) { gone("workspace-manager") }
 

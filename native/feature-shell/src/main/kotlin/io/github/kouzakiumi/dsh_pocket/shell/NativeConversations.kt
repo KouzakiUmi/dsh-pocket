@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.first
 @Serializable internal object AddSshHostPage
 @Serializable internal data class RoomsRoute(val room: String? = null)
 @Serializable internal object WorkspaceBrowserPage
+@Serializable internal object WorkspacesPage
 // File paths and conversation references stay in memory, outside the saved navigation stack.
 private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path: String)
 @Serializable internal object AgentSettingsPage
@@ -174,7 +175,6 @@ internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat
 internal fun ShellPage.menuRoute(): Any? = when {
     this == ShellPage.Remote -> RemoteHostsPage
     availableBeforeLogin -> HostSettingsPage(this)
-    this == ShellPage.Workspaces -> this
     else -> ShellEntry.Page(this).hostRoute()
 }
 
@@ -438,26 +438,6 @@ private fun HostDestinations(
     fun returnToChat() {
         if (menu != null) menu.chat() else nav.popBackStack<ChatListRoute>(inclusive = false)
     }
-    if (menu?.page == ShellPage.Workspaces) {
-        val actions = model.workspaceActions
-        val snapshot = model.workspace
-        if (actions == null || snapshot == null) EntryProblem(strings.stateLinkOpenFailed, strings, menu.back)
-        else {
-            val importer = WorkspaceImportHost(carrier, strings, true, snapshot.workspaces,
-                current = { model.owns(carrier) && model.workspaceActions === actions },
-                onAuthRequired = actions::authenticationFailed, onImported = { model.refresh() },
-                canOpen = { id -> model.sessions.any { it.sessionId == id } },
-                onOpen = { row, id ->
-                    if (model.workspaceActions === actions) {
-                        model.filterWorkspace(actions, row.workspaceId)
-                        model.open(id)
-                        menu.chat()
-                    }
-                })
-            WorkspaceDialogs(model, actions, snapshot, strings, false, importer, null, menu.back)
-        }
-        return
-    }
     val active by nav.currentBackStackEntryAsState()
     if (active != null && nav.previousBackStackEntry?.destination?.hasRoute<RoomsRoute>() == true) {
         // The overlay and its room share one connection, including any in-memory attachment tray.
@@ -512,7 +492,9 @@ private fun HostDestinations(
                 if (route == AgentRoutePage || route is SelectedBackend) model.setMemberChat(carrier, null)
                 routeLeaving = true
                 // Cordis consumes dynamic-package and request-run events from this same registration.
-                model.foreground(false, keepSession = route == CordisRoute)
+                // Workspace management reads the same live directory as the drawer. Retiring it
+                // here would invalidate current edits and open a duplicate feed on the next page.
+                if (route != WorkspacesPage) model.foreground(false, keepSession = route == CordisRoute)
                 if (route is SelectedBackend) {
                     nav.navigate(AgentRoutePage) { launchSingleTop = true }
                     nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, route.id) }
@@ -535,7 +517,8 @@ private fun HostDestinations(
             }
             LifecycleStartEffect(model, webHome) {
                 routeLeaving = false
-                model.foreground(true, web = webHome)
+                val owner = Any()
+                model.foreground(true, web = webHome, owner = owner)
                 onStopOrDispose {
                     // Use the real Activity lifecycle (not NavBackStackEntry's) so route changes
                     // and pops pause the session, while an actual Activity stop keeps it alive.
@@ -546,7 +529,10 @@ private fun HostDestinations(
                         routeLeaving = routeLeaving,
                     )
                     val finishing = privateSession()?.let { hivePrivate.waitingFor("dsh/$it") } == true
-                    model.foreground(false, keepSession = keepSession || finishing)
+                    if (nav.currentDestination?.hasRoute<WorkspacesPage>() != true ||
+                        !activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        model.foreground(false, keepSession = keepSession || finishing, owner = owner)
+                    }
                 }
             }
             if (member != null) {
@@ -580,8 +566,6 @@ private fun HostDestinations(
                         routeLeaving = true
                         model.foreground(false)
                         onSettings()
-                    }, workspace = { actions, registry, dismiss ->
-                        WorkspaceDialogs(model, actions, registry, strings, false, null, null, dismiss)
                     })
             } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 val packBackground = !wallpaper && hasThemeBackdrop()
@@ -1150,6 +1134,24 @@ private fun HostDestinations(
                 })
             terminal.Notice(strings)
         }
+        composable<WorkspacesPage> { entry ->
+            fun current() = nav.currentBackStackEntry === entry && model.owns(carrier)
+            val web = options.webHome && nav.previousBackStackEntry?.let { previous ->
+                previous.destination.hasRoute<ChatListRoute>() && previous.toRoute<ChatListRoute>().hiveSession != null
+            } != true
+            if (!model.agentOnly) LifecycleStartEffect(model, web) {
+                val owner = Any()
+                model.foreground(true, web = web, owner = owner)
+                onStopOrDispose {
+                    val background = !activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    if (background || nav.currentDestination?.hasRoute<ChatListRoute>() != true) {
+                        model.foreground(false, keepSession = background, owner = owner)
+                    }
+                }
+            }
+            WorkspaceManagement(model, carrier, strings, ::current,
+                back = { if (current()) back() }, chat = { if (current()) returnToChat() })
+        }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
             val file = preview
@@ -1467,8 +1469,11 @@ private fun ChatListContent(
         val addWorkspace: (() -> Unit)? = workspaceActions?.let { actions ->
             { if (model.workspaceActions === actions) { browseFirst = true; managing = true } }
         }
-        val manage: (() -> Unit)? = workspaceActions?.let { actions ->
-            { if (model.workspaceActions === actions) managing = true }
+        val manage: () -> Unit = {
+            if (model.drawer === shell && model.selection === chat && !managing) {
+                closePanels()
+                navigate(WorkspacesPage)
+            }
         }
         val workspaceMenu: ((Workspace) -> Unit)? = workspaceActions?.let { actions ->
             { row ->
@@ -1505,7 +1510,7 @@ private fun ChatListContent(
                 "community" -> onSetupPage(ShellPage.Community)
                 "share-profile" -> inbox.offer(ShellEntry.Share())
                 "search" -> navigate(LibraryRoute())
-                "workspaces" -> manage?.invoke()
+                "workspaces" -> manage()
                 "web" -> navigate(CatalogWebRoute(voiceInput = false))
                 "voice-input-web" -> navigate(CatalogWebRoute(voiceInput = true))
                 "models" -> navigate(ProviderSettingsPage)
@@ -1557,10 +1562,7 @@ private fun ChatListContent(
                         model.openRecent(delivery, strings.shellChatGone)
                     }
                     is ShellEntry.Page -> {
-                        if (entry.page == ShellPage.Workspaces) {
-                            if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
-                            managing = true
-                        } else entry.hostRoute()?.let(navigate)
+                        entry.hostRoute()?.let(navigate)
                         model.finishEntry(delivery)
                     }
                     else -> Unit
@@ -1803,8 +1805,8 @@ private fun ChatListContent(
                 if (chat != null) DropdownMenuItem(text = { Text(strings.featuresExportTitle) },
                     onClick = { expanded = false; navigate(ExportRoutePage) }, modifier = Modifier.testTag("open-session-export"))
                 DropdownMenuItem(text = { Text(strings.remoteWorkspaceManage) },
-                    enabled = manage != null, modifier = Modifier.testTag("open-workspaces"),
-                    onClick = { expanded = false; manage?.invoke() })
+                    modifier = Modifier.testTag("open-workspaces"),
+                    onClick = { expanded = false; manage() })
                 DropdownMenuItem(text = { Text(strings.desktopAgents) },
                     onClick = { expanded = false; navigate(AgentRoutePage) }, modifier = Modifier.testTag("open-agents"))
                 DropdownMenuItem(text = { Text(strings.catalogPlugins) },
@@ -2063,7 +2065,14 @@ private fun ChatListContent(
         )
         if (managing && workspace != null && workspaceActions != null) {
             key(workspaceActions, managingWorkspace) {
-                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace, managingWorkspace) {
+                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace, managingWorkspace,
+                    onNewConversation = { row ->
+                        if (model.startWorkspaceChat(workspaceActions, row)) {
+                            managing = false
+                            managingWorkspace = null
+                            closePanels()
+                        }
+                    }) {
                     managing = false
                     managingWorkspace = null
                     browseFirst = false
@@ -2079,7 +2088,7 @@ private fun ChatListContent(
 }
 
 @Composable
-private fun WorkspaceDialogs(
+internal fun WorkspaceDialogs(
     model: ChatHostModel,
     actions: WorkspaceActions,
     snapshot: WorkspaceSnapshot,
@@ -2087,6 +2096,8 @@ private fun WorkspaceDialogs(
     browseFirst: Boolean,
     onImport: ((Workspace) -> Unit)?,
     initialWorkspace: Workspace?,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    onNewConversation: ((Workspace) -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val carrier = model.carrier ?: return
@@ -2112,15 +2123,14 @@ private fun WorkspaceDialogs(
             workingDir = model.selection?.session?.state?.value?.cwd, locationsFirst = true,
         )
     } else {
-        val count = remember(initialWorkspace, model.sessions, snapshot.archivedIds) {
-            if (initialWorkspace == null) 0 else {
-                val ids = initialWorkspace.sessionIds.toSet()
-                model.sessions.count { it.sessionId in ids && it.sessionId !in snapshot.archivedIds && !it.blank && !it.isSubagent }
-            }
+        val counts = remember(snapshot.workspaces, model.sessions, snapshot.archivedIds) {
+            workspaceChatCounts(snapshot, model.sessions)
         }
         WorkspaceManager(
             snapshot.workspaces, strings, enabled = true,
-            initialWorkspace = initialWorkspace, initialChatCount = count, local = model.managedLocal,
+            initialWorkspace = initialWorkspace, initialChatCount = counts[initialWorkspace?.workspaceId] ?: 0,
+            chatCounts = counts, listState = listState, local = model.managedLocal,
+            onNewConversation = onNewConversation,
             onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
             prefs = prefs,
             onImport = onImport,

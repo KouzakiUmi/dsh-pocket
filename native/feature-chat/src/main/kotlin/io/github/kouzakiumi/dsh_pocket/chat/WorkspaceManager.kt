@@ -1,28 +1,23 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.icu.text.BreakIterator
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
-import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
-import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -47,6 +42,7 @@ sealed interface WorkspaceEdit {
 
 private const val NAME_LIMIT = 80
 private const val GROUP_LIMIT = 24
+private class WorkspaceMenu(val row: Workspace)
 private class GroupChoice(val row: Workspace, val previous: String?)
 
 /** Like Flutter TextField.maxLength, count user-perceived characters, including combined emoji. */
@@ -59,11 +55,14 @@ internal fun fitsLimit(title: String, limit: Int): Boolean {
     return characters.next(limit + 1) == BreakIterator.DONE
 }
 
-private fun Workspace.label(strings: L10n): String = when (val name = title.trim()) {
+internal fun Workspace.managerLabel(strings: L10n): String = when (val name = title.trim()) {
     "default-workspace" -> strings.stateDefaultWorkspace
     "" -> path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
     else -> name
 }
+
+internal fun L10n.workspaceChatCount(count: Int): String =
+    if (count > 0) remoteWorkspaceChatCount(count.toLong()) else remoteWorkspaceNoChats
 
 private fun WorkspaceEdit.currentIn(rows: List<Workspace>): Boolean {
     val target = workspace ?: return true
@@ -73,8 +72,10 @@ private fun WorkspaceEdit.currentIn(rows: List<Workspace>): Boolean {
 }
 
 /**
- * Render the host's existing workspace feed. The caller owns the login and discards
- * this composition when it retires. A null edit result is success, otherwise it is
+ * A null initialWorkspace opens the full management page. A drawer long press opens
+ * just its action sheet. Keep listState above temporary picker or import routes.
+ * The caller owns the login and discards this composition when it retires.
+ * A null edit result is success, otherwise it is
  * a localized error. Never reorder or remove rows based on a late write response.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,14 +94,20 @@ fun WorkspaceManager(
     initialWorkspace: Workspace? = null,
     initialChatCount: Int = 0,
     local: Boolean = false,
+    chatCounts: Map<String, Int> = emptyMap(),
+    onNewConversation: ((Workspace) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
     val currentPrefs by rememberUpdatedState(prefs)
-    val order = remember(workspaces) { workspaces.map { it.workspaceId } }
     val pin by rememberUpdatedState(onPinWorkspace)
     val assign by rememberUpdatedState(onGroupWorkspace)
     val importChats by rememberUpdatedState(onImport)
+    val newChat by rememberUpdatedState(onNewConversation)
+    val browse by rememberUpdatedState(onBrowse)
+    val labels = remember(strings) { ChatHomeLabels.from(strings) }
+    var selectedMenu by remember(initialWorkspace) { mutableStateOf(initialWorkspace?.let(::WorkspaceMenu)) }
     val available by rememberUpdatedState(enabled)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -142,142 +149,110 @@ fun WorkspaceManager(
     val pending = editor
     val choice = grouping
     val canEdit = enabled && !busy && pending == null && choice == null
-    if (initialWorkspace != null) {
-        val row = initialWorkspace
-        // Never let an old action or confirmation follow a reused workspace id into a new path.
+    val menu = selectedMenu
+    fun closeMenu(target: WorkspaceMenu) {
+        if (!scope.isActive || selectedMenu !== target) return
+        selectedMenu = null
+        if (initialWorkspace != null) onDismiss()
+    }
+    fun back() {
+        if (!scope.isActive || busy && editor != null) return
+        when {
+            editor != null -> { editor = null; error = null }
+            grouping != null -> grouping = null
+            menu != null -> closeMenu(menu)
+            else -> onDismiss()
+        }
+    }
+    if (initialWorkspace == null) {
+        BackHandler(onBack = ::back)
+        fun pageAvailable() = scope.isActive && available && !busy && editor == null && grouping == null && selectedMenu == null
+        WorkspaceManagerPage(
+            workspaces, strings, labels, prefs, chatCounts, local, listState,
+            enabled = canEdit && menu == null,
+            onBack = ::back,
+            onBrowse = { if (pageAvailable()) browse() },
+            onAdd = { if (pageAvailable()) begin(WorkspaceEdit.Add("")) },
+            onOpen = { row ->
+                if (pageAvailable() && row in currentRows) {
+                    error = null
+                    selectedMenu = WorkspaceMenu(row)
+                }
+            },
+            onMove = { if (pageAvailable()) begin(it) },
+            status = {
+                if (pending == null) {
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    error?.let { WorkspaceError(it, Modifier.navigationBarsPadding().padding(DshSpace.lg)) }
+                }
+            },
+        )
+    }
+    if (menu != null) key(menu) {
+        val row = menu.row
+        // Never let a retained action or confirmation follow a reused id into a new path.
         if (row !in workspaces && !busy) {
-            LaunchedEffect(row) { onDismiss() }
-            return
+            LaunchedEffect(menu) { closeMenu(menu) }
+            return@key
         }
         val id = row.workspaceId
         val pinned = id in prefs.pinned
         val group = prefs.groups[id]
-        val labels = remember(strings) { ChatHomeLabels.from(strings) }
-        DrawerBottomSheet(onDismiss, Modifier.testTag("workspace-actions"), title = row.label(strings)) {
+        val count = chatCounts[id] ?: if (initialWorkspace == null) 0 else initialChatCount
+        val lifetime = rememberCoroutineScope()
+        fun current() = lifetime.isActive && selectedMenu === menu && active(row) && grouping == null
+        fun edit(action: WorkspaceEdit) {
+            if (!current()) return
+            if (initialWorkspace == null) selectedMenu = null
+            begin(action)
+        }
+        DrawerBottomSheet(
+            onDismissRequest = { if (!busy && editor == null && grouping == null) closeMenu(menu) },
+            modifier = Modifier.testTag("workspace-actions"), title = row.managerLabel(strings),
+            closeContentDescription = strings.commonClose, showDragHandle = false,
+        ) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text(drawerPath(row.path, local, labels.phoneStorage, labels.phonePath),
                     Modifier.padding(horizontal = DshSheetGutter), style = MaterialTheme.typography.bodySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (initialChatCount > 0) strings.remoteWorkspaceChatCount(initialChatCount.toLong())
-                    else strings.remoteWorkspaceNoChats, Modifier.padding(horizontal = DshSheetGutter).padding(bottom = 16.dp),
+                Text(strings.workspaceChatCount(count), Modifier.padding(horizontal = DshSheetGutter).padding(bottom = 16.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (pending == null) error?.let { WorkspaceError(it, Modifier.padding(horizontal = DshSheetGutter)) }
                 DshSheetGroup {
+                    if (onNewConversation != null) DrawerAction(strings.remoteWorkspaceNewChatHere, 0xe03f,
+                        "workspace-new-$id", canEdit) {
+                        if (current()) newChat?.let { start ->
+                            selectedMenu = null
+                            start(row)
+                        }
+                    }
                     if (onImport != null) DrawerAction(strings.dsImportTitle, 0xe02d, "workspace-import-$id", canEdit) {
-                        if (active(row) && grouping == null) importChats?.invoke(row)
+                        if (current()) importChats?.let { start ->
+                            if (initialWorkspace == null) selectedMenu = null
+                            start(row)
+                        }
                     }
                     DrawerAction(strings.commonRename, 0xe034, "workspace-rename-$id", canEdit) {
-                        begin(WorkspaceEdit.Rename(row, row.label(strings)))
+                        edit(WorkspaceEdit.Rename(row, row.managerLabel(strings)))
                     }
                     if (onPinWorkspace != null) key(pinned) {
-                        val lifetime = rememberCoroutineScope()
+                        val pinLifetime = rememberCoroutineScope()
                         DrawerAction(if (pinned) strings.remoteWorkspaceUnpin else strings.commonPin,
                             if (pinned) 0xe046 else 0xe045, if (pinned) "workspace-unpin-$id" else "workspace-pin-$id", canEdit) {
-                            if (lifetime.isActive && active(row) && grouping == null && (id in currentPrefs.pinned) == pinned)
+                            if (pinLifetime.isActive && current() && (id in currentPrefs.pinned) == pinned)
                                 pin?.invoke(row, !pinned)
                         }
                     }
                     if (onGroupWorkspace != null) DrawerAction(strings.remoteWorkspaceGroup, 0xe08b,
                         "workspace-group-$id", canEdit, group ?: strings.remoteWorkspaceUngrouped) {
-                        if (active(row) && grouping == null && currentPrefs.groups[id] == group) grouping = GroupChoice(row, group)
+                        if (current() && currentPrefs.groups[id] == group) grouping = GroupChoice(row, group)
                     }
                 }
                 DshSheetGroup(Modifier.padding(top = 12.dp)) {
                     DrawerAction(strings.remoteWorkspaceRemoveAction, 0xe033, "workspace-remove-$id", canEdit, danger = true) {
-                        begin(WorkspaceEdit.Remove(row))
+                        edit(WorkspaceEdit.Remove(row))
                     }
-                }
-            }
-        }
-    } else DrawerBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("workspace-manager")) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = DshSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                strings.remoteWorkspaceManage, Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(onClick = onDismiss, modifier = Modifier.testTag("workspace-close")) {
-                Icon(DshIcons.Close, contentDescription = strings.commonClose)
-            }
-        }
-        if (pending == null) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { WorkspaceError(it, Modifier.padding(horizontal = DshSheetGutter)) }
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp).testTag("workspace-list"),
-            contentPadding = PaddingValues(horizontal = DshSheetGutter),
-        ) {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
-                    FilledTonalButton(
-                        onClick = onBrowse, enabled = canEdit,
-                        modifier = Modifier.weight(1f).testTag("workspace-browse"),
-                    ) { Text(strings.remoteDirectoryPickerTitle) }
-                    TextButton(
-                        onClick = { begin(WorkspaceEdit.Add("")) }, enabled = canEdit,
-                        modifier = Modifier.weight(1f).testTag("workspace-add"),
-                    ) { Text(strings.remoteDirectoryEnterPath) }
-                }
-            }
-            if (workspaces.isEmpty()) item {
-                FeatureEmptyView(FeatureKind.workspace, strings.remoteWorkspaceEmpty,
-                    Modifier.padding(top = 40.dp, bottom = 24.dp), message = strings.remoteWorkspaceEmptyHint,
-                    action = strings.remoteWorkspaceAdd to onBrowse, enabled = canEdit)
-            }
-            // A LazyColumn may reuse a clickable semantics node for a different folder.
-            // A retained action must stay bound to its original row and ordering.
-            itemsIndexed(workspaces, key = { _, row -> row.workspaceId },
-                contentType = { _, row -> row.workspaceId }) { index, row ->
-                key(row, order) {
-                    val owner = rememberCoroutineScope()
-                    WorkspaceRow(row, strings, canEdit, index > 0, index < workspaces.lastIndex) { edit ->
-                        if (owner.isActive && active(row) && grouping == null) begin(edit)
-                    }
-                }
-                if (onPinWorkspace != null || onGroupWorkspace != null) key(row) {
-                    val id = row.workspaceId
-                    val rowScope = rememberCoroutineScope()
-                    val pinned = id in prefs.pinned
-                    val group = prefs.groups[id]
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        if (onPinWorkspace != null) key(pinned) {
-                            TextButton(
-                                onClick = {
-                                    if (rowScope.isActive && active(row) && grouping == null &&
-                                        (id in currentPrefs.pinned) == pinned
-                                    ) {
-                                        pin?.invoke(row, !pinned)
-                                    }
-                                },
-                                enabled = canEdit,
-                                modifier = Modifier.weight(1f, fill = false)
-                                    .testTag(if (pinned) "workspace-unpin-$id" else "workspace-pin-$id"),
-                            ) { Text(if (pinned) strings.remoteWorkspaceUnpin else strings.commonPin) }
-                        }
-                        if (onGroupWorkspace != null) TextButton(
-                            onClick = {
-                                if (rowScope.isActive && active(row) && grouping == null && currentPrefs.groups[id] == group) {
-                                    grouping = GroupChoice(row, group)
-                                }
-                            },
-                            enabled = canEdit,
-                            modifier = Modifier.weight(1f, fill = false).testTag("workspace-group-$id"),
-                        ) { Text(group ?: strings.remoteWorkspaceGroup, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
-                }
-                if (onImport != null) key(row) {
-                    val rowScope = rememberCoroutineScope()
-                    TextButton(
-                        onClick = {
-                            if (rowScope.isActive && active(row) && grouping == null) importChats?.invoke(row)
-                        },
-                        enabled = canEdit,
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-import-" + row.workspaceId),
-                    ) { Text(strings.dsImportTitle) }
                 }
             }
         }
@@ -380,45 +355,6 @@ private fun WorkspaceGroupDialog(
 }
 
 @Composable
-private fun WorkspaceRow(
-    row: Workspace,
-    strings: L10n,
-    enabled: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onEdit: (WorkspaceEdit) -> Unit,
-) {
-    val id = row.workspaceId
-    val title = row.label(strings)
-    HorizontalDivider(Modifier.padding(vertical = DshSpace.sm))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(row.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        IconButton(
-            onClick = { onEdit(WorkspaceEdit.Move(row, up = true)) }, enabled = enabled && canMoveUp,
-            modifier = Modifier.testTag("workspace-up-$id"),
-        ) { Icon(DshIcons.ChevronRight, strings.moveUp, Modifier.rotate(-90f)) }
-        IconButton(
-            onClick = { onEdit(WorkspaceEdit.Move(row, up = false)) }, enabled = enabled && canMoveDown,
-            modifier = Modifier.testTag("workspace-down-$id"),
-        ) { Icon(DshIcons.ChevronRight, strings.moveDown, Modifier.rotate(90f)) }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(
-            onClick = { onEdit(WorkspaceEdit.Rename(row, title)) }, enabled = enabled,
-            modifier = Modifier.weight(1f, fill = false).testTag("workspace-rename-$id"),
-        ) { Text(strings.commonRename) }
-        TextButton(
-            onClick = { onEdit(WorkspaceEdit.Remove(row)) }, enabled = enabled,
-            modifier = Modifier.weight(1f, fill = false).testTag("workspace-remove-$id"),
-        ) { Text(strings.remoteWorkspaceRemove) }
-    }
-}
-
-@Composable
 private fun WorkspaceError(message: String, modifier: Modifier = Modifier) {
     Text(
         message, modifier.testTag("workspace-error").semantics { liveRegion = LiveRegionMode.Polite },
@@ -453,7 +389,7 @@ private fun WorkspaceEditDialog(
         is WorkspaceEdit.Add -> Triple(strings.remoteWorkspaceAdd, strings.commonAdd, "workspace-confirm-add")
         is WorkspaceEdit.Rename -> Triple(strings.remoteWorkspaceRename, strings.commonRename, "workspace-confirm-rename")
         is WorkspaceEdit.Remove -> Triple(
-            strings.remoteWorkspaceRemoveTitle(edit.workspace.label(strings)), strings.remoteWorkspaceRemove,
+            strings.remoteWorkspaceRemoveTitle(edit.workspace.managerLabel(strings)), strings.remoteWorkspaceRemove,
             "workspace-confirm-remove",
         )
         is WorkspaceEdit.Move -> return

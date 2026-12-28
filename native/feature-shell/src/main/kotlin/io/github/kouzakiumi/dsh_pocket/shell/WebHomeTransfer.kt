@@ -50,6 +50,12 @@ internal class WebHomeTransfer {
 
     fun pause() { active = false }
 
+    fun newConversation() {
+        check(web && active)
+        pending = null
+        visit = WebVisit(null, newChat = true)
+    }
+
     fun navigate(id: String) {
         check(web && active)
         pending = null

@@ -13,7 +13,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import io.github.kouzakiumi.dsh_pocket.settings.LocalWebHomeLaunch
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
 import io.github.kouzakiumi.dsh_pocket.settings.WebHome
@@ -25,6 +24,7 @@ import kotlinx.coroutines.launch
 internal fun ShellEntry.Page.hostRoute(): Any? = when (page) {
     ShellPage.Plugins -> PluginSettingsPage(plugin)
     ShellPage.Agents -> AgentSettingsPage
+    ShellPage.Workspaces -> WorkspacesPage
     ShellPage.Media -> MediaSettingsPage
     ShellPage.Channels -> ChannelSettingsPage
     ShellPage.Providers -> ProviderSettingsPage
@@ -64,13 +64,11 @@ internal fun WithWebHomeLaunch(
 internal fun WebHomeRoute(
     s: L10n, model: ChatHostModel, carrier: DshCarrier, shell: ShellModel, options: ShellOptions,
     request: ShellDelivery?, open: (Any) -> Unit, onSettings: () -> Unit,
-    workspace: @Composable (WorkspaceActions, WorkspaceSnapshot, () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = remember(carrier, model.safeMode) { if (model.safeMode) null else model.pluginWeb(carrier) }
     val actions = model.workspaceActions
-    val registry = model.workspace
     val page = model.webVisit
     val status = when {
         model.status == ChatHomeStatus.Failed || model.workspaceFailed -> ChatHomeStatus.Failed
@@ -80,7 +78,6 @@ internal fun WebHomeRoute(
     val failed by shell.saveFailed.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<WebHomeDraft?>(null) }
     var issue by remember { mutableStateOf<String?>(null) }
-    var manage by remember { mutableStateOf(false) }
     var switching by remember(carrier) { mutableStateOf(false) }
     val live = { model.owns(carrier) && !model.safeMode && !model.agentOnly &&
         model.status != ChatHomeStatus.SignInRequired && shell.configuration.value?.getOrNull()?.options?.webHome == true }
@@ -126,7 +123,6 @@ internal fun WebHomeRoute(
             agents = { go(AgentSettingsPage) }, selectAgent = { go(SelectedBackend(it)) },
         ), onBack = { switching = false })
     }
-    if (manage && actions != null && registry != null) workspace(actions, registry) { manage = false }
     val incoming = request?.entry
     if (request != null && incoming != null && !incoming.opensRemote() &&
         (incoming as? ShellEntry.Page)?.page?.availableBeforeLogin != true) {
@@ -201,10 +197,7 @@ internal fun WebHomeRoute(
                     }
                 }
                 is ShellEntry.Page -> {
-                    if (incoming.page == ShellPage.Workspaces) {
-                        if (actions == null || actions !== model.workspaceActions) return@LaunchedEffect
-                        manage = true
-                    } else incoming.hostRoute()?.let(open)
+                    incoming.hostRoute()?.let(open)
                     model.finishEntry(request)
                 }
                 else -> Unit

@@ -167,7 +167,7 @@ fun ChatWelcomeContent(
             var order = 0
             if (height >= 360.dp) {
                 Column(
-                    Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                    Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     hero()
@@ -177,18 +177,18 @@ fun ChatWelcomeContent(
             val heading = if (spec.useReadingFontForGreeting) style.readingTextStyle(base).copy(
                 fontSize = ((if (compact) 24 else 32) * style.typography.headingScale.toFloat()).sp) else base
             val align = if (editorial) TextAlign.Start else TextAlign.Center
-            Text(title, Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+            Text(title, Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                 style = heading, textAlign = align)
             if (subtitle.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text(subtitle, Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                Text(subtitle, Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                     style = MaterialTheme.typography.bodyLarge, textAlign = align,
                     color = DshThemeTokens.colors.textTertiary)
             }
             if (ready) {
                 Spacer(Modifier.height(8.dp))
                 Column(
-                    Modifier.welcomeEntrance(order++, firstAppearance, animate, fluid),
+                    Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                     horizontalAlignment = if (editorial) Alignment.Start else Alignment.CenterHorizontally,
                     content = options,
                 )
@@ -207,21 +207,21 @@ fun ChatWelcomeContent(
                 if (cards.isNotEmpty()) WelcomeSuggestions(cards, onSuggestion, order, firstAppearance, animate, fluid)
                 if (tips.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    WelcomeTip(tips, Modifier.welcomeEntrance(order + cards.size, firstAppearance, animate, fluid))
+                    WelcomeTip(tips, Modifier.listEntrance(order + cards.size, firstAppearance, animate, fluid))
                 }
             }
         }
     }
 }
 
-/** Flutter's welcome entrance staggers the first eight sections by 30 ms. */
+/** Flutter's FadeSlideIn staggers the first eight welcome sections or list rows by 30 ms. */
 internal fun welcomeEntranceDelay(index: Int, elapsedMillis: Long): Int? =
     index.takeIf { it in 0..7 && elapsedMillis in 0L..400L }?.times(30)
 
 // Read animation values in the layer so the scrollable keeps its final measurements
 // throughout the entrance. Applying the transform never removes the child's semantics.
 @Composable
-private fun Modifier.welcomeEntrance(index: Int, firstAppearance: Long, animate: Boolean, fluid: Boolean): Modifier {
+internal fun Modifier.listEntrance(index: Int, firstAppearance: Long, animate: Boolean, fluid: Boolean): Modifier {
     // Decide once per child. A later relayout or a return from reduced motion
     // must not replay the entrance on content that was already visible.
     val stagger = remember(firstAppearance) {
@@ -317,7 +317,7 @@ private fun WelcomeSuggestions(
                                 if (item.action != null) fire?.invoke(item.action) else onSuggestion(item.prompt)
                             },
                             modifier = Modifier.weight(1f).fillMaxHeight()
-                                .welcomeEntrance(firstIndex + index, firstAppearance, animate, fluid)
+                                .listEntrance(firstIndex + index, firstAppearance, animate, fluid)
                                 .testTag("chat-suggest-$index"),
                             shape = shape, color = fill, border = border,
                         ) {

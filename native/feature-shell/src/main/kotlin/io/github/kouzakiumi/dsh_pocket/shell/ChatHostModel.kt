@@ -192,6 +192,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var workspaceTask: Job? = null
     private var workspaceDeadline: Job? = null
     private var visible = false
+    // During a page transition the incoming destination may start before the old one stops.
+    // A retired page must never stop a directory now owned by a different visible destination.
+    private var foregroundOwner: Any? = null
     var firstLogin = true
         private set
     fun stayOnLogin() { firstLogin = false }
@@ -598,7 +601,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     /** Keep a selected native session subscribed while its Activity is backgrounded. Web mode
      * owns its own main session, sharing only the host directory and workspace feeds. */
-    fun foreground(started: Boolean, keepSession: Boolean = false, web: Boolean = false) {
+    fun foreground(started: Boolean, keepSession: Boolean = false, web: Boolean = false, owner: Any? = null) {
+        if (!started && owner != null && owner !== foregroundOwner) return
+        foregroundOwner = if (started) owner else null
         if (started) schedules(false)
         host?.let { source ->
             if (!started) source.home.pause()
@@ -779,6 +784,20 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (id != null && workspace?.workspaces?.any { it.workspaceId == id } != true) return
         source.view.state.filter(id)
         syncFilter(source)
+    }
+
+    /** Select a verified workspace now. The first message still owns session creation. */
+    fun startWorkspaceChat(actions: WorkspaceActions, row: Workspace): Boolean {
+        val source = directoryHost ?: return false
+        if (actions !== workspaceActions || status != ChatHomeStatus.Ready || workspaceFailed ||
+            source.newChat.busy || row !in workspace?.workspaces.orEmpty()) return false
+        filterWorkspace(actions, row.workspaceId)
+        if (source.home.web) {
+            source.home.newConversation()
+            source.view.state.select(null)
+            syncViewedNotificationTarget()
+        } else showNewChat(selection)
+        return true
     }
 
     fun pinWorkspace(actions: WorkspaceActions, row: Workspace, pinned: Boolean) {

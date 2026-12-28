@@ -52,6 +52,24 @@ class WebHomeTransferTest {
         assertEquals(listOf("other"), writes)
     }
 
+    @Test fun workspaceNewConversationCreatesOneFreshVisitAndRetiresThePreviousPage() {
+        val home = WebHomeTransfer()
+        home.start(true, null, {}, {})
+        home.resolve(state, rows, registry)
+        val previous = requireNotNull(home.visit)
+        home.newConversation()
+        state.select(null)
+        val draft = requireNotNull(home.visit)
+        assertNotSame(previous, draft)
+        assertTrue(draft.newChat)
+        assertNull(draft.session)
+        assertFalse(home.report(previous, "other", state, rows, registry))
+        home.resolve(state, rows, registry)
+        assertSame(draft, home.visit)
+        assertNull(draft.session)
+        assertEquals(listOf<String?>(null), writes)
+    }
+
     @Test fun coldWebLaunchWaitsForTheHostAndDoesNotClickNewChat() {
         val home = WebHomeTransfer()
         home.start(true, null, {}, {})

@@ -19,6 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptMode
@@ -295,6 +296,19 @@ class ChatHostModelTest {
         assertFalse(matchesFirstModel(choice, choice.copy(reasoningEffort = "low")))
         assertTrue(matchesFirstModel(choice, choice.copy()))
         assertTrue(matchesFirstModel(choice.copy(reasoningEffort = null), choice))
+    }
+
+    @Test fun workspaceCountsUseOnlyDistinctVisibleMainChatsInTheCurrentRegistry() {
+        val workspaces = listOf(
+            Workspace("one", "/one", "First", listOf("a", "a", "gone", "member", "blank", "archived")),
+            Workspace("two", "/two", "Second", listOf("gone")),
+        )
+        val registry = WorkspaceSnapshot(workspaces, emptyList(), setOf("archived"))
+        val main = SessionSummary("a", java.time.Instant.EPOCH, false, false, true)
+        val rows = listOf(main, main.copy(sessionId = "member", origin = "subagent"),
+            main.copy(sessionId = "blank", blank = true), main.copy(sessionId = "archived"))
+        assertEquals(mapOf("one" to 1, "two" to 0), workspaceChatCounts(registry, rows))
+        assertEquals(2, workspaceChatCounts(registry.copy(archivedIds = emptySet()), rows)["one"])
     }
 
     @Test fun onlyExplicitlyMissingWorkspaceUsesHostDirectoryOnce(): Unit = runBlocking {
