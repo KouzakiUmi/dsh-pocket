@@ -4,13 +4,16 @@
 //   node --test runtime/tests/agent-host-backends.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { createAgentRoutes, serve } from '../agent-host/lib/agents/routes.js';
+import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { serve as serveBridge } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -95,9 +98,9 @@ function fakeModule({ seed } = {}) {
   };
 }
 
-function hubWith(fake, options = {}) {
+function hubWith(fake, options = {}, Hub = AgentHub) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-hub-'));
-  const hub = new AgentHub({ dataRoot, load: async () => fake.module, ...options });
+  const hub = new Hub({ dataRoot, load: async () => fake.module, ...options });
   return { hub, cleanup: async () => { await hub.dispose(); rmSync(dataRoot, { recursive: true, force: true }); } };
 }
 
@@ -283,6 +286,113 @@ test('capabilities report effort levels, commands and which session controls exi
   } finally { await cleanup(); }
 });
 
+// As in pocket-codex-context.test.mjs, exercise the shipped implementations
+// without exposing new exports or launching a user's CLI and reading its login.
+function vendorCommands(root) {
+  const bundle = readFileSync(new URL(`../${root}/lib/vendor/agent-backends/agent-backends.mjs`, import.meta.url), 'utf8');
+  function section(start, end) {
+    const first = bundle.indexOf(start), last = bundle.indexOf(end, first);
+    assert.ok(first >= 0 && last > first, 'review the bundled agent command boundaries');
+    return bundle.slice(first, last);
+  }
+  return runInNewContext(section('var rec4 =', 'var SERVER_REQUEST =') +
+    section('var manifest = {', 'function createPlanReview(') +
+    section('function createClaudeControls(', 'function modeLabel(') +
+    '({ createClaudeControls, createCodexCommands })', { codexText: key => key });
+}
+
+for (const [target, Hub, connect] of [['agent-host', AgentHub, serve], ['bridge/dsh-go-bridge', BridgeHub, serveBridge]]) {
+  test(`${target} slash commands follow Codex skill changes and Claude terminal exclusions`, async () => {
+    const { createClaudeControls, createCodexCommands } = vendorCommands(target);
+    const tool = { name: 'inspect', description: 'Inspect files', argumentHint: '<path>' };
+    const claude = createClaudeControls({
+      prefs: { read: () => ({}) },
+      query: () => ({ supportedCommands: async () => [tool, { name: 'terminal-only' }] }),
+    });
+    claude.setTerminalOnly(['terminal-only']);
+    assert.deepEqual(structuredClone(await claude.capabilities.commands.list()), [tool]);
+
+    const events = [], submitted = [];
+    let skills = [{ name: 'inspect', path: '/test/SKILL.md' }, { name: 'off', path: '/off', enabled: false },
+      { name: 'review', path: '/reserved' }, { name: 'no-path' }];
+    const codex = createCodexCommands({
+      cwd: '/test', planSupported: () => false,
+      hub: { call: async (op, args) => {
+        assert.equal(op, 'skills/list');
+        assert.deepEqual(structuredClone(args), { cwds: ['/test'] });
+        return { data: [{ skills }] };
+      } },
+      emit: batch => events.push(...batch),
+      submit: (_input, _placement, wire) => { submitted.push(wire); return { accepted: true }; },
+    });
+    assert.deepEqual(structuredClone(await codex.capability.list()).map(row => row.name),
+      ['review', 'diff', 'usage', 'inspect']);
+    await codex.submit({ text: '/inspect src' }, 'followup');
+    assert.deepEqual(structuredClone(submitted), [[{ type: 'skill', name: 'inspect', path: '/test/SKILL.md' },
+      { type: 'text', text: 'src', text_elements: [] }]]);
+    skills = [];
+    codex.note('skills/changed');
+    await tick();
+    assert.equal(events.at(-1)?.type, 'commands.changed');
+    assert.deepEqual(structuredClone(events.at(-1).commands).map(row => row.name), ['review', 'diff', 'usage']);
+    assert.equal(await codex.submit({ text: '/inspect src' }, 'followup'), undefined);
+    assert.equal(submitted.length, 1);
+  });
+
+  test(`${target} slash commands survive an update during discovery, not a withdrawal`, async () => {
+    const fake = fakeModule();
+    const { hub, cleanup } = hubWith(fake, {}, Hub);
+    try {
+      const socket = new FakeSocket();
+      connect(socket, hub);
+      let id = 0;
+      const call = message => socket.request({ id: ++id, ...message });
+      const { key } = (await call({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } })).result;
+      const session = fake.opened[0];
+      const pending = Promise.withResolvers(), started = Promise.withResolvers();
+      const latest = [{ name: 'review', argumentHint: '<ref>' }, { name: 'updated' }];
+      session.capabilities.commands.list = () => { started.resolve(); return pending.promise; };
+      const opening = call({ op: 'capabilities', key });
+      await started.promise;
+      session.capabilities.commands.list = async () => latest;
+      session.emit([{ type: 'commands.changed', commands: latest }]);
+      pending.resolve([{ name: 'obsolete' }]);
+      assert.deepEqual((await opening).result.commands, latest);
+
+      session.capabilities.commands.list = async () => { throw new Error('private backend diagnostic'); };
+      const failed = await call({ op: 'commands', key });
+      assert.equal(failed.error.code, 'commands-unavailable');
+      assert.doesNotMatch(failed.error.message, /private backend diagnostic/);
+      const unavailable = (await call({ op: 'capabilities', key })).result;
+      assert.equal(unavailable.commandsDeclared, false);
+      assert.deepEqual(unavailable.commands, []);
+      session.capabilities.commands.list = async () => [];
+      session.emit([{ type: 'commands.changed', commands: [] }]);
+      assert.deepEqual((await call({ op: 'commands', key })).result, { commands: [] });
+
+      // Raw Claude notifications can include terminal-only names. The filtered
+      // adapter inventory, not a replayed event, owns the list on this session.
+      const claude = (await call({ op: 'open', backend: 'claude', target: { kind: 'create', cwd: '/w' } })).result;
+      const other = fake.opened.at(-1);
+      other.capabilities.commands.list = async () => [{ name: 'inspect', description: 'Inspect current files' }];
+      other.emit([{ type: 'commands.changed', commands: [{ name: 'terminal-only' }, { name: 'inspect' }] }]);
+      assert.deepEqual((await call({ op: 'commands', key: claude.key })).result.commands,
+        [{ name: 'inspect', description: 'Inspect current files' }]);
+      assert.deepEqual(await hub.commands(key), []);
+
+      const retired = Promise.withResolvers();
+      session.capabilities.commands.list = () => retired.promise;
+      const obsolete = hub.commands(key);
+      await hub.close(key);
+      const resumed = await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } });
+      assert.equal(resumed, key);
+      retired.resolve([{ name: 'stale' }]);
+      await assert.rejects(obsolete, { code: 'not-live' });
+      assert.deepEqual((await hub.commands(key)).map(row => row.name), ['review', 'init']);
+    } finally { await cleanup(); }
+  });
+}
+
 test('the channel relays each session control, and a session without it answers unsupported', async () => {
   const fake = fakeModule();
   const { hub, cleanup } = hubWith(fake);
@@ -388,6 +498,9 @@ rl.on('line', line => {
   if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } })
   if (m.method === 'session/new') return send({ id: m.id, result: { sessionId: 'acp-1' } })
   if (m.method === 'session/prompt') {
+    const availableCommands = m.params.prompt[0].text === 'ping'
+      ? [{ name: 'inspect', description: 'Inspect current files', input: { hint: '<path>' } }] : []
+    send({ method: 'session/update', params: { sessionId: 'acp-1', update: { sessionUpdate: 'available_commands_update', availableCommands } } })
     send({ method: 'session/update', params: { sessionId: 'acp-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pong: ' + m.params.prompt[0].text } } } })
     return send({ id: m.id, result: { stopReason: 'end_turn' } })
   }
@@ -408,6 +521,10 @@ rl.on('line', line => {
     assert.equal(opened.ok, true, JSON.stringify(opened.error));
     const { key } = opened.result;
     assert.equal(key, 'acp:echo/acp-1');
+    assert.deepEqual(opened.result.capabilities.commands, []);
+    assert.equal(opened.result.capabilities.commandsDeclared, false);
+    assert.deepEqual((await socket.request({ id: 3, op: 'commands', key })).result,
+      { commands: [], commandsDeclared: false });
     await socket.request({ id: 2, op: 'submit', key, input: { text: 'ping', clientMessageId: 'c1' } });
     const deadline = Date.now() + 5000;
     let message;
@@ -418,6 +535,18 @@ rl.on('line', line => {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.deepEqual(message?.blocks, [{ type: 'text', text: 'pong: ping' }]);
+    const updates = () => socket.sent.flatMap(row => row.events ?? []).filter(event => event.type === 'commands.changed');
+    const commands = [{ name: 'inspect', description: 'Inspect current files', argumentHint: '<path>' }];
+    assert.deepEqual(updates().at(-1)?.commands, commands);
+    assert.deepEqual((await socket.request({ id: 4, op: 'commands', key })).result, { commands });
+    await socket.request({ id: 5, op: 'submit', key, input: { text: '/inspect file', clientMessageId: 'c2' } });
+    const until = Date.now() + 5000;
+    while (updates().length < 2 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(updates().at(-1)?.commands, []);
+    assert.deepEqual((await socket.request({ id: 6, op: 'commands', key })).result, { commands: [] });
+    const attached = (await socket.request({ id: 7, op: 'attach', key })).result;
+    assert.deepEqual(attached.capabilities.commands, []);
+    assert.notEqual(attached.capabilities.commandsDeclared, false);
   } finally {
     await hub.dispose();
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* the agent may still hold its cwd on Windows */ }

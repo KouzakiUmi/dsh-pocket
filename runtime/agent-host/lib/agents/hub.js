@@ -133,7 +133,29 @@ const optional = (name, value) => (value === undefined ? {} : { [name]: value })
 const levelOf = level => ({ id: level.id, label: level.label, ...optional('description', level.description) });
 const commandOf = command => ({ name: command.name, ...optional('description', command.description), ...optional('argumentHint', command.argumentHint) });
 const imageOf = ref => ({ id: ref.id, width: ref.width, height: ref.height, ...optional('mediaType', ref.mediaType), ...optional('name', ref.name) });
-const commandsOf = async capabilities => (capabilities.commands === undefined ? [] : (await capabilities.commands.list().catch(() => [])).map(commandOf));
+
+// The ACP adapter starts with [] before available_commands_update. Its first
+// root inventory (including []) is authoritative. Claude's raw change events
+// can include terminal-only names, so always ask native adapters for their list.
+const pendingCommands = () => ({ commands: [], commandsDeclared: false });
+async function commandsOf(live) {
+  const inventory = live.session.capabilities.commands;
+  if (!inventory) return { commands: [] };
+  const acp = kindOf(live.backendId) === 'acp';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const revision = live.commandRevision;
+    let rows;
+    try { rows = await inventory.list(); }
+    catch (error) {
+      if (revision !== live.commandRevision) continue;
+      throw error;
+    }
+    if (revision !== live.commandRevision) continue;
+    if (acp && revision === 0 && rows.length === 0) return pendingCommands();
+    return { commands: rows.map(commandOf) };
+  }
+  throw new AgentError('commands-unavailable', 'the command list changed while loading');
+}
 
 // agy models prints one tab-separated row per effort. session/new exposes
 // the base id and thought_level separately. Keep non-effort suffixes intact.
@@ -1188,7 +1210,7 @@ export class AgentHub {
       model: null, title: null,
       desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
-      tellsContext: false, contextReads: 0,
+      tellsContext: false, contextReads: 0, commandRevision: 0,
     };
     // Events that arrive while the history loads wait for it; their seq
     // orders and deduplicates them against the seed.
@@ -1328,6 +1350,8 @@ export class AgentHub {
     } else if (live.backendId !== 'acp:perch' && capabilities.permissions !== undefined) {
       modes = { current: live.desiredMode ?? 'default', options: [DEFAULT_MODE_OPTION, SYNTHETIC_BYPASS_OPTION] };
     }
+    const inventory = await commandsOf(live).catch(pendingCommands);
+    if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
@@ -1341,7 +1365,7 @@ export class AgentHub {
       modes,
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
-      commands: await commandsOf(capabilities),
+      ...inventory,
       auth: capabilities.auth === undefined ? null : { login: typeof capabilities.auth.login === 'function' },
     };
   }
@@ -1744,7 +1768,16 @@ export class AgentHub {
   }
 
   async commands(key) {
-    return commandsOf(this.#require(key).session.capabilities);
+    return (await this.commandInventory(key)).commands;
+  }
+
+  async commandInventory(key) {
+    const live = this.#require(key);
+    const result = await commandsOf(live).catch(() => {
+      throw new AgentError('commands-unavailable', 'the session command list could not be read');
+    });
+    if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+    return result;
   }
 
   /** The session's MCP servers, skills, subagents and instruction files, from dsh-TUI. */
@@ -2382,6 +2415,7 @@ export class AgentHub {
 
   #updateMetadata(live, batch) {
     for (const event of batch) {
+      if (event.type === 'commands.changed' && event.parentCallId == null && Array.isArray(event.commands)) live.commandRevision++;
       if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
       if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
