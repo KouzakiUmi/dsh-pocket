@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -23,6 +24,9 @@ class ChildPromptTest {
         val parent = row("root", null, "continuable")
         val child = row("child", "root", "continuable")
         assertTrue(confirmedChild("root", "child", listOf(parent, child)))
+        assertTrue(confirmedChild("root", "child", listOf(row("root", null, "unknown"), child), forModel = true))
+        assertFalse(confirmedChild("root", "child", listOf(row("root", null, "one-shot"), child), forModel = true))
+        assertFalse(confirmedChild("root", "child", listOf(parent, row("child", "elsewhere", "continuable")), forModel = true))
         assertFalse(confirmedChild("root", "child", listOf(parent)))
         assertFalse(confirmedChild("root", "child", listOf(parent, child, child)))
         assertFalse(confirmedChild("root", "child", listOf(parent, child.copy(parentSessionId = "elsewhere"))))
@@ -44,6 +48,8 @@ class ChildPromptTest {
         override val kind = "fixture"
         var onRead: () -> Unit = {}
         val prompts = mutableListOf<JsonObject>()
+        val selections = mutableListOf<JsonObject>()
+        var receipt = """{"selected":{"provider":"p","model":"m","reasoningEffort":"high"}}"""
         val stops = mutableListOf<Pair<String, JsonObject>>()
         val pages = CopyOnWriteArrayList<JsonObject>()
         var stopFailure: Exception? = null
@@ -52,6 +58,10 @@ class ChildPromptTest {
         lateinit var emit: (String) -> Unit
         var closed = false
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            if (endpoint == "subagents/selectModelByUser") {
+                selections += args
+                return DshRpcResult.Ok(Json.parseToJsonElement(receipt))
+            }
             if (endpoint == "session/events") {
                 pages += args.getValue("request").jsonObject
                 return DshRpcResult.Ok(Json.parseToJsonElement(page))
@@ -92,6 +102,37 @@ class ChildPromptTest {
             override fun endUplink(streamId: String) = error("unexpected uplink")
             override fun cancel(streamId: String) {}
             override suspend fun close(code: Int, reason: String) { closed = true }
+        }
+    }
+
+    @Test(timeout = 10_000) fun childModelRequiresAnOwnedContinuableVisitAndARealReceipt(): Unit = runBlocking {
+        for (version in listOf(null, "0.2.3-alpha.2", "0.2.3-alpha.3", "0.4.0-rc.1")) {
+            val host = Host(version)
+            var current = true
+            val visit = ChildVisit(host, "root", "child") { current }
+            val ready = CompletableDeferred<Unit>()
+            val job = launch { visit.watch().collect { ready.complete(Unit) } }
+            try {
+                ready.await()
+                val choice = ModelSelection("p", "m", "high")
+                if (version == "0.2.3-alpha.2") {
+                    assertFalse(visit.canSelectModel)
+                    assertTrue(runCatching { visit.selectModel(choice) }.isFailure)
+                    assertTrue(host.selections.isEmpty())
+                    continue
+                }
+                assertEquals(choice, visit.selectModel(choice))
+                assertEquals(Json.parseToJsonElement("""{"request":{"childSessionId":"child","provider":"p",
+                    "model":"m","reasoningEffort":"high"}}"""), host.selections.single())
+                host.receipt = "{}"
+                assertTrue(runCatching { visit.selectModel(choice) }.exceptionOrNull() is DshProtocolException)
+                host.onRead = { current = false }
+                assertTrue(runCatching { visit.selectModel(choice) }.isFailure)
+                assertEquals(2, host.selections.size)
+                assertTrue(host.prompts.isEmpty())
+            } finally {
+                job.cancelAndJoin()
+            }
         }
     }
 

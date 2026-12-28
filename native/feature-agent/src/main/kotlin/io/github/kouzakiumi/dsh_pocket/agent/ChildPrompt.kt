@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HistoryPage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionFollow
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWire
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.*
 import org.json.JSONObject
 
 internal const val CHILD_PROMPT = "subagents/prompt"
+private const val CHILD_SELECT_MODEL = "subagents/selectModelByUser"
 
 internal fun childMode(entry: JsonObject?, identity: JsonObject?): String {
     val modes = listOfNotNull(entry, identity).filter { "mode" in it }.map { it.text("mode") }
@@ -29,7 +31,7 @@ internal fun childMode(entry: JsonObject?, identity: JsonObject?): String {
 }
 
 /** Re-read both endpoints of the address. A catalog-only child is not sufficient authority to send. */
-internal fun confirmedChild(parent: String, child: String, rows: List<SessionSummary>): Boolean {
+internal fun confirmedChild(parent: String, child: String, rows: List<SessionSummary>, forModel: Boolean = false): Boolean {
     if (parent.isBlank() || child.isBlank() || child == parent) return false
     val owner = rows.singleOrNull { it.sessionId == parent } ?: return false
     val target = rows.singleOrNull { it.sessionId == child } ?: return false
@@ -39,20 +41,16 @@ internal fun confirmedChild(parent: String, child: String, rows: List<SessionSum
     if (entries.size > 1) return false
     val identity = target.projections.values["subagent"]
     if (identity != null && identity !is JsonObject) return false
-    return childMode(entries.singleOrNull(), identity as? JsonObject) == "continuable"
+    val entry = entries.singleOrNull()
+    val resolved = identity as? JsonObject
+    return (if (forModel) childModelMode(entry, resolved) else childMode(entry, resolved)) == "continuable"
 }
 
-private val release = Regex("""v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?""")
+/** A catalogue placeholder must not hide the mode on the child's own verified projection. */
+internal fun childModelMode(entry: JsonObject?, identity: JsonObject?): String =
+    childMode(entry?.takeUnless { it.text("mode") == "unknown" }, identity)
 
-internal fun promptByChild(version: String?): Boolean {
-    val parts = release.matchEntire(version?.trim()?.substringBefore('+') ?: return false)?.groupValues ?: return false
-    val target = listOf(0, 2, 3)
-    for (index in target.indices) {
-        val number = parts[index + 1].toIntOrNull() ?: return false
-        if (number != target[index]) return number > target[index]
-    }
-    return parts[4] != "alpha" || (parts[5].toIntOrNull() ?: 0) >= 4
-}
+internal fun promptByChild(version: String?): Boolean = sessionReleaseAtLeast(version?.trim(), "0.2.3-alpha.4")
 
 internal data class ChildInput(
     val text: String, val images: List<PromptImage>, val mode: PromptMode,
@@ -88,6 +86,39 @@ internal class ChildVisit(
     @Volatile private var inputTurn: AgentWorkId? = null
     fun ownsTurn(turn: AgentWorkId) = inputTurn === turn && running && live()
     val canStop get() = running && carrier.allowsEndpoint(stopEndpoint)
+    val canSelectModel get() = live() && carrier.allowsEndpoint(CHILD_SELECT_MODEL) &&
+        (carrier.hostVersion == null || sessionReleaseAtLeast(carrier.hostVersion, "0.2.3-alpha.3"))
+
+    /** Re-verify both ends before writing. Never save a child selection as a global default. */
+    suspend fun selectModel(selection: ModelSelection): ModelSelection {
+        check(canSelectModel && sending.compareAndSet(false, true))
+        try {
+            require(selection.provider.isNotBlank() && selection.model.isNotBlank())
+            val rows = SessionDirectory.from(carrier).listSessions()
+            currentCoroutineContext().ensureActive()
+            check(canSelectModel && confirmedChild(parent, child, rows, forModel = true))
+            val result = carrier.call(CHILD_SELECT_MODEL, buildJsonObject {
+                putJsonObject("request") {
+                    put("childSessionId", child)
+                    put("provider", selection.provider)
+                    put("model", selection.model)
+                    selection.reasoningEffort?.let { put("reasoningEffort", it) }
+                }
+            })
+            currentCoroutineContext().ensureActive()
+            check(canSelectModel)
+            val value = when (result) {
+                is DshRpcResult.Error -> throw result.error
+                is DshRpcResult.Ok -> result.value as? JsonObject
+            }
+            val selected = value?.get("selected") as? JsonObject
+            return selected?.let { ModelSelection.fromJson(JSONObject(it.toString())) }
+                ?.takeIf { it.provider.isNotBlank() && it.model.isNotBlank() }
+                ?: throw DshProtocolException("Missing child model selection receipt")
+        } finally {
+            sending.set(false)
+        }
+    }
     fun retire() { disposed.set(true); grant = null; incoming.close() }
     fun live() = !disposed.get() && synchronized && current() && carrier.allowsEndpoint("session/follow") &&
         carrier.allowsEndpoint("session/list") && carrier.allowsEndpoint(CHILD_PROMPT)

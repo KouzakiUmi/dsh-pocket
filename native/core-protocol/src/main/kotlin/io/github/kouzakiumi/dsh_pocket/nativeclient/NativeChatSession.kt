@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 private fun HostEvent?.changesModelCatalog(): Boolean = when (this) {
     is HostReadyEvent -> true
     is UnknownHostEvent -> when (event) {
-        "credentials/reference-updated", "llm/adapters-updated" -> true
+        "credentials/reference-updated", "credentials/record-updated", "llm/adapters-updated",
+        "llm/models-updated", "auxiliary-model/changed" -> true
         "settings/document-updated" -> when (jArr(jsonObject(raw), "args")?.opt(0)) {
             "llm-pi-ai", "agent-default-model" -> true
             else -> false

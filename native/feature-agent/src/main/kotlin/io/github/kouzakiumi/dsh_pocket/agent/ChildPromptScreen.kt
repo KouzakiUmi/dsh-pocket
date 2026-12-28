@@ -92,7 +92,10 @@ private fun ChildFollowScreen(
                 ChildConnection.Opening -> ChatConnectionState.Connecting
                 ChildConnection.Ready -> ChatConnectionState.Connected
                 ChildConnection.Failed -> ChatConnectionState.Disconnected
-            }), strings, onNavigateBack = ::leave)
+            }), strings, onNavigateBack = ::leave,
+            modelPicker = if (ready && view?.eligible == true && visit.canSelectModel) ({
+                key(visit) { ChildModelPicker(visit, carrier, member, strings) }
+            }) else null)
         when (connection) {
             ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
             ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -107,6 +110,40 @@ private fun ChildFollowScreen(
             val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
             CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
                 ChildEditorContent(visit, view, strings, draft, ready)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChildModelPicker(visit: ChildVisit, carrier: DshCarrier, member: TeamMember, s: L10n) {
+    val scope = rememberCoroutineScope()
+    val directory = remember(visit) { SessionDirectory.from(carrier) }
+    var selected by remember(member.selectedModel) { mutableStateOf(member.selectedModel) }
+    var open by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    TextButton(onClick = { if (visit.canSelectModel && !busy) { open = true; error = null } },
+        shape = io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens.style.pillShape(36f),
+        modifier = Modifier.testTag("child-model-open")) {
+        Text(selected?.model ?: member.model ?: s.viewModelSelect, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+    if (open) NewChatModelSheet(directory, selected, s, onDismiss = { if (!busy) open = false },
+        readOnly = busy, saveError = error) { choice ->
+        if (!open || busy || !visit.canSelectModel) return@NewChatModelSheet
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                selected = visit.selectModel(choice)
+                open = false
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (visit.canSelectModel) error = s.stateChatModelSwitchFailed
+            } finally {
+                busy = false
             }
         }
     }
