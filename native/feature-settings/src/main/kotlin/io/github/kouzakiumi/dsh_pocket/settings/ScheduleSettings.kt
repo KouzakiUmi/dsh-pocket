@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -63,6 +64,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonPaused
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.scheduleEachNew
+import java.time.Instant
+import kotlinx.coroutines.delay
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaved
@@ -135,6 +141,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 
 /** Stable Compose test tags for [ScheduleSettings]. */
+private fun ScheduleTarget.label(strings: L10n) = when (this) {
+    ScheduleTarget.Session -> strings.featuresChat
+    ScheduleTarget.NewOnce -> strings.commonNewChat
+    ScheduleTarget.NewEachRun -> strings.scheduleEachNew
+}
+
 object ScheduleSettingsTags {
     const val Root = "schedule-settings"
     const val Search = "schedule-settings-search"
@@ -486,6 +498,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleListItems(
                     label = { Text(strings.featuresSchedulesActiveCount(state.activeCount.toLong())) },
                     modifier = Modifier.testTag(ScheduleSettingsTags.FilterActive),
                 )
+                if (state.tasks.any { it.isPaused } || state.filter == ScheduleFilter.Paused) {
+                    FilterChip(
+                        selected = state.filter == ScheduleFilter.Paused,
+                        onClick = { onFilterChange(ScheduleFilter.Paused) },
+                        label = { Text(strings.commonPaused) },
+                    )
+                }
                 FilterChip(
                     selected = state.filter == ScheduleFilter.Ended,
                     onClick = { onFilterChange(ScheduleFilter.Ended) },
@@ -546,7 +565,7 @@ private fun ScheduleTaskRow(
     val summary = when {
         task.active && !task.scheduledAt.isNullOrBlank() ->
             strings.featuresScheduleSummaryNext(rule, task.scheduledAt)
-        !task.active && !task.lastDeliveredAt.isNullOrBlank() ->
+        task.isEnded && !task.lastDeliveredAt.isNullOrBlank() ->
             strings.featuresScheduleSummaryEnded(task.lastDeliveredAt)
         task.isPaused -> "$rule · ${strings.commonPaused}"
         !task.active -> "$rule · ${strings.featuresEnded}"
@@ -582,7 +601,7 @@ private fun ScheduleTaskRow(
             Switch(
                 checked = task.active,
                 onCheckedChange = onToggle,
-                enabled = !busy,
+                enabled = !busy && !task.executionActive,
                 modifier = Modifier.testTag(ScheduleSettingsTags.toggle(task.id)),
             )
         } else {
@@ -633,7 +652,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleDetailItems(
             DshSettingsDivider()
             ScheduleInfoRow(
                 label = strings.featuresScheduleLinkedChat,
-                value = task.sessionId ?: strings.featuresScheduleChatDeleted,
+                value = when (task.target?.get("kind")) {
+                    kotlinx.serialization.json.JsonPrimitive("new") -> strings.scheduleEachNew
+                    kotlinx.serialization.json.JsonPrimitive("new_once") -> strings.commonNewChat
+                    else -> task.sessionId ?: strings.featuresScheduleChatDeleted
+                },
             )
         }
     }
@@ -666,7 +689,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleDetailItems(
                     Switch(
                         checked = task.active,
                         onCheckedChange = { enabled -> onRequestToggle(task, enabled) },
-                        enabled = !state.busy,
+                        enabled = !state.busy && !task.executionActive,
                         modifier = Modifier.testTag(ScheduleSettingsTags.toggle(task.id)),
                     )
                 }
@@ -685,15 +708,27 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleDetailItems(
                 }
                 DshSettingsDivider()
             }
+            val floor = task.deliveryFloorEndsAt
+            val held by produceState(floor?.isAfter(Instant.now()) == true, floor) {
+                value = floor?.isAfter(Instant.now()) == true
+                if (floor != null && value) {
+                    delay(java.time.Duration.between(Instant.now(), floor).toMillis().coerceAtLeast(0L) + 1L)
+                    value = false
+                }
+            }
             TextButton(
                 onClick = { onRequestRunNow(task) },
-                enabled = !state.busy,
+                enabled = !state.busy && !task.executionActive && !held,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = DshSpace.xs)
                     .testTag(ScheduleSettingsTags.RunNowButton),
             ) {
-                Text(strings.featuresScheduleRunNow)
+                Text(when {
+                    task.executionActive -> strings.commonRunning
+                    held -> "${strings.featuresScheduleRunNow} · ${floor?.atZone(java.time.ZoneId.systemDefault())?.toLocalDateTime()}"
+                    else -> strings.featuresScheduleRunNow
+                })
             }
         }
     }
@@ -806,7 +841,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleDetailItems(
         DshSettingsSection {
             TextButton(
                 onClick = { onRequestDelete(task) },
-                enabled = !state.busy,
+                enabled = !state.busy && !task.executionActive,
                 colors = ButtonDefaults.textButtonColors(contentColor = DshThemeTokens.colors.danger),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -867,7 +902,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleEditorItems(
                         .fillMaxWidth()
                         .testTag(ScheduleSettingsTags.EditorPrompt),
                 )
-                if (!editor.isEdit) {
+                if (!editor.isEdit && editor.supportsNewChats) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
+                        ScheduleTarget.entries.forEach { target ->
+                            FilterChip(
+                                selected = target == editor.target,
+                                onClick = { onUpdateEditor { it.copy(target = target, sessionError = null) } },
+                                enabled = !state.busy,
+                                label = { Text(target.label(strings)) },
+                            )
+                        }
+                    }
+                }
+                if (!editor.isEdit && editor.target == ScheduleTarget.Session) {
                     OutlinedTextField(
                         value = editor.sessionId,
                         onValueChange = { next ->
@@ -1174,7 +1221,11 @@ private fun ScheduleConfirmDialog(
             "${action.task.title.ifBlank { strings.featuresScheduleUntitled }}\n\n${action.task.prompt}"
         is ScheduleConfirmAction.Toggle ->
             "${action.task.title.ifBlank { strings.featuresScheduleUntitled }} → ${if (action.enable) strings.featuresScheduleActive else strings.commonPaused}"
-        is ScheduleConfirmAction.Create -> action.requestText
+        is ScheduleConfirmAction.Create -> if (action.target == ScheduleTarget.Session) {
+            "${strings.featuresScheduleRunLocation} · ${action.sessionId}\n\n${action.requestText}"
+        } else {
+            "${action.title}\n${action.target.label(strings)} · ${action.rule}\n\n${action.prompt}"
+        }
     }
     val confirmLabel = when (action) {
         is ScheduleConfirmAction.Delete -> strings.commonDelete
