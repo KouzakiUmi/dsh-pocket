@@ -41,7 +41,7 @@ internal fun agentPlanTitle(text: String, fallback: String): String =
 @Composable
 internal fun AgentConversationPanel(
     slide: ChatPanelSlide, chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>,
+    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>,
 ) {
     ChatPanelLayer(slide, strings.commonClose, "agent-panel-layer", "agent-quick-panel") {
         AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close)
@@ -56,7 +56,7 @@ internal enum class AgentPane { Info, Progress, Lanes, Changes, Usage }
 internal fun AgentDetails(
     presentation: DetailPresentation, panelModifier: Modifier,
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, close: () -> Unit,
+    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, close: () -> Unit,
 ) {
     val content: @Composable () -> Unit = {
         AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, true, close)
@@ -83,7 +83,7 @@ internal fun AgentDetails(
 @Composable
 private fun AgentPanelContent(
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
-    onControls: () -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, full: Boolean, close: () -> Unit,
+    onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, full: Boolean, close: () -> Unit,
 ) {
     val log = chat.timeline
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
@@ -116,11 +116,19 @@ private fun AgentPanelContent(
     fun command(action: () -> Unit) {
         if (actions.activity.canRunCommand(chat)) leavePanel(action)
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val title = chat.title?.trim()?.takeIf { it.isNotEmpty() } ?: backend
+        val status = chat.header(strings, backend, narrow = false).subtitle
+        Row(Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             AgentMark(chat.backendId, backend)
-            Text(backend, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!status.isNullOrBlank() && status != title) Text(status,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (!full) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
                 ChatGlyph(0xe0ae, strings.agentBackendHistory)
             }
@@ -140,11 +148,11 @@ private fun AgentPanelContent(
                     modifier = Modifier.testTag("agent-pane-" + option.name.lowercase()))
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp)) {
             when (active) {
                 AgentPane.Info -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AgentOverviewRows(chat, backend, strings, { command(onControls) },
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AgentOverviewRows(chat, strings, { mode -> command { onControls(mode) } },
                         onHandoff?.let { transfer -> { command(transfer) } }, actions.hostLabel)
                     if (full && chat.connection == AgentConnection.Connected) {
                         AgentActivityButtons(chat, strings) { panel ->
@@ -171,7 +179,7 @@ private fun AgentPanelContent(
                         if (log.todos.isNotEmpty()) {
                             val checklist = actions.checklist
                             if (checklist != null) checklist(log.todos, log.running)
-                            else log.todos.forEach { Text(it.content) }
+                            else log.todos.forEach { Text(it.content, Modifier.padding(horizontal = DshSheetGutter)) }
                         }
                         plans.forEachIndexed { index, plan ->
                             key(plan.id) { AgentPlanCard(plan, latest = index == 0, strings, clock) }
@@ -186,7 +194,7 @@ private fun AgentPanelContent(
             }
         }
         if (started && links.isNotEmpty()) Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = DshSheetGutter).padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             links.forEach { link ->
