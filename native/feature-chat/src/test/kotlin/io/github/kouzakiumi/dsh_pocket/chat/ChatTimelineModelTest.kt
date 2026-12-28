@@ -22,6 +22,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun readCodeUsesContiguousWindowPositionsAndThePathBeforeTheLanguageHint() {
+        val meta = mapOf("lang" to "js", "lines" to listOf(
+            mapOf("number" to 40, "text" to "val a = 3"),
+            mapOf("number" to 41, "text" to "  // hello"),
+        ))
+        val read = tool("read", """{"path":"src/Build.KT"}""", meta)
+        val preview = checkNotNull(read.codePreview("raw", emptyList()))
+        assertEquals(40, preview.firstLine)
+        assertEquals("src/Build.KT", preview.path)
+        assertEquals("kotlin", preview.block.language)
+        assertEquals("val a = 3\n  // hello", preview.block.code)
+        val fallback = tool("read", "{}", meta).codePreview("", emptyList())
+        assertEquals("javascript", fallback?.block?.language)
+        val text = "8: one\n10: two"
+        val gap = ToolChatItem("call", "read", "{}", ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(text)))
+        val plain = checkNotNull(gap.codePreview(text, emptyList()))
+        assertNull(plain.firstLine)
+        assertEquals(text, plain.block.code)
+    }
+
+    @Test fun verifiedDiffAndWrittenContentRemainDistinctFromPlansErrorsAndArbitraryLists() {
+        val edit = tool("edit", """{"file_path":"a.py","old_string":"alpha","new_string":"beta"}""")
+        val diff = checkNotNull(edit.codePreview("updated", chatFileChanges(edit)))
+        assertEquals("diff", diff.block.language)
+        assertTrue(diff.block.code.contains("-alpha\n+beta"))
+        assertFalse(diff.replacesResult)
+        val created = tool("write", """{"file_path":"a.py","content":"# code"}""")
+        val body = checkNotNull(created.codePreview("written", chatFileChanges(created)))
+        assertEquals("python", body.block.language)
+        assertEquals("# code", body.block.code)
+        val raw = "--- before\n+++ after\n-old\n+new"
+        val shell = tool("bash", "{}")
+        assertEquals(raw, shell.codePreview(raw, emptyList())?.block?.code)
+        assertEquals("diff", shell.codePreview("@@ -8,1 +8,1 @@\n+line", emptyList())?.block?.language)
+        assertNull(shell.codePreview("- list\n+ item", emptyList()))
+        val failed = ToolChatItem("fail", "edit", edit.arguments, ToolStatus.FAILED)
+        assertNull(failed.codePreview(raw, chatFileChanges(edit)))
+        val proposed = tool("apply_patch", JSONObject().put("input", "*** Update File: a.py\n-old\n+new").toString())
+        assertNull(proposed.codePreview("skipped", chatFileChanges(proposed)))
+    }
+
     @Test fun agentProjectionDropsOnlyEmptyPlaceholdersAndKeepsTheAnimatingDraft() {
         val draft = AssistantChatItem("draft", "", "", streaming = true)
         val blank = AssistantChatItem("blank", "  ", "\n")
