@@ -444,8 +444,8 @@ private fun HostDestinations(
     val agentHost = model.agentCarrier ?: return
     val hivePrivate = model.hivePrivate ?: return
     val profile = model.chatView?.hostId
-    val agentDefaults = remember(agentHost, profile, model.loginIdentity) {
-        profile?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.'), model.loginIdentity) }
+    val agentDefaults = remember(agentHost, profile, model.loginIdentity, model.agentCommandInventory) {
+        profile?.let { AgentModeDefaults(FlutterSharedPrefsStore(context), it.replaceFirst(':', '.'), model.agentCommandInventory) }
     }
     val availability = remember(carrier, profile) {
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
@@ -2518,9 +2518,9 @@ private fun EmbeddedAgentSurface(
             onBack = onLeaveAgents,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
-            modeDefaults = remember(agentHost, model.chatView?.hostId, model.loginIdentity) {
+            modeDefaults = remember(agentHost, model.chatView?.hostId, model.loginIdentity, model.agentCommandInventory) {
                 model.chatView?.hostId?.let {
-                    AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.loginIdentity)
+                    AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.agentCommandInventory)
                 }
             },
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,

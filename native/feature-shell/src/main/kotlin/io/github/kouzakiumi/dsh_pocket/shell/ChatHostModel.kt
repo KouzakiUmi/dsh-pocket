@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.kouzakiumi.dsh_pocket.agent.AgentCommandInventory
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.automaticDiagnosticsReportTitle
@@ -170,8 +171,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         var agentDirectory by mutableStateOf(newAgentDirectory())
             private set
+        var agentCommands by mutableStateOf(AgentCommandInventory())
+            private set
         fun renewAgentDirectory() {
             agentDirectory.retire()
+            // A workspace grant or login credential change can keep this Host and backend IDs.
+            agentCommands = AgentCommandInventory()
             agentDirectory = newAgentDirectory()
         }
         var disabled by mutableStateOf<Set<String>?>(null)
@@ -223,6 +228,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentDirectory get() = host?.agentDirectory
+    val agentCommandInventory get() = host?.agentCommands
     private val knownAgentIo = Mutex()
     val disabledAgents get() = host?.disabled
     val knownAgents: List<AgentBackendInfo> get() {
