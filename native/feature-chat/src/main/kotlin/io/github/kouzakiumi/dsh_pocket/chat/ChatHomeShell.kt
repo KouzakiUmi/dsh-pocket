@@ -149,6 +149,9 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
         internal set
 
     /** A compact list can cover the chat while it is still receiving events. */
+    internal var closeRequested by mutableStateOf(false)
+    fun dismissOverlay() { if (overlayVisible) closeRequested = true }
+
     var overlayVisible: Boolean by mutableStateOf(false)
         internal set
 
@@ -282,6 +285,12 @@ fun ChatHomeShell(
         if (!state.sidebarPersistent) {
             focus.clearFocus()
             scope.launch { drawer.close() }
+        }
+    }
+    LaunchedEffect(state, state.closeRequested) {
+        if (state.closeRequested) {
+            state.closeRequested = false
+            closeDrawer()
         }
     }
     // Track changes even when the compact panel isn't mounted. The shell state belongs

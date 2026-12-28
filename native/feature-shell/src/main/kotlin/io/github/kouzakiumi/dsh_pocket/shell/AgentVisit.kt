@@ -27,7 +27,17 @@ internal class AgentVisit : ViewModel() {
     var choose = false
         private set
 
-    fun select(carrier: DshCarrier, id: String, session: AgentLiveSession? = null, choose: Boolean = false) {
+    private var loginChoice = false
+
+    fun takeLoginChoice(carrier: DshCarrier, id: String): Boolean {
+        if (!ownedBy(carrier) || backend != id || !loginChoice) return false
+        loginChoice = false
+        return true
+    }
+
+    fun select(carrier: DshCarrier, id: String, session: AgentLiveSession? = null, choose: Boolean = false,
+               fromLogin: Boolean = false) {
+        loginChoice = fromLogin && session == null && !choose
         host = carrier
         this.choose = choose && session == null
         backend = id

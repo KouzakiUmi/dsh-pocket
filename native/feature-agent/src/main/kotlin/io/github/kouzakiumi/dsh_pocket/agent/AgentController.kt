@@ -315,7 +315,8 @@ class AgentController(
                     val prior = target.live
                     if (prior == null) {
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
-                        if (backend == null || !backend.installed || backend.unchecked || backend.signInMissing) {
+                        if (backend == null || !backend.installed || backend.unchecked ||
+                            (backend.signInMissing && !target.fromLogin)) {
                             notice(AgentNotice.SessionChanged)
                         } else createChat(AgentChat(backend.id), entry = target)
                     } else {

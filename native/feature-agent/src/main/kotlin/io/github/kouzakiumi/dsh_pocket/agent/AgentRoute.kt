@@ -141,6 +141,7 @@ internal class AgentEntryTarget(
     val live: AgentLiveSession? = null,
     val created: ((String) -> Unit)? = null,
     val room: AgentSessionSummary? = null,
+    val fromLogin: Boolean = false,
     val current: () -> Boolean,
 )
 
@@ -200,6 +201,8 @@ fun AgentRoute(
     shareReply: AgentShareReply? = null,
     replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
     onOpenDrawer: (() -> Unit)? = null,
+    onPickEngine: (() -> Unit)? = null,
+    takeLoginChoice: (String) -> Boolean = { false },
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -265,7 +268,8 @@ fun AgentRoute(
             val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
                 AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
             } else initialBackend?.let { id ->
-                AgentEntryTarget(id, initialLive, created = { key ->
+                AgentEntryTarget(id, initialLive, fromLogin = initialLive == null && !overHive &&
+                    active() && id !in hidden && takeLoginChoice(id), created = { key ->
                     if (created?.invoke(key) == true) {
                         model.cancelCreation = null
                         model.member = key
@@ -321,14 +325,23 @@ fun AgentRoute(
             fun rosterCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
                 model.channel(controller) === rosterChannel
             fun listCurrent() = rosterCurrent() && controller.state.value.let { it.chat == null && it.history == null }
-            fun ownsRow(backend: AgentBackendInfo): Boolean {
+            fun emptyCurrent(): Boolean {
+                val shown = chat ?: return false
                 val latest = controller.state.value
-                return listCurrent() && latest.detection == detection && !latest.loading && !latest.listFailed &&
+                return !overHive && rosterCurrent() && !latest.loading && !latest.listFailed &&
+                    latest.detection == detection && shown.backendId !in hidden &&
+                    latest.chat?.backendId == shown.backendId && latest.chat?.canChooseWorkspace == true &&
+                    shown.canChooseWorkspace && controller.activity.canRunCommand(shown) && controller.activity.ownsComposer(shown)
+            }
+            fun ownsRow(backend: AgentBackendInfo, welcome: Boolean = false): Boolean {
+                val latest = controller.state.value
+                return (listCurrent() || (welcome && chat?.backendId == backend.id && emptyCurrent())) && latest.detection == detection && !latest.loading && !latest.listFailed &&
                     backend.id !in hidden && latest.backends.singleOrNull { it.id == backend.id } === backend
             }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
+                    onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick() } },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     // Custom agent management also opens from the active chat's inventory.
@@ -349,7 +362,7 @@ fun AgentRoute(
                                 controller.state.value.chat?.backendId == id && valid()
                         }, back = { back(); controller.loadList(null, refresh = true) })
                     }, onSignIn = { backend ->
-                        if (ownsRow(backend)) model.signIn = backend.id
+                        if (ownsRow(backend, welcome = true)) model.signIn = backend.id
                     }), drafts = drafts)
         }
     }

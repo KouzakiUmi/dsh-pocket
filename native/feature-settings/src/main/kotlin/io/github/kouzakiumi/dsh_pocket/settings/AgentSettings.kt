@@ -192,6 +192,7 @@ fun AgentSettings(
     current: () -> Boolean = { true },
     initialBackend: String? = null,
     initialChoose: Boolean = false,
+    onLoginChoice: ((String) -> Unit)? = null,
     authentication: (@Composable (AgentAuthentication) -> Unit)? = null,
     onChannels: ((String) -> Unit)? = null,
     onUse: ((String) -> Unit)? = null,
@@ -249,7 +250,7 @@ fun AgentSettings(
             current = { active() && model.owns(controller) && !custom && controller.state.value.detail == state.detail },
             canChoose = { carrier.allowsEndpoint("agentBackends/call") &&
                 (state.authentication?.direct != true || requested == state.detail) },
-            authentication = authentication, onChannels = onChannels, onUse = onUse,
+            authentication = authentication, onChannels = onChannels, onUse = onUse, onLoginChoice = onLoginChoice,
             onCustom = if (customPage == null) null else ({ custom = true }),
             back = { if (active() && !custom) {
                 if (initialBackend != null) leave() else controller.select(null)

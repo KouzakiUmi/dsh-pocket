@@ -143,6 +143,21 @@ class ChatHostModelTest {
         assertEquals("other", next.selected)
     }
 
+    @Test fun explicitUseIsScopedToTheLoginAndNeverRestoredFromPreferences() {
+        val host = Any()
+        val choice = ChatEngineChoice()
+        assertTrue(choice.select("codex", host))
+        assertFalse(choice.takeLoginChoice("claude", host))
+        assertFalse(choice.takeLoginChoice("codex", Any()))
+        assertTrue(choice.takeLoginChoice("codex", host))
+        assertFalse(choice.takeLoginChoice("codex", host))
+        assertFalse(ChatEngineChoice(choice.selected).takeLoginChoice("codex", host))
+        assertTrue(choice.select("codex", host))
+        choice.select(null)
+        choice.select("codex")
+        assertFalse(choice.takeLoginChoice("codex", host))
+    }
+
     @Test fun livePickerRequestsALoginOnlyForVerifiedMissingSignIn() {
         val row = AgentBackendInfo("acp:a", "A", true, true, auth = "missing")
         assertTrue(SelectedBackend(row).needsPage)

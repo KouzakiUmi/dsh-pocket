@@ -135,9 +135,22 @@ internal class ChatEngineChoice(
     var selected by mutableStateOf(initial?.takeIf(::eligible))
         private set
 
-    fun select(id: String?, current: () -> Boolean = { true }): Boolean {
+    // A login choice belongs to one host instance. Preferences store only the engine ID.
+    private var loginChoiceOwner: Any? = null
+    var visit by mutableStateOf(0)
+        private set
+
+    fun takeLoginChoice(id: String, host: Any): Boolean {
+        if (loginChoiceOwner !== host || selected != id || !eligible(id)) return false
+        loginChoiceOwner = null
+        return true
+    }
+
+    fun select(id: String?, fromLogin: Any? = null, current: () -> Boolean = { true }): Boolean {
         if (id != null && !eligible(id)) return false
         if (!current()) return false
+        loginChoiceOwner = fromLogin.takeIf { id != null }
+        if (loginChoiceOwner != null) visit++
         if (selected != id) {
             selected = id
             persist(id)

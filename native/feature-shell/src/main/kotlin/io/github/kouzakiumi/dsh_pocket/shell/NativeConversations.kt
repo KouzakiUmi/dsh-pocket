@@ -767,6 +767,7 @@ private fun HostDestinations(
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },
                     initialBackend = visit?.backend, initialLive = visit?.live,
+                    takeLoginChoice = { id -> visit?.takeLoginChoice(agentHost, id) == true },
                     onBackendSettings = { id ->
                         if (current()) {
                             nav.navigate(AgentSettingsPage)
@@ -1111,11 +1112,23 @@ private fun HostDestinations(
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
             val visit = remember(entry) { AgentVisit.of(entry) }.takeIf { it.ownedBy(agentHost) }
             val terminal = rememberAgentTerminal(model, carrier, ::current)
-            fun open(id: String, session: io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession? = null) {
+            fun open(id: String, session: io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession? = null,
+                     fromLogin: Boolean = false) {
                 if (!current() || terminal.showing) return
                 nav.navigate(AgentRoutePage)
                 nav.currentBackStackEntry?.takeIf { it !== entry }?.let {
-                    AgentVisit.of(it).select(agentHost, id, session)
+                    AgentVisit.of(it).select(agentHost, id, session, fromLogin = fromLogin)
+                }
+            }
+            fun use(id: String, fromLogin: Boolean) {
+                val view = model.chatView
+                val standalone = model.agentOnly || useWeb
+                if (view != null && view.engine.select(id, agentHost.takeIf { fromLogin && !standalone }) {
+                        current() && !terminal.showing && !model.connecting && model.chatView === view &&
+                            agentHost.allowsEndpoint("agentBackends/call")
+                    }) {
+                    // The Web and Agent-only homes do not host an embedded Agent surface.
+                    if (standalone) open(id, fromLogin = fromLogin) else returnToChat()
                 }
             }
             fun channels(id: String) {
@@ -1124,16 +1137,8 @@ private fun HostDestinations(
             if (terminal.showing) terminal.Screen(strings) else AgentSettings(agentHost, strings, back,
                 availability = availability, current = ::current, initialBackend = visit?.backend,
                 initialChoose = visit?.choose == true,
-                onUse = { id ->
-                    val view = model.chatView
-                    if (view != null && view.engine.select(id) {
-                            current() && !terminal.showing && !model.connecting && model.chatView === view &&
-                                agentHost.allowsEndpoint("agentBackends/call")
-                        }) {
-                        // The Web and Agent-only homes do not host an embedded Agent surface.
-                        if (model.agentOnly || useWeb) open(id) else returnToChat()
-                    }
-                }, onLive = { open(it.backendId, it) }, onChannels = ::channels,
+                onUse = { use(it, false) }, onLoginChoice = { use(it, true) },
+                onLive = { open(it.backendId, it) }, onChannels = ::channels,
                 onAllChannels = { if (current() && !terminal.showing) nav.navigate(ChannelSettingsPage) },
                 onProviders = if (model.agentOnly || model.safeMode) null else ({
                     if (current() && !terminal.showing) nav.navigate(ProviderSettingsPage)
@@ -1922,10 +1927,15 @@ private fun ChatListContent(
                             val chosenEngine = engineChoice
                             val agentHostNow = model.agentCarrier
                             if (chosenEngine != null && agentHostNow != null) {
-                                key(chosenEngine, agentHostNow) {
+                                key(chosenEngine, agentHostNow, view.engine.visit) {
                                     EmbeddedAgentSurface(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
                                         backendId = chosenEngine, strings = strings,
+                                        takeLoginChoice = { view.engine.takeLoginChoice(it, agentHostNow) },
+                                        onPickEngine = {
+                                            if (model.chatView === view && view.engine.selected == chosenEngine &&
+                                                model.agentCarrier === agentHostNow) pickingEngine = true
+                                        },
                                         current = { model.owns(selectedHost) && model.chatView === view &&
                                             model.agentCarrier === agentHostNow && view.engine.selected == chosenEngine },
                                         onOpenDrawer = if (shell.sidebarPersistent) null else drawer,
@@ -2060,6 +2070,7 @@ private fun ChatListContent(
             fun go(route: Any) {
                 if (switchingHost && model.owns(source)) {
                     switchingHost = false
+                    if (route is SelectedBackend && !route.details) shell.dismissOverlay()
                     navigate(route)
                 }
             }
@@ -2354,6 +2365,7 @@ private fun shellAgentCallbacks(model: ChatHostModel, carrier: DshCarrier, strin
 private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
+    takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit,
 ) {
     val context = LocalContext.current
     val storeOwner: androidx.lifecycle.ViewModelStoreOwner = remember(backendId) {
@@ -2383,6 +2395,7 @@ private fun EmbeddedAgentSurface(
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
+            takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,

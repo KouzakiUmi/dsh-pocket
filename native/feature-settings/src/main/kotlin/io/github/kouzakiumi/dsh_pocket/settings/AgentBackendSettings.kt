@@ -50,6 +50,7 @@ internal fun AgentBackendSettings(
     authentication: (@Composable (AgentAuthentication) -> Unit)?,
     onChannels: ((String) -> Unit)?,
     onUse: ((String) -> Unit)?,
+    onLoginChoice: ((String) -> Unit)?,
     onCustom: (() -> Unit)?,
     back: () -> Unit,
 ) {
@@ -88,7 +89,7 @@ internal fun AgentBackendSettings(
     if (visit != null && authentication != null && verified) {
         key(visit) {
             val scope = rememberCoroutineScope()
-            val use by rememberUpdatedState(onUse)
+            val use by rememberUpdatedState(onLoginChoice ?: onUse)
             val allowed by rememberUpdatedState(canChoose)
             fun visible() = scope.isActive && controller.state.value.authentication === visit && active()
             fun currentVisit() = visible() && owns() && (visit.page != AgentAuthPage.Choose || allowed())
@@ -126,9 +127,7 @@ internal fun AgentBackendSettings(
                     backContentDescription = s.commonBack) {
                     item { DshSettingsRow(s.agentLoginChecking, trailing = { CircularProgressIndicator() }) }
                 }
-                return@key
-            }
-            authentication(AgentAuthentication(controller.channel, backend, visit.page == AgentAuthPage.Keys,
+            } else authentication(AgentAuthentication(controller.channel, backend, visit.page == AgentAuthPage.Keys,
                 onChoose = if (choosing) ::choose else null,
                 onChannels = if (onChannels == null) null else ({
                     if (currentVisit()) {

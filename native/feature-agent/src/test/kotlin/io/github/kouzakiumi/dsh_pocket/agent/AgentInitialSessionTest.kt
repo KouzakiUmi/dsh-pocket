@@ -109,6 +109,21 @@ class AgentInitialSessionTest {
         assertEquals(listOf("open"), calls.map { it.first }.filter { it != "list" })
     }
 
+    @Test fun explicitLoginChoiceOnlyAttemptsOneOrdinaryOpenForAnInstalledAgent() {
+        val missing = """{"backends":[{"id":"codex","installed":true,"auth":"missing"}]}"""
+        val target = AgentEntryTarget("codex", fromLogin = true) { true }
+        list = { missing.replace("true", "false") }
+        AgentRouteEntry().enter(controller(), null, target) {}
+        list = { missing }
+        AgentRouteEntry().enter(controller(), null, AgentEntryTarget("codex", fromLogin = true) { false }) {}
+        assertTrue(calls.all { it.first == "list" })
+        val chosen = controller()
+        entry.enter(chosen, null, target) {}
+        entry.enter(chosen, null, target) {}
+        entry.enter(controller(), null, target) {}
+        assertEquals(listOf("open"), calls.map { it.first }.filter { it != "list" })
+    }
+
     @Test fun liveRowCannotAttachAReplacementThatPredatesTheRouteRead() {
         val row = AgentLiveSession("codex/s", "codex", "s", "", "idle", instanceId = "gone")
         val selected = controller()
