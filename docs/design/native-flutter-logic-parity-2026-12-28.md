@@ -92,8 +92,57 @@
 3. **P2 共享排版与风格**：设置 scaffold、行字阶、聊天 chrome、工作区选择器、引擎页骨架、主题 token 消费。
 4. **回归**：每类补现有模块测试与 CI 清单；手机仅运行 `git diff --check`、语法/配置/接线检查，重型验证标记“待 CI 验证”。
 
-## 当前边界
+## 2.3.29 交付状态
 
-- 已完成快进：本地 `main` 从 `a4d1b779` 到 `577bda167`；旧未提交文档保存在 `stash@{0}`（`pre-fast-forward-2.3.28-local-docs`）。
-- 本文件是静态对照矩阵，不代表真机验收通过。
-- 未运行 Gradle/Flutter/Dart 测试或构建，未安装、未推送、未发布。
+- 原生基线：`577bda167`（2.3.28）；初始 checkpoint：`455efd16e`。
+- 文件/终端：`6c36cc601`；Agent/蜂巢：`c62edc973`、`7bef9c5d9`；插件：`97ec87586`、`50793a9ef`；壳层：`a32c89ab0`，合并点 `7f849f266`。
+- 聊天：`09345b92c`，合并点 `6ff34b1f4`；设置：`1591cad16`、`a99b567a7`，合并点 `18be4ddd5`。
+- 设置线审查中补回缺失的 `FormGroupSection` 定义，并修正开关在外部写入期间点击被吞、失败后同目标点击不重试的边界。
+- 所有新增 JVM 用例进入现有 `testDebugUnitTest`，Compose 用例进入已注册的 `connectedDebugAndroidTest` 类；未修改 CI 清单。手机未运行 Gradle/Flutter/Dart 测试或构建，全部标为「待 CI 验证」。
+
+| 对照项 | 状态 | 落点与说明 |
+| --- | --- | --- |
+| 设置 scaffold、行字阶、分区间距、主题背景 | 已完成 | 初始 checkpoint + 设置/壳层线；首页与搜索接入共享骨架。 |
+| 聊天悬浮顶栏、12dp 叠层、顶部渐隐、底部 veil | 已完成 | 聊天线；保留原生既有模糊，不叠加第二层 GPU 模糊。 |
+| 工作区选择器热区 | 已完成 | 初始 checkpoint；外层保留布局空间，内部热区按内容宽度。 |
+| 引擎页 Hero、状态环、版本/能力、三胶囊 | 已完成 | 设置线；旧行 tag 保留，恢复/维护列表未删。 |
+| 外观页内联启动画面/壁纸、字体样本列表 | 已完成 | 设置线；默认启动画面与预览使用品牌标记。 |
+| 主题 UI/等宽字体角色与 `rule` 回退 | 已完成 | 初始 checkpoint；未改正常主题默认值。 |
+| 设置开关样式、语义与乐观状态机 | 已完成 | 设置线；快速点击 latest-wins，失败只回弹一次。 |
+| 静态壁纸空间遮罩 | 已完成 | 设置线；动态播放与未保护路径保留原均匀 veil。 |
+| AgentEngineBar | 部分完成 | 胶囊、状态点、管理齿轮、原地切换和持久化已完成；渠道 chip、引擎图标、缺失登录直达未移植。 |
+| 抽屉内联搜索 | 已核实非缺陷 | Flutter 稳定版同样用胶囊跳独立搜索页，原生保持该行为。 |
+| 排队提示内联用户气泡 | 已完成 | 聊天线；保留批量管理 sheet。 |
+| 审批/提问内联、busy、Medium 风险确认 | 已完成 | 聊天线；附着卡片不重复，孤立请求进时间线尾部。 |
+| SafeMode/RootMaintenance/error/balance 横幅 | 已完成默认路径 | 聊天线；自定义 `headerActions` 非空时不注入，见剩余清单。 |
+| 欢迎块偏上、抽屉空状态 | 已完成 | 聊天线 + 壳层线。 |
+| 子代理顶栏模型胶囊 | 已核实跳过 | 窄屏已有会话在 Flutter 也不显示顶栏模型胶囊；原生走 composer footer。 |
+| Web/模式切换、子代理全屏路由、引导页 | 已完成 | 壳层线 + Agent 线。 |
+| Agent cwd、分享/朗读、团队续聊、Hive 轴线 | 已完成 | Agent/蜂巢线 + 壳层接线。 |
+| 文件实时刷新、直接打开/分享 | 已完成 | 文件/终端线。 |
+| 终端登录链接、主题等宽字体 | 已完成 | 文件/终端线。 |
+| 引擎切换返回栈、设置搜索焦点定位 | 已完成 | 壳层线；引擎选择不 push 新路由。 |
+| 语言高亮、分块缓存、流式冷却 | 已完成 | 聊天线；复制仍使用纯文本。 |
+| 翻译 404 UI | 已完成 | 初始 checkpoint 修生产逻辑，聊天线补 UI 回归。 |
+| 插件滚动、401、部分失败、ACK/代际隔离 | 已完成 | 插件线；冷启动 slots probe 由壳层接线。 |
+| Channel/MCP/Provider/Voice 表单分组 | 已完成 | 设置线；共享 `FormGroupSection`。 |
+| 工作区管理全页路由 | 待后续 | 仍为底部面板；返回栈与进程恢复承载不同。 |
+| Agent API Key 表单、插件详情操作分组 | 待后续 | 矩阵代表页尚未完全按 Flutter 分组落地。 |
+
+### 剩余问题清单
+
+1. **AgentEngineBar 渠道 chip 与缺失登录直达**：当前只完成引擎胶囊、状态点、管理齿轮和原地切换；Flutter 的 `AgentRouteChip`、`signInMissing → AgentSignInPage(choose: true)` 和引擎图标尚未接入。
+2. **工作区管理全页路由**：仍使用底部面板；`ShellPage.menuRoute()` 的 `Workspaces` 自映射也未注册 `composable<ShellPage>`，目前由兜底逻辑承接。
+3. **窄屏内嵌 Agent 菜单**：`EmbeddedAgentSurface` 没有独立抽屉按钮，仍靠左缘手势打开抽屉。
+4. **自定义顶栏维护横幅**：`ui.json` 的 `headerActions` 非空时 `SessionHeaderAgents` 不组合，SafeMode/RootMaintenance 横幅不发布；默认配置不受影响。
+5. **安全模式修复草稿**：只接「退出安全模式」恢复链，Flutter「帮我修复」提示词草稿未扩展。
+6. **Agent API Key 与插件详情分组**：尚未完全按矩阵中的 BasicInfo/Connection、Enable/Info/Config 分组落地。
+7. **UnknownResults**：当前协议/状态没有对应未送达结果模型，未虚构 UI。
+8. **底 veil 模糊**：保留原生 `.chatScrollEdges`，未叠加 Flutter 分离的第二层 blur shader。
+9. **插件设置首次载入回弹**：此前 1px 反馈已确认不是普通设置滚动，需结合插件能力载入结果真机复核。
+
+### 验证边界
+
+- 本文件是静态对照与交付记录，不代表真机验收通过。
+- 已执行 `git diff --check`、测试清单、版本/文案键和调用链轻量核对；Gradle/Flutter/Dart 测试、APK 构建、签名和 Release 资产核对均待 CI/发布作业。
+- 用户授权推送 `main` 触发发布，未授权安装 APK；推送与 CI 结果须另行记录，不能把本地合并当成发布成功。

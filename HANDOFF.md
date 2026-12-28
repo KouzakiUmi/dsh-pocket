@@ -1,8 +1,8 @@
-# 2.3.26 · Android 原生版本
+# 2.3.29 · Android 原生版本
 
-以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。在 Android 主线直接接入 Kotlin 和 Compose，本轮协作成果已合入 `main`，发布前验证见 [52065812603](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52065812603)。完整的提交对应、入口、测试和版本边界见[迁移记录](docs/design/android-flutter-parity.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留 2.3.25 的撤回和恢复记录。请以[正式渠道](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)核对实际发布的版本和构建号。
+以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。本轮聊天、设置、Agent/蜂巢、文件/终端、插件和壳层对照修复已合入本地 `main`，代码合并点为 `18be4ddd5`；版本与发布说明已更新为 2.3.29。完整的差异矩阵、提交对应和剩余问题见[原生对照记录](docs/design/native-flutter-logic-parity-2026-12-28.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留旧版本交接。请以[正式渠道](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)核对实际发布的版本和构建号。
 
-手机只做轻量检查，重型验证交给 CI。安卓模拟器使用测试包和合成偏好。用户手机上的正式签名覆盖安装、个人运行环境、外部账号、麦克风和锁屏后台行为还需实机核验。
+用户已授权推送 `main` 触发正式发布，未授权安装 APK。推送后须核对 CI、签名、Release 资产和更新元数据；未核对前不得宣称发布成功。手机只做轻量检查，JVM/Compose/smoke/构建全部待 CI，正式签名覆盖安装、个人运行环境、外部账号、麦克风和锁屏后台行为仍需真机核验。
 
 # 2026-12-27 · 稳定版恢复，原生移植在本地继续
 
