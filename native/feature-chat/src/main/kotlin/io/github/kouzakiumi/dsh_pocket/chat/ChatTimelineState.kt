@@ -213,7 +213,16 @@ class ChatTimelineState internal constructor(
                     val generation = userScrollGeneration
                     val glide = fluid && previous?.viewport == current.viewport && gap <= 240f * density
                     launch {
-                        if (!canFollow(generation)) return@launch
+                        // Snapshot notifications can arrive during lazy subcomposition.
+                        // A synchronous scroll forces a remeasure, so wait for a frame
+                        // before snapping. Fluid following already waits inside its loop.
+                        if (!glide) withFrameNanos { }
+                        if (!canFollow(generation) || !listState.canScrollForward) return@launch
+                        if (listState.layoutInfo.totalItemsCount == 0) return@launch
+                        if (position().movedUpFrom(current)) {
+                            onUserScroll()
+                            return@launch
+                        }
                         if (glide) glideToTail(generation, density) else scrollToBottom()
                     }.join()
                 }

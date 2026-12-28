@@ -1411,6 +1411,30 @@ class ChatTimelineTest {
         assertTrue(timelineState.pinned)
     }
 
+    @Test fun pinnedTallReplyKeepsFollowingWhenItsTailIsSubcomposedAgain() {
+        val tall = (1..80).joinToString("\n") { "line $it" }
+        var tail by mutableStateOf(tall)
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                val items = listOf(
+                    UserChatItem(1, 0, "A question", emptyList(), emptyList()),
+                    AssistantChatItem("reply", tail, "", seq = 2, streaming = true),
+                )
+                ChatTimeline(items, labels(), modifier = Modifier.height(200.dp), state = timelineState)
+            }
+        }
+        rule.runOnIdle {
+            assertFalse(timelineState.listState.canScrollForward)
+            tail += "\n\n" + (81..120).joinToString("\n") { "- line $it" }
+        }
+        rule.runOnIdle {
+            assertTrue(timelineState.pinned)
+            assertFalse(timelineState.listState.canScrollForward)
+        }
+    }
+
     @Test fun themePackRoleTagsAndDividerShowForTerminalNoirAndHideForDefault() {
         val items = listOf(
             AssistantChatItem(id = "a1", text = "First reply", reasoning = "", seq = 1),
