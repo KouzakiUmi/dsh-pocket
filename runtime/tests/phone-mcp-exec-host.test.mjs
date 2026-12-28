@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 if (!process.env.DSH_PREFIX) throw new Error('Set DSH_PREFIX to the prepared patched runtime');
-const expectedVersion = '0.3.0-rc.1';
+const expectedVersion = '0.4.0-rc.1';
 const require = createRequire(join(resolve(process.env.DSH_PREFIX), 'package.json'));
 const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
 const version = JSON.parse(await readFile(require.resolve('@deepseek-ai/dsh-mcp-client/package.json'), 'utf8')).version;
@@ -39,8 +39,8 @@ async function fixture(t, managed) {
   await ctx.plugin((await load('dsh-working-directory')).default, { defaultDirectory: directory });
   await ctx.plugin((await load('dsh-agent-loop')).AgentLoop);
   await ctx.plugin(await load('dsh-tool-registry-native'));
-  // Omit style and allowHostSwitch: exercise the published switch/false defaults.
-  await ctx.plugin(await load('dsh-tool-exec-host'), {});
+  // Omit style to exercise the published switch policy.
+  await ctx.plugin(await load('dsh-exec-host-policy'), {});
   const host = ctx.execHosts.handle('fixture-nonlocal');
   ctx.execHosts.register({ handle: host, displayName: 'Local stdio execution-host fixture' }, {
     async open() {
@@ -88,9 +88,9 @@ for (const managed of [true, false]) {
   test(managed ? 'managed phone keeps its stdio endpoint under non-local host selection'
     : 'an unmarked phone-named MCP server keeps the local-only host contract', { timeout: 20_000 }, async t => {
     const f = await fixture(t, managed), { ctx, agent } = f;
-    assert.equal(ctx.toolExecHosts.allowHostSwitch, false);
+    assert.deepEqual(ctx.execHostPolicy.allowedHosts(agent.session), [{ kind: 'local' }]);
     assert.equal(ctx.tools.get('change_host', agent), undefined);
-    assert.equal(ctx.toolExecHosts.selectionOf(agent.session), undefined);
+    assert.deepEqual(ctx.execHostPolicy.currentHost(agent.session), { kind: 'local' });
     const args = { sessionId: 'forged-session', phoneCaller: { runId: 'forged-run' }, host: 'forged-host' };
     const local = await f.run('phone-local', args);
     assert.equal(local.isError, false, JSON.stringify(local));
@@ -103,9 +103,12 @@ for (const managed of [true, false]) {
     } else assert.equal(localPeer.caller, null);
     assert.equal(f.daemonWrites(), 0);
 
-    // Public selection resolves the directory through the real daemon, then commits workspace-root/change.
-    const target = { host: 'fixture-nonlocal', cwd: f.directory };
-    assert.deepEqual(await ctx.toolExecHosts.set(agent.session, target), target);
+    // Selection no longer contacts a daemon. Open the real peer first so
+    // later traffic would be visible even for an already connected host.
+    const target = { kind: 'exec-host', id: 'fixture-nonlocal', cwd: f.directory };
+    await ctx.execHosts.capabilities(ctx.execHosts.handle(target.id), { signal: new AbortController().signal });
+    ctx.execHostPolicy.setAllowedHosts(agent.session, [target]);
+    await ctx.execHostPolicy.setCurrentHost(agent, target);
     const selectedWrites = f.daemonWrites();
     assert.ok(selectedWrites > 0);
     const definition = ctx.tools.get('mcp__phone__screen', agent);
@@ -114,12 +117,12 @@ for (const managed of [true, false]) {
     t.diagnostic(JSON.stringify({
       managed, definitionHost: definition.host ?? null,
       hasResolver: typeof definition.resolveHost === 'function',
-      selected: ctx.toolExecHosts.selectionOf(agent.session),
+      selected: ctx.execHostPolicy.currentHost(agent.session),
       localCwdPreserved: ctx.workingDirectory.get(agent.session) === f.directory,
       selectedWrites, writesDuringPhone: f.daemonWrites() - selectedWrites,
       localPeer, remote, remotePeer, policy: f.policy, guards: f.guards,
     }));
-    assert.deepEqual(ctx.toolExecHosts.selectionOf(agent.session), target);
+    assert.deepEqual(ctx.execHostPolicy.currentHost(agent.session), target);
     assert.equal(ctx.workingDirectory.get(agent.session), f.directory);
     assert.equal(f.daemonWrites(), selectedWrites, 'phone calls never enter the selected execution-host channel');
     if (managed) {

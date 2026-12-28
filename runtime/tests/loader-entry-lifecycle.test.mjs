@@ -65,7 +65,7 @@ test('disable during the real dynamic import prevents publication and patch-cont
   await loader.update(id, { disabled: true });
   await settled(entry, creating);
   assert.equal(entry.disabled, true);
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
   assert.equal(entry.fiber, undefined);
   assert.equal(patched, 0);
 });
@@ -77,11 +77,11 @@ test('disable during an awaited public patch-context hook prevents late publicat
   assert.equal(await gate.entered, entry);
   await loader.update(id, { disabled: true });
   assert.equal(entry.fiber, undefined);
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
   gate.release();
   await settled(entry, creating);
   assert.equal(entry.disabled, true);
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
   assert.equal(entry.fiber, undefined);
 });
 
@@ -95,7 +95,7 @@ test('remove during initialization prevents the retired entry from publishing', 
   gate.release();
   await settled(entry, creating);
   assert.equal(entry.fiber, undefined);
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
 });
 
 test('same-id replacement keeps only the new official plugin owner', options, async t => {
@@ -109,13 +109,13 @@ test('same-id replacement keeps only the new official plugin owner', options, as
   const current = loader.resolve(id);
   assert.notEqual(current, oldEntry);
   await current.fiber.await();
-  assert.ok(ctx.get('timer'));
+  assert.ok(ctx.get('std:timer'));
   gate.release();
   await settled(oldEntry, oldCreating);
   assert.equal(loader.resolve(id), current);
   assert.equal(oldEntry.fiber, undefined);
   await loader.update(id, { disabled: true });
-  assert.equal(Boolean(ctx.get('timer')), false, 'disabling the current owner leaves no retired timer service');
+  assert.equal(Boolean(ctx.get('std:timer')), false, 'disabling the current owner leaves no retired timer service');
 });
 
 test('same Entry disabled then re-enabled before completion remains valid', options, async t => {
@@ -130,9 +130,9 @@ test('same Entry disabled then re-enabled before completion remains valid', opti
   await entry.fiber.await();
   assert.equal(loader.resolve(id), entry);
   assert.equal(entry.disabled, false);
-  assert.ok(ctx.get('timer'));
+  assert.ok(ctx.get('std:timer'));
   await loader.update(id, { disabled: true });
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
 });
 
 
@@ -147,5 +147,5 @@ test('disposing the actual Loader owner rejects late initialization without publ
   const result = await outcome;
   assert.equal(result.error?.code, 'INACTIVE_EFFECT');
   assert.equal(entry.fiber, undefined);
-  assert.equal(Boolean(ctx.get('timer')), false);
+  assert.equal(Boolean(ctx.get('std:timer')), false);
 });

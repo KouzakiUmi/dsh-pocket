@@ -18,7 +18,7 @@ const source = process.env.DSH_SOURCE ? resolve(process.env.DSH_SOURCE) : fileUR
 const evidence = process.env.DSH_EVIDENCE_DIR ? resolve(process.env.DSH_EVIDENCE_DIR) : undefined;
 if (evidence) await mkdir(evidence, { recursive: true });
 const require = createRequire(join(prefix, 'package.json'));
-assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh/package.json'))).version, '0.2.2-rc.1');
+assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh/package.json'))).version, '0.4.0-rc.1');
 const sharp = require('sharp');
 const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 100, g: 120, b: 140 } } })
   .png().toBuffer();
@@ -123,7 +123,7 @@ try {
         if (first) {
           const name = mode === 'native' ? 'mcp__phone__screen' : 'run_code';
           assert.ok(body.tools.some(tool => tool.name === name));
-          const input = mode === 'native' ? {} : { code: 'return await tools.mcp__phone__screen({});', description: 'Read own synthetic screen' };
+          const input = mode === 'native' ? {} : { code: 'inspect(await tools.mcp__phone__screen({}));', description: 'Read own synthetic screen' };
           frames.push({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'own-screen-call', name, input: {} } },
             { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });
         } else {
@@ -166,9 +166,8 @@ try {
         { id: 'sandbox-policy', config: { mode: 'danger-full-access', workspaceRoot: workspace } },
         { id: 'permission', config: { defaultPreset: 'danger-full-access' } },
         { id: 'fs-sandbox', config: { cwd: workspace } },
-        { id: 'tool-executor-native', disabled: mode !== 'native' },
-        { id: 'tool-executor-ptc', disabled: mode !== 'ptc' },
-        { id: 'ptc-runtime', config: { executionMode: 'per-call' } });
+        { id: 'tool-registry-native', disabled: mode !== 'native' },
+        { id: 'tool-registry-ptc', disabled: mode !== 'ptc' });
       const patchFile = join(directory, 'test.patch.json');
       await writeFile(patchFile, JSON.stringify(patch));
       const env = Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'TMPDIR'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
@@ -203,7 +202,7 @@ try {
       assert.equal(results.length, 1);
       assert.equal(results[0].is_error, false);
       assert.deepEqual(calls[0].input, mode === 'native' ? {} : {
-        code: 'return await tools.mcp__phone__screen({});', description: 'Read own synthetic screen',
+        code: 'inspect(await tools.mcp__phone__screen({}));', description: 'Read own synthetic screen',
       });
       // PTC publishes captured image observations separately from its JSON return.
       // Both must still belong to this same next provider request.

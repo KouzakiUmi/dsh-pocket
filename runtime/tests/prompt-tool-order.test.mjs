@@ -109,5 +109,5 @@ test('scoped providers append same-name schemas without losing the global contri
 test('duplicate configured toolOrder names still fail during construction', t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  assert.throws(() => new SystemPrompt(ctx, { toolOrder: ['same', 'same', REST] }), /more than once/);
+  assert.throws(() => new SystemPrompt(ctx, { toolOrder: { get: () => ['same', 'same', REST] } }), /more than once/);
 });

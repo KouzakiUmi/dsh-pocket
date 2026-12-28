@@ -10,7 +10,7 @@ import { runInNewContext } from 'node:vm';
 
 if (!process.env.DSH_PREFIX) throw Error('Set DSH_PREFIX to the pinned test prefix');
 const bundle = join(resolve(process.env.DSH_PREFIX),
-  'node_modules/@deepseek-ai/dsh-client-ui-input-trigger/lib/client.js');
+  'node_modules/@deepseek-ai/dsh-client-input-trigger/lib/client.js');
 
 function snapshotStore(value) {
   // No rendering or subscription is needed for this controller contract.
@@ -33,7 +33,7 @@ function peer(name) {
 let exports;
 runInNewContext(readFileSync(bundle, 'utf8'), {
   window: { __ModuleLoader__: { load(entry) {
-    assert.equal(entry.id, '@deepseek-ai/dsh-client-ui-input-trigger');
+    assert.equal(entry.id, '@deepseek-ai/dsh-client-input-trigger');
     exports = entry.factory(peer);
   } } },
   AbortController,

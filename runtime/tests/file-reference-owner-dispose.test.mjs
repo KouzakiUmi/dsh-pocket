@@ -22,7 +22,7 @@ async function fixture(t) {
   t.after(async () => { await ctx.fiber.dispose(); await fs.rm(root, { recursive: true, force: true }); });
   // Fixed projection and unused prompt registration are context boundaries;
   // actual WorkingDirectory, filesystem, registry and file search run below.
-  ctx.provide('sessionProjections', { async register() { return { stateOf() { return root; } }; } });
+  ctx.provide('sessionProjections', { async register({ key }) { return { stateOf() { return key === "workingDirectory" ? root : null; } }; } });
   ctx.provide('systemPrompt', { section() {}, getSectionOrder() { return 1; } });
   await ctx.plugin(PersistedSessionDataService).await();
   async function createSession(id) {
@@ -70,7 +70,7 @@ for (const warm of [false, true]) {
     await gate.started;
     await plugin.dispose();
     assert.equal(service.searches.size, 0);
-    if (previous) assert.equal(previous.disposed, true);
+    if (previous) assert.equal(previous.lifetime.signal.aborted, true);
     assert.equal(ctx.agents.get(agent.id), agent, 'Agent lifetime has not ended');
     const replacement = ctx.plugin(LocalFileReferenceService);
     await replacement.await();

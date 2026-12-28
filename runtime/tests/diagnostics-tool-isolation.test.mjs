@@ -43,7 +43,7 @@ for (const rootExecutor of ['native', 'ptc']) test('automatic diagnostics exclud
     args: [fileURLToPath(new URL('./fixtures/phone-caller-mcp.mjs', import.meta.url)), 'supported'],
     dshGoPhoneCaller: true, failOnStartupError: true, reconnect: { enabled: false },
   });
-  assert(f.ctx.tools.registered('mcp__phone__screen'), 'the real MCP registration must exist');
+  assert(f.ctx.tools.getRegistration('mcp__phone__screen'), 'the real MCP registration must exist');
   await f.ctx.agentPresets.register({ ...row.config, plugins });
   const { agent } = await f.createAgent('DIAGNOSTICS', { preset: row.config.id });
   const ordinary = (await f.createAgent('ORDINARY', { preset: 'ordinary' })).agent;

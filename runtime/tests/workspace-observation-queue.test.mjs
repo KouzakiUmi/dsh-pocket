@@ -54,7 +54,7 @@ async function fixture(t) {
   const read = path => ctx.tools.get('read', handle.agent).execute({ file_path: path }, exec);
   const follow = async (path = 'watched.txt') => {
     const control = new AbortController();
-    const iterator = files.changes({ workspaceRoot: root }, path, control.signal);
+    const iterator = files.changes({ roots: [{ host: { kind: 'local' }, rootDir: root }] }, { path: join(root, path) }, control.signal);
     controls.push({ control, iterator });
     assert.deepEqual(await iterator.next(), { done: false, value: { kind: 'ready' } });
     return { control, iterator };
@@ -110,7 +110,7 @@ test('events while target resolution is pending remain observable after ready', 
   let gated = false;
   t.mock.method(f.ctx.fs, 'resolve', async function (path, options) {
     const target = await resolveTarget(path, options);
-    if (path === 'watched.txt' && options?.cwd === f.root && !gated) {
+    if (path === join(f.root, 'watched.txt') && !gated) {
       gated = true;
       entered.resolve();
       await release.promise;
@@ -138,7 +138,7 @@ test('cancellation and pre-aborted subscriptions retain their original completio
   await f.read('watched.txt');
   assert.equal(queued.length, 0);
   const error = new Error('fixture cancellation'), signal = AbortSignal.abort(error);
-  const aborted = f.files.changes({ workspaceRoot: f.root }, 'watched.txt', signal);
+  const aborted = f.files.changes({ roots: [{ host: { kind: 'local' }, rootDir: f.root }] }, { path: join(f.root, 'watched.txt') }, signal);
   await assert.rejects(aborted.next(), caught => caught === error);
 });
 
@@ -157,6 +157,6 @@ test('a real symlink alias still matches the same target identity', async t => {
 test('real outside-directory rejection preserves its error code before watcher setup', async t => {
   const f = await fixture(t), outside = await mkdtemp(join(tmpdir(), 'workspace-outside-'));
   t.after(() => rm(outside, { recursive: true, force: true }));
-  const iterator = f.files.changes({ workspaceRoot: f.root }, outside, new AbortController().signal);
+  const iterator = f.files.changes({ roots: [{ host: { kind: 'local' }, rootDir: f.root }] }, { path: outside }, new AbortController().signal);
   await assert.rejects(iterator.next(), error => error.code === 'workspace-file/outside-workspace');
 });

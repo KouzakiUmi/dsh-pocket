@@ -96,8 +96,8 @@ test('retired Agent cannot regain a file search after first-party Git inspection
     assert.throws(() => old.ctx.fiber.assertActive(), { code: 'INACTIVE_EFFECT' });
     assert.equal(f.ctx.agents.get(old.id), undefined);
     assert.equal(f.service.searches.size, 0);
-    assert.equal(previous.disposed, true);
-    assert.equal(f.service.disposed, false);
+    assert.equal(previous.lifetime.signal.aborted, true);
+    assert.equal(f.service.unloaded, false);
     replacement = await f.ctx.agents.resume({ resumeSessionId: old.id });
     assert.notEqual(replacement.agent, old);
     assert.equal(f.ctx.agents.get(old.id), replacement.agent);

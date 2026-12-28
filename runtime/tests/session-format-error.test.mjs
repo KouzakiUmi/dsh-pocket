@@ -113,9 +113,9 @@ function request(id) {
   return { request: { address: { kind: 'session', sessionId: `synthetic-${id}` } } };
 }
 async function page(id) {
-  const response = await fetch(base + '/api/session/page', {
+  const response = await fetch(base + '/api/session/events', {
     method: 'POST', headers: { 'content-type': 'application/json', origin: base, cookie },
-    body: JSON.stringify({ type: 'client-request', rpcId: String(requestId++), method: 'session/page', payload: { args: request(id) } }),
+    body: JSON.stringify({ type: 'client-request', rpcId: String(requestId++), method: 'session/events', payload: { args: request(id) } }),
     signal: AbortSignal.timeout(10000),
   });
   assert.equal(response.status, 200);
