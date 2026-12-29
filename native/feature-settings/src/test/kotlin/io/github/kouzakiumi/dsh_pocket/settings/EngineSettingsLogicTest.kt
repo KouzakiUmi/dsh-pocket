@@ -34,6 +34,7 @@ private class SettingsPeer : DshCarrier {
     var ignoreWrite = false
     var reject = false
     var afterRead: (() -> Unit)? = null
+    var afterMutation: (() -> Unit)? = null
     var offerModels = true
 
     override fun allowsEndpoint(endpoint: String) = endpoint !in restricted
@@ -105,6 +106,7 @@ private class SettingsPeer : DshCarrier {
                         sections[ns] = JsonObject(before + ("secrets" to JsonArray(listOf(slot))))
                     } else change(ns, key, op["value"])
                 }
+                afterMutation?.invoke()
                 sections.getValue(ns)
             }
             "models/catalog" -> Json.parseToJsonElement(if (offerModels) {
@@ -132,6 +134,52 @@ class EngineSettingsLogicTest {
 
     private val peer = SettingsPeer()
     private val api = EngineSettingsApi(peer, "en")
+
+    private fun interrupted(endpoint: String) = DshTransportException(endpoint, java.io.EOFException())
+
+    @Test fun aTruncatedSettingsSnapshotIsReadAgainOnlyOnce(): Unit = runBlocking {
+        var reads = 0
+        peer.afterRead = { if (++reads == 1) throw interrupted("settings/describe") }
+        assertTrue("subagent" in api.load().sections)
+        assertEquals(2, reads)
+
+        reads = 0
+        peer.afterRead = { if (++reads <= 2) throw interrupted("settings/describe") }
+        assertTrue(runCatching { api.load() }.exceptionOrNull() is DshTransportException)
+        assertEquals(2, reads)
+    }
+
+    @Test fun interruptedSettingsReadCannotRetryUnderANewLogin(): Unit = runBlocking {
+        var current = true
+        val original = EngineSettingsApi(peer, "en", current = { current })
+        var reads = 0
+        peer.afterRead = {
+            reads++
+            current = false
+            throw interrupted("settings/describe")
+        }
+        fails(EngineIssue.Host) { original.load() }
+        assertEquals(1, reads)
+    }
+
+    @Test fun losingAMutationReplyDoesNotReplayAnAcceptedSettingsWrite(): Unit = runBlocking {
+        peer.afterMutation = { throw interrupted("settings/mutate") }
+        val edits = listOf(EngineChange("maxDepth", JsonPrimitive(3)))
+        fails(EngineIssue.Unconfirmed) { api.save(api.load(), "subagent", edits) }
+        assertEquals(1, peer.mutations.size)
+        assertEquals(JsonPrimitive(3), peer.sections.getValue("subagent").getValue("user").jsonObject["maxDepth"])
+    }
+
+    @Test fun interruptedReadbackRetriesOnlyTheConfirmation(): Unit = runBlocking {
+        var confirmations = 0
+        peer.afterRead = {
+            if (peer.mutations.isNotEmpty() && ++confirmations == 1) throw interrupted("settings/describe")
+        }
+        val after = api.save(api.load(), "subagent", listOf(EngineChange("maxDepth", JsonPrimitive(3))))
+        assertEquals(JsonPrimitive(3), after.sections.getValue("subagent")["maxDepth"]?.user)
+        assertEquals(2, confirmations)
+        assertEquals(1, peer.mutations.size)
+    }
 
     @Test fun agentBusyModeReadsOnlyTheExplicitHostChoiceAndDropsReplacedHosts(): Unit = runBlocking {
         assertFalse(api.busySteer())
