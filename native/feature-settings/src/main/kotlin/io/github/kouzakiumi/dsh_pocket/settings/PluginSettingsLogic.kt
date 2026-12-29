@@ -656,7 +656,8 @@ data class PluginSettingsState(
     val configSaving: Boolean = false,
     val loading: Boolean = false,
     val busyKeys: Set<String> = emptySet(),
-    val error: String? = null,
+    val error: PluginLoadFailure? = null,
+    val configReadFailure: PluginLoadFailure? = null,
     val noticeKind: PluginNoticeKind = PluginNoticeKind.None,
     val noticeMessage: String? = null,
     val entriesFailed: Boolean = false,
@@ -794,7 +795,7 @@ internal class PluginSettingsController(
                         plugins = if (denied) emptyList() else it.plugins,
                         configSummaries = if (denied) emptyMap() else it.configSummaries,
                         loading = false,
-                        error = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
+                        error = error.pluginLoadFailure(),
                     )
                 }
             }
@@ -828,6 +829,7 @@ internal class PluginSettingsController(
                 configDetail = null,
                 configDraft = emptyMap(),
                 configLoading = true,
+                configReadFailure = null,
                 noticeKind = PluginNoticeKind.None,
                 noticeMessage = null,
             )
@@ -847,8 +849,9 @@ internal class PluginSettingsController(
                 _state.update {
                     it.copy(
                         configLoading = false,
+                        configReadFailure = error.pluginLoadFailure(),
                         noticeKind = PluginNoticeKind.ConfigFailed,
-                        noticeMessage = error.message?.takeIf { m -> m.isNotBlank() },
+                        noticeMessage = null,
                     )
                 }
             }
@@ -867,6 +870,8 @@ internal class PluginSettingsController(
                         configDetail = null,
                         configDraft = emptyMap(),
                         configLoading = false,
+                        noticeKind = if (it.configReadFailure != null) PluginNoticeKind.None else it.noticeKind,
+                        configReadFailure = null,
                         configSaving = false,
                     )
                 }

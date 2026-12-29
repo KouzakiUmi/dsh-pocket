@@ -98,6 +98,30 @@ internal fun fatalPluginHttpError(
     mainFrame: Boolean, status: Int, path: String?, mountedPageIsland: Boolean,
 ) = mainFrame || status == 401 && !(mountedPageIsland && (path == "/favicon.ico" || path?.startsWith("/assets/") == true))
 
+/** Only these local categories cross into UI state. Never display a response body or login error. */
+enum class PluginLoadFailure { SignIn, Forbidden, Unverified, Other }
+
+private class PluginGuardFailure : Exception()
+
+private fun pluginHttpFailure(status: Int) = when (status) {
+    401 -> PluginLoadFailure.SignIn
+    403 -> PluginLoadFailure.Forbidden
+    else -> PluginLoadFailure.Other
+}
+
+internal fun Throwable.pluginLoadFailure() = when (this) {
+    is DshHttpException -> pluginHttpFailure(statusCode)
+    is PluginGuardFailure -> PluginLoadFailure.Unverified
+    else -> PluginLoadFailure.Other
+}
+
+internal fun PluginLoadFailure?.description(strings: L10n, fallback: String): String = when (this) {
+    PluginLoadFailure.SignIn -> strings.pluginsHostSignIn
+    PluginLoadFailure.Forbidden -> strings.pluginsHostForbidden
+    PluginLoadFailure.Unverified -> strings.pluginsHostUnverified
+    else -> fallback
+}
+
 internal class PluginPage(
     val html: ByteArray, val opener: String, val browserCookie: String,
     val island: IslandAssets? = null, val module: WebBootModule? = null,
@@ -232,6 +256,11 @@ class PluginWebHost(
 
         private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()): okhttp3.Response {
             val response = http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
+            // The anonymous probe must be refused. Only classify a refusal after sending credentials.
+            if (starting && signed && (response.code == 401 || response.code == 403)) {
+                response.close()
+                throw DshHttpException(response.code, "Plugin access denied")
+            }
             if (starting && response.code in 502..504) {
                 response.close()
                 throw DshHttpException(response.code, "Plugin host unavailable")
@@ -366,9 +395,12 @@ class PluginWebHost(
                     // A missing route during startup proves nothing. Never send a cookie
                     // until this exact request has actually been denied.
                     if (starting && it.code == 404) throw DshRemoteException("gateway/not-ready", "Plugin route unavailable")
+                    if (it.isSuccessful) throw PluginGuardFailure()
                     check(it.code == 401 || it.code == 403)
                 }
-                checkNotNull(document(path)).also { check(it["routeGuard"] == JsonPrimitive(true)) }
+                checkNotNull(document(path)).also {
+                    if (it["routeGuard"] != JsonPrimitive(true)) throw PluginGuardFailure()
+                }
             } else null
         }
 
@@ -491,8 +523,9 @@ class PluginWebHost(
         session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?,
         bridge: WebHomeBridge?, current: () -> Boolean,
         theme: () -> JsonObject, onReady: (Boolean) -> Unit, onGone: () -> Unit,
-        onLoad: () -> Unit, fail: () -> Unit,
+        onLoad: () -> Unit, onFailure: (PluginLoadFailure) -> Unit,
     ) {
+        fun fail() = onFailure(PluginLoadFailure.Other)
         check(current() && (name == null || validPluginName(name)))
         val island = page.island
         check(island == null || landing == null)
@@ -632,8 +665,13 @@ class PluginWebHost(
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (current() && fatalPluginHttpError(request.isForMainFrame, response.statusCode,
-                        request.url.path, mountedPageIsland)) fail()
+                if (!current() || !fatalPluginHttpError(request.isForMainFrame, response.statusCode,
+                        request.url.path, mountedPageIsland)) return
+                // A synthetic 403 for blocked navigation is not evidence about the user's login.
+                val url = request.url.toString()
+                val hostRequest = if (request.isForMainFrame) matches(url) && request.method == "GET"
+                    else sameHost(url) && request.url.path?.startsWith("/dsh-go/v1/") == true
+                onFailure(if (hostRequest) pluginHttpFailure(response.statusCode) else PluginLoadFailure.Other)
             }
         }
         platform.guard(view) { onGone() }
@@ -725,7 +763,7 @@ internal fun AuthenticatedWeb(
 internal fun PluginWebFrame(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
-    island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
+    island: PluginIsland? = null, onIslandFailure: ((PluginLoadFailure) -> Unit)? = null,
     place: PluginWebPlace? = null, landing: PluginIsland? = null, bridge: WebHomeBridge? = null,
     onIslandReady: (() -> Unit)? = null,
 ) {
@@ -744,7 +782,8 @@ internal fun PluginWebFrame(
     }
     Column(Modifier.fillMaxSize()) {
         key(host, name, session, cordis, sidebar, island, place, landing, retry) {
-            var failed by remember { mutableStateOf(false) }
+            var failure by remember { mutableStateOf<PluginLoadFailure?>(null) }
+            val failed = failure != null
             var gone by remember { mutableStateOf(false) }
             var unavailable by remember { mutableStateOf(false) }
             var loaded by remember { mutableStateOf(false) }
@@ -760,7 +799,7 @@ internal fun PluginWebFrame(
                 pending = null
                 val origin = pickedFrom
                 pickedFrom = null
-                val valid = result.isNotEmpty() && !failed && loaded && owner() &&
+                val valid = result.isNotEmpty() && failure == null && loaded && owner() &&
                     origin?.matches(document, ready?.url) == true &&
                     (multiple || result.size == 1) && result.all(views::acceptsDocument)
                 callback.onReceiveValue(if (valid) result.toTypedArray() else null)
@@ -797,7 +836,7 @@ internal fun PluginWebFrame(
                                 webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
                             ): Boolean {
                                 val url = webView.url
-                                if (!owner() || !live.get() || !loaded || failed || url == null || pending != null || webView !== view ||
+                                if (!owner() || !live.get() || !loaded || failure != null || url == null || pending != null || webView !== view ||
                                     params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
                                     callback.onReceiveValue(null)
                                     return true
@@ -814,16 +853,18 @@ internal fun PluginWebFrame(
                         }
                         val target = if (bridge != null) bridge.landing(session) else session
                         host.open(view, views, isolated, name, page, target, cordis, sidebar, place, landing, bridge,
-                            { live.get() && owner() && !failed }, { theme }, { readyNow ->
+                            { live.get() && owner() && failure == null }, { theme }, { readyNow ->
                                 loaded = readyNow
                                 if (!readyNow) document++
                             },
-                            onGone = { gone = true; failed = true }, onLoad = { requested = true }) { failed = true }
+                            onGone = { gone = true; failure = PluginLoadFailure.Other }, onLoad = { requested = true }) {
+                            if (failure == null) failure = it
+                        }
                         awaitCancellation()
                     } catch (cancel: CancellationException) {
                         throw cancel
-                    } catch (_: Exception) {
-                        failed = true
+                    } catch (error: Exception) {
+                        failure = error.pluginLoadFailure()
                     } finally {
                         live.set(false)
                         deliver(emptyList())
@@ -842,7 +883,7 @@ internal fun PluginWebFrame(
             if (island == null && view != null && !loaded && !failed) {
                 LaunchedEffect(view) {
                     delay(30_000)
-                    if (!loaded && owner()) failed = true
+                    if (!loaded && owner() && failure == null) failure = PluginLoadFailure.Other
                 }
             }
             if (island != null) {
@@ -852,10 +893,13 @@ internal fun PluginWebFrame(
                         // A cold engine may spend the whole ready interval fetching assets.
                         delay(if (requested) island.timeout else 30_000L)
                         // A ready frame can arrive before Compose restarts this effect.
-                        if (!loaded && owner()) failed = true
+                        if (!loaded && owner() && failure == null) failure = PluginLoadFailure.Other
                     }
-                    if (failed && owner()) onIslandFailure?.invoke()
-                    else if (visible && owner()) onIslandReady?.invoke()
+                    if (owner()) {
+                        val reason = failure
+                        if (reason != null) onIslandFailure?.invoke(reason)
+                        else if (visible) onIslandReady?.invoke()
+                    }
                 }
                 LaunchedEffect(view, visible, theme) {
                     if (visible && view != null && owner()) {
@@ -865,7 +909,7 @@ internal fun PluginWebFrame(
             }
             when {
                 failed && onIslandFailure != null -> Unit
-                failed -> PluginWebError(strings, unavailable, name != null || island != null, gone) { retry++ }
+                failed -> PluginWebError(strings, unavailable, name != null || island != null, gone, failure) { retry++ }
                 else -> Box(Modifier.fillMaxSize()) {
                     if (view != null) AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
                         it.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
@@ -897,16 +941,17 @@ internal fun PluginOpeningIndicator(strings: L10n, linear: Boolean) {
 
 @Composable
 internal fun PluginWebError(
-    strings: L10n, unavailable: Boolean, plugin: Boolean, gone: Boolean = false, retry: () -> Unit,
+    strings: L10n, unavailable: Boolean, plugin: Boolean, gone: Boolean = false,
+    failure: PluginLoadFailure? = null, retry: () -> Unit,
 ) {
     // Leave the floating home and drawer controls clear of the retry action.
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        Text(when {
+        Text(failure.description(strings, when {
             gone -> strings.webPageClosed
             plugin -> strings.pluginsIslandFailed
             else -> strings.webPageNotOpened
-        })
+        }))
         if (unavailable) Text("${strings.commonUpdate} Android System WebView")
         Button(onClick = retry) { Text(if (gone) strings.webReopen else strings.commonRetry) }
     }

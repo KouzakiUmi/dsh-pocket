@@ -148,24 +148,35 @@ internal fun PluginSeamPage(
     val mode = seats[spec.slot, spec.pkg]
     BackHandler(onBack = onBack)
     PluginIslandViewport(page.title, strings, onBack) {
-        var failed by remember(host, spec, mode) { mutableStateOf(false) }
+        var failure by remember(host, spec, mode) { mutableStateOf<PluginLoadFailure?>(null) }
         when {
             !available || !live() || mode == "hidden" -> Text(strings.catalogSeatGone)
-            failed || page.webOnly || mode == "web" -> Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PluginIcon(28)
-                Text(page.title, style = MaterialTheme.typography.titleMedium)
-                if (failed) {
-                    Text(strings.pluginsIslandFailed)
-                    Button(onClick = { failed = false }) { Text(strings.commonRetry) }
-                }
-                OutlinedButton(onClick = { if (live()) onWeb(page.place) }) { Text(strings.commonOpenInWeb) }
-            }
+            failure != null || page.webOnly || mode == "web" -> PluginSeamRecovery(page.title, strings, failure,
+                retry = { if (live()) failure = null }, onWeb = { if (live()) onWeb(page.place) })
             else -> PluginWebFrame(host, views, null, null, local, strings, live,
-                island = spec, onIslandFailure = { failed = true })
+                island = spec, onIslandFailure = { failure = it })
+        }
+    }
+}
+
+@Composable
+internal fun PluginSeamRecovery(
+    title: String, strings: L10n, failure: PluginLoadFailure?, retry: () -> Unit, onWeb: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PluginIcon(28)
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (failure != null) {
+            Text(failure.description(strings, strings.pluginsIslandFailed))
+            Button(onClick = retry) { Text(strings.commonRetry) }
+        }
+        // The full browser requires the same access checks as the embedded page.
+        if (failure == null || failure == PluginLoadFailure.Other) {
+            OutlinedButton(onClick = onWeb) { Text(strings.commonOpenInWeb) }
         }
     }
 }

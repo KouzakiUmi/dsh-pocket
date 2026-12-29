@@ -167,7 +167,7 @@ internal fun PluginMarket(
                 }
             }
         }
-        if (state.error != null) item { DshSettingsRow(pluginsListReadFailed, value = commonRetry, onClick = reload) }
+        if (state.error != null) item { PluginListRetry(strings, state.error, retry = reload) }
         when {
             failed -> item { DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ }) }
             catalog == null -> item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }

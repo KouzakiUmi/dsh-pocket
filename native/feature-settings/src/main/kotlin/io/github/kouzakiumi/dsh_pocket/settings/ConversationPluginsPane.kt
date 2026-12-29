@@ -294,14 +294,14 @@ private fun ConversationIsland(
     strings: L10n, current: () -> Boolean, onWeb: () -> Unit,
 ) {
     val island = page.island(session)
-    var failed by remember(island) { mutableStateOf(false) }
+    var failure by remember(web, island) { mutableStateOf<PluginLoadFailure?>(null) }
     Column(Modifier.fillMaxSize()) {
         Text(page.title, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.titleSmall)
-        if (failed) {
-            PluginReadFailure(strings.pluginsIslandFailed, strings) { failed = false }
-            TextButton(onClick = onWeb) { Text(strings.commonOpenInWeb) }
+        if (failure != null) {
+            PluginReadFailure(failure.description(strings, strings.pluginsIslandFailed), strings) { failure = null }
+            if (failure == PluginLoadFailure.Other) TextButton(onClick = onWeb) { Text(strings.commonOpenInWeb) }
         } else PluginWebFrame(web, views, null, island.session, local, strings, current, island = island,
-            onIslandFailure = { failed = true })
+            onIslandFailure = { failure = it })
     }
 }
 

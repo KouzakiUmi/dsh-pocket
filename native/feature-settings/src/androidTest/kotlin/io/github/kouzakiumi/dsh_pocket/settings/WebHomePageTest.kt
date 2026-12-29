@@ -54,6 +54,36 @@ class WebHomePageTest {
         mark.assertDoesNotExist()
     }
 
+    @Test fun deniedPluginPagesKeepTheViewportAndOfferOnlyExplicitRetry() {
+        var failure by mutableStateOf(PluginLoadFailure.SignIn)
+        var retries = 0
+        var web = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                PluginIslandViewport("Tools", s, {}) {
+                    PluginSeamRecovery("Tools", s, failure, { retries++ }, { web++ })
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("plugin-island-viewport").fetchSemanticsNode().boundsInRoot
+        for ((reason, message) in listOf(
+            PluginLoadFailure.SignIn to s.pluginsHostSignIn,
+            PluginLoadFailure.Forbidden to s.pluginsHostForbidden,
+            PluginLoadFailure.Unverified to s.pluginsHostUnverified,
+        )) {
+            compose.runOnIdle { failure = reason }
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithText(s.pluginsIslandFailed).assertDoesNotExist()
+            compose.onNodeWithText(s.commonOpenInWeb).assertDoesNotExist()
+            compose.onNodeWithText(s.commonRetry).performScrollTo().performClick()
+            assertEquals(viewport, compose.onNodeWithTag("plugin-island-viewport").fetchSemanticsNode().boundsInRoot)
+        }
+        compose.runOnIdle { assertEquals(3, retries); assertEquals(0, web); failure = PluginLoadFailure.Other }
+        compose.onNodeWithText(s.pluginsIslandFailed).assertIsDisplayed()
+        compose.onNodeWithText(s.commonOpenInWeb).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, web) }
+    }
+
     @Test fun unsupportedProfilesOfferAnUpdateAndExplicitRetry() {
         var retries = 0
         compose.setContent {
