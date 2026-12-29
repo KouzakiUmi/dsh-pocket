@@ -7,8 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -368,6 +370,21 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
     when {
         history.loading && !hasRows -> LinearProgressIndicator(Modifier.fillMaxWidth())
         (history.failed || ambiguous) && !hasRows -> AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
+        history.sessions.isEmpty() && !history.allFolders && filter != null -> {
+            // A scoped Host reply says nothing about saved sessions in other directories.
+            val (title, viewAll) = when (strings.locale) {
+                L10nLocale.Zh -> "当前工作区没有可继续的会话" to "查看全部对话"
+                L10nLocale.En -> "No chats to resume in this workspace" to "View all chats"
+                L10nLocale.Ja -> "このワークスペースに再開できる会話はありません" to "すべての会話を表示"
+                L10nLocale.Ko -> "이 작업 공간에는 이어서 할 대화가 없습니다" to "모든 대화 보기"
+                L10nLocale.Ru -> "В этой рабочей области нет чатов для продолжения" to "Показать все чаты"
+                L10nLocale.Es -> "No hay chats para reanudar en este espacio de trabajo" to "Ver todos los chats"
+            }
+            FeatureEmptyView(
+                FeatureKind.workspace, title, Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                compact = true, action = viewAll to { if (visit.isActive) filter(history, true) },
+            )
+        }
         history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
         else -> key(history.backendId, history.workspace, history.allFolders) {
             val clock = sessionClock(strings)
