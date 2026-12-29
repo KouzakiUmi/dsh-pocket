@@ -19761,6 +19761,59 @@ function windowName(minutes) {
   if (minutes === void 0) return "window";
   return minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 }
+async function pocketCodexQuota(hub, auth, current) {
+  const unavailable = { kind: 'unavailable' };
+  const api = { kind: 'api' };
+  if (!auth || !current()) return unavailable;
+  if (auth.source === 'channel' || auth.source === 'api-key') return api;
+  if (!auth.route?.firstParty) return auth.route?.reason === 'config-unavailable' ? unavailable : api;
+  const route = auth.route;
+  const generation = hub.generation;
+  const valid = () => current() && generation === hub.generation && auth.route === route && !auth.managedFailed;
+  try {
+    const account = await hub.call(CLIENT.accountRead, { refreshToken: false }, { timeoutMs: 5000 });
+    if (!valid()) return unavailable;
+    if (account?.account?.type === 'apiKey') return api;
+    if (account?.account === null && account.requiresOpenaiAuth === true) return { kind: 'signed-out' };
+    if (account?.account?.type !== 'chatgpt' &&
+        !(account?.account?.type === 'chatgptAuthTokens' && auth.source === 'dsh-auth')) return unavailable;
+    const result = await hub.call(CLIENT.accountRateLimitsRead, {}, { timeoutMs: 10000 });
+    if (!valid()) return unavailable;
+    // App-server may report several model buckets, or just the legacy snapshot.
+    const buckets = [];
+    const append = (id, snapshot) => {
+      if (!snapshot || buckets.length === 8) return;
+      const rows = rateLimitOf({ rateLimits: snapshot }).view?.windows ?? [];
+      const windows = rows.filter(w => Number.isFinite(w.utilization) && w.utilization >= 0 && w.utilization <= 1)
+        .map(w => ({
+          name: w.name, utilization: w.utilization,
+          ...Number.isSafeInteger(w.resetsAt) && w.resetsAt > 0 ? { resetsAt: w.resetsAt } : {}
+        }));
+      const credits = snapshot.credits;
+      const balance = credits?.balance;
+      const unlimited = credits?.unlimited === true;
+      const hasBalance = (typeof balance === 'string' || typeof balance === 'number') &&
+        /^\d{1,12}(?:\.\d{1,8})?$/.test(String(balance));
+      if (!windows.length && !unlimited && !hasBalance) return;
+      // No arbitrary server text, account names, IDs or URLs cross the wire.
+      const label = /^(?:codex|codex[_-]spark|gpt-\d+(?:\.\d+)?(?:-codex)?(?:-spark)?)$/i.test(id)
+        ? id : '#' + (buckets.length + 1);
+      buckets.push({ label, windows, ...unlimited ? { unlimited } : hasBalance ? { balance: String(balance) } : {} });
+    };
+    for (const [id, snapshot] of Object.entries(result?.rateLimitsByLimitId ?? {})) append(id, snapshot);
+    if (!buckets.length) append('codex', result?.rateLimits);
+    return buckets.length ? { kind: 'ok', buckets } : unavailable;
+  } catch (error) {
+    if (!valid()) return unavailable;
+    switch (error?.data?.statusCode ?? error?.statusCode ?? error?.code) {
+      case 401: return { kind: 'auth' };
+      case 403: return { kind: 'denied' };
+      case 429: return { kind: 'limited' };
+      case -32601: return { kind: 'unsupported' };
+      default: return unavailable;
+    }
+  }
+}
 function rateLimitOf(params) {
   const snapshot = rec4(params.rateLimits);
   const windows = [snapshot?.primary, snapshot?.secondary].flatMap((raw) => {
@@ -21057,12 +21110,16 @@ function pocketCodexWindow(model, extended) {
   // Codex may not name the default model until after thread/start.
   return !name || /(?:^|\/)(?:gpt[- ]?)?6\.3(?:$|[- :])/i.test(name) ? 400000 : 500000;
 }
-function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers, extended) {
+function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers, extended, launch) {
   const mode = prefs.mode === void 0 ? void 0 : codexModeParams(prefs.mode, sandboxAvailable);
   const defaults = CODEX_MODE_PARAMS[sandboxAvailable === false ? "full-access" : DEFAULT_CODEX_MODE];
   const nativeProfile = sandboxAvailable === false && config?.default_permissions != null;
   const threadConfig = prefs.effort === void 0 ? {} : { model_reasoning_effort: prefs.effort };
   threadConfig.model_context_window = pocketCodexWindow(prefs.model ?? config?.model, extended);
+  const docs = launch?.project_doc_max_bytes;
+  const tools = launch?.tool_output_token_limit;
+  if (Number.isSafeInteger(docs) && docs >= 1024 && docs <= 1048576) threadConfig.project_doc_max_bytes = docs;
+  if (Number.isSafeInteger(tools) && tools >= 512 && tools <= 65536) threadConfig.tool_output_token_limit = tools;
   for (const { name, command, args, env, trusted } of mcpServers ?? []) {
     threadConfig[`mcp_servers.${name}.command`] = command;
     threadConfig[`mcp_servers.${name}.args`] = args;
@@ -24617,7 +24674,7 @@ async function openCodexSession(deps) {
   const actualModel = (id) => Object.hasOwn(channelModels, id) ? channelModels[id] : id;
   const prefs = deps.prefs.read();
   const startPrefs = prefs.model === void 0 ? prefs : { ...prefs, model: actualModel(prefs.model) };
-  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext);
+  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext, deps.host.codexLaunch);
   const held = [];
   let sink;
   const holding = {
@@ -24673,7 +24730,7 @@ async function openCodexSession(deps) {
     ...isCodexModeId(settings.permissionMode) ? { mode: settings.permissionMode } : {},
     ...settings.effort === null ? {} : { effort: settings.effort },
     ...settings.model === "" ? {} : { model: settings.model }
-  }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext);
+  }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext, deps.host.codexLaunch);
   const historyResponse = deps.target.kind === "resume" ? response : { initialTurnsPage: { data: [], nextCursor: null } };
   let history = createCodexTranscriptHistory({ hub, get threadId() {
     return threadId;
@@ -24816,6 +24873,7 @@ async function openCodexSession(deps) {
     if (seenTurns.get(id)?.ended !== true) input.onReviewStarted(id);
   };
   const accountUsage = deps.auth?.source !== "channel";
+  let quotaRevision = 0;
   const commands = createCodexCommands({
     hub,
     ctx,
@@ -25159,8 +25217,12 @@ ${plan}`);
     if (disposing) return;
     commands.note(method);
     controls.note(method, params);
+    if (method === NOTIFY.accountUpdated || method === NOTIFY.accountLoginCompleted) {
+      quotaRevision++;
+      emit([{ type: "account.changed" }]);
+    }
     if (method === NOTIFY.accountRateLimitsUpdated) {
-      if (!accountUsage) return;
+      if (!accountUsage || !deps.auth?.route?.firstParty || deps.auth.source === "api-key") return;
       const { view, reached } = rateLimitOf(params);
       const events = [];
       if (view !== void 0) events.push({ type: "rate-limit", info: view });
@@ -25214,6 +25276,12 @@ ${plan}`);
     },
     capabilities: {
       inventory: createCodexInventory({ hub, cwd: opened.cwd, codexHome, threadId: () => threadId }),
+      accountQuota: {
+        read() {
+          const version = quotaRevision;
+          return pocketCodexQuota(hub, deps.auth, () => !disposing && !permanentlyLost && version === quotaRevision);
+        }
+      },
       native: {},
       ...controls.capabilities,
       commands: commands.capability,
@@ -25588,7 +25656,7 @@ async function openCodexBackendSession(target, host, options = {}) {
     ...active,
     target,
     prefs: options.prefs ?? (host.dataDir === void 0 ? memoryCodexPrefs() : fileCodexPrefs(host.dataDir, host.debug)),
-    host: { debug: host.debug, locale: host.locale, sandboxAvailable: host.sandboxAvailable, mcpServers: host.mcpServers, codexExtendedContext: host.codexExtendedContext },
+    host: { debug: host.debug, locale: host.locale, sandboxAvailable: host.sandboxAvailable, mcpServers: host.mcpServers, codexExtendedContext: host.codexExtendedContext, codexLaunch: host.codexLaunch },
     doctor: { get bubblewrapMissing() {
       return active.hub.bubblewrapMissing;
     } }

@@ -283,11 +283,11 @@ export function createAgentCommands(hub, {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true, only: message.only }), live: hub.liveSessions() };
     },
     settings(message) {
-      const { idleMinutes, maxLive, codexExtendedContext } = message;
+      const { idleMinutes, maxLive, codexExtendedContext, codexLaunch } = message;
       if (idleMinutes !== undefined && ![0, 5, 10, 30, 60].includes(idleMinutes)) throw bad('idleMinutes must be 0, 5, 10, 30 or 60');
       if (maxLive !== undefined && (!Number.isInteger(maxLive) || maxLive < 1 || maxLive > 8)) throw bad('maxLive must be an integer from 1 to 8');
       if (codexExtendedContext !== undefined && typeof codexExtendedContext !== 'boolean') throw bad('codexExtendedContext must be a boolean');
-      return hub.settings({ idleMinutes, maxLive, codexExtendedContext });
+      return hub.settings({ idleMinutes, maxLive, codexExtendedContext, codexLaunch });
     },
     async sessions(message) {
       return catalog(str(message.backend, 128) ?? '', { cwd: str(message.cwd), locale: message.lang, cached: message.cached === true });
@@ -397,6 +397,11 @@ export function createAgentCommands(hub, {
     async context(message) {
       if (message.detail !== undefined && !CONTEXT_DETAILS.has(message.detail)) throw bad('detail must be summary or full');
       return hub.contextUsage(str(message.key, 1024) ?? '', message.detail);
+    },
+    async 'account-quota'(message) {
+      const key = str(message.key, 1024), instanceId = str(message.instanceId, 128);
+      if (!key || !instanceId) throw bad('key and instanceId are required');
+      return hub.accountQuota(key, instanceId);
     },
     async goal(message) {
       if (!GOAL_ACTIONS.has(message.action)) throw bad('action must be set, pause, resume or clear');

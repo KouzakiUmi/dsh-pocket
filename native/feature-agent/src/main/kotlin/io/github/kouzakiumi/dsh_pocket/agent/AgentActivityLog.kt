@@ -109,6 +109,7 @@ data class AgentUsage(
     val compactionError: String? = null,
     /** Refresh the detailed breakdown after a turn or compaction, never per text delta. */
     val revision: Long = 0,
+    val accountRevision: Long = 0,
 )
 
 internal const val AGENT_OUTPUT_TAIL = 65_536
@@ -227,6 +228,7 @@ internal class AgentActivityLog {
                 event.count("contextWindow")?.let { usage = usage.copy(max = it) }
             }
             "context.usage" -> usage = usage.copy(used = event.count("used"), max = event.count("max") ?: usage.max)
+            "account.changed" -> usage = usage.copy(limits = emptyList(), accountRevision = usage.accountRevision + 1)
             "rate-limit" -> {
                 val info = event["info"] as? JsonObject ?: return
                 val windows = info["windows"] as? JsonArray ?: return

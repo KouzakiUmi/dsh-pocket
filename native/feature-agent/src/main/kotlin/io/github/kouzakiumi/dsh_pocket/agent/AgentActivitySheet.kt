@@ -90,8 +90,12 @@ val AgentChat.hasContextInfo: Boolean
         agentContextFraction(used, max) != null || compacting || compactionError != null
     }
 
+internal val AgentChat.canReadQuota: Boolean
+    get() = backendId == "codex" && capabilities.accountQuota && connection == AgentConnection.Connected &&
+        !instanceId.isNullOrBlank() && !key.isNullOrBlank()
+
 val AgentChat.hasUsageInfo: Boolean
-    get() = hasContextInfo || timeline.usage.run { cost != null || limits.isNotEmpty() || last != null }
+    get() = canReadQuota || hasContextInfo || timeline.usage.run { cost != null || limits.isNotEmpty() || last != null }
 
 @Composable
 private fun ActivityActions(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {

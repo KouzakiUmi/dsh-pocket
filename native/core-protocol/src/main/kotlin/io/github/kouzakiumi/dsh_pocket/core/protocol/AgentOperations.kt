@@ -115,11 +115,16 @@ class AgentOperations(private val channel: AgentChannel) {
         idleMinutes: Int? = null,
         maxLive: Int? = null,
         codexExtendedContext: Boolean? = null,
+        codexLaunch: CodexLaunchPatch? = null,
     ): AgentHostSettings = AgentHostSettings.fromJson(
         send("settings") {
             if (idleMinutes != null) put("idleMinutes", idleMinutes)
             if (maxLive != null) put("maxLive", maxLive)
             if (codexExtendedContext != null) put("codexExtendedContext", codexExtendedContext)
+            if (codexLaunch != null) putJsonObject("codexLaunch") {
+                val value = codexLaunch.value
+                if (value == null) put(codexLaunch.field.key, JsonNull) else put(codexLaunch.field.key, value)
+            }
         },
     )
 
@@ -363,6 +368,13 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     suspend fun account(key: String): JsonObject = session("account", key).agentObjectOrEmpty()
+
+    suspend fun accountQuota(key: String, instanceId: String): AgentAccountQuota {
+        requireText(instanceId, "instanceId")
+        return AgentAccountQuota.fromJson(session("account-quota", key, timeout = 20.seconds) {
+            put("instanceId", instanceId)
+        })
+    }
 
     /** MCP servers, skills, subagents and instruction files, as the Host reports them. */
     suspend fun inventory(key: String): JsonObject = session("inventory", key).agentObjectOrEmpty()

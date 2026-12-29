@@ -225,6 +225,7 @@ class AgentController(
             val replacement = shown?.let { value?.commands(it.backendId) }
             val retired = previous != null && previous !== replacement
             if (retired) {
+                activity.invalidateQuota()
                 commandGrant++
                 commandRead++
                 retiredCommandChat = generation
