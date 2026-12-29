@@ -1,17 +1,27 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTimelineState
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -86,6 +96,86 @@ class ChildPromptScreenTest {
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("child-grant") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun childHistoryAtTheButtonHeightBoundaryKeepsItsViewportAndReadingAnchor() {
+        var height by mutableStateOf(400.dp)
+        var first by mutableIntStateOf(21)
+        val window = ChildWindow(21, 23)
+        val page = CompletableDeferred<Unit>()
+        val loads = mutableListOf<ChildWindow>()
+        lateinit var timeline: ChatTimelineState
+        lateinit var density: Density
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                density = LocalDensity.current
+                timeline = rememberChatTimelineState()
+                Column(Modifier.height(height)) {
+                    val rows = (first..23).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+                    ChildTimeline(s, rows, window.takeIf { first == 21 }, timeline) {
+                        loads += it
+                        page.await()
+                        first = 1
+                    }
+                }
+            }
+        }
+        val boundary = rule.runOnIdle {
+            val layout = timeline.listState.layoutInfo
+            val rows = layout.visibleItemsInfo
+            assertEquals(4, rows.size)
+            // Without the button the first message fits in part. Subtracting its full
+            // height from the viewport would push that message entirely out of view.
+            val tail = rows.drop(2).sumOf { it.size } + layout.beforeContentPadding + layout.afterContentPadding
+            val px = tail + rows.first().size / 2
+            height = with(density) { px.toDp() }
+            px
+        }
+        rule.onNodeWithText("row 23").assertIsDisplayed()
+        repeat(3) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle {
+                assertEquals(boundary, timeline.listState.layoutInfo.viewportSize.height)
+                assertTrue(timeline.pinned)
+                assertFalse(timeline.listState.canScrollForward)
+            }
+        }
+        rule.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        fun anchor() = rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            assertEquals(boundary, timeline.listState.layoutInfo.viewportSize.height)
+            timeline.listState.layoutInfo.visibleItemsInfo.single { it.key == "u21" }.offset
+        }
+        val top = anchor()
+        rule.onNodeWithTag("child-history").assertIsDisplayed().assertHasClickAction().performClick()
+        assertEquals(top, anchor())
+        rule.runOnIdle {
+            assertEquals(listOf(window), loads)
+            page.complete(Unit)
+        }
+        assertEquals(top, anchor())
+        rule.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        rule.onNodeWithText("row 1").assertIsDisplayed()
+        rule.onNodeWithTag("child-history").assertDoesNotExist()
+    }
+
+    @Test fun emptyChildWithEarlierEventsCanRetryWithoutLeavingTheConversation() {
+        val window = ChildWindow(3, 5)
+        var attempts = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Column {
+                    ChildTimeline(s, emptyList(), window) {
+                        attempts++
+                        error("offline")
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText(s.chatTimelineChronicleEmpty).assertIsDisplayed()
+        rule.onNodeWithTag("child-history").performClick()
+        rule.onNodeWithTag(AgentActivityTags.Retry).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(2, attempts) }
     }
 
     @Test fun teamDestinationRequiresAVisitGrantAndReturnsDirectlyToTheRoot() {

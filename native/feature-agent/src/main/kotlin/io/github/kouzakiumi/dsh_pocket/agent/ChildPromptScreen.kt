@@ -104,7 +104,7 @@ private fun ChildFollowScreen(
             }
         }
         if (view != null) {
-            ChildTimeline(strings, view.items, view.window.takeIf { ready }, visit::loadOlder)
+            ChildTimeline(strings, view.items, view.window.takeIf { ready }, load = visit::loadOlder)
         }
         if (view?.eligible == true) {
             val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
@@ -151,11 +151,12 @@ private fun ChildModelPicker(visit: ChildVisit, carrier: DshCarrier, member: Tea
 
 @Composable
 internal fun ColumnScope.ChildTimeline(
-    strings: L10n, items: List<ChatItem>, window: ChildWindow?, load: suspend (ChildWindow) -> Unit,
+    strings: L10n, items: List<ChatItem>, window: ChildWindow?,
+    timeline: ChatTimelineState = rememberChatTimelineState(), load: suspend (ChildWindow) -> Unit,
 ) {
-    val timeline = rememberChatTimelineState()
-    val atStart by remember(timeline) { derivedStateOf { timeline.listState.firstVisibleItemIndex == 0 } }
-    if (window != null) key(window.before) {
+    // Keep the request alive when its row scrolls offscreen. A button outside the list,
+    // toggled by the first visible row, would resize the viewport that determines that row.
+    val historyHeader: (@Composable () -> Unit)? = if (window == null) null else key(window.before) {
         val scope = rememberCoroutineScope()
         var loading by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
@@ -174,17 +175,25 @@ internal fun ColumnScope.ChildTimeline(
                 }
             }
         }
-        when {
-            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            failed -> AgentReadError(strings.stateChatHistoryFailed, strings, ::older)
-            atStart -> TextButton(::older, Modifier.align(Alignment.CenterHorizontally).testTag("child-history")) {
-                Text(strings.hubSessionLoadEarlier)
+        val content: @Composable () -> Unit = {
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                when {
+                    loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    failed -> AgentReadError(strings.stateChatHistoryFailed, strings, ::older)
+                    else -> TextButton(::older, Modifier.testTag("child-history")) {
+                        Text(strings.hubSessionLoadEarlier)
+                    }
+                }
             }
         }
+        content
     }
     Box(Modifier.fillMaxWidth().weight(1f)) {
-        if (items.isEmpty()) Text(strings.chatTimelineChronicleEmpty, Modifier.padding(16.dp))
-        else ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline, diffOwner = timeline)
+        if (items.isEmpty()) Column {
+            historyHeader?.invoke()
+            Text(strings.chatTimelineChronicleEmpty, Modifier.padding(16.dp))
+        } else ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline,
+            diffOwner = timeline, historyHeader = historyHeader)
         if (!timeline.pinned) ChatJumpToBottom(timeline, strings, 0, Modifier.align(Alignment.BottomEnd))
     }
 }
