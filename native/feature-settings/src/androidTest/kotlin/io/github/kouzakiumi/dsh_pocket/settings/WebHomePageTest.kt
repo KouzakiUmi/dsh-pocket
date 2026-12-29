@@ -29,6 +29,31 @@ class WebHomePageTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.of(L10nLocale.En)
 
+    @Test fun islandOpeningSkipsTheFirstFrameAndNeverPrintsALoadingLabelAtTheOrigin() {
+        compose.mainClock.autoAdvance = false
+        var waiting by mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                Box(Modifier.fillMaxSize().testTag("viewport")) {
+                    if (waiting) PluginOpeningIndicator(s, linear = false)
+                }
+            }
+        }
+        val mark = compose.onNodeWithTag("plugin-opening")
+        compose.mainClock.advanceTimeBy(96)
+        mark.assertDoesNotExist()
+        compose.onNodeWithText(s.stateLoading).assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(160)
+        val viewport = compose.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
+        val indicator = mark.assertIsDisplayed().assertContentDescriptionEquals(s.stateLoading)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(viewport.center.x, indicator.center.x, 1f)
+        assertEquals(viewport.center.y, indicator.center.y, 1f)
+        compose.runOnIdle { waiting = false }
+        compose.mainClock.advanceTimeByFrame()
+        mark.assertDoesNotExist()
+    }
+
     @Test fun unsupportedProfilesOfferAnUpdateAndExplicitRetry() {
         var retries = 0
         compose.setContent {

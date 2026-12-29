@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
@@ -456,7 +459,8 @@ class PluginWebHost(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
         session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?,
         bridge: WebHomeBridge?, current: () -> Boolean,
-        theme: () -> JsonObject, onReady: (Boolean) -> Unit, onGone: () -> Unit, fail: () -> Unit,
+        theme: () -> JsonObject, onReady: (Boolean) -> Unit, onGone: () -> Unit,
+        onLoad: () -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
         val island = page.island
@@ -606,6 +610,7 @@ class PluginWebHost(
             if (!ok || !current()) fail()
             else view.doOnLayout {
                 if (!current()) return@doOnLayout
+                onLoad()
                 view.loadUrl(root + fragment)
             }
         }
@@ -712,6 +717,7 @@ internal fun PluginWebFrame(
             var gone by remember { mutableStateOf(false) }
             var unavailable by remember { mutableStateOf(false) }
             var loaded by remember { mutableStateOf(false) }
+            var requested by remember { mutableStateOf(false) }
             val visible = island == null || loaded
             var ready by remember { mutableStateOf<WebView?>(null) }
             var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -781,7 +787,7 @@ internal fun PluginWebFrame(
                                 loaded = readyNow
                                 if (!readyNow) document++
                             },
-                            onGone = { gone = true; failed = true }) { failed = true }
+                            onGone = { gone = true; failed = true }, onLoad = { requested = true }) { failed = true }
                         awaitCancellation()
                     } catch (cancel: CancellationException) {
                         throw cancel
@@ -809,9 +815,11 @@ internal fun PluginWebFrame(
                 }
             }
             if (island != null) {
-                LaunchedEffect(visible, failed) {
+                LaunchedEffect(requested, visible, failed) {
                     if (!visible && !failed) {
-                        delay(island.timeout)
+                        // Host startup and the island's own handshake are separate waits.
+                        // A cold engine may spend the whole ready interval fetching assets.
+                        delay(if (requested) island.timeout else 30_000L)
                         // A ready frame can arrive before Compose restarts this effect.
                         if (!loaded && owner()) failed = true
                     }
@@ -827,20 +835,32 @@ internal fun PluginWebFrame(
             when {
                 failed && onIslandFailure != null -> Unit
                 failed -> PluginWebError(strings, unavailable, name != null || island != null, gone) { retry++ }
-                view == null && overlay -> Unit
-                view == null && bridge != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-                view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
                 else -> Box(Modifier.fillMaxSize()) {
-                    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
+                    if (view != null) AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
                         it.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
                         views.setDark(it, dark)
                         views.setTextZoom(it, zoom)
                     }
-                    if (!visible && !overlay) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
-                    if (island == null && !loaded) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                    if (!loaded && !overlay) PluginOpeningIndicator(strings, island == null)
                 }
             }
         }
+    }
+}
+
+/** One stable progress surface from the host lookup through the first web frame. */
+@Composable
+internal fun PluginOpeningIndicator(strings: L10n, linear: Boolean) {
+    var waiting by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(180)
+        waiting = true
+    }
+    if (!waiting) return
+    val mark = Modifier.testTag("plugin-opening").semantics { contentDescription = strings.stateLoading }
+    if (linear) LinearProgressIndicator(mark.fillMaxWidth().height(2.dp))
+    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(mark.size(28.dp))
     }
 }
 

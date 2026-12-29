@@ -506,8 +506,9 @@ internal fun PluginSettingsContent(
 
             is PluginScreenPage.Detail -> {
                 val bundle = state.bundles.firstOrNull { it.name == page.bundleName }
-                if (state.error != null) item(key = "read-error") {
-                    DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = onRefresh)
+                if (state.error != null || state.entriesFailed) item(key = "read-error") {
+                    DshSettingsRow(if (state.entriesFailed) strings.pluginsHostPluginsReadFailed else strings.pluginsListReadFailed,
+                        value = strings.commonRetry, onClick = onRefresh)
                 }
                 if (bundle == null) {
                     if (state.loading) item(key = "detail-loading") {
