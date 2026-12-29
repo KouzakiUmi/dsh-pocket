@@ -100,6 +100,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.settledReply
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSendMenu
 import io.github.kouzakiumi.dsh_pocket.chat.chatScrollEdges
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.chat.TurnAction
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
@@ -483,6 +484,8 @@ private fun Loading() {
 
 private class AgentSendMenu(val turn: AgentWorkId, val text: String, val images: List<String>, val quote: String?)
 
+private class AgentSendFollow(val submission: ChatDraftSubmission, val follow: suspend () -> Unit)
+
 @Composable
 private fun BoxWithConstraintsScope.ChatPage(
     chat: AgentChat, backend: String, page: AgentUiState, strings: L10n, actions: AgentScreenActions, drafts: AgentDrafts,
@@ -503,11 +506,15 @@ private fun BoxWithConstraintsScope.ChatPage(
     }
     val focus = remember { FocusRequester() }
     val timeline = rememberChatTimelineState()
+    // Keep the callback in this composition. Stored drafts and later visits never own a scroll.
+    var pendingFollow by remember(timeline, editor) { mutableStateOf<AgentSendFollow?>(null) }
     var attachFailed by remember { mutableStateOf(false) }
     val images = rememberChatImageInput("agent:${chat.draftKey}", drafts.media, destination) { attachFailed = true }
     val bound = drafts.outbox.linked(chat)
     LaunchedEffect(editor, bound, bound?.phase) {
         val row = bound ?: return@LaunchedEffect
+        val pending = pendingFollow?.takeIf { it.submission === row.input.snapshot() }
+        if (pending != null && row.phase == DeliveryPhase.Unknown) pendingFollow = null
         fun unchanged() = draft.text.toString() == row.input.text && quote == row.input.quote &&
             images.attachments.map { it.id } == row.input.media?.attachments.orEmpty().map { it.id }
         // A reply may have arrived off-screen. Only consume the exact draft that
@@ -520,9 +527,16 @@ private fun BoxWithConstraintsScope.ChatPage(
                 drafts.save(editor)
                 row.linked = false
                 if (row.phase == DeliveryPhase.Confirmed) drafts.outbox.forget(row)
+                if (pending != null) {
+                    pendingFollow = null
+                    if (row.phase == DeliveryPhase.Queued) pending.follow()
+                }
             }
         } else if (row.linked) snapshotFlow { unchanged() }.collect {
-            if (!it) row.linked = false
+            if (!it) {
+                row.linked = false
+                if (pendingFollow === pending) pendingFollow = null
+            }
         }
     }
 
@@ -555,7 +569,9 @@ private fun BoxWithConstraintsScope.ChatPage(
         val message = withChatQuote(quote, text)
         val hostSteer = !command && choice == null && actions.busySteer && chat.timeline.running
         val owner = if (hostSteer) turn ?: return else choice?.turn
-        drafts.outbox.capture = chat.draftKey to AgentInput(text, quote, images.completedDraft())
+        val input = AgentInput(text, quote, images.completedDraft())
+        pendingFollow = AgentSendFollow(input.snapshot(), timeline.followOnAcceptance())
+        drafts.outbox.capture = chat.draftKey to input
         try {
             if (interrupt || hostSteer && !chat.steers) {
                 actions.onInterrupt?.invoke(owner ?: return, message, images.images, images.files)
@@ -594,6 +610,8 @@ private fun BoxWithConstraintsScope.ChatPage(
         val previous = editor.accepted
         editor.accepted = chat.acceptedCount
         if (previous == chat.acceptedCount) return@LaunchedEffect
+        val pending = pendingFollow
+        pendingFollow = null
         val confirmed = chat.acceptedDraft
         if (confirmed != null) {
             // A response can arrive after the user has already edited the next prompt.
@@ -604,20 +622,21 @@ private fun BoxWithConstraintsScope.ChatPage(
                 quote = null
                 ids.forEach(images::remove)
                 drafts.save(editor)
+                if (pending != null && pending.submission === confirmed && !images.busy) pending.follow()
             }
-            timeline.scrollToBottom()
             return@LaunchedEffect
         }
-        if (shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), editor.submitted)) {
-            draft.clearText()
-        }
+        val clear = shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), editor.submitted)
+        val unchanged = clear && quote == editor.submittedQuote && !images.busy &&
+            images.attachments.map { it.id } == editor.submittedImages
+        if (clear) draft.clearText()
         if (shouldClearQuoteAfterAccept(previous, chat.acceptedCount, quote, editor.submittedQuote)) quote = null
         editor.submittedImages.forEach(images::remove)
         editor.submitted = null
         editor.submittedQuote = null
         editor.submittedImages = emptyList()
         drafts.save(editor)
-        timeline.scrollToBottom()
+        if (unchanged && chat.acceptedCount > previous) pending?.follow?.invoke()
     }
 
     val log = chat.timeline

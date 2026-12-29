@@ -15,7 +15,9 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class AgentInput(
     val text: String, val quote: String? = null, val media: QueuedChatAttachments? = null,
 ) {
-    fun snapshot() = ChatDraftSubmission(text, quote, media?.attachments.orEmpty())
+    // The editor can distinguish the direct receipt from another send with identical contents.
+    private val submission = ChatDraftSubmission(text, quote, media?.attachments.orEmpty())
+    fun snapshot() = submission
     val preview get() = (media?.attachments.orEmpty().map { it.name } + text).joinToString(" ").trim().ifBlank { quote.orEmpty() }
 }
 

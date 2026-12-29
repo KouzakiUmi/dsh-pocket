@@ -268,6 +268,14 @@ class ChatTimelineState internal constructor(
         }
     }
 
+    /** Capture when sending. A late receipt must not interrupt reading, even before touch slop. */
+    fun followOnAcceptance(): suspend () -> Unit {
+        val generation = userScrollGeneration
+        return {
+            if (generation == userScrollGeneration && !touching && !listState.isScrollInProgress) scrollToBottom()
+        }
+    }
+
     /** Only seek when the tail is offscreen. A growing last line needs just the new gap. */
     suspend fun scrollToBottom() {
         val generation = userScrollGeneration

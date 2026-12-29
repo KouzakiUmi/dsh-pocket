@@ -328,7 +328,7 @@ fun ChatScreen(
             }
         }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }
-        var submittedAt by remember { mutableStateOf<Long?>(null) }
+        var followOnAcceptance by remember(timelineState) { mutableStateOf<(suspend () -> Unit)?>(null) }
         var lastSubmittedQuote by remember { mutableStateOf<String?>(null) }
         var lastClearToken by remember { mutableIntStateOf(state.draftClearToken) }
 
@@ -351,8 +351,9 @@ fun ChatScreen(
                 }
                 lastSubmittedQuote = null
             }
-            if (returnToBottom && submittedAt == timelineState.userScrollGeneration && !timelineState.touching &&
-                !timelineState.listState.isScrollInProgress) timelineState.scrollToBottom()
+            val follow = followOnAcceptance
+            followOnAcceptance = null
+            if (returnToBottom) follow?.invoke()
         }
 
         fun currentDraft() = if (attached.get() && appliedRevision == currentState.draftRevision &&
@@ -360,7 +361,7 @@ fun ChatScreen(
             chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
         } else null
         fun submitted(draft: ChatDraftSubmission) {
-            submittedAt = timelineState.userScrollGeneration
+            followOnAcceptance = timelineState.followOnAcceptance()
             lastSubmittedDraft = draft.text
             lastSubmittedQuote = draft.quote
         }

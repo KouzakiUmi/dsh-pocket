@@ -115,6 +115,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -1326,6 +1327,90 @@ class AgentScreenTest {
         compose.runOnIdle { state = state.copy(chat = null) }
         compose.runOnIdle { assertEquals("second", stored[other.storageKey]) }
         assertEquals(emptyList<String>(), recorded())
+    }
+
+    private fun delayAgentReceipt(): CompletableDeferred<String> {
+        val drafts = AgentDrafts()
+        val controller = host.controller
+        controller.outbox = drafts.outbox
+        val receipt = CompletableDeferred<String>()
+        host.replies["submit"] = { receipt.await() }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val live by controller.state.collectAsState()
+                AgentScreen(live, strings, controller.actions {}, drafts = drafts)
+            }
+        }
+        val lines = (1..40).joinToString(",") { """{"type":"user.message","id":"u$it","text":"line $it"}""" }
+        compose.runOnIdle { host.open(lines, "") }
+        compose.onNodeWithText("line 40").assertIsDisplayed()
+        return receipt
+    }
+
+    @Test fun delayedAgentReceiptPreservesReadingAndTheExplicitJumpStillWorks() {
+        val receipt = delayAgentReceipt()
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("send once")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        compose.runOnIdle { assertTrue(host.controller.state.value.chat!!.sending) }
+        compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
+        compose.runOnIdle { receipt.complete("""{"accepted":true}""") }
+        field.assertTextContains("")
+        compose.onNodeWithText("line 1").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").performClick()
+        compose.onNodeWithText("line 40").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
+    }
+
+    @Test fun queuedAgentReceiptFollowsWhenTheReaderHasNotMovedSinceSubmitting() {
+        val receipt = delayAgentReceipt()
+        compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("queue this")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        compose.runOnIdle { receipt.complete("""{"accepted":true,"queued":true}""") }
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
+        compose.onNodeWithText("line 40").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
+    }
+
+    @Test fun checkingALostReceiptDoesNotCountAsANewSendWhileReading() {
+        val receipt = delayAgentReceipt()
+        compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("lost")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        compose.runOnIdle { receipt.completeExceptionally(DshRemoteException("submission-unknown", "lost")) }
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.runOnIdle {
+            assertEquals(1, host.requests.count { it.first == "submission" })
+            val id = checkNotNull(host.controller.state.value.chat?.lastSubmissionId)
+            host.replies["submission"] = {
+                """{"type":"input.delivery","clientMessageId":"$id","state":"accepted","result":{"accepted":true}}"""
+            }
+        }
+        compose.onNodeWithTag("agent-check-0").performClick()
+        compose.runOnIdle { assertEquals(1, host.controller.state.value.chat!!.acceptedCount) }
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
+        compose.onNodeWithText("line 1").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
+    }
+
+    @Test fun receiptForAnEditedAgentDraftDoesNotMoveTheReader() {
+        val log = AgentTimelineSnapshot(items = (1..40).map { UserChatItem(seq = it, time = 0,
+            text = "line $it", images = emptyList(), files = emptyList()) })
+        show(AgentUiState(chat = chat(log)))
+        compose.onNodeWithText("line 40").assertIsDisplayed()
+        compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("first")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        field.performTextReplacement("next")
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1)) }
+        field.assertTextContains("next")
+        compose.onNodeWithText("line 1").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
     }
 
     @Test fun readingOlderAgentMessagesOffersTheSharedJumpAndDoesNotFollowAnAppend() {
