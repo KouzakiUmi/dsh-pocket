@@ -40,11 +40,12 @@ import kotlin.math.abs
 fun chatPanelTarget(progress: Float, velocityDp: Float, opened: Boolean = false, extentDp: Float = 360f): Boolean {
     val distance = if (opened) 1f - progress else progress
     val speed = if (opened) -velocityDp else velocityDp
-    val enough = distance >= .30f || distance * extentDp >= 88f
+    val travelDp = distance * extentDp
     val switchSide = when {
         speed <= -480f -> false
-        enough -> true
-        else -> speed >= 240f && distance * extentDp >= 24f
+        distance >= .30f || travelDp >= 56f -> true
+        // Restore the original 50 dp/s threshold, but ignore a fast, tiny twitch.
+        else -> speed >= 50f && travelDp >= 24f
     }
     return if (opened) !switchSide else switchSide
 }
@@ -124,16 +125,22 @@ class ChatPanelSlide internal constructor(
 
     @Composable
     internal fun gesture(enabled: Boolean, overlay: Boolean = false, clearFocus: () -> Unit): Modifier {
-        if (!enabled) return Modifier
+        // When a right panel first peeks out, the shell disables its left drawer.
+        // Detaching the ancestor pointer node then cancels the child's live drag.
+        // Keep the node mounted and gate new pointer sequences at DOWN only.
+        val acceptsDown by rememberUpdatedState(enabled)
+        val clearCurrentFocus by rememberUpdatedState(clearFocus)
         val touch = remember(this, overlay) { PanelTouch() }
         return Modifier.modifierLocalConsumer { touch.parent = LocalPanelTouch.current }
             .modifierLocalProvider(LocalPanelTouch) { touch }
-            .pointerInput(this, enabled, overlay) {
+            .pointerInput(this, overlay) {
             val direction = if (fromStart) 1f else -1f
-            val maxWidth = minOf(SidebarWidth, panelWidth).toPx()
+            val maxWidth = SidebarWidth.toPx()
             val gutter = 56.dp.toPx()
             awaitEachGesture {
-                val first = awaitFirstDown(requireUnconsumed = false)
+                val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (!acceptsDown) return@awaitEachGesture
+                if (overlay) touch.parent?.preferChild(first.uptimeMillis)
                 val extent = minOf(maxWidth, size.width.toFloat() - gutter)
                 if (extent <= 0f) return@awaitEachGesture
                 val opened = fraction >= .5f
@@ -153,7 +160,7 @@ class ChatPanelSlide internal constructor(
                         val diagonal = change.pressed && !overlay && touch.horizontalChildDown != first.uptimeMillis &&
                             change.uptimeMillis - first.uptimeMillis < viewConfiguration.longPressTimeoutMillis &&
                             abs(delta.y) > slop &&
-                            abs(delta.x) > 1.5f * abs(delta.y) && (delta.x * direction > 0f || visible)
+                            abs(delta.x) > abs(delta.y) && (delta.x * direction > 0f || visible)
                         if (!dragging && !diagonal) {
                             // Let child scroll, selection and click handlers decide first.
                             awaitPointerEvent(PointerEventPass.Main)
@@ -181,7 +188,7 @@ class ChatPanelSlide internal constructor(
                             dragging = true
                             if (overlay) overlayDragging = true
                             motion?.cancel()
-                            clearFocus()
+                            clearCurrentFocus()
                         }
                         fraction = (fraction + direction * (change.position.x - previous) / extent).coerceIn(0f, 1f)
                         previous = change.position.x

@@ -1440,6 +1440,22 @@ class AgentScreenTest {
             cancel()
         }
         panel.assertDoesNotExist()
+        // A steady 52 dp thumb stroke over a loaded list, below the former
+        // 240 dp/s threshold. Closing diagonally must not open the left drawer.
+        list.performTouchInput {
+            swipe(Offset(width * .7f, height * .44f), Offset(width * .57f, height * .45f), durationMillis = 375L)
+        }
+        panel.assertIsDisplayed()
+        drawer.assertDoesNotExist()
+        compose.onNodeWithTag("agent-panel-layer").performTouchInput {
+            val start = Offset(width * .04f, height * .43f)
+            down(start)
+            moveTo(start + Offset(3.2f * slop, 1.2f * slop))
+            moveTo(Offset(width * .8f, height * .49f))
+            up()
+        }
+        panel.assertDoesNotExist()
+        drawer.assertDoesNotExist()
         list.performTouchInput {
             val start = Offset(width * .8f, height * .43f)
             down(start)
@@ -1458,7 +1474,7 @@ class AgentScreenTest {
             // Both axes cross slop on the very first frame on a busy phone.
             val start = Offset(width * .8f, height * .43f)
             down(start)
-            moveTo(start + Offset(-3.2f * slop, 1.2f * slop))
+            moveTo(start + Offset(-1.65f * slop, 1.25f * slop))
             moveTo(Offset(width * .41f, height * .48f))
             advanceEventTime(120)
             up()
