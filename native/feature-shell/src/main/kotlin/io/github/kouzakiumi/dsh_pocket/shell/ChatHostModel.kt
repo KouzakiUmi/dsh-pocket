@@ -81,6 +81,10 @@ interface StandaloneChatHost : io.github.kouzakiumi.dsh_pocket.settings.LegacyDo
     val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
 }
 
+/** Check the acquired run, even if the displayed report described a different process. */
+internal fun ManagedEngineRun.acceptsLogin(automatic: Boolean, expectedSafe: Boolean): Boolean =
+    safeMode == expectedSafe && (!automatic || !safeMode)
+
 internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val engine = (app as? StandaloneChatHost)?.managedEngine
     val workOnly = (app as? StandaloneChatHost)?.workOnly == true
@@ -233,7 +237,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private val loginIntent = HomeLoginIntent()
     val firstLogin get() = loginIntent.first
     val maySignInLocally get() = loginIntent.local
-    fun stayOnLogin() = loginIntent.consume()
+    fun stayOnLogin() {
+        loginIntent.consume()
+        if (loginIssue == LoginIssue.Remote) loginIssue = null
+    }
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
     internal val pluginEntryGrant get() = host?.pluginEntries?.grant(status)
@@ -446,8 +453,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val connected get() = host != null
     var connecting by mutableStateOf(false)
         private set
-    var loginFailed by mutableStateOf(false)
-        private set
+    private enum class LoginIssue { Local, Remote, RemoteLost }
+    private var loginIssue by mutableStateOf<LoginIssue?>(null)
+    val loginFailed get() = loginIssue == LoginIssue.Local || loginIssue == LoginIssue.Remote
+    val localLoginFailed get() = loginIssue == LoginIssue.Local
+    val remoteLost get() = loginIssue == LoginIssue.RemoteLost
     var status by mutableStateOf(ChatHomeStatus.Loading)
         private set
     // Keep the original directory for lineage only. The main drawer, restoration and search
@@ -494,15 +504,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     val setupRuntime by lazy { SetupRuntime(checkNotNull(engine), viewModelScope) }
     var askRemoteSlim by mutableStateOf(false)
-    fun connectManaged(configure: Boolean = false, account: Boolean = false, automatic: Boolean = false) =
-        signIn(0, "", checkNotNull(engine), configure, account, automatic)
+    fun connectManaged(configure: Boolean = false, account: Boolean = false, automatic: Boolean = false,
+                       expectedSafe: Boolean = false) =
+        signIn(0, "", checkNotNull(engine), configure, account, automatic, expectedSafe)
 
     private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false,
-                       account: Boolean = false, automatic: Boolean = false) {
-        beginLogin(owner, configure = configure, account = account, automatic = automatic) {
+                       account: Boolean = false, automatic: Boolean = false, expectedSafe: Boolean = false) {
+        beginLogin(owner, configure = configure, account = account, automatic = automatic, localLogin = true) {
             val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
-            // The observed normal run may have been replaced by safe mode before acquisition.
-            if (automatic) check(run?.safeMode == false)
+            if (run != null) check(run.acceptsLogin(automatic, expectedSafe))
             val port = run?.port ?: manualPort
             val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
             currentCoroutineContext().ensureActive()
@@ -516,7 +526,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (source !== previous?.carrier || previous?.current() == false) return false
         if ((previous == null && !visible) || connecting || !viewModelScope.isActive) return false
         val ready = try { acquire() } catch (_: Exception) {
-            loginFailed = true
+            loginIssue = LoginIssue.Remote
             return false
         }
         if (ready.remote == null) {
@@ -557,14 +567,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     private fun beginLogin(
         owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false, account: Boolean = false,
-        automatic: Boolean = false,
+        automatic: Boolean = false, localLogin: Boolean = false,
         hiveTransfer: io.github.kouzakiumi.dsh_pocket.hive.HiveTransfer? = null,
         acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
         loginIntent.consume()
         connecting = true
-        loginFailed = false
+        loginIssue = null
         login = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val connection = acquire()
@@ -624,14 +634,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                         lost.first { it }
                         if (host === connectedHost) {
                             closeHost(signOut = false)
-                            loginFailed = true
+                            loginIssue = LoginIssue.RemoteLost
                         }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                loginFailed = true
+                loginIssue = if (localLogin) LoginIssue.Local else LoginIssue.Remote
             } finally {
                 connecting = false
             }
@@ -701,7 +711,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun disconnect() = closeHost(signOut = true)
+    fun disconnect() {
+        loginIntent.consume()
+        closeHost(signOut = true)
+    }
 
     /** Only the owner of the published connection can request a new local sign-in.
      * Never reuse its cookie or let this path reselect a saved remote on startup. */
@@ -709,7 +722,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (host !== previous) return
         val run = previous.run
         if (run != null && engine != null) {
-            loginIntent.retired(run)
+            loginIntent.retired(run, switching = connecting)
             setupRuntime.retireReport()
         }
         closeHost(signOut = false)
@@ -790,7 +803,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         hostSessions = emptyList()
         sessions = emptyList()
         error = null
-        loginFailed = false
+        loginIssue = null
         // onCleared also calls here after the ViewModel scope has been cancelled.
         if (previous != null) viewModelScope.launch(NonCancellable + Dispatchers.IO) {
             runCatching { previous.connection.close() }

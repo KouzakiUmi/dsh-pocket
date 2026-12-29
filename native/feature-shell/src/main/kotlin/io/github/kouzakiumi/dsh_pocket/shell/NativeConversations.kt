@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -242,6 +243,8 @@ internal fun NativeConversations(
             BeforeLocalLogin(strings, model, shell, config, onSimple, onSetupPage) { setup, previous, refresh, skipKey ->
                 val engine = model.engine
                 var remote by remember(model, setup) { mutableStateOf(previous != null || setup == LaunchPage.Remote) }
+                // Inline remote, phone and voice pages replace the login subtree. Keep their return target here.
+                val home = rememberSaveable(model, setup) { mutableStateOf(SignedOutPage.InitialEngine) }
                 val request = inbox.current?.takeIf { it.routed }
                 val incoming = request?.takeIf { it.entry.opensRemote() }
                 val page = (request?.entry as? ShellEntry.Page)?.page
@@ -280,12 +283,14 @@ internal fun NativeConversations(
                 else ManagedHomeLogin(
                     strings, setup == LaunchPage.Home && model.maySignInLocally,
                     model.setupRuntime.report, model.setupRuntime.active, model.setupRuntime.failed,
-                    model.connecting, model.loginFailed, connect = { model.connectManaged(automatic = true) },
+                    model.connecting, model.localLoginFailed, connect = { model.connectManaged(automatic = true) },
                     chooseControls = model::stayOnLogin,
                 ) {
                     fun pickRemote() { model.stayOnLogin(); remote = true }
-                    SignedOutEngine(strings, model.setupRuntime.report, model.connecting, model.loginFailed,
-                        settings = onSettings, remote = ::pickRemote, signIn = { model.connectManaged() }) { back ->
+                    SignedOutEngine(strings, home, model.setupRuntime.report, model.connecting,
+                        loginFailed = model.localLoginFailed, readFailed = model.setupRuntime.failed, remoteLost = model.remoteLost,
+                        settings = { model.stayOnLogin(); onSettings() }, remote = ::pickRemote,
+                        signIn = { model.connectManaged() }) { back ->
                         EngineStatus(engine, strings, login = model, onRemote = ::pickRemote,
                             setup = setup, refreshSetup = refresh, skipKey = skipKey,
                             onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = back)
@@ -2472,7 +2477,7 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Uni
         OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth().testTag("engine-token"),
             label = { Text(strings.engineFieldToken) }, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
-        if (model.loginFailed) Text(strings.remoteErrSignIn, Modifier.testTag("login-error"),
+        if (model.localLoginFailed) Text(strings.remoteErrSignIn, Modifier.testTag("login-error"),
             color = MaterialTheme.colorScheme.error)
         Button(onClick = {
             focus.clearFocus()

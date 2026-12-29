@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -23,8 +25,16 @@ class NativeOnboardingTest {
         assertEquals(true, intent.local)
         intent.consume()
         assertEquals(false, intent.local)
-        intent.retired(ManagedEngineRun("http://127.0.0.1:7000", "test", safeMode = true) { false })
+        intent.retired(normal, switching = true)
         assertEquals(false, intent.local)
+        val safe = ManagedEngineRun("http://127.0.0.1:7000", "test", safeMode = true) { false }
+        intent.retired(safe)
+        assertEquals(false, intent.local)
+        assertEquals(true, normal.acceptsLogin(automatic = true, expectedSafe = false))
+        assertEquals(false, normal.acceptsLogin(automatic = false, expectedSafe = true))
+        assertEquals(false, safe.acceptsLogin(automatic = false, expectedSafe = false))
+        assertEquals(false, safe.acceptsLogin(automatic = true, expectedSafe = true))
+        assertEquals(true, safe.acceptsLogin(automatic = false, expectedSafe = true))
     }
 
     @Test fun switchDirectionAndDriftMatchFlutterOnboardingSwitcher() {
@@ -122,6 +132,51 @@ class NativeOnboardingTest {
                 else -> error("Unexpected mode change")
             }
         }
+    }
+
+    @Test fun onlyCurrentObservationsMayFailAndAHealthyReadClearsTheReadError(): Unit = runBlocking {
+        val reads = Channel<CompletableDeferred<EngineReport>>(Channel.UNLIMITED)
+        lateinit var invalidate: () -> Unit
+        val host = object : ManagedEngineHost by SetupEngine(current) {
+            override fun readAtLaunch() = read()
+            override fun read(): EngineReport = runBlocking {
+                val result = CompletableDeferred<EngineReport>()
+                reads.send(result)
+                withTimeout(5_000) { result.await() }
+            }
+            override fun observe(onChange: () -> Unit): () -> Unit {
+                invalidate = onChange
+                return {}
+            }
+        }
+        val setup = SetupRuntime(host, this)
+        val watch = launch { setup.watch() }
+        try {
+            withTimeout(5_000) {
+                val running = current.copy(phase = "running")
+                reads.receive().complete(running)
+                invalidate()
+                val broken = reads.receive()
+                assertEquals(running, setup.report)
+                broken.completeExceptionally(IllegalStateException("temporary"))
+                invalidate()
+                val retry = reads.receive()
+                assertEquals(true, setup.failed)
+                assertEquals(null, setup.report)
+                retry.complete(running)
+                invalidate()
+                val stale = reads.receive()
+                assertEquals(false, setup.failed)
+                assertEquals(running, setup.report)
+                setup.retireReport()
+                stale.completeExceptionally(IllegalStateException("retired"))
+                invalidate()
+                val replacement = reads.receive()
+                assertEquals(false, setup.failed)
+                assertEquals(null, setup.report)
+                replacement.complete(current)
+            }
+        } finally { watch.cancelAndJoin() }
     }
 
     @Test fun reviewDuringSetupDoesNotTurnARecheckIntoAnAutomaticStart(): Unit = runBlocking {

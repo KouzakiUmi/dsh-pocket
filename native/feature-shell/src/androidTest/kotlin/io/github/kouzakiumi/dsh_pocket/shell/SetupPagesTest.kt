@@ -120,6 +120,7 @@ class SetupPagesTest {
 
     @Test fun embeddedEngineBackAndArrowReturnToSettingsOnceAndDoNotLoop() {
         var settings by mutableStateOf(false)
+        var remote by mutableStateOf(false)
         var opens by mutableIntStateOf(0)
         var exits = 0
         var modal by mutableStateOf(true)
@@ -132,8 +133,11 @@ class SetupPagesTest {
                 androidx.activity.compose.BackHandler { exits++ }
                 if (settings) androidx.activity.compose.BackHandler { settings = false }
                 else holder.SaveableStateProvider("login") {
-                    SignedOutEngine(strings, report, connecting = false, failed = false,
-                        settings = { opens++; settings = true }, remote = { fail() }, signIn = { fail() }) { leave ->
+                    val home = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SignedOutPage.InitialEngine) }
+                    if (remote) androidx.activity.compose.BackHandler { remote = false }
+                    else SignedOutEngine(strings, home, report, connecting = false,
+                        loginFailed = false, readFailed = false, remoteLost = true,
+                        settings = { opens++; settings = true }, remote = { remote = true }, signIn = { fail() }) { leave ->
                         androidx.compose.material3.TextButton(onClick = leave) { androidx.compose.material3.Text("Engine arrow") }
                         androidx.activity.compose.BackHandler(modal) { modal = false }
                     }
@@ -151,11 +155,20 @@ class SetupPagesTest {
         assertEquals(1, opens)
         assertTrue(settings)
         pressBack()
+        compose.onNodeWithText(strings.desktopWindowTrayTip).assertIsDisplayed()
+        compose.onNodeWithText(strings.remoteErrSignIn).assertDoesNotExist()
+        compose.onNodeWithTag("home-remote-host").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(remote) }
+        pressBack()
         compose.onNodeWithTag("home-local-controls").performClick()
+        compose.runOnIdle { remote = true }
+        pressBack()
         compose.onNodeWithText("Engine arrow").performClick()
         compose.onNodeWithTag("home-settings").assertExists()
         assertEquals(1, opens)
         assertEquals(0, exits)
+        pressBack()
+        assertEquals(1, exits)
     }
 
     @Test fun backDismissesCandidatesAndArgumentHintsBeforeLeavingTheConversation() {

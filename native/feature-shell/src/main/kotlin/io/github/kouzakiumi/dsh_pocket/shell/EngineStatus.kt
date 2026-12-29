@@ -705,10 +705,10 @@ internal fun EngineStatus(
                             setup == LaunchPage.Key -> strings.hubSettingsProviders
                             else -> strings.shellChatList
                         },
-                        subtitle = if (login.loginFailed) strings.remoteErrSignIn else strings.commonSignIn,
+                        subtitle = if (login.localLoginFailed) strings.remoteErrSignIn else strings.commonSignIn,
                         enabled = !busy && !failed && !login.connecting,
                         modifier = Modifier.testTag("engine-open-chat"),
-                        onClick = { login.connectManaged(configure = setup == LaunchPage.Key) },
+                        onClick = { login.connectManaged(configure = setup == LaunchPage.Key, expectedSafe = current.safe) },
                     )
                     if (setup == LaunchPage.Key) DshSettingsRow(strings.commonLater,
                         enabled = !busy && !login.connecting, onClick = skipKey)
@@ -767,7 +767,8 @@ internal fun EngineStatus(
                     strings.phoneEngineDiagnostics, subtitle = strings.phoneEngineDiagnosticsHint, onClick = onDiagnostics,
                 )
                 if (onRemote != null) DshSettingsRow(
-                    title = strings.remoteManageHosts, subtitle = strings.catalogRemoteSummary,
+                    title = strings.remoteManageHosts,
+                    subtitle = if (login?.remoteLost == true) strings.chatDisconnected else strings.catalogRemoteSummary,
                     enabled = !busy && login?.connecting != true,
                     modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
                 )

@@ -423,10 +423,10 @@ class ManagedEngineTest {
     @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
         val model = ChatHostModel(app)
         val releases = AtomicInteger()
-        fun login(current: Boolean = true): ChatConnection {
+        fun login(current: Boolean = true, lost: MutableStateFlow<Boolean> = MutableStateFlow(false)): ChatConnection {
             val desktop = HttpWsCarrier("http://127.0.0.1:1/")
             return ChatConnection.forwarded(RemoteProfile("computer", "same"), 0, 0, "",
-                MutableStateFlow(false), { current }, { releases.incrementAndGet() },
+                lost, { current }, { releases.incrementAndGet() },
                 hasDsh = false, agents = { desktop })
         }
         fun settled(count: Int) {
@@ -455,6 +455,8 @@ class ManagedEngineTest {
         assertTrue(model.connectRemote(original) { login(current = false) })
         settled(1)
         assertTrue(model.loginFailed)
+        assertFalse(model.localLoginFailed)
+        assertFalse(model.remoteLost)
         assertSame(original, model.carrier)
         assertEquals(firstId, model.loginIdentity)
         assertSame(originalHints, model.agentCommandInventory)
@@ -470,6 +472,21 @@ class ManagedEngineTest {
         assertFalse(model.connected)
         assertNull(model.agentCommandInventory)
         assertFalse(model.firstLogin)
+        assertFalse(model.maySignInLocally)
+
+        val lost = MutableStateFlow(false)
+        model.foreground(true)
+        assertTrue(model.connectRemote(null) { login(lost = lost) })
+        settled(3)
+        lost.value = true
+        settled(4)
+        assertTrue(model.remoteLost)
+        assertFalse(model.loginFailed)
+        assertFalse(model.localLoginFailed)
+        assertFalse(model.maySignInLocally)
+        model.disconnect()
+        assertFalse(model.loginFailed)
+        assertFalse(model.maySignInLocally)
     }
 
     @Test fun firstPromptSurvivesRestartAfterAllocationEvenWithoutPendingOptions(): Unit = runBlocking {

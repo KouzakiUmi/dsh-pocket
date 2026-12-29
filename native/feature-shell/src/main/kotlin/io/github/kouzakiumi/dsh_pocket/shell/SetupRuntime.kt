@@ -9,8 +9,9 @@ import kotlinx.coroutines.channels.Channel
 internal class SetupRuntime(private val host: ManagedEngineHost, private val scope: CoroutineScope) {
     var report by mutableStateOf<EngineReport?>(null)
         private set
-    var failed by mutableStateOf(false)
-        private set
+    private var setupFailed by mutableStateOf(false)
+    private var observationFailed by mutableStateOf(false)
+    val failed get() = setupFailed || observationFailed
     var active by mutableStateOf(false)
         private set
     private var attempted = false
@@ -20,7 +21,8 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
     fun retireReport() {
         generation++
         report = null
-        failed = false
+        setupFailed = false
+        observationFailed = false
     }
 
     suspend fun watch() {
@@ -34,9 +36,18 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
                 val next = try {
                     withContext(Dispatchers.IO) { if (initial) host.readAtLaunch() else host.read() }
                 } catch (c: CancellationException) { throw c }
-                catch (_: Exception) { if (!active) failed = true; continue }
+                catch (_: Exception) {
+                    if (ticket == generation && !active) {
+                        observationFailed = true
+                        report = null
+                    }
+                    continue
+                }
                 initial = false
-                if (ticket == generation) report = next
+                if (ticket == generation) {
+                    report = next
+                    observationFailed = false
+                }
             }
         } finally {
             stop()
@@ -61,7 +72,8 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         if (active || (attempted && !retry)) return
         attempted = true
         active = true
-        failed = false
+        setupFailed = false
+        observationFailed = false
         generation++
         scope.launch {
             try {
@@ -72,7 +84,7 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
                         host.read()
                     }
                     report = checked
-                    failed = checked.rootProgress != null || !checked.finishedSetup
+                    setupFailed = checked.rootProgress != null || !checked.finishedSetup
                     // Keep attempted true. A subsequent resumeAfterInstall() cannot launch on a review receipt.
                     return@launch
                 }
@@ -83,7 +95,7 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
                 if (release != null && !start) {
                     // An exit-only choice must never install or launch anything. A pending
                     // upgrade retains its explicit retry action.
-                    failed = current.phase == "error" || EngineAction.INSTALL in current.actions()
+                    setupFailed = current.phase == "error" || EngineAction.INSTALL in current.actions()
                     return@launch
                 }
                 if (EngineAction.INSTALL in current.actions()) {
@@ -102,13 +114,13 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
                     report = current
                 }
                 if (current.phase == "installing") attempted = false
-                failed = current.maintenance || current.phase in setOf("error", "notInstalled")
+                setupFailed = current.maintenance || current.phase in setOf("error", "notInstalled")
             } catch (c: CancellationException) { throw c }
             catch (_: Exception) {
                 // Another lifecycle owner may have started this exact engine in the meantime.
                 val live = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() }
                 report = live
-                failed = live == null || live.phase !in setOf("starting", "running", "installing")
+                setupFailed = live == null || live.phase !in setOf("starting", "running", "installing")
             } finally {
                 generation++
                 active = false
