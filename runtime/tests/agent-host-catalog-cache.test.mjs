@@ -53,6 +53,8 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
   ]);
   function fixture(t) {
     const root = mkdtempSync(join(tmpdir(), 'catalog-cache-'));
+    const savedPiDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = join(root, 'pi');
     const calls = [], plans = [], gates = [], sockets = [], tokens = new Map();
     const backends = new Map();
     let label = 'old';
@@ -64,10 +66,11 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       backends.set(id, value);
       return value;
     };
+    const store = { read: key => tokens.get(key), write: (key, value) => tokens.set(key, value), erase: key => tokens.delete(key) };
     const hub = new AgentHub({ dataRoot: root, load: async () => ({ ...vendor,
       claudeBackend: backend('claude'), codexBackend: backend('codex'), ACP_PRESETS: [],
       createAcpBackend: spec => backend(`acp:${spec.key}`),
-      fileChannelTokens: () => ({ read: key => tokens.get(key), write: (key, value) => tokens.set(key, value), erase: key => tokens.delete(key) }),
+      fileChannelTokens: () => store,
     }) });
     const connect = () => { const socket = new Socket(); sockets.push(socket); serve(socket, hub); return socket; };
     const hold = () => { const gate = pending(); gates.push(gate); plans.push(gate); return gate; };
@@ -75,9 +78,11 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       for (const socket of sockets) socket.close();
       for (const gate of gates) gate.resolve([]);
       await hub.dispose();
+      if (savedPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = savedPiDir;
       rmSync(root, { recursive: true, force: true });
     });
-    return { hub, connect, hold, calls, setLabel: value => { label = value; },
+    return { hub, connect, hold, calls, backends, store, setLabel: value => { label = value; },
       pauseCatalog(id) {
         const backend = backends.get(id), catalog = backend.catalog;
         backend.catalog = undefined;
@@ -149,6 +154,8 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     await request(socket, { cwd: '/a' });
     await request(socket, { backend: 'claude', cwd: '/a' });
     const restore = f.pauseCatalog('codex');
+    assert.equal((await request(socket, { cwd: '/a' })).error?.code, 'catalog-unavailable');
+    assert.equal((await request(socket, { cwd: '/other' })).error?.code, 'catalog-unavailable');
     assert.deepEqual(ids(await request(socket, { cwd: '/a', cached: true })), ['old:codex:/a']);
     assert.deepEqual(ids(await request(socket, { cwd: '/other', cached: true })), []);
     assert.equal(f.calls.length, 2);
@@ -161,6 +168,10 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     await until(() => notices(socket).length === 1);
     assert.deepEqual(notices(socket)[0].sessions.map(item => item.id), ['current:codex:/a']);
     assert.equal(f.calls.length, 3);
+    const empty = f.hold();
+    empty.resolve([]);
+    assert.deepEqual(ids(await request(socket, { cwd: '/a' })), []);
+    assert.deepEqual(ids(await request(socket, { cwd: '/a', cached: true })), []);
   });
 
   test(`${name}: a late refresh cannot replace a later successful current read`, async t => {
@@ -196,6 +207,134 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     fresh.resolve([row('new-source')]);
     assert.deepEqual(ids(await first), ['new-source']);
     assert.deepEqual(ids(await second), ['new-source']);
+  });
+
+  test(`${name}: direct and coalesced cold reads cannot return sessions or errors from a replaced API key`, async t => {
+    const f = fixture(t), socket = f.connect();
+    for (const change of [
+      { op: 'api-key-save', name: 'Fixture', baseUrl: 'https://example.invalid/v1', key: 'synthetic-key' },
+      { op: 'api-key-use', keyId: null },
+      { op: 'api-key-use', keyId: 'fixture' },
+      { op: 'api-key-remove', keyId: 'fixture' },
+    ]) {
+      const before = f.calls.length;
+      const direct = f.hold(), cold = f.hold();
+      const previous = [request(socket), request(socket, { cached: true }), request(socket, { cached: true })];
+      await until(() => f.calls.length === before + 2);
+      assert.equal((await socket.request({ ...change, backend: 'codex' })).ok, true);
+      direct.resolve([row('previous')]);
+      cold.reject(Object.assign(new Error('previous route failed'), { code: 'unsupported' }));
+      for (const reply of await Promise.all(previous)) {
+        assert.equal(reply.error?.code, 'catalog-stale');
+        assert.equal(reply.result, undefined);
+      }
+    }
+    f.setLabel('current');
+    assert.deepEqual(ids(await request(socket, { cached: true })), ['current:codex:*']);
+  });
+
+  test(`${name}: switching channels rejects a pending old session list and preview, and permits a fresh read`, async t => {
+    const f = fixture(t), socket = f.connect();
+    const saved = await socket.request({ op: 'channel-save', name: 'Fixture',
+      endpoints: { responses: 'https://example.invalid/v1' }, models: ['fixture'], key: 'synthetic-key' });
+    assert.equal(saved.ok, true, JSON.stringify(saved.error));
+    const old = f.hold(), preview = pending(), entered = pending();
+    f.backends.get('codex').catalog.preview = () => { entered.resolve(); return preview.promise; };
+    const before = request(socket, { cached: true });
+    const history = socket.request({ op: 'preview', backend: 'codex', sessionId: 'previous' });
+    await until(() => f.calls.length);
+    await entered.promise;
+    const switched = await socket.request({ op: 'channel-use', channelId: saved.result.channel.id, backend: 'codex', on: true });
+    assert.equal(switched.ok, true, JSON.stringify(switched.error));
+    f.setLabel('current');
+    assert.deepEqual(ids(await request(socket)), ['current:codex:*']);
+    old.resolve([row('previous')]);
+    preview.resolve({ events: [{ type: 'notice', text: 'previous' }], hasEarlier: false });
+    assert.equal((await before).error?.code, 'catalog-stale');
+    assert.equal((await history).error?.code, 'catalog-stale');
+    assert.deepEqual(ids(await request(socket, { cached: true })), ['current:codex:*']);
+  });
+
+  test(`${name}: a partially failed key removal still retires in-flight reads`, async t => {
+    const f = fixture(t), socket = f.connect();
+    await f.hub.saveApiKey('codex', { name: 'Fixture', baseUrl: 'https://example.invalid/v1', key: 'synthetic-key' });
+    const old = f.hold(), before = request(socket);
+    await until(() => f.calls.length);
+    f.store.erase = () => { throw new Error('fixture store failed'); };
+    await assert.rejects(f.hub.removeApiKey('codex', 'fixture'), /fixture store failed/);
+    old.resolve([row('previous')]);
+    assert.equal((await before).error?.code, 'catalog-stale');
+    assert.equal((await f.hub.list({ only: [] })).find(item => item.id === 'codex').apiKey, undefined);
+  });
+
+  test(`${name}: a slow probe of another agent cannot return the previous channel for the unchecked row`, async t => {
+    const f = fixture(t), socket = f.connect();
+    const saved = await socket.request({ op: 'channel-save', name: 'Fixture',
+      endpoints: { responses: 'https://example.invalid/v1' }, models: ['fixture'], key: 'synthetic-key' });
+    const entered = pending(), finish = pending();
+    f.backends.get('claude').detect = async () => {
+      entered.resolve();
+      await finish.promise;
+      return { installed: true };
+    };
+    const listing = f.hub.list({ only: ['claude'] });
+    await entered.promise;
+    try {
+      await f.hub.useChannel(saved.result.channel.id, 'codex', true);
+    } finally { finish.resolve(); }
+    const rows = await listing;
+    assert.equal(rows.find(item => item.id === 'claude').installed, true);
+    const codex = rows.find(item => item.id === 'codex');
+    assert.equal(codex.apiKey?.name, 'Fixture');
+    assert.equal(codex.activeChannel?.host, 'example.invalid');
+    assert.equal(codex.unknown, true);
+  });
+
+  test(`${name}: a direct read waiting on detection cannot adopt a new credential scope`, async t => {
+    const f = fixture(t), socket = f.connect();
+    await f.hub.list({ only: [] });
+    const restore = f.pauseCatalog('codex'), entered = pending(), finish = pending();
+    f.backends.get('codex').detect = async () => {
+      entered.resolve();
+      await finish.promise;
+      restore();
+      return { installed: true };
+    };
+    const listing = f.hub.list({ only: ['codex'] });
+    await entered.promise;
+    const before = request(socket);
+    await turn();
+    try {
+      await f.hub.saveApiKey('codex', { name: 'Fixture', baseUrl: 'https://example.invalid/v1', key: 'synthetic-key' });
+    } finally { finish.resolve(); }
+    const codex = (await listing).find(item => item.id === 'codex');
+    assert.equal(codex.unknown, true, 'a previous route cannot establish detection for the current account');
+    assert.equal(codex.apiKey?.name, 'Fixture');
+    assert.equal((await before).error?.code, 'catalog-stale');
+    assert.equal(f.calls.length, 0);
+    f.setLabel('current');
+    assert.deepEqual(ids(await request(socket)), ['current:codex:*']);
+  });
+
+  test(`${name}: in-session login invalidates direct reads without invalidating unrelated agents`, async t => {
+    const f = fixture(t), socket = f.connect();
+    await request(socket);
+    f.backends.get('codex').open = async () => ({
+      ref: { backendId: 'codex', sessionId: 'auth' }, cwd: '/fixture', status: 'idle',
+      capabilities: { auth: { login: async () => {} } },
+      history: async () => [], subscribe: () => () => {}, dispose: async () => {},
+    });
+    const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/fixture' } });
+    const old = f.hold(), other = f.hold();
+    const previous = request(socket), unrelated = request(socket, { backend: 'claude' });
+    await until(() => f.calls.length === 3);
+    assert.equal((await socket.request({ op: 'auth', key, action: 'login' })).ok, true);
+    old.resolve([row('previous')]);
+    other.resolve([row('unrelated')]);
+    assert.equal((await previous).error?.code, 'catalog-stale');
+    assert.deepEqual(ids(await unrelated), ['unrelated']);
+    f.setLabel('current');
+    assert.deepEqual(ids(await request(socket, { cached: true })), ['current:codex:*']);
   });
 
   test(`${name}: removing a custom backend prevents a late refresh notification`, async t => {

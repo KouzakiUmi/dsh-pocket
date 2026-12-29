@@ -244,6 +244,36 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(f.sessions[1].status, 'disposed', 'a rejected attachment leaves no listener on the replacement');
   });
 
+  test(`${name} close on the attached channel reports the terminal before restart`, async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const records = attachments(hub, socket);
+    const opened = await socket.request({ id: 1, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const { key, sessionId, instanceId } = opened.result;
+    const closed = await socket.request({ id: 2, op: 'close', key });
+    assert.equal(closed.ok, true);
+    assert.deepEqual(socket.sent.slice(-2).map(m => m.op ?? 'reply'), ['closed', 'reply']);
+    assert.equal(socket.sent.at(-2).key, key);
+    assert.deepEqual(records[0].releasedAfter.map(m => m.op), ['closed']);
+    const resumed = await socket.request({ id: 3, op: 'open', backend: 'codex', target: { kind: 'resume', sessionId } });
+    assert.equal(resumed.result.key, key);
+    assert.notEqual(resumed.result.instanceId, instanceId);
+    sessions[1].emit({ type: 'notice', text: 'resumed' });
+    assert.equal(socket.sent.at(-1).instanceId, resumed.result.instanceId);
+  });
+
+  test(`${name} a failed close on an attached channel keeps the observer`, async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    await socket.request({ id: 1, op: 'attach', key });
+    const close = hub.close;
+    hub.close = async () => { throw new Error('fixture close refused'); };
+    try {
+      assert.equal((await socket.request({ id: 2, op: 'close', key })).ok, false);
+      sessions[0].emit({ type: 'notice', text: 'still attached' });
+      assert.equal(socket.sent.at(-1).events?.[0].text, 'still attached');
+    } finally { hub.close = close; }
+  });
+
   test(`${name} a terminal releases its attachment, and a new attachment at the same key still gets events`, async t => {
     const { hub, socket, sessions } = fixture(t, implementation);
     const records = attachments(hub, socket);

@@ -251,12 +251,7 @@ export class AgentHub {
   // Keep the retry action when npm left a launcher without a working binary.
   #unverifiedLaunchers = new Set();
   #stopInstall = new AbortController();
-  #login = new AgentLogin({ onComplete: id => {
-    if (id === 'acp:agy') this.#clearAgyOauth();
-    if (id === 'acp:kiro') this.#clearKiroOauth();
-    this.#invalidateDetection(id);
-    this.#catalogs.delete(id);
-  }, bundledClaude: () => bundledClaude(this.#dataRoot) });
+  #login = new AgentLogin({ onComplete: id => this.#accountChanged(id), bundledClaude: () => bundledClaude(this.#dataRoot) });
   #reaper;
   #load;
   #gatewayFactory;
@@ -482,17 +477,19 @@ export class AgentHub {
       throw new AgentError('bad-request', 'only must be an array of backend ids');
     }
     const { module, backends } = await this.#backends();
-    const channelsFile = join(this.#dataRoot, 'model-channels.json');
-    const channelStore = readChannelSummaryStore(channelsFile);
-    const rows = await Promise.all([...backends.values()].map(async backend => {
+    const probes = await Promise.all([...backends.values()].map(async backend => {
+      const owner = this.#catalogOwner(backend.id);
       const host = this.#host(backend.id, cwd, locale);
       const lang = host.locale();
       const cached = this.#detected.get(backend.id);
       const selected = only === undefined || only.includes(backend.id);
+      const agy = backend.id === 'acp:agy';
+      const kiro = backend.id === 'acp:kiro';
       let detection = cached?.detection;
       if (selected && (detection === undefined || refresh || cached.cwd !== cwd || cached.locale !== lang
         || Date.now() - cached.at >= DETECT_TTL_MS)) {
         detection = await this.#detect(backend, host, { refresh, cwd, locale: lang });
+        if (!owner.current()) return { backend, owner, agy, kiro };
       }
       // A terminal uninstall can remove one half of Pi while the positive
       // probe is cached. Recheck PATH without launching a disabled agent.
@@ -500,11 +497,6 @@ export class AgentHub {
         detection = this.#acpDetection(backend.id, detection);
         if (!detection.installed) this.#invalidateDetection(backend.id);
       }
-      const install = detection?.installed === false && installationOf(backend.id, module);
-      const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
-      const activeChannel = activeChannelSummary(channelsFile, id => this.#dataDir(id), backend.id, channelStore);
-      const agy = backend.id === 'acp:agy';
-      const kiro = backend.id === 'acp:kiro';
       if (kiro && detection?.installed === false) this.#clearKiroOauth();
       if (agy && selected && detection?.installed) {
         // Detection finds the ACP binary; only the CLI can tell whether its
@@ -517,6 +509,18 @@ export class AgentHub {
         const timeoutMs = refresh ? (this.#phone ? 10_000 : 6000) : (this.#phone ? 6000 : 4000);
         await this.#readKiroOauth(refresh, timeoutMs).catch(() => {});
       }
+      return { backend, owner, detection, agy, kiro };
+    }));
+    // A slow probe can outlive a route switch, even for an unchecked row.
+    // Read all route labels together after the last asynchronous probe.
+    const channelsFile = join(this.#dataRoot, 'model-channels.json');
+    const channelStore = readChannelSummaryStore(channelsFile);
+    const registered = probes.filter(({ backend }) => backends.get(backend.id) === backend);
+    const rows = registered.map(({ backend, owner, detection: found, agy, kiro }) => {
+      const detection = owner.current() ? found : this.#detected.get(backend.id)?.detection;
+      const install = detection?.installed === false && installationOf(backend.id, module);
+      const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
+      const activeChannel = activeChannelSummary(channelsFile, id => this.#dataDir(id), backend.id, channelStore);
       const oauthInfo = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
         cachedStatus: agy ? this.#agyOauthStatus : kiro ? this.#kiroOauthStatus : undefined,
@@ -548,7 +552,7 @@ export class AgentHub {
         // ACP detection may clear its catalog while another list uses the previous result.
         resumable: kindOf(backend.id) === 'acp' ? detection?.installed === true : backend.catalog !== undefined,
       };
-    }));
+    });
     // Whoever was just found, or signed in, can be asked from now on.
     if (only?.length !== 0) this.#peers?.rooms.look();
     return rows;
@@ -560,6 +564,17 @@ export class AgentHub {
     for (const key of this.#detectPending.keys()) {
       if (key.startsWith(`${id}\0`)) this.#detectPending.delete(key);
     }
+  }
+
+  #invalidateBackend(id) {
+    this.#invalidateDetection(id);
+    this.#catalogs.delete(id);
+  }
+
+  #accountChanged(id) {
+    if (id === 'acp:agy') this.#clearAgyOauth();
+    if (id === 'acp:kiro') this.#clearKiroOauth();
+    this.#invalidateBackend(id);
   }
 
   #probe(backend, host) {
@@ -612,8 +627,7 @@ export class AgentHub {
     backends.delete(id);
     this.#specs.delete(id);
     cleanChannelHome(this.#dataRoot, id);
-    this.#invalidateDetection(id);
-    this.#catalogs.delete(id);
+    this.#invalidateBackend(id);
   }
 
   /** The supported backend's host-managed keys (api-keys.js). */
@@ -635,11 +649,10 @@ export class AgentHub {
   }
 
   async #changeApiKeys(backendId, change) {
-    const result = change((await this.#backends()).module, this.#dataDir(backendId));
-    // Detection read the route this change replaced.
-    this.#invalidateDetection(backendId);
-    this.#catalogs.delete(backendId);
-    return result;
+    const { module, backends } = await this.#backends();
+    // A later write can fail after the token or active route already changed.
+    try { return change(module, this.#dataDir(backendId)); }
+    finally { if (backends.has(backendId)) this.#invalidateBackend(backendId); }
   }
 
   #liveCount(backendId) {
@@ -867,7 +880,7 @@ export class AgentHub {
         targets: targetIds.map(tid => this.#targetView(tid, backends.get(tid), activeByBackend[tid] ?? null, gatewayByBackend[tid] === true)),
         nowGateway,
       };
-    });
+    }, backendId);
     if (outcome.nowGateway && backendId !== 'acp:pi') {
       const route = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backendId);
       for (const live of livesBefore) if (live.viaGateway) live.activeChannel = route;
@@ -945,12 +958,13 @@ export class AgentHub {
   }
 
   /** Detection read the routes a change may replace. */
-  async #changeChannels(run) {
+  async #changeChannels(run, target) {
     try { return await this.#channelOp(run); }
     finally {
+      // Editing or removing a shared channel can change multiple backends.
+      // Selecting it for one agent leaves other catalog reads valid.
       for (const id of targetIdsOf(this.#backendMap)) {
-        this.#invalidateDetection(id);
-        this.#catalogs.delete(id);
+        if (target === undefined || id === target) this.#invalidateBackend(id);
       }
     }
   }
@@ -978,8 +992,7 @@ export class AgentHub {
         removeManagedPaths(paths);
         if (id === 'claude') module.useClaudeSdkModule?.(undefined, undefined);
       } finally {
-        this.#invalidateDetection(id);
-        this.#catalogs.delete(id);
+        this.#invalidateBackend(id);
       }
       return {};
     });
@@ -1001,8 +1014,7 @@ export class AgentHub {
       job = { listeners: new Set(), progress: undefined };
       this.#installing.set(backendId, job);
       job.promise = this.#installBackend(backend, module, job).finally(() => {
-        this.#invalidateDetection(backendId);
-        this.#catalogs.delete(backendId);
+        this.#invalidateBackend(backendId);
         this.#installing.delete(backendId);
       });
     }
@@ -1045,13 +1057,28 @@ export class AgentHub {
     return result;
   }
 
+  // A route or credential change replaces the entire map, including reads still
+  // waiting for detection. Never expose a previous account's rows or failures.
+  #catalogOwner(id) {
+    let scopes = this.#catalogs.get(id);
+    if (!scopes) this.#catalogs.set(id, scopes = new Map());
+    const current = () => this.#catalogs.get(id) === scopes;
+    const check = () => {
+      if (!current()) throw new AgentError('catalog-stale', 'agent configuration changed, retry the session list');
+    };
+    return { scopes, current, check };
+  }
+
   /** A saved session's recent history read from disk: no agent starts and nothing here is kept. */
   async preview(backendId, sessionId, { cwd, limit } = {}) {
     const backend = (await this.#backends()).backends.get(backendId);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (backend.catalog?.preview === undefined) throw new AgentError('unsupported', `${backendId} cannot preview a saved session`);
-    const preview = await backend.catalog.preview(sessionId, { cwd, limit });
+    const owner = this.#catalogOwner(backendId);
+    let preview;
+    try { preview = await backend.catalog.preview(sessionId, { cwd, limit }); }
+    finally { owner.check(); }
     // null survives JSON; a session the backend cannot read is not an empty one.
     if (preview === undefined) return null;
     return {
@@ -1066,7 +1093,8 @@ export class AgentHub {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     const scope = cwd || null;
-    let scopes = this.#catalogs.get(backendId);
+    const owner = this.#catalogOwner(backendId);
+    const { scopes } = owner;
     // Wait for an in-flight detection before concluding the ACP backend has no catalog.
     if (backend.catalog === undefined && !cached) {
       const pending = [];
@@ -1075,23 +1103,34 @@ export class AgentHub {
       }
       if (pending.length > 0) await Promise.allSettled(pending);
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      owner.check();
     }
     // Detection can temporarily clear the catalog without invalidating its successful rows.
-    if (backend.catalog === undefined) return cached ? (scopes?.get(scope)?.rows ?? []) : [];
-    if (!scopes) this.#catalogs.set(backendId, scopes = new Map());
+    if (backend.catalog === undefined) {
+      if (cached) return scopes.get(scope)?.rows ?? [];
+      // Preserve the empty result for a confirmed missing command without a prior catalog.
+      const detection = this.#detected.get(backendId)?.detection;
+      if (detection?.installed === false && !detection.hint && !scopes.size) return [];
+      throw new AgentError('catalog-unavailable', 'agent session catalog is temporarily unavailable, retry later');
+    }
     let entry = scopes.get(scope);
     if (!entry) scopes.set(scope, entry = { sequence: 0, committed: 0 });
-    const current = () => this.#catalogs.get(backendId) === scopes;
     const query = async () => {
       const sequence = ++entry.sequence;
       if (kindOf(backendId) === 'acp' && typeof this.#vendor?.fileChannelTokens === 'function') {
         await this.#channelOp(channels =>
           channels.syncGatewayForBackend(backendId, target => this.#ensureGateway(target)));
+        if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+        owner.check();
+        if (!backend.catalog) throw new AgentError('catalog-unavailable', 'agent session catalog is temporarily unavailable, retry later');
       }
       const query = backend.catalog.list(cwd ? { cwd } : { allProjects: true });
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);
-      const rows = (await query).map(row => ({
+      let result;
+      try { result = await query; }
+      finally { owner.check(); }
+      const rows = result.map(row => ({
         id: row.id,
         title: row.title?.text ?? '',
         cwd: row.cwd,
@@ -1099,7 +1138,7 @@ export class AgentHub {
         ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }),
         model: row.model,
       }));
-      if (current() && sequence > entry.committed) {
+      if (!this.#disposed && sequence > entry.committed) {
         entry.rows = rows;
         entry.committed = sequence;
       }
@@ -1114,7 +1153,8 @@ export class AgentHub {
       refresh.promise = query().then(result => {
         // A reentrant request starts a new refresh after this one has finished.
         if (entry.refresh === refresh) entry.refresh = undefined;
-        if (current()) for (const receive of refresh.listeners.values()) receive(entry.rows);
+        owner.check();
+        if (!this.#disposed) for (const receive of refresh.listeners.values()) receive(entry.rows);
         return result;
       }).finally(() => {
         if (entry.refresh === refresh) entry.refresh = undefined;
@@ -1840,11 +1880,13 @@ export class AgentHub {
     const auth = this.#capability(key, 'auth', 'reports no sign-in state');
     const login = typeof auth.login === 'function';
     // Claude signs in through a browser callback on the host itself.
-    const onHost = !login && this.#require(key).backendId === 'claude';
+    const { backendId } = this.#require(key);
+    const onHost = !login && backendId === 'claude';
     if (action === 'status') return { ...await auth.status(), login, ...(onHost ? { command: 'claude login' } : {}) };
     if (onHost) throw new AgentError('login-required', 'run claude login on the host, then close and resume this session');
     if (!login) throw new AgentError('unsupported', 'this session has no login flow');
     await auth.login();
+    this.#accountChanged(backendId);
     return {};
   }
 
@@ -1973,11 +2015,11 @@ export class AgentHub {
     this.#pinnedGatewayRoutes.clear();
     this.#notifySlot();
     this.#detectPending.clear();
-    this.#catalogs.clear();
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, this.#kiroOauthInFlight?.promise.catch(() => {}), ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    this.#catalogs.clear();
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
