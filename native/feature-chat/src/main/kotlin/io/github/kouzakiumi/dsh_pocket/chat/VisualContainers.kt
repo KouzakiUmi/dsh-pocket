@@ -69,7 +69,7 @@ fun VisualContainer(
             val index = selected.coerceIn(labels.indices)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (kind == "tabs") {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.preferHorizontalChild().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         labels.forEachIndexed { i, title ->
                             FilterChip(selected = index == i, onClick = { selected = i }, label = { Text(title) })
                         }

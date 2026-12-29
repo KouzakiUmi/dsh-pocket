@@ -215,7 +215,7 @@ private fun FigureTable(table: ReplyPart.Table, s: L10n, full: Boolean = false, 
             if (notes.isNotEmpty()) Text(s.viewUiTruncated(notes.joinToString(s.viewListSeparator)),
                 style = MaterialTheme.typography.bodySmall)
         }
-        val pan = if (capture) Modifier else Modifier.horizontalScroll(scroll)
+        val pan = if (capture) Modifier else Modifier.preferHorizontalChild().horizontalScroll(scroll)
         Box(pan) {
             if (full) {
                 LazyColumn(Modifier.width(totalWidth).fillMaxHeight().testTag("dsh-ui-table-full")) {

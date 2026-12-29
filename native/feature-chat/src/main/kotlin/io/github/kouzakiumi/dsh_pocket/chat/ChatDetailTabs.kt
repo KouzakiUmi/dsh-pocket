@@ -65,7 +65,7 @@ fun ChatDetailTabs(
                 scroll.scrollTo((start - ((size - end + start) / 2).coerceAtLeast(0)).coerceAtLeast(0))
             }
         }
-        Box(Modifier.horizontalScroll(scroll)) {
+        Box(Modifier.preferHorizontalChild().horizontalScroll(scroll)) {
             val at = position.coerceIn(0f, tabs.lastIndex.toFloat())
             val i = at.toInt()
             val next = (i + 1).coerceAtMost(tabs.lastIndex)

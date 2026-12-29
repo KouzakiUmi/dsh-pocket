@@ -251,7 +251,7 @@ fun VisualInput(
                         }
                     }
                 } else if (node.type == "segmented") {
-                    SingleChoiceSegmentedButtonRow(tag.horizontalScroll(rememberScrollState())) {
+                    SingleChoiceSegmentedButtonRow(tag.preferHorizontalChild().horizontalScroll(rememberScrollState())) {
                         options.forEachIndexed { index, (title, key) ->
                             SegmentedButton(selected = text == key, onClick = { change(JsonPrimitive(key)) },
                                 enabled = enabled, shape = SegmentedButtonDefaults.itemShape(index, options.size)) { Text(title) }
@@ -274,7 +274,7 @@ fun VisualInput(
             }
             "rating" -> {
                 Text(label)
-                Row(tag.horizontalScroll(rememberScrollState())) {
+                Row(tag.preferHorizontalChild().horizontalScroll(rememberScrollState())) {
                     for (n in 1..node.max.toInt()) {
                         IconButton(enabled = enabled, onClick = { change(JsonPrimitive(n)) },
                             modifier = Modifier.semantics { contentDescription = s.plugInputRating(label, n.toLong(), node.max.toLong()) }) {

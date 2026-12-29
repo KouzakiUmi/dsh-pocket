@@ -747,7 +747,7 @@ fun ChatTopBar(
                 if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
             } else if (custom.isNotEmpty()) {
                 Row(Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.60f)
-                    .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                    .preferHorizontalChild().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (item in custom) when (item.builtin) {
                         "model" -> if (modelPicker != null) modelKey(Modifier.widthIn(max = 164.dp))

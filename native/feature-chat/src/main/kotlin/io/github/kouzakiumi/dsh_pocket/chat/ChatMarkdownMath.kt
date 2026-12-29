@@ -289,7 +289,7 @@ internal fun ChatMarkdownDisplayMath(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                    .preferHorizontalChild().horizontalScroll(rememberScrollState())
                     .padding(horizontal = DshSpace.lg, vertical = DshSpace.md),
                 contentAlignment = Alignment.Center,
             ) {

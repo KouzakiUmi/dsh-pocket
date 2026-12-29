@@ -33,7 +33,7 @@ fun ChatComposerActions(
     ) {
         leading()
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            Modifier.weight(1f).preferHorizontalChild().horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
         ) { actions() }

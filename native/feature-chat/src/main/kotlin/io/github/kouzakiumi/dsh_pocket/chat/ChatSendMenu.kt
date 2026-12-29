@@ -113,7 +113,7 @@ internal fun ChatSendMenu.Present(dynamicToolbar: Boolean = currentChatMotion().
                     alpha = open.value
                 }
                 .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
-                .padding(5.dp).horizontalScroll(rememberScrollState()),
+                .padding(5.dp).preferHorizontalChild().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for (action in actions()) {

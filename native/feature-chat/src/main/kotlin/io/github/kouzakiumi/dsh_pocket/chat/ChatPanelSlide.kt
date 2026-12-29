@@ -14,6 +14,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.modifier.modifierLocalConsumer
+import androidx.compose.ui.modifier.modifierLocalOf
+import androidx.compose.ui.modifier.modifierLocalProvider
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,10 +35,45 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-fun chatPanelTarget(progress: Float, velocityDp: Float): Boolean =
-    if (abs(velocityDp) >= 50f) velocityDp > 0 else progress >= .5f
+/** Settle from the distance travelled from the resting edge. A short pause
+ * or a noisy last sample must not reverse a deliberate thumb stroke. */
+fun chatPanelTarget(progress: Float, velocityDp: Float, opened: Boolean = false, extentDp: Float = 360f): Boolean {
+    val distance = if (opened) 1f - progress else progress
+    val speed = if (opened) -velocityDp else velocityDp
+    val enough = distance >= .30f || distance * extentDp >= 88f
+    val switchSide = when {
+        speed <= -480f -> false
+        enough -> true
+        else -> speed >= 240f && distance * extentDp >= 24f
+    }
+    return if (opened) !switchSide else switchSide
+}
 
 private val glide = CubicBezierEasing(.32f, .72f, 0f, 1f)
+
+// A conversation may have both a session drawer and a details panel.
+// Protect only the current pointer sequence, including in nested drawers.
+private class PanelTouch {
+    var parent: PanelTouch? = null
+    var horizontalChildDown = Long.MIN_VALUE
+    fun preferChild(time: Long) {
+        horizontalChildDown = time
+        parent?.preferChild(time)
+    }
+}
+
+private val LocalPanelTouch = modifierLocalOf<PanelTouch?> { null }
+
+internal fun Modifier.preferHorizontalChild(): Modifier = composed {
+    val touch = remember { PanelTouch() }
+    Modifier.modifierLocalConsumer { touch.parent = LocalPanelTouch.current }
+        .pointerInput(touch) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touch.parent?.preferChild(down.uptimeMillis)
+            }
+        }
+}
 
 @Stable
 class ChatPanelSlide internal constructor(
@@ -72,9 +111,13 @@ class ChatPanelSlide internal constructor(
         fraction = 0f
     }
 
+    @Composable
     internal fun gesture(enabled: Boolean, overlay: Boolean = false, clearFocus: () -> Unit): Modifier {
         if (!enabled) return Modifier
-        return Modifier.pointerInput(this, enabled, overlay) {
+        val touch = remember(this, overlay) { PanelTouch() }
+        return Modifier.modifierLocalConsumer { touch.parent = LocalPanelTouch.current }
+            .modifierLocalProvider(LocalPanelTouch) { touch }
+            .pointerInput(this, enabled, overlay) {
             val direction = if (fromStart) 1f else -1f
             val maxWidth = panelWidth.toPx()
             val gutter = 56.dp.toPx()
@@ -90,24 +133,37 @@ class ChatPanelSlide internal constructor(
                 var previous = first.position.x
                 try {
                     while (true) {
-                        // Children (code panes, selections, lists and chips) have first refusal.
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.singleOrNull()
-                        if (change == null || change.id != first.id || change.isConsumed) break
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                        if (change.id != first.id || change.isConsumed) break
+                        val delta = change.position - first.position
+                        val slop = viewConfiguration.touchSlop
+                        // A batched first MOVE can pass both thresholds. LazyColumn will
+                        // otherwise lock to Y before we see a clearly horizontal sweep.
+                        val diagonal = change.pressed && !overlay && touch.horizontalChildDown != first.uptimeMillis &&
+                            change.uptimeMillis - first.uptimeMillis < viewConfiguration.longPressTimeoutMillis &&
+                            abs(delta.y) > slop &&
+                            abs(delta.x) > 1.5f * abs(delta.y) && (delta.x * direction > 0f || visible)
+                        if (!dragging && !diagonal) {
+                            // Let child scroll, selection and click handlers decide first.
+                            awaitPointerEvent(PointerEventPass.Main)
+                            if (change.isConsumed) break
+                        }
                         tracker.addPosition(change.uptimeMillis, change.position)
                         if (!change.pressed) {
                             if (dragging) {
-                                val speed = direction * tracker.calculateVelocity().x
-                                val dp = speed / density
+                                // Low frame rates can coalesce the final part of a swipe into UP.
+                                fraction = (fraction + direction * (change.position.x - previous) / extent).coerceIn(0f, 1f)
+                                val dp = direction * tracker.calculateVelocity().x / density
+                                val target = chatPanelTarget(fraction, dp, opened, extent / density)
                                 released = true
-                                settle(chatPanelTarget(fraction, dp), if (abs(dp) >= 50f) speed / extent else 0f)
+                                // Do not launch the spring towards the edge opposite its target.
+                                val velocity = if ((dp > 0f) == target) (dp * density / extent).coerceIn(-6f, 6f) else 0f
+                                settle(target, velocity)
                                 change.consume()
                             }
                             break
                         }
                         if (!dragging) {
-                            val delta = change.position - first.position
-                            val slop = viewConfiguration.touchSlop
                             // Do not discard a horizontal thumb stroke for a little vertical
                             // drift before the list even reaches its own touch slop.
                             if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x)) break

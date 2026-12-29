@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -134,53 +135,22 @@ internal fun AgentControlChip(
     ).joinToString(" · ").ifEmpty { strings.agentControlModel }
     val tag = if (mode && (chat.hasModelPicker || channelAvailable)) AgentControlTags.Mode else AgentControlTags.Open
     val connected = chat.connection == AgentConnection.Connected
-    if (mode && isBypassMode(capabilities.mode) && onReset != null) {
-        val warning = DshThemeTokens.colors.warning
-        val pillShape = DshThemeTokens.style.pillShape(34f)
-        val innerShape = DshThemeTokens.style.cardShape()
-        Row(
-            Modifier.dshGlassSurface(pillShape, DshThemeTokens.surfaces.chrome, blurEnabled = false)
-                .heightIn(min = 34.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(Modifier.weight(1f, fill = false).heightIn(min = 32.dp).clip(innerShape).testTag(tag)
-                .semantics { contentDescription = strings.agentControlModeSemantics(summary) }
-                .clickable(enabled = connected, role = Role.Button, onClick = onOpen)
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ChatGlyph(0xe082, size = 16, color = warning)
-                Text(summary, Modifier.padding(start = 4.dp), color = warning,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(Modifier.size(32.dp).clip(innerShape).testTag("agent-mode-quick-reset")
-                .clickable(enabled = connected && !chat.configuring && !chat.sending && !chat.stopping,
-                    role = Role.Button, onClick = onReset), contentAlignment = Alignment.Center) {
-                ChatGlyph(0xe002, strings.agentControlModeResetBypass, size = 16, color = warning)
-            }
-        }
-        return
-    }
     if (mode) {
-        val colors = MaterialTheme.colorScheme
-        val pillShape = DshThemeTokens.style.pillShape(34f)
-        Row(
-            Modifier.dshGlassSurface(pillShape, DshThemeTokens.surfaces.chrome, blurEnabled = false)
-                .heightIn(min = 34.dp).clip(pillShape).testTag(tag)
+        val warning = isBypassMode(capabilities.mode)
+        val reset = onReset.takeIf { warning && connected && !chat.configuring && !chat.sending && !chat.stopping }
+        val shape = DshThemeTokens.style.pillShape(40f)
+        // The icon keeps the whole row available for the task, subagent and usage actions.
+        // Full access has its own warning glyph, color and accessible reset shortcut.
+        Box(
+            Modifier.size(40.dp).dshGlassSurface(shape, DshThemeTokens.surfaces.chrome, blurEnabled = false)
+                .clip(shape).testTag(tag)
                 .semantics { contentDescription = strings.agentControlModeSemantics(summary) }
-                .clickable(enabled = connected, role = Role.Button, onClick = onOpen)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .combinedClickable(enabled = connected, role = Role.Button, onClick = onOpen,
+                    onLongClick = reset, onLongClickLabel = strings.agentControlModeResetBypass.takeIf { reset != null }),
+            contentAlignment = Alignment.Center,
         ) {
-            ChatGlyph(0xe083, size = 16, color = colors.onSurfaceVariant)
-            Text(
-                summary,
-                modifier = Modifier.weight(1f, fill = false),
-                color = colors.onSurface,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            ChatGlyph(0xe007, size = 14, color = colors.onSurfaceVariant)
+            ChatGlyph(if (warning) 0xe082 else 0xe083, size = 21,
+                color = if (warning) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }

@@ -815,7 +815,7 @@ internal fun MarkdownCodeBlock(
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                    .preferHorizontalChild().horizontalScroll(rememberScrollState())
                     .padding(DshSpace.md)
             }
             if (diff) ChatCodeDiff(displayedCode, wrap, codeTextStyle) else {
@@ -960,7 +960,7 @@ private fun MarkdownTableBlock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(scrollState)
+                .preferHorizontalChild().horizontalScroll(scrollState)
                 .testTag("markdown_table_scroll_${table.groupId}"),
         ) {
             if (table.showHeader) {

@@ -18,10 +18,14 @@ import org.junit.Test
 
 class AgentTimelineTest {
     @Test fun panelSettlesByDistanceUnlessTheLastFlingGivesAnExplicitDirection() {
-        assertFalse(chatPanelTarget(.49f, 0f))
-        assertTrue(chatPanelTarget(.50f, 0f))
-        assertTrue(chatPanelTarget(.1f, 60f))
-        assertFalse(chatPanelTarget(.9f, -60f))
+        assertFalse(chatPanelTarget(.12f, 0f))
+        assertTrue(chatPanelTarget(.31f, 0f))
+        assertTrue(chatPanelTarget(.1f, 480f))
+        assertFalse(chatPanelTarget(.9f, -680f))
+        assertTrue(chatPanelTarget(.34f, -60f))
+        assertFalse(chatPanelTarget(.02f, 700f))
+        assertFalse(chatPanelTarget(.69f, 0f, opened = true))
+        assertTrue(chatPanelTarget(.86f, -80f, opened = true))
         assertTrue(chatPanelTarget(.9f, -40f))
     }
 

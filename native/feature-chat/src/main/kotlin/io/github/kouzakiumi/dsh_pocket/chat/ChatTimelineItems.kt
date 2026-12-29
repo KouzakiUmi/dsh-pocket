@@ -932,7 +932,7 @@ private fun ImageAttachments(
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             images.indices.forEach { Thumb(it) }
         }
-    } else LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    } else LazyRow(Modifier.preferHorizontalChild(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items(images.size) { Thumb(it) }
     }
 }

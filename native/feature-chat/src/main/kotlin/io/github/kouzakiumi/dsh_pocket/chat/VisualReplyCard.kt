@@ -241,7 +241,7 @@ internal fun ReplyChart(chart: ReplyPart.Chart, s: L10n, fullHeight: Dp? = null,
                 else -> fullHeight
             }
             val gestures = if (wide) Modifier.transformable(scale, canPan = { false })
-                .horizontalScroll(rememberScrollState()) else Modifier
+                .preferHorizontalChild().horizontalScroll(rememberScrollState()) else Modifier
             val readout = if (capture || donut) Modifier else Modifier.pointerInput(chart) {
                 detectTapGestures { tap ->
                     val hit = chart.hit(tap.x, tap.y, size.width.toFloat(), size.height.toFloat())

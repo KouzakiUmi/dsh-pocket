@@ -963,10 +963,8 @@ private fun BoxWithConstraintsScope.ChatPage(
                 }
                 ChatComposerActions(leading = {
                     if (!typingLandscape && !welcome && chat.showsMode) {
-                        Box(Modifier.widthIn(max = 180.dp)) {
-                            AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
-                                onReset = ::resetMode, onOpen = { openControls(permissions = true) })
-                        }
+                        AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
+                            onReset = ::resetMode, onOpen = { openControls(permissions = true) })
                     }
                 }) {
                     if (!details && !typingLandscape) {

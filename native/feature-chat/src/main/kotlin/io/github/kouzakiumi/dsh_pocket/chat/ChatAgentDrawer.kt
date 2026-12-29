@@ -162,8 +162,15 @@ internal class AgentDrawerCache {
             currentCoroutineContext().ensureActive()
             if (!active || !source.active()) return
             lastSuccess = null
-            error = if ((failure as? DshRemoteException)?.code == "agent-backends/unsupported")
-                source.strings.agentBackendHistoryUnsupported else source.strings.agentBackendHistoryFailed
+            val code = (failure as? DshRemoteException)?.code
+            error = when {
+                code == "agent-backends/unsupported" -> source.strings.agentBackendHistoryUnsupported
+                // Some ACP peers serialize session/list with the active prompt. Keep
+                // the current row/snapshot and let turn completion trigger one refresh.
+                (running || source.running) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
+                    "agent-backends/failed") -> null
+                else -> source.strings.agentBackendHistoryFailed
+            }
         } finally {
             loading = false
             // If a turn ended during a long request the one-second refresh may already
@@ -224,9 +231,12 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null) {
         if (visible) cache.read(source)
     }
-    LaunchedEffect(source.running) {
-        val ended = cache.running && !source.running
-        cache.running = source.running
+    val activeTurn = source.running || source.live.any { it.backendId == source.backendId &&
+        it.sessionId != source.current?.id && (it.status == "running" || it.status == "requires-action") &&
+        it.cwd.inFolder(source.workspace) }
+    LaunchedEffect(activeTurn) {
+        val ended = cache.running && !activeTurn
+        cache.running = activeTurn
         if (ended) {
             cache.turns++
             cache.lastSuccess = null

@@ -266,10 +266,7 @@ internal fun AgentWelcome(
                         strings.agentLoginTitle(backend), null, onSignIn)
                 }
                 if (isBypassMode(chat.capabilities.mode)) {
-                    // Keep the warning and the one-tap reset, including on older Hosts without a mode inventory.
-                    Box(Modifier.widthIn(max = 190.dp)) {
-                        AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
-                    }
+                    AgentControlChip(chat, strings, mode = true, onReset = onResetMode, onOpen = onControls)
                 } else if (chat.capabilities.modes.isNotEmpty()) {
                     val mode = chat.capabilities.mode?.let { chat.modeLabel(strings, it) } ?: strings.commonDefault
                     val tag = if (chat.hasModelPicker) AgentControlTags.Mode else AgentControlTags.Open

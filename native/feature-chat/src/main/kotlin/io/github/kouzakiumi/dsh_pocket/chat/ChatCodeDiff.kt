@@ -56,7 +56,7 @@ internal fun ChatCodeDiff(code: String, wrap: Boolean, style: TextStyle) {
         }
     }
     var layout by remember(text, wrap) { mutableStateOf<TextLayoutResult?>(null) }
-    val pan = if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())
+    val pan = if (wrap) Modifier else Modifier.preferHorizontalChild().horizontalScroll(rememberScrollState())
     Text(text, style = style, softWrap = wrap, onTextLayout = { layout = it },
         modifier = Modifier.fillMaxWidth().then(pan).padding(vertical = 12.dp).testTag("markdown_code_diff")
             .drawBehind {

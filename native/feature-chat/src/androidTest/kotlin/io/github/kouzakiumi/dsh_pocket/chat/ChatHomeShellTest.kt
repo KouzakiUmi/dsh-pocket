@@ -427,6 +427,25 @@ class ChatHomeShellTest {
         assertEquals(listOf("resume:same"), recorded())
     }
 
+    @Test fun busyHistoryKeepsItsSnapshotAndRefreshesOnceWhenThePromptEnds() {
+        var reads = 0
+        var agent by mutableStateOf(agentSource {
+            if (++reads == 1) throw DshRemoteException("agent-backends/failed", "busy during prompt")
+            listOf(AgentSessionSummary("after", "After", ""))
+        }.copy(current = AgentSessionSummary("here", "Now", ""), running = true,
+            snapshot = listOf(AgentSessionSummary("saved", "Saved", ""))))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        tag("home-agent-session-here").assertIsSelected()
+        tag("home-agent-session-saved").assertIsDisplayed()
+        tag("home-agent-retry").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, reads); agent = agent.copy(running = false) }
+        compose.waitUntil(5_000) { reads == 2 }
+        tag("home-agent-session-after").assertIsDisplayed()
+        tag("home-agent-session-saved").assertDoesNotExist()
+        assertEquals(emptyList<String>(), recorded())
+    }
+
     @Test fun agentHistoryCanRetryWithoutFallingBackToDsh() {
         var reads = 0
         val agent = agentSource {

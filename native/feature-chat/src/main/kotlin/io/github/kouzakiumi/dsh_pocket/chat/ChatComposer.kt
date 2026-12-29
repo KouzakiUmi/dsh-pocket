@@ -1011,7 +1011,7 @@ private fun AttachmentRow(
     labels: ChatComposerLabels,
     onRemove: (String) -> Unit,
 ) {
-    LazyRow(Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 6.dp)) {
+    LazyRow(Modifier.preferHorizontalChild().fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 6.dp)) {
         items(attachments, key = { it.id }) { attachment ->
             Row(
                 Modifier

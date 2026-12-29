@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
@@ -813,7 +814,8 @@ class AgentScreenTest {
             state = AgentUiState(chat = live.copy(capabilities = normal.copy(
                 mode = "bypassPermissions", syntheticBypass = true)))
         }
-        compose.onNodeWithTag("agent-mode-quick-reset").performClick()
+        compose.onNodeWithContentDescription(strings.agentControlModeSemantics(strings.agentModeBypass))
+            .assertWidthIsEqualTo(40.dp).performSemanticsAction(SemanticsActions.OnLongClick)
         assertEquals(listOf("mode:default:false"), recorded())
     }
 
@@ -936,9 +938,9 @@ class AgentScreenTest {
             mode = "bypassPermissions",
         )
         show(AgentUiState(chat = chat().copy(capabilities = caps)))
-        compose.onNodeWithTag("agent-mode-quick-reset").assertHeightIsEqualTo(32.dp)
+        compose.onNodeWithTag("agent-mode-quick-reset").assertDoesNotExist()
         compose.onNodeWithContentDescription(strings.agentControlModeSemantics(strings.agentModeBypass))
-            .assertHeightIsEqualTo(32.dp).performClick()
+            .assertHeightIsEqualTo(40.dp).assertWidthIsEqualTo(40.dp).performClick()
         compose.onNodeWithTag(AgentControlTags.Modes).assertIsSelected()
         compose.onNodeWithTag(AgentControlTags.mode("bypassPermissions")).assertIsSelected()
         compose.onNodeWithTag(AgentControlTags.mode("default")).assertTextContains(strings.commonDefault)
@@ -1366,6 +1368,18 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-pane-close").performClick()
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("unsent")
         list.performTouchInput {
+            // Both axes cross slop on the very first frame on a busy phone.
+            val start = Offset(width * .8f, height * .43f)
+            down(start)
+            moveTo(start + Offset(-3.2f * slop, 1.2f * slop))
+            moveTo(Offset(width * .41f, height * .48f))
+            advanceEventTime(120)
+            up()
+        }
+        panel.assertIsDisplayed()
+        drawer.assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-close").performClick()
+        list.performTouchInput {
             val start = Offset(width * .18f, height * .43f)
             down(start)
             moveTo(start + Offset(1.1f * slop, -.8f * slop))
@@ -1381,8 +1395,10 @@ class AgentScreenTest {
         val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", code, "", seq = 1)))
         state = AgentUiState(chat = chat(log))
         var allowNavigation by mutableStateOf(true)
+        var codeSlop = 0f
         compose.setContent {
             DshTheme(darkTheme = false) {
+                codeSlop = LocalViewConfiguration.current.touchSlop
                 AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
                     sessionNavigation = allowNavigation,
                     quickLinks = listOf(AgentQuickLink("settings", "Settings", 0xe003) { events += "settings" })))
@@ -1395,6 +1411,16 @@ class AgentScreenTest {
         }
         val horizontal = codePan.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
         compose.runOnIdle { assertTrue(horizontal.value() > 0f) }
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        val beforePan = compose.runOnIdle { horizontal.value() }
+        codePan.performTouchInput {
+            val start = Offset(width * .8f, height * .25f)
+            down(start)
+            moveTo(start + Offset(-3.2f * codeSlop, 1.2f * codeSlop))
+            moveTo(Offset(width * .25f, height * .65f))
+            up()
+        }
+        compose.runOnIdle { assertTrue(horizontal.value() > beforePan) }
         compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
         compose.onNodeWithTag("chat-title-pill").performClick()
         compose.onNodeWithTag("agent-pane-history").assertIsDisplayed()
