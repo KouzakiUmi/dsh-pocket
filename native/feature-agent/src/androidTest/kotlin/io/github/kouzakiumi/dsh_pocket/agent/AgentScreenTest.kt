@@ -68,6 +68,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyStateSpec
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeroStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexCopyExplain
