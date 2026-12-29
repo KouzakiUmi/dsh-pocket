@@ -115,6 +115,7 @@ private class AgentBinding(
 
     fun close() {
         scope.cancel()
+        controller.localDrafts.close()
         // Outlives the view model so the Host observers are released.
         CoroutineScope(Dispatchers.Default).launch { channel.close() }
     }
@@ -237,7 +238,7 @@ fun AgentRoute(
     val controller = model.bind(carrier, strings.locale.tag, onLocalDismiss != null &&
         (initialSessionKey != null || onLocalCreated != null || model.member != null))
     key(controller) {
-        if (drafts != null) controller.outbox = drafts.outbox
+        controller.composerDrafts = drafts ?: controller.localDrafts
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
@@ -465,7 +466,7 @@ fun AgentRoute(
                         }, back = { back(); controller.loadList(null, refresh = true) })
                     }, onSignIn = { backend ->
                         if (ownsRow(backend, welcome = true)) model.signIn = backend.id
-                    }), drafts = drafts)
+                    }))
         }
     }
 }
@@ -531,6 +532,7 @@ internal fun AgentController.actions(
         interruptAndSend(turn, message, images, files) { current() && state.value.chat?.backendId?.let(enabled) == true }
     },
     ownsRequest = { current() && activity.ownsRequest(it) },
+    composerDrafts = composerDrafts,
     ownsComposer = { shown -> current() && enabled(shown.backendId) && activity.ownsComposer(shown) },
     onStop = this::stop,
     onRespond = this::respond,

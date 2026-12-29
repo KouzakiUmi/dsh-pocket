@@ -516,6 +516,11 @@ class AgentActivityScreenTest {
         click(ChatComposerTags.Primary)
         assertEquals("> passage\n\nclarify", calls("submit").single().getValue("input").jsonObject.text("text"))
         assertEquals(0, calls("question").size)
+        compose.runOnIdle {
+            val accepted = checkNotNull(host.controller.state.value.chat?.acceptedDraft)
+            assertEquals("clarify", accepted.text)
+            assertEquals("passage", accepted.quote)
+        }
         node(ChatComposerTags.Quote).assertDoesNotExist()
     }
 

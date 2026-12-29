@@ -1346,7 +1346,7 @@ class AgentScreenTest {
         useChatWindow()
         val drafts = AgentDrafts()
         val controller = host.controller
-        controller.outbox = drafts.outbox
+        controller.composerDrafts = drafts
         val receipt = CompletableDeferred<String>()
         host.replies["submit"] = { receipt.await() }
         compose.setContent {
@@ -1367,6 +1367,11 @@ class AgentScreenTest {
         field.performTextInput("send once")
         compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
         compose.runOnIdle { assertTrue(host.controller.state.value.chat!!.sending) }
+        // ScrollToIndex alone bypasses the user's drag (including IME dismissal and
+        // cancelling follow-on-acceptance). Start reading with a real list gesture.
+        compose.onNodeWithTag("chat_timeline").performTouchInput {
+            swipe(Offset(width * .52f, height * .26f), Offset(width * .52f, height * .76f), durationMillis = 350L)
+        }
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
         compose.onNodeWithText("line 1").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
@@ -1384,7 +1389,17 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("queue this")
         compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
-        compose.runOnIdle { receipt.complete("""{"accepted":true,"queued":true}""") }
+        compose.runOnIdle {
+            assertTrue(host.controller.state.value.chat!!.sending)
+            val submitted = host.requests.single { it.first == "submit" }.second.getValue("input").jsonObject
+            assertEquals("queue this", submitted.getValue("text").jsonPrimitive.content)
+            receipt.complete("""{"accepted":true,"queued":true}""")
+        }
+        compose.waitUntil(5_000) {
+            val chat = host.controller.state.value.chat!!
+            chat.acceptedCount == 1 && !chat.sending &&
+                compose.onAllNodes(hasTestTag(ChatComposerTags.Field) and hasText("")).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
         compose.onNodeWithText("line 40").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()

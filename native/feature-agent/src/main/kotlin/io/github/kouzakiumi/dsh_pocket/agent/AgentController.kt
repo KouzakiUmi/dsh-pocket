@@ -246,7 +246,11 @@ class AgentController(
     private var commandGrant = 0L
     private var retiredCommandChat: Int? = null
     internal var sessionSnapshots: AgentSessionSnapshotStore? = null
-    internal var outbox = AgentOutbox()
+    // A standalone route has no login-level store. Its editor and sender still need
+    // one original (unquoted) draft and one outbox across recomposition and rotation.
+    internal val localDrafts = AgentDrafts()
+    internal var composerDrafts = localDrafts
+    internal val outbox get() = composerDrafts.outbox
     internal var modeDefaults: AgentModeDefaults? = null
         set(value) {
             if (field === value) return

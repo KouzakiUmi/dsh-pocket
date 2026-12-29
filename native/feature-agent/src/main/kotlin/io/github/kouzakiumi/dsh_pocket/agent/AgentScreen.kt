@@ -189,6 +189,7 @@ data class AgentScreenActions(
     val checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
     val onSignIn: ((AgentBackendInfo) -> Unit)? = null,
     val ownsComposer: (AgentChat) -> Boolean = { true },
+    val composerDrafts: AgentDrafts? = null,
     val channelPicker: AgentChannelPicker? = null,
     val onRestart: ((AgentChat, List<AgentLiveSession>, String) -> Unit)? = null,
     val keyPage: (@Composable (String, () -> Boolean, () -> Unit) -> Unit)? = null,
@@ -242,7 +243,7 @@ object AgentTags {
 @Composable
 fun AgentScreen(
     state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier,
-    drafts: AgentDrafts? = null,
+    drafts: AgentDrafts? = actions.composerDrafts,
 ) {
     val chat = state.chat
     val history = state.history
