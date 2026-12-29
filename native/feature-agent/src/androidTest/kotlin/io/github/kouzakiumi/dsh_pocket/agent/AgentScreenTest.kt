@@ -1,7 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldState
@@ -38,7 +41,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -129,7 +132,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class AgentScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val strings = L10n.of(L10nLocale.Zh)
     private val host = AgentTestHost()
@@ -1329,7 +1332,18 @@ class AgentScreenTest {
         assertEquals(emptyList<String>(), recorded())
     }
 
+    // Match NativeMainActivity and its manifest. On Android 11 the default test window
+    // pans the entire conversation above the keyboard, including its title and first rows.
+    @Suppress("DEPRECATION")
+    private fun useChatWindow() {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            activity.enableEdgeToEdge()
+        }
+    }
+
     private fun delayAgentReceipt(): CompletableDeferred<String> {
+        useChatWindow()
         val drafts = AgentDrafts()
         val controller = host.controller
         controller.outbox = drafts.outbox
@@ -1354,6 +1368,7 @@ class AgentScreenTest {
         compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
         compose.runOnIdle { assertTrue(host.controller.state.value.chat!!.sending) }
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        compose.onNodeWithText("line 1").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.runOnIdle { receipt.complete("""{"accepted":true}""") }
         field.assertTextContains("")
@@ -1398,6 +1413,7 @@ class AgentScreenTest {
     }
 
     @Test fun receiptForAnEditedAgentDraftDoesNotMoveTheReader() {
+        useChatWindow()
         val log = AgentTimelineSnapshot(items = (1..40).map { UserChatItem(seq = it, time = 0,
             text = "line $it", images = emptyList(), files = emptyList()) })
         show(AgentUiState(chat = chat(log)))
@@ -1407,6 +1423,8 @@ class AgentScreenTest {
         field.performTextInput("first")
         compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
         field.performTextReplacement("next")
+        compose.onNodeWithText("line 1").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1)) }
         field.assertTextContains("next")
         compose.onNodeWithText("line 1").assertIsDisplayed()
