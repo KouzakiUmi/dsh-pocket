@@ -283,6 +283,82 @@ class PluginControlsComposeTest {
         compose.onNodeWithText("Step Plan").assertHasNoClickAction()
     }
 
+    @Test fun unifiedRouterQuotaNavigatesLiveDataAndPostsTheSelectedProviderInTheCurrentSession() {
+        fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+        val pkg = "dsh-unified-router"
+        val panes = conversationPluginsFrom(listOf(PluginBundle(pkg, enabled = true, installed = true)), null,
+            json("""{"v":1,"plugins":[{"pkg":"$pkg","title":"Unified Router","contributes":{"panels":[
+                {"id":"quota","title":"统一额度","icon":"wallet","placement":["chat.panel","session.tab","features"],
+                "ready":true,"live":true}]}}]}"""), "zh")
+        val panel = panes.panels.single()
+        assertEquals(panel, panes.detail().panels.single())
+        assertEquals("wallet", panel.icon)
+        val overview = json("""{"providerLabel":"全部渠道","summary":"1 个渠道有读数","tone":"info","caption":"概览",
+            "body":[{"type":"text","text":"最早更新 11:42","tone":"muted"},{"type":"list","items":[
+                {"title":"Raccoon","trailing":"59,103","tone":"good","subtitle":"Pro",
+                "action":{"id":"channel","args":{"provider":"raccoon"}}}]}],
+            "actions":[{"label":"重读快照","icon":"refresh","action":"refresh"},{"label":"复制摘要","icon":"copy","action":"copy"}]}""")
+        val doc = panel.document(json("""{"v":1,"pkg":"$pkg","id":"quota","live":true,"rev":"a","data":$overview,
+            "view":{"type":"stack","children":[
+                {"type":"metric","label":{"$":"data.providerLabel"},"value":{"$":"data.summary"},
+                    "caption":{"$":"data.caption"},"tone":{"$":"data.tone"}},
+                {"type":"stack","children":{"$":"data.body"}},
+                {"type":"actions","items":{"$":"data.actions"}}]}}"""))
+        val scope = pluginScope("main-session".takeIf { panel.sessionScoped })
+        val sub = PluginSubscription("q", panel.pkg, panel.id, scope, doc.data, doc.rev)
+        val tree = pluginTree(doc.view, strings)
+        val sent = mutableListOf<JsonObject>()
+        lateinit var drafts: PluginDrafts
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ConversationPluginContent(panes, strings, null, {}, {}, {}) { selected ->
+                    val jobs = rememberCoroutineScope()
+                    drafts = remember {
+                        PluginDrafts(doc.data, strings, jobs) { action, gesture ->
+                            sent.add(PluginInvocation(selected.pkg, selected.id, "panel", scope, "zh", action.id,
+                                action.args, gesture = gesture != null).body())
+                        }
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState())) { PluginControl(tree, drafts) }
+                }
+            }
+        }
+        compose.onNodeWithText("1 个渠道有读数").assertIsDisplayed()
+        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction().performClick()
+        compose.runOnIdle {
+            val request = sent.single()
+            assertEquals("main-session", request.nested("scope").field("sessionId"))
+            assertEquals(sub.subscribe().nested("scope"), request.nested("scope"))
+            assertEquals("channel", request.field("action"))
+            assertEquals(json("""{"provider":"raccoon"}"""), request.nested("value"))
+            assertTrue(request.flag("userGesture"))
+            val patch = json("""{"t":"patch","sub":"q","base":"a","rev":"b","merge":{
+                "providerLabel":"Raccoon","summary":"80.9%","caption":"Pro","tone":"good",
+                "body":[{"type":"keyValue","items":[["剩余","59,103"],["方案","Pro"]]}],
+                "actions":[{"label":"全部渠道","icon":"list","action":"overview"},
+                    {"label":"跟随当前模型","icon":"model","action":"follow"},
+                    {"label":"重读快照","icon":"refresh","action":"refresh"},
+                    {"label":"复制摘要","icon":"copy","action":"copy"}]}}""")
+            assertEquals(PluginSubscription.Update.Data, sub.receive(patch))
+            drafts.receive(sub.data)
+        }
+        compose.onNodeWithText("80.9%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("剩余").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("59,103").assertIsDisplayed()
+        compose.onNodeWithText("最早更新 11:42").assertDoesNotExist()
+        for (label in listOf("重读快照", "复制摘要", "跟随当前模型", "全部渠道")) {
+            compose.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf("channel", "refresh", "copy", "follow", "overview"), sent.map { it.field("action") })
+            assertEquals(PluginSubscription.Update.Data,
+                sub.receive(json("""{"t":"data","sub":"q","rev":"c","data":$overview}""")))
+            drafts.receive(sub.data)
+        }
+        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("跟随当前模型").assertDoesNotExist()
+    }
+
     @Test fun dynamicBoundStackChildrenSwitchBetweenDetailMetricsAndChannelList() {
         val view = Json.parseToJsonElement("""{"type":"stack","children":{"$":"data.body"}}""").jsonObject
         val detail = Json.parseToJsonElement("""{

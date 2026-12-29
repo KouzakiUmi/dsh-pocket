@@ -40,17 +40,21 @@ import kotlinx.coroutines.isActive
 
 internal data class PaneScope(
     val owner: PresetOwnerKey, val session: String, val locale: String, val local: Boolean, val preferenceHost: String?,
-    val version: String?,
-)
+    val version: String?, val backend: String? = null,
+) {
+    fun target(panel: ConversationPanelEntry) = pluginScope(session.takeIf { panel.sessionScoped }, backend = backend)
+    fun target(message: String? = null, turn: String? = null) = pluginScope(session, message, turn, backend)
+}
 
 @Composable
 internal fun paneScope(
     carrier: DshCarrier, sessionId: String, locale: String, local: Boolean, preferenceHost: String?,
+    backend: String? = null,
 ): PaneScope {
     val context = LocalContext.current
     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     return PaneScope(PresetOwnerKey(carrier), sessionId, locale, local,
-        preferenceHost ?: if (local) "local:local" else null, version)
+        preferenceHost ?: if (local) "local:local" else null, version, backend?.takeIf { it.isNotEmpty() })
 }
 
 internal class VisibleConversationPlugins(val scope: PaneScope, val panes: ConversationPlugins, val live: () -> Boolean) {
@@ -87,7 +91,7 @@ internal fun loadPanes(
                         }
                     }
                     host.verify()
-                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, host::live)
+                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, scope.backend, host::live)
                     all.copy(
                         panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
                         pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
@@ -140,10 +144,11 @@ fun hasSessionPlugins(
     safeMode: Boolean,
     preferenceHost: String?,
     strings: L10n? = null,
+    backend: String? = null,
 ): Boolean {
-    if (sessionId.isBlank() || safeMode || web == null || !current()) return false
+    if (!validPluginSession(sessionId, backend) || safeMode || web == null || !current()) return false
     val locale = strings?.locale?.tag ?: LocalConfiguration.current.locales[0].toLanguageTag()
-    val scope = paneScope(carrier, sessionId, locale, local, preferenceHost)
+    val scope = paneScope(carrier, sessionId, locale, local, preferenceHost, backend)
     return key(scope, web) {
         val host = rememberPaneHost(carrier, current)
         val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
@@ -169,14 +174,15 @@ fun ConversationPluginsPane(
     preferenceHost: String? = if (local) "local:local" else null,
     detail: Boolean = false,
     extensions: ConversationExtensions? = LocalConversationExtensions.current,
+    backend: String? = null,
 ) {
     if (!current()) return
-    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost)
+    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost, backend)
     key(scope, web, safeMode, detail) {
         val host = rememberPaneHost(carrier, current)
         val settings = { if (host.live()) onPlugins() }
         Box(modifier.fillMaxSize()) {
-            if (safeMode || web == null || sessionId.isBlank()) {
+            if (safeMode || web == null || !validPluginSession(sessionId, backend)) {
                 NoConversationPlugins(strings, settings)
                 return@Box
             }
@@ -493,7 +499,7 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
-                    val target = pluginScope(scope.session.takeIf { panel.sessionScoped })
+                    val target = scope.target(panel)
                     val drafts = remember {
                         val assets = runtime.web.pluginAssets(scope.local, panel.pkg) { jobs.isActive && runtime.host.live() }
                         PluginDrafts(content.first.data, s, jobs, assets, state) { action, gesture ->

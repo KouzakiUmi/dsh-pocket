@@ -23,13 +23,23 @@ internal fun pluginCapabilityEvent(
     }
 }
 
+/** The first pass can mark gated contributions unready until the platform capabilities are known. */
+internal fun JsonObject.hasPluginTarget(backend: String?): Boolean {
+    val contributions = nested("contributes")
+    val entries = (extensionSurfaces + listOf("panels", TURN_NOTE)).flatMap { contributions.rows(it) }
+    return if (entries.isEmpty()) backend.isNullOrEmpty() || backend == "dsh"
+        else entries.any { it.supportsPluginBackend(backend) }
+}
+
 /** Discover on a v1.1 request first. A plugin must declare media before we even probe a microphone. */
 internal fun pluginFeatures(
     native: JsonObject?, enabled: Set<String>, platform: PluginWebViews? = PluginWebHost.views,
+    backend: String? = null,
 ): Set<String> = buildSet {
     if (native == null || platform == null || native["v"].presetNumber() != 1L) return@buildSet
     val declarations = native.rows("plugins").filter {
-        it.field("pkg") in enabled && (it.field("state") ?: "ok") == "ok" && it["native"].presetFlag() != false
+        it.field("pkg") in enabled && (it.field("state") ?: "ok") == "ok" &&
+            it["native"].presetFlag() != false && it.hasPluginTarget(backend)
     }.flatMap { plugin -> (plugin["capabilities"] as? JsonArray).orEmpty().mapNotNull { it.presetString() } }
     if ("files" in declarations && platform.pluginFileBudget != null) add("files")
     if (declarations.none { it in setOf("micro", "overlay", "voice", "audio") }) return@buildSet

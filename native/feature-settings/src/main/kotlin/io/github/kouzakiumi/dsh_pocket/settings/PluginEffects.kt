@@ -24,7 +24,7 @@ internal fun JsonObject.supportsPluginRequirements(features: Set<String>): Boole
 }
 
 internal fun pluginActions(
-    pkg: String, source: String, plugin: JsonObject, features: Set<String>, bundleIcon: String?,
+    pkg: String, source: String, plugin: JsonObject, features: Set<String>, bundleIcon: String?, backend: String? = null,
 ): List<PluginActionSpec> = buildList {
     val wants = (plugin["wants"] as? JsonArray).orEmpty().mapNotNull { it.presetString() }.toSet()
     val pluginIcon = plugin.field("icon")?.takeIf { pluginGlyph(it) != null }
@@ -42,7 +42,7 @@ internal fun pluginActions(
             else -> 12
         }
         val items = plugin.nested("contributes").rows(surface).filter {
-            it["ready"].presetFlag() != false && it.supportsPluginRequirements(features)
+            it["ready"].presetFlag() != false && it.supportsPluginBackend(backend) && it.supportsPluginRequirements(features)
         }.distinctBy { it.field("id") }.take(if (strip) 1 else 2)
         for (item in items) {
             val id = item.field("id")?.takeIf(pluginActionName::matches) ?: continue

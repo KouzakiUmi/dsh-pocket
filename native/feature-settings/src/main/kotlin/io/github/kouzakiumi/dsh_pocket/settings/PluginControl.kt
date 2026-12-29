@@ -221,7 +221,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             )
         }
         "list" -> {
-            val entries = array("items").filterIsInstance<JsonObject>().take(50)
+            val entries = drafts.pluginEntries(raw["items"], 50)
             if (entries.isEmpty()) return
             val well = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
             val tertiary = DshThemeTokens.colors.textTertiary
@@ -301,7 +301,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
         "actions", "emptyState" -> {
             val items = if (node.type == "emptyState") {
                 listOfNotNull(drafts.resolve(raw["action"]) as? JsonObject)
-            } else array("items").filterIsInstance<JsonObject>().take(4)
+            } else drafts.pluginEntries(raw["items"], 4)
             if (node.type == "actions" && (drafts.readOnly || items.isEmpty())) return
             Column(Modifier.fillMaxWidth()) {
                 if (node.type == "emptyState") {

@@ -105,7 +105,7 @@ class ConversationExtensions internal constructor(
             DisposableEffect(feed, lifecycle) {
                 if (++feed.readers == 1) feed.job = jobs.launch {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                        runtime.stream.watch(feed.pkg, feed.id, pluginScope(runtime.scope.session), runtime.host::live,
+                        runtime.stream.watch(feed.pkg, feed.id, runtime.scope.target(), runtime.host::live,
                             onData = { feed.data = it }, onStale = { ended -> if (ended) feed.data = null })
                     }
                 }
@@ -130,7 +130,7 @@ class ConversationExtensions internal constructor(
         for (strip in strips) {
             if (strip.live) LaunchedEffect(this, lifecycle, strip.key) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    runtime.stream.watch(strip.pkg, strip.id, pluginScope(runtime.scope.session), runtime.host::live,
+                    runtime.stream.watch(strip.pkg, strip.id, runtime.scope.target(), runtime.host::live,
                         onData = { data -> lines[strip.key] = pluginStripLine(strip, data) },
                         onStale = { ended -> if (ended) lines.remove(strip.key) },
                         onChanged = refresh)
@@ -174,9 +174,10 @@ fun rememberConversationExtensions(
     carrier: DshCarrier, sessionId: String?, strings: L10n, current: () -> Boolean,
     local: Boolean, web: PluginWebHost?, safeMode: Boolean, preferenceHost: String?,
     onInsert: (String) -> Unit, onCommand: (String) -> Unit, onOpenPage: (String) -> Unit,
+    backend: String? = null,
 ): ConversationExtensions? {
-    if (safeMode || web == null || sessionId?.isBlank() == true || !current()) return null
-    val scope = paneScope(carrier, sessionId.orEmpty(), strings.locale.tag, local, preferenceHost)
+    if (safeMode || web == null || !validPluginSession(sessionId, backend) || !current()) return null
+    val scope = paneScope(carrier, sessionId.orEmpty(), strings.locale.tag, local, preferenceHost, backend)
     return key(scope, web) {
         val host = rememberPaneHost(carrier, current)
         var revision by remember { mutableIntStateOf(0) }

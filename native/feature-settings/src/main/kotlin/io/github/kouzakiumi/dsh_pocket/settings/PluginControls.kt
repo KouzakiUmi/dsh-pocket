@@ -90,6 +90,25 @@ internal fun pluginTree(view: JsonObject, s: L10n, toolCard: Boolean = false): C
 
 private class PluginTreeState(var budget: Int, var inputs: Int = 0)
 
+/** Resolve a collection or the individual entries of a literal array exactly once. A live
+ * data.body may contain list actions, but cannot expand itself through another data.body. */
+internal fun PluginDrafts.pluginEntries(field: JsonElement?, limit: Int): List<JsonObject> {
+    val array = resolve(field) as? JsonArray ?: return emptyList()
+    var remaining = 4096
+    fun literal(value: JsonElement, depth: Int): Boolean {
+        if (depth > 16 || --remaining < 0) return false
+        return when (value) {
+            is JsonObject -> !(value.size == 1 && "$" in value) && value.values.all { literal(it, depth + 1) }
+            is JsonArray -> value.all { literal(it, depth + 1) }
+            else -> true
+        }
+    }
+    return array.take(limit).mapNotNull { entry ->
+        val child = if (field is JsonArray) resolve(entry) else entry
+        (child as? JsonObject)?.takeIf { field is JsonArray && child === entry || literal(it, 0) }
+    }
+}
+
 internal fun pluginDynamicChildren(parent: ControlNode, drafts: PluginDrafts): List<ControlNode> {
     val raw = parent.raw
     val sections = parent.type in setOf("tabs", "timeline", "accordion", "carousel")
@@ -97,18 +116,13 @@ internal fun pluginDynamicChildren(parent: ControlNode, drafts: PluginDrafts): L
     val field = raw[key] ?: return parent.children
     val bound = field is JsonObject || (field is JsonArray && field.any { it is JsonObject && it.size == 1 && "$" in it })
     if (!bound) return parent.children
-    val resolved = when (val value = drafts.resolve(field)) {
-        is JsonArray -> value.mapNotNull { entry ->
-            (drafts.resolve(entry) as? JsonObject)?.takeUnless { it["type"] is JsonObject }
-        }
-        else -> emptyList()
-    }
     val limit = if (sections) (if (parent.type == "timeline") 24 else 8) else 32
     val depth = parent.path.count { it == '.' } + 1
     if (depth >= 8) return emptyList()
     val state = PluginTreeState(budget = 64)
     val bindings = mutableSetOf<String>()
-    return resolved.take(limit).mapIndexedNotNull { index, child ->
+    return drafts.pluginEntries(field, limit).mapIndexedNotNull { index, child ->
+        if (child["type"] is JsonObject) return@mapIndexedNotNull null
         runCatching {
             buildPluginNode(
                 child,

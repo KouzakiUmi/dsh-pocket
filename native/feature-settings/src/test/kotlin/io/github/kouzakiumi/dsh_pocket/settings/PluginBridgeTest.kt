@@ -206,6 +206,9 @@ class PluginBridgeTest {
             val disabled = json("""{"v":1,"plugins":[{"pkg":"other","capabilities":["voice"]},
                 {"pkg":"tools","capabilities":["micro"],"native":false}]}""")
             assertTrue(pluginFeatures(disabled, setOf("tools")).isEmpty())
+            val dshOnly = json("""{"v":1,"plugins":[{"pkg":"tools","capabilities":["audio"],
+                "contributes":{"panels":[{"id":"quota","placement":["chat.panel"]}]}}]}""")
+            assertTrue(pluginFeatures(dshOnly, setOf("tools"), backend = "codex").isEmpty())
             assertEquals(0, probes)
             MockWebServer().use { server ->
                 server.start()
@@ -330,6 +333,30 @@ class PluginBridgeTest {
         "@acme/meter", "usage", "panel", pluginScope(null), "zh", "save",
         json("""{"values":{"data.name":"me"}}"""), gesture = true,
     )
+
+    @Test fun scopedViewsSubscriptionsAndInvocationsUseTheSameBoundedTarget() {
+        val scope = pluginScope("session", "message", "turn", "acp:agy", callId = "call", path = "dir/a.txt",
+            artifactId = "artifact", hunk = "line", cwd = "/work")
+        val expected = json("""{"sessionId":"session","messageId":"message","turnId":"turn","backend":"acp:agy",
+            "callId":"call","path":"dir/a.txt","artifactId":"artifact","hunk":"line","cwd":"/work"}""")
+        assertEquals(expected, scope)
+        val query = panelQuery("en", scope)
+        for ((key, value) in expected) assertEquals(value.presetString(), query[key])
+        assertEquals(scope, action.copy(scope = scope).body().nested("scope"))
+        assertEquals(scope, PluginSubscription("1", action.pkg, action.id, scope).subscribe().nested("scope"))
+        assertFalse(validPluginSession("a".repeat(257), "dsh"))
+        assertFalse(validPluginSession("s", "acp:any\nthing"))
+        assertTrue(validPluginSession("a".repeat(256), "acp:agy"))
+        assertTrue(runCatching { pluginScope("s", hunk = "a".repeat(65)) }.isFailure)
+        assertTrue(runCatching { pluginScope("s", path = "a".repeat(513)) }.isFailure)
+        for (bad in listOf("""{"backend":"*"}""", """{"sessionId":1}""", """{"sessionId":""}""",
+            """{"backend":"Codex"}""", """{"features":"audio"}""")) {
+            val invalid = json(bad)
+            assertTrue(runCatching { panelQuery("en", invalid) }.isFailure)
+            assertTrue(runCatching { action.copy(scope = invalid).body() }.isFailure)
+            assertTrue(runCatching { PluginSubscription("1", action.pkg, action.id, invalid).subscribe() }.isFailure)
+        }
+    }
 
     @Test fun globalPanelHasNoSessionAndNoAccessToOtherContexts() {
         assertTrue(action.body().nested("scope").isEmpty())

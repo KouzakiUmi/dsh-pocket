@@ -59,6 +59,26 @@ class PluginControlsTest {
         assertTrue("options" in pluginComponents.split(","))
     }
 
+    @Test fun boundCollectionsNeverExpandThemselvesOrReinterpretActions(): Unit = runBlocking {
+        val data = json("""{"body":[
+                {"type":"stack","children":{"$":"data.body"}},
+                {"type":"list","items":[{"title":"Quota","action":{"id":"channel","args":{"provider":"raccoon"}}}]},
+                {"$":"data.ref"}
+            ],"ref":{"type":"text","text":"safe"},
+            "actions":[{"label":"Copy","action":"copy"},{"label":"Rebind","action":{"$":"data.action"}}],
+            "action":"other"}""")
+        val drafts = PluginDrafts(data, s, this) { _, _ -> error("unexpected") }
+        val body = pluginTree(json("""{"type":"stack","children":{"$":"data.body"}}"""), s)
+        assertEquals("list", pluginDynamicChildren(body, drafts).single().type)
+        val actions = json("""{"$":"data.actions"}""")
+        assertEquals("copy", drafts.pluginEntries(actions, 4).single().field("action"))
+        val explicit = pluginTree(json("""{"type":"stack","children":[
+            {"$":"data.ref"},{"type":"text","text":{"$":"data.action"}}]}"""), s)
+        val entries = pluginDynamicChildren(explicit, drafts)
+        assertEquals("safe", entries.first().raw.field("text"))
+        assertEquals("other", drafts.resolve(entries.last().raw["text"]).presetString())
+    }
+
     @Test fun optionsKeepTheFullContractLimit() {
         val choices = JsonArray((1..25).map {
             JsonObject(mapOf("label" to JsonPrimitive("Item $it"), "value" to JsonPrimitive("$it")))
