@@ -13,10 +13,12 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -259,6 +261,7 @@ class NativeChatDeviceTest {
         refuseFirstDecision: Boolean = false,
         restore: RestoreHost? = null,
         agents: AgentPickerHost? = null,
+        childLineage: Boolean = false,
         exercise: (Int) -> Unit,
     ) {
         val app = compose.activity.application
@@ -451,7 +454,13 @@ class NativeChatDeviceTest {
                             .put(JSONObject().put("sessionId", "main").apply {
                                 models?.takeIf { it.staleList }?.let { put("projections", it.entry(live = false)) }
                             })
-                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
+                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent").apply {
+                                if (childLineage) put("parentSessionId", "main")
+                            })
+                            .apply {
+                                if (childLineage) put(JSONObject().put("sessionId", "unrelated")
+                                    .put("origin", "subagent").put("parentSessionId", "another-parent"))
+                            }
                             .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", !draftSent.get())) }
                             .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
                         "/api/\$events/result" -> {
@@ -1015,6 +1024,76 @@ class NativeChatDeviceTest {
         assertApprovalOff()
         assertEquals(1, logins.get())
     }
+
+    @Test fun swipingTheOverviewKeepsChildReceiptsInPlaceAndDisablesTheCoveredAction() =
+        withChatHost(1, childLineage = true) { port ->
+            signIn(port)
+            selectMain()
+            val follow = take(followStreams)
+            fun receipt(child: String, summary: String): String {
+                sendLogRecord(follow, "user/message", JSONObject().put("id", "notice-$child").put("role", "user")
+                    .put("source", JSONObject().put("kind", "subagent-settled").put("form", "notice")
+                        .put("senderSessionId", child).put("summary", summary))
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", summary))
+                        .put(JSONObject().put("type", "text").put("text", "Finished reviewing the workspace."))))
+                return "chat_item-n$followSeq"
+            }
+            val summary = "The reviewer finished checking the workspace and updated the deployment checklist for the next release."
+            val first = receipt("child", summary)
+            val next = receipt("unrelated", "A separate review finished.")
+            node("$first-recover").assertIsEnabled()
+            val following = node("$next-notice")
+            // Finish both incoming-row translations (30 ms stagger + 240 ms tween)
+            // on the Compose clock before recording absolute positions.
+            compose.mainClock.advanceTimeBy(300L)
+            compose.waitForIdle()
+            following.assertIsDisplayed()
+
+            // The slide deliberately clears accessibility semantics on the covered chat.
+            // Inspect its unmerged layout while the original pointer is still down.
+            fun raw(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            data class ReceiptLayout(
+                val notice: Rect, val body: Rect, val button: Rect, val following: Rect, val lineEnds: List<Int>,
+            )
+            fun layout(covered: Boolean): ReceiptLayout {
+                val button = raw("$first-recover")
+                if (covered) button.assertIsNotEnabled() else button.assertIsEnabled()
+                raw("$next-recover").assertDoesNotExist()
+                val body = compose.onNode(hasText(summary) and hasAnyAncestor(hasTestTag("$first-notice")),
+                    useUnmergedTree = true)
+                val results = mutableListOf<TextLayoutResult>()
+                body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                val text = results.single()
+                val ends = List(text.lineCount) { text.getLineEnd(it) }
+                assertEquals(summary.length, ends.last())
+                return ReceiptLayout(raw("$first-notice").fetchSemanticsNode().boundsInRoot,
+                    body.fetchSemanticsNode().boundsInRoot, button.fetchSemanticsNode().boundsInRoot,
+                    raw("$next-notice").fetchSemanticsNode().boundsInRoot, ends)
+            }
+            val before = layout(covered = false)
+            assertTrue("The receipt must wrap before dragging", before.lineEnds.size > 1)
+            val list = node("chat_timeline").fetchSemanticsNode().boundsInRoot
+            val start = Offset(list.left + list.width * .80f, list.top + list.height * .4f)
+            val screen = compose.onRoot()
+            screen.performTouchInput {
+                down(start)
+                moveTo(start - Offset(list.width * .20f, 0f), 100L)
+            }
+            compose.waitForIdle()
+            compose.onNodeWithTag("quick-panel").assertIsDisplayed()
+            assertEquals("While dragging", before, layout(covered = true))
+            screen.performTouchInput {
+                moveTo(start - Offset(list.width * .63f, 0f), 250L)
+                up()
+            }
+            node("panel-overview").assertIsSelected()
+            node("overview-subagent|child").assertExists()
+            raw("overview-subagent|unrelated").assertDoesNotExist()
+            assertEquals("With the overview open", before, layout(covered = true))
+            node("quick-panel").performTouchInput { swipeRight() }
+            compose.waitUntil(10_000) { gone("quick-panel") }
+            assertEquals("After dismissal", before, layout(covered = false))
+        }
 
     @Test fun mainChatUsesTheSameSwipeAndCloseGestureAsAgent() = withMainChat(1) {
         // Split the first swipe across real frames. Opening the sheet hides the
