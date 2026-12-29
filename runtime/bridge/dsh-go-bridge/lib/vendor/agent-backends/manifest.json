@@ -14,14 +14,15 @@
     "pocket-direct-codex-and-agy-oauth",
     "pocket-codex-quota",
     "pocket-codex-launch",
-    "pocket-codex-fork"
+    "pocket-codex-fork",
+    "pocket-cli-quota"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1204736,
-      "sha256": "2dd29f3136b6e388ae541a2f87df834276ee70f2e0e2a95ab0d35e6235ebf992"
+      "bytes": 1212798,
+      "sha256": "c14adbe70fa5f7465b03e0717c569a7b12195c46553d33cc514f0ae9552d7d83"
     }
   }
 }

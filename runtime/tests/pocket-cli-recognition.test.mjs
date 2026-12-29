@@ -669,14 +669,14 @@ for (const { name, Hub, installed, kiro } of mirrors) {
       assert.equal(installed(root), true, `${command} in ~/.local/bin`);
       rmSync(join(home, '.local', 'bin'), { recursive: true, force: true });
     }
-    const piOverride = makeExecutable(root, 'pi-override');
+    const piOverride = makeExecutable(root, process.platform === 'win32' ? 'pi-override.exe' : 'pi-override');
     process.env.PI_ACP_PI_COMMAND = piOverride;
     const piBin = join(root, 'pi-acp');
     process.env.PATH = piBin;
     assert.equal(installed(root), false, 'pi override alone lacks pi-acp');
-    makeExecutable(piBin, 'pi-acp');
+    const piCommand = makeExecutable(piBin, process.platform === 'win32' ? 'pi-acp.exe' : 'pi-acp');
     assert.equal(installed(root), true, 'pi-acp plus PI_ACP_PI_COMMAND is installed');
-    rmSync(join(piBin, 'pi-acp'), { force: true });
+    rmSync(piCommand, { force: true });
     assert.equal(installed(root), false);
   });
 

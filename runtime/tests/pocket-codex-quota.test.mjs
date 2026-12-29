@@ -15,15 +15,15 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
   const bundle = readFileSync(new URL('vendor/agent-backends/agent-backends.mjs', lib), 'utf8');
   const manifest = JSON.parse(readFileSync(new URL('vendor/agent-backends/manifest.json', lib), 'utf8'));
   function capability(hub, auth = { source: 'codex-login', route: { firstParty: true } }) {
-    const slice = (start, end) => {
-      const at = bundle.indexOf(start), to = bundle.indexOf(end, at);
+    const slice = (start, end, after = 0) => {
+      const at = bundle.indexOf(start, after), to = bundle.indexOf(end, at);
       assert.ok(at >= 0 && to > at);
       return bundle.slice(at, to);
     };
     const source = slice('var rec4 = ', 'var NOTIFY = ') +
       slice('function windowName(minutes)', '// ../../../../dshtui/wt-agent-backends/src/backends/codex/translate/question-reply.ts') +
       'let disposing = false, permanentlyLost = false, quotaRevision = 0;\n({' +
-      slice('accountQuota: {', 'native: {}') + 'changed() { quotaRevision++; }})';
+      slice('accountQuota: {', 'native: {}', bundle.indexOf('async function openCodexSession(')) + 'changed() { quotaRevision++; }})';
     return runInNewContext(source, { hub, deps: { auth } });
   }
   test(root + ': bundled quota uses official read-only endpoints and validates the session account', async () => {

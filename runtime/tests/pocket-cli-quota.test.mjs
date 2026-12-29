@@ -1,6 +1,8 @@
 // Offline fixtures. The two applications' real vendor code supplies the capability wiring.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { patchCliQuota, pocketAgyQuota, pocketClaudeQuota } from '../lib/pocket-cli-quota.mjs';
@@ -237,4 +239,56 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
     assert.deepEqual(plain(await cap.read()), { kind: 'unavailable' });
     assert.equal(runInNewContext(code, { ...context, backendId: 'acp:custom' }).accountQuota, undefined);
   });
+}
+
+for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
+  const lib = new URL('../' + root + '/lib/', import.meta.url);
+  const { AgentHub } = await import(new URL('agents/hub.js', lib));
+  const { createAgentCommands, runAgentCommand } = await import(new URL('agents/commands.js', lib));
+  for (const backendId of ['claude', 'acp:agy', 'acp:other']) {
+    test(root + ': live ' + backendId + ' quota is opt-in and cannot cross an account change', async t => {
+      const dataRoot = mkdtempSync(join(tmpdir(), 'cli-quota-'));
+      let count = 0;
+      const reading = Promise.withResolvers();
+      const started = Promise.withResolvers();
+      const snapshot = { kind: 'ok', buckets: [{ label: '#1', windows: [{ name: 'five_hour', utilization: .2 }] }] };
+      const backend = id => ({ id, open: async () => ({
+        ref: { backendId: id, sessionId: 's' }, cwd: dataRoot, status: 'idle',
+        subscribe: () => () => {}, history: async () => [], dispose: async () => {},
+        submit: () => assert.fail('quota must not submit'),
+        capabilities: { accountQuota: { async read() {
+          if (++count === 1) return snapshot;
+          started.resolve();
+          return reading.promise;
+        } } },
+      }) });
+      const host = new AgentHub({ dataRoot, load: async () => ({
+        ACP_PRESETS: ['agy', 'other'].map(key => ({ key, command: key, args: ['acp'] })),
+        useClaudeSdkModule() {}, claudeBackend: backend('claude'), codexBackend: backend('codex'),
+        createAcpBackend: spec => backend('acp:' + spec.key),
+      }) });
+      t.after(async () => { await host.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
+      const key = await host.start({ backendId, target: { kind: 'create', cwd: dataRoot } });
+      const commands = createAgentCommands(host);
+      const { instanceId, capabilities } = await host.view(key);
+      const query = () => runAgentCommand(commands, { op: 'account-quota', key, instanceId });
+      assert.equal(count, 0);
+      if (backendId === 'acp:other') {
+        assert.equal(capabilities.accountQuota, undefined);
+        assert.deepEqual((await query()).result, { kind: 'unsupported' });
+        assert.equal(count, 0);
+        return;
+      }
+      assert.equal(capabilities.accountQuota, true);
+      assert.deepEqual((await query()).result, snapshot);
+      const pending = query();
+      await started.promise;
+      // Even a failed key change can leave the previous account binding stale.
+      await host.useApiKey(backendId, 'missing').catch(() => {});
+      reading.resolve(snapshot);
+      assert.deepEqual((await pending).result, { kind: 'unavailable' });
+      assert.deepEqual((await host.view(key)).submissions, []);
+      assert.equal(count, 2);
+    });
+  }
 }

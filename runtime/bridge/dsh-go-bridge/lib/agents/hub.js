@@ -66,6 +66,7 @@ import { Node } from '../hive/node.js';
 export { AgentError };
 
 // What hosts tell each other is about sessions that end with this run.
+const QUOTA_BACKENDS = new Set(['codex', 'claude', 'acp:agy']);
 const NO_JOURNAL = { push() {}, flat: () => [] };
 // Feeds this host may relay for another node: hive presence, agent-to-agent talk, rooms, and
 // node messages; never another host's private session feeds (`s/...`).
@@ -1633,7 +1634,7 @@ export class AgentHub {
     if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
-      ...(live.backendId === 'codex' && typeof capabilities.accountQuota?.read === 'function' ? { accountQuota: true } : {}),
+      ...(QUOTA_BACKENDS.has(live.backendId) && typeof capabilities.accountQuota?.read === 'function' ? { accountQuota: true } : {}),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
@@ -2010,12 +2011,15 @@ export class AgentHub {
     const live = this.#require(key);
     if (instanceId !== live.instanceId) throw new AgentError('not-live', 'the session instance changed');
     const quota = live.session.capabilities.accountQuota;
-    if (live.backendId !== 'codex' || typeof quota?.read !== 'function') return { kind: 'unsupported' };
+    if (!QUOTA_BACKENDS.has(live.backendId) || typeof quota?.read !== 'function') return { kind: 'unsupported' };
     if (live.viaGateway || live.activeChannel) return { kind: 'api' };
+    const owner = this.#catalogOwner(live.backendId);
     let result;
     try { result = await quota.read(); }
     catch { result = { kind: 'unavailable' }; }
     if (this.#live.get(key) !== live || this.#disposed) throw new AgentError('not-live', 'the session instance changed');
+    if (!owner.current() || live.session.capabilities.accountQuota !== quota) return { kind: 'unavailable' };
+    if (live.viaGateway || live.activeChannel) return { kind: 'api' };
     return result;
   }
 

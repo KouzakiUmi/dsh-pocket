@@ -70,6 +70,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexCopyExplain
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexRouteMissing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlAccount
