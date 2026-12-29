@@ -63,6 +63,46 @@ class AgentOperationsTest {
         )
     }
 
+    @Test fun codexCopyKeepsOneSourceAcrossOfferAndCommitAndNeverReusesTheToken(): Unit = runBlocking {
+        val token = "531b4a0f-aebe-4033-bcc1-e73eff58ff58"
+        reply = { op ->
+            if (op == "codex-fork-offer") """{"token":"$token","providerLabel":"Office 2"}"""
+            else """{"sessionId":"s2","cwd":"/work"}"""
+        }
+        for (cwd in listOf("/work", "")) {
+            sent.clear()
+            val offer = operations.codexForkOffer("s1", cwd)
+            assertEquals("Office 2", offer.providerLabel)
+            assertFalse(offer.toString().contains(token))
+            assertEquals(CodexForkResult("s2", "/work"), operations.codexFork(offer))
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { operations.codexFork(offer) } }
+            val target = if (cwd.isEmpty()) """{"kind":"resume","sessionId":"s1"}"""
+                else """{"kind":"resume","sessionId":"s1","cwd":"/work"}"""
+            assertSent(
+                "codex-fork-offer" to """{"backend":"codex","target":$target}""",
+                "codex-fork" to """{"backend":"codex","target":$target,"token":"$token"}""",
+            )
+        }
+    }
+
+    @Test fun codexCopyRejectsMalformedOffersAndAmbiguousReceipts() {
+        val valid = """{"token":"531b4a0f-aebe-4033-bcc1-e73eff58ff58","providerLabel":"Office"}"""
+        for (unsafe in listOf(valid.replace("531b4a0f", "bad"), valid.replace("Office", "https://private"),
+                valid.replace("Office", "sk-test"), valid.replace("Office", "x".repeat(81)), "{}")) {
+            reply = { unsafe }
+            assertThrows(DshProtocolException::class.java) { runBlocking { operations.codexForkOffer("s1", "/work") } }
+        }
+        assertTrue(sent.all { it.op == "codex-fork-offer" })
+        for (bad in listOf("""{"sessionId":"s1","cwd":"/work"}""", """{"sessionId":"s2","cwd":"/other"}""",
+                """{"sessionId":"other/s1","cwd":"/work"}""", """{"sessionId":"s2"}""", "{}")) {
+            reply = { op -> if (op == "codex-fork-offer") valid else bad }
+            val offer = runBlocking { operations.codexForkOffer("s1", "/work") }
+            assertThrows(DshProtocolException::class.java) { runBlocking { operations.codexFork(offer) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { operations.codexFork(offer) } }
+        }
+        assertEquals(5, sent.count { it.op == "codex-fork" })
+    }
+
     @Test fun createResumeAndAttach(): Unit = runBlocking {
         reply = { attachment }
         val created = operations.create("codex")

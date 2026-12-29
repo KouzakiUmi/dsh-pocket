@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -30,6 +31,23 @@ data class AgentQuestionAnswer(val selected: List<String>, val custom: String? =
 
 /** The effective mode; [synthetic] means the Host auto-approves on the backend's behalf. */
 data class AgentModeChange(val mode: String, val synthetic: Boolean)
+
+/** A single-use grant for this exact source and Host. Never serialize it into chat or draft storage. */
+class CodexForkOffer internal constructor(
+    internal val owner: AgentOperations,
+    internal val target: JsonObject,
+    internal val token: String,
+    val providerLabel: String,
+) {
+    internal val consumed = AtomicBoolean()
+}
+
+data class CodexForkResult(val sessionId: String, val cwd: String)
+
+private val codexGrantId = Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+private val codexSessionId = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,511}")
+private val codexProviderLabel = Regex("""[\p{L}\p{N}][\p{L}\p{N} _()-]{0,79}""")
+private val sensitiveLabel = Regex("sk-|bearer|token|password|api[ _-]?key|secret|[a-z0-9_-]{24}", RegexOption.IGNORE_CASE)
 
 /**
  * Session operations of external agents, mirroring Dart `AgentChannel`. Each call sends its
@@ -98,6 +116,46 @@ class AgentOperations(private val channel: AgentChannel) {
         requireText(cwd, "cwd")
         requireText(instanceId, "instanceId")
         return open(backend, sessionId, cwd, lang, mode = null, retiredInstance = instanceId)
+    }
+
+    /** Ask which provider will receive a copy. This operation cannot create a thread. */
+    suspend fun codexForkOffer(sessionId: String, cwd: String?): CodexForkOffer {
+        require(codexSessionId.matches(sessionId))
+        require(cwd == null || cwd.length <= 4096 && cwd.none { it.isISOControl() })
+        val target = buildJsonObject {
+            put("kind", "resume")
+            put("sessionId", sessionId)
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        }
+        val reply = send("codex-fork-offer", 20.seconds) {
+            put("backend", "codex")
+            put("target", target)
+        }.agentObjectOrEmpty()
+        val token = reply.agentString("token")
+        val label = reply.agentString("providerLabel")
+        if (token == null || !codexGrantId.matches(token) || label == null || label.length > 80 ||
+            !codexProviderLabel.matches(label) || sensitiveLabel.containsMatchIn(label)) {
+            throw DshProtocolException("Invalid Codex copy offer")
+        }
+        return CodexForkOffer(this, target, token, label)
+    }
+
+    /** Only after explicit consent. A lost response must never cause a second fork. */
+    suspend fun codexFork(offer: CodexForkOffer): CodexForkResult {
+        require(offer.owner === this && offer.consumed.compareAndSet(false, true))
+        val reply = send("codex-fork") {
+            put("backend", "codex")
+            put("target", offer.target)
+            put("token", offer.token)
+        }.agentObjectOrEmpty()
+        val id = reply.agentString("sessionId")
+        val cwd = reply.agentString("cwd")
+        val sourceCwd = offer.target.agentString("cwd")
+        if (id == null || !codexSessionId.matches(id) || id == offer.target.agentString("sessionId") ||
+            cwd.isNullOrBlank() || cwd.length > 4096 || cwd.any { it.isISOControl() } || sourceCwd != null && sourceCwd != cwd) {
+            throw DshProtocolException("Invalid Codex copy result")
+        }
+        return CodexForkResult(id, cwd)
     }
 
     suspend fun attach(key: String, timeout: Duration = 90.seconds): AgentAttachment =

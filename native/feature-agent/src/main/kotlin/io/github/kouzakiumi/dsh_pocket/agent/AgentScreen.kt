@@ -214,6 +214,7 @@ data class AgentScreenActions(
     val hostLabel: String? = null,
     val inventoryActions: AgentInventoryActions? = null,
     val pluginPane: (@Composable () -> (@Composable () -> Unit)?)? = null,
+    val onCodexCopy: ((AgentChat, CodexCopyAction) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -397,6 +398,74 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
             }
             TextButton(onDismiss) { Text(strings.commonClose) }
         }
+    }
+}
+
+@Composable
+private fun CodexCopyBar(
+    chat: AgentChat, copy: CodexCopyState, strings: L10n, actions: AgentScreenActions, maxHeight: Dp,
+) {
+    val perform = actions.onCodexCopy?.takeIf { actions.sessionNavigation }
+    val message = when (copy.phase) {
+        CopyPhase.Expired -> strings.agentCodexCopyExpired
+        CopyPhase.Unknown -> strings.agentCodexCopyUnknown
+        CopyPhase.Failed -> strings.agentCodexCopyFailed
+        CopyPhase.Checking -> strings.agentCodexCopyChecking
+        CopyPhase.Copying -> strings.agentCodexCopyCreating
+        else -> strings.agentCodexRouteMissing
+    }
+    val style = DshThemeTokens.style
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("agent-codex-recovery"),
+        shape = style.cardShape(), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+            if (copy.busy) {
+                if (copy.phase != CopyPhase.Confirm) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(actions.onReconnect, Modifier.testTag(AgentActivityTags.Retry)) {
+                        Text(strings.commonRetry)
+                    }
+                    if (perform != null && copy.canRequest) {
+                        FilledTonalButton({ perform(chat, CodexCopyAction.Request) },
+                            Modifier.testTag("agent-codex-copy-request"), shape = style.cardShape()) {
+                            Text(strings.agentCodexCopy)
+                        }
+                    } else if (copy.phase == CopyPhase.Unknown && actions.sessionNavigation) {
+                        FilledTonalButton({ actions.onHistory(chat.backendId) },
+                            Modifier.testTag("agent-codex-copy-history"), shape = style.cardShape()) {
+                            Text(strings.agentBackendHistory)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val offer = copy.offer
+    if (perform != null && offer != null && copy.phase == CopyPhase.Confirm) {
+        val cancel = { perform(chat, CodexCopyAction.Cancel) }
+        AlertDialog(
+            onDismissRequest = cancel,
+            shape = style.groupShape(),
+            containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+            tonalElevation = 0.dp,
+            title = { Text(strings.agentCodexCopy) },
+            text = {
+                Text(strings.agentCodexCopyExplain(offer.providerLabel),
+                    Modifier.verticalScroll(rememberScrollState()).testTag("agent-codex-copy-explain"))
+            },
+            confirmButton = {
+                Button({ perform(chat, CodexCopyAction.Confirm) }, Modifier.testTag("agent-codex-copy-confirm"),
+                    shape = style.cardShape()) { Text(strings.agentCodexCopyCreate) }
+            },
+            dismissButton = {
+                TextButton(cancel, Modifier.testTag("agent-codex-copy-cancel")) { Text(strings.commonCancel) }
+            },
+        )
     }
 }
 
@@ -846,7 +915,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                     ) {
                         Text(chat.title?.takeIf { it.isNotBlank() } ?: strings.agentBackendHistoryTitle(backend),
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(strings.agentBackendHistoryFailed, style = MaterialTheme.typography.bodyMedium,
+                        if (chat.codexCopy == null) Text(strings.agentBackendHistoryFailed, style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         actions.onOpenDrawer?.let { open ->
                             TextButton(onClick = open) { Text(strings.agentBackendHistoryTitle(backend)) }
@@ -951,7 +1020,9 @@ private fun BoxWithConstraintsScope.ChatPage(
                         notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
                         else -> null
                     })
-                if (disconnected && notice !is AgentNotice.Failed) {
+                if (disconnected && chat.codexCopy != null) {
+                    CodexCopyBar(chat, chat.codexCopy, strings, actions, minOf(280.dp, available * 0.45f))
+                } else if (disconnected && notice !is AgentNotice.Failed) {
                     AgentReadError(if (failedHistory) strings.chatReadFailed else strings.agentBackendOffline, strings, actions.onReconnect)
                 }
                 if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)

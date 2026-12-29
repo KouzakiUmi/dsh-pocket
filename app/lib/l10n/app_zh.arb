@@ -1654,6 +1654,22 @@
   "channelPairValue": "值",
   "channelUsers": "启用到哪些 Agent",
   "channelUsersNote": "开着的 Agent 新对话走这条渠道；走网关时协议不同的 Agent 也能用。",
+  "agentCodexRouteMissing": "这个会话使用的是另一条模型线路。可切回原线路后重试。",
+  "agentCodexCopy": "用当前线路继续",
+  "agentCodexCopyExplain": "将使用「{provider}」创建副本。原会话和草稿会留在原处，不会自动发送消息。以后在副本里发送消息时，历史上下文可能会传给这条线路。",
+  "@agentCodexCopyExplain": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "agentCodexCopyCreate": "创建副本",
+  "agentCodexCopyChecking": "正在确认当前线路…",
+  "agentCodexCopyCreating": "正在创建副本…",
+  "agentCodexCopyFailed": "无法确认当前线路。请检查线路设置后再试。",
+  "agentCodexCopyExpired": "确认已失效。请重试打开原会话，再确认当前线路。",
+  "agentCodexCopyUnknown": "无法确定副本是否已创建。请先查看 Codex 历史会话，避免重复创建。",
   "agentSendSteer": "插话中",
   "agentQueued": "排队中",
   "agentCompactedTokens": "已压缩：{before} → {after} tokens",

@@ -883,6 +883,184 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    private val savedCodex = AgentSessionSummary("s1", "old", "/work")
+    private val copyOffer = """{"token":"531b4a0f-aebe-4033-bcc1-e73eff58ff58","providerLabel":"Office 2"}"""
+    private val copyReceipt = """{"sessionId":"s2","cwd":"/work"}"""
+    private fun codexAttachment(id: String = "s1") = inWork().replace("claude", "codex").replace("s1", id)
+    private fun mismatch(): Nothing = throw DshRemoteException("agent-backends/codex-provider-mismatch", "private details")
+
+    private fun openMismatch() {
+        replies["open"] = { mismatch() }
+        replies["preview"] = { """{"events":[${message("saved")}]}""" }
+        replies["codex-fork-offer"] = { copyOffer }
+        controller.resume(savedCodex, "codex")
+    }
+
+    @Test fun providerMismatchKeepsReadOnlyHistoryAndNormalRetryOnlyResumesTheSource() {
+        openMismatch()
+        val original = chat
+        assertEquals(CopyPhase.Missing, original.codexCopy?.phase)
+        assertEquals(AgentConnection.Disconnected, original.connection)
+        assertEquals(listOf("saved"), texts())
+        assertNull(controller.state.value.notice)
+        controller.send("draft")
+        replies["open"] = { codexAttachment() }
+        controller.retryCurrentSession()
+        assertEquals(original.draftKey, chat.draftKey)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertNull(chat.codexCopy)
+        assertEquals(sent.first().second, sent.last { it.first == "open" }.second)
+        assertEquals(0, ops("codex-fork-offer"))
+        assertEquals(0, ops("codex-fork"))
+        assertEquals(0, ops("submit"))
+
+        replies["open"] = { mismatch() }
+        controller.resume(savedCodex, "claude")
+        assertNull(chat.codexCopy)
+        replies["open"] = { throw DshRemoteException("agent-backends/resume-failed", "codex-provider-mismatch") }
+        controller.resume(savedCodex, "codex")
+        assertNull(chat.codexCopy)
+    }
+
+    @Test fun copyRequiresTheCurrentOfferAndOneExplicitConfirmationThenOpensOnlyTheNewId() {
+        openMismatch()
+        val original = chat
+        val perform = checkNotNull(controller.actions {}.onCodexCopy)
+        val offerReply = CompletableDeferred<String>()
+        replies["codex-fork-offer"] = { offerReply.await() }
+        perform(original, CodexCopyAction.Request)
+        perform(original, CodexCopyAction.Request)
+        perform(chat, CodexCopyAction.Confirm)
+        controller.reconnect()
+        assertEquals(1, ops("codex-fork-offer"))
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("codex-fork"))
+        offerReply.complete(copyOffer)
+        val cancelled = chat
+        assertEquals("Office 2", cancelled.codexCopy?.offer?.providerLabel)
+        perform(cancelled, CodexCopyAction.Cancel)
+        perform(chat, CodexCopyAction.Request)
+        perform(cancelled, CodexCopyAction.Confirm)
+        assertEquals(0, ops("codex-fork"))
+
+        val copyReply = CompletableDeferred<String>()
+        replies["codex-fork"] = { copyReply.await() }
+        val ready = chat
+        perform(ready, CodexCopyAction.Confirm)
+        perform(ready, CodexCopyAction.Confirm)
+        controller.retryCurrentSession()
+        assertEquals(1, ops("codex-fork"))
+        replies["open"] = { codexAttachment("s2") }
+        copyReply.complete(copyReceipt)
+        assertEquals("codex/s2", chat.key)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertTrue(chat.draftKey != original.draftKey)
+        assertTrue(chat.storageKey != original.storageKey)
+        assertEquals("", chat.initialDraft)
+        assertEquals(Json.parseToJsonElement("""{"kind":"resume","sessionId":"s2","cwd":"/work"}"""),
+            sent.last { it.first == "open" }.second["target"])
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun copyCannotCrossAHostRenewalOrLateNavigationEvenToAnotherVisitOfTheSameSession() {
+        fun grant() = AgentModeDefaults("ssh.office", { null }, { _, _ -> false }, Dispatchers.Unconfined, AgentCommandInventory())
+        controller.modeDefaults = grant()
+        openMismatch()
+        var current = false
+        val perform = checkNotNull(controller.actions(current = { current }) {}.onCodexCopy)
+        perform(chat, CodexCopyAction.Request)
+        assertEquals(0, ops("codex-fork-offer"))
+        current = true
+        perform(chat, CodexCopyAction.Request)
+        val prior = chat
+        controller.modeDefaults = grant()
+        perform(prior, CodexCopyAction.Confirm)
+        assertEquals(CopyPhase.Expired, chat.codexCopy?.phase)
+        assertEquals(0, ops("codex-fork"))
+        controller.retryCurrentSession()
+        val pending = CompletableDeferred<String>()
+        replies["codex-fork"] = { pending.await() }
+        perform(chat, CodexCopyAction.Request)
+        perform(chat, CodexCopyAction.Confirm)
+        openMismatch()
+        val latest = chat.id
+        pending.complete(copyReceipt)
+        assertEquals(latest, chat.id)
+        assertEquals("s1", chat.sessionId)
+        assertEquals(3, ops("open"))
+        assertEquals(1, ops("codex-fork"))
+    }
+
+    @Test fun unconfirmedCopiesMustBeCheckedInHistoryAndExpiredOffersNeedANewResume() {
+        val perform = checkNotNull(controller.actions {}.onCodexCopy)
+        for ((error, expected) in listOf(
+            DshTransportException("lost") to CopyPhase.Unknown,
+            DshRemoteException("agent-backends/codex-fork-failed", "private") to CopyPhase.Unknown,
+            DshRemoteException("agent-backends/codex-fork-expired", "expired") to CopyPhase.Expired,
+        )) {
+            openMismatch()
+            replies["codex-fork"] = { throw error }
+            perform(chat, CodexCopyAction.Request)
+            perform(chat, CodexCopyAction.Confirm)
+            assertEquals(expected, chat.codexCopy?.phase)
+            assertNull(controller.state.value.notice)
+            perform(chat, CodexCopyAction.Confirm)
+            perform(chat, CodexCopyAction.Request)
+            assertEquals("s1", chat.sessionId)
+        }
+        assertEquals(3, ops("open"))
+        assertEquals(3, ops("codex-fork-offer"))
+        assertEquals(3, ops("codex-fork"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun failureOpeningAnAlreadyCopiedSessionRetriesTheReadWithoutCopyingAgain() {
+        openMismatch()
+        val perform = checkNotNull(controller.actions {}.onCodexCopy)
+        replies["codex-fork"] = { copyReceipt }
+        replies["open"] = { throw DshTransportException("lost") }
+        perform(chat, CodexCopyAction.Request)
+        perform(chat, CodexCopyAction.Confirm)
+        assertEquals("s2", chat.sessionId)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        replies["open"] = { codexAttachment("s2") }
+        controller.retryCurrentSession()
+        assertEquals("codex/s2", chat.key)
+        assertEquals(1, ops("codex-fork"))
+        assertEquals(3, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun endedCodexSendAndChannelRestartBothStopBeforeDispatchOnProviderMismatch() {
+        for (restart in listOf(false, true)) {
+            replies["open"] = { codexAttachment() }
+            controller.resume(savedCodex, "codex")
+            val visit = chat
+            replies["open"] = { mismatch() }
+            if (restart) {
+                val live = AgentLiveSession("codex/s1", "codex", "s1", "/work", "idle", instanceId = "i")
+                replies["list"] = { if (ops("close") == 0) """{"live":[${codexAttachment()}]}""" else """{"live":[]}""" }
+                controller.restartForChannel(visit, listOf(live), "Office 2") { true }
+                assertEquals(1, ops("close"))
+            }
+            pushes.tryEmit(AgentPush.Closed("codex/s1", "ended"))
+            if (!restart) controller.send("private draft")
+            assertEquals(visit.draftKey, chat.draftKey)
+            assertEquals(0, chat.acceptedCount)
+            assertEquals(CopyPhase.Missing, chat.codexCopy?.phase)
+            assertEquals(AgentConnection.Disconnected, chat.connection)
+            assertFalse(chat.configuring || chat.sending)
+            assertNull(controller.state.value.notice)
+            replies["open"] = { codexAttachment() }
+            controller.retryCurrentSession()
+            assertEquals(AgentConnection.Connected, chat.connection)
+            assertEquals(visit.draftKey, chat.draftKey)
+        }
+        assertEquals(0, ops("codex-fork-offer"))
+        assertEquals(0, ops("codex-fork"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun rejectedHistoryOffersOnlyTheOriginalReadOnlyTranscriptAndRetriesWithoutSending() {
         replies["open"] = { throw DshRemoteException("agent-backends/failed", "refused") }
         replies["preview"] = { """{"events":[{"type":"assistant.message","attemptId":"a","blocks":[{"type":"text","text":"Saved."}]}]}""" }
