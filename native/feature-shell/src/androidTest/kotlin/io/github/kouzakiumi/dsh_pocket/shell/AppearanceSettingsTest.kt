@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -24,6 +25,32 @@ class AppearanceSettingsTest {
     private val prefs = AppearancePrefs(store)
     private fun choice(id: String) = compose.onNodeWithTag("accent-$id").performScrollTo()
     @After fun clear() { store.clear() }
+
+    @Test fun scrollingTheThemePackRowOffscreenDoesNotDiscardTheActiveStudioDraft() {
+        val config = ShellConfiguration(prefs.snapshot(), ShellPreferences(store, null).read(), DshAccent.MIST)
+        val visible = mutableStateOf(true)
+        compose.setContent {
+            val model = viewModel<ShellModel>()
+            DshTheme(false) {
+                if (visible.value) SettingsAppearance(L10n.forTag("en"), model, config, ThemeModePreference.LIGHT, {}, {})
+            }
+        }
+        val list = compose.onNodeWithTag("appearance-sections")
+        val open = compose.onNodeWithTag("theme-pack-studio")
+        list.performScrollToNode(hasTestTag("theme-pack-studio"))
+        open.performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("theme-studio-randomize")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("theme-studio-randomize").performClick()
+        val undo = compose.onNodeWithTag("theme-studio-undo").assertIsEnabled()
+        // Simulate the parent list restoring an earlier anchor while the sheet is above it.
+        list.performScrollToIndex(0)
+        open.assertDoesNotExist()
+        undo.assertIsDisplayed().performClick().assertIsNotEnabled()
+        compose.runOnIdle { visible.value = false }
+        compose.onNodeWithTag("theme-studio").assertDoesNotExist()
+    }
 
     @Test fun changePackToCustomDragSelectSuggestedColorAndRestoreLastPresetOnLeavingWallpaper() {
         store.clear()

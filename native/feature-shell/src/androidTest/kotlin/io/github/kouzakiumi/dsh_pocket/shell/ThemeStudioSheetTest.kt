@@ -1,12 +1,19 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -82,6 +89,57 @@ class ThemeStudioSheetTest {
     @After fun cleanup() {
         work.close()
         temp.deleteRecursively()
+    }
+
+    @Test fun releasingAnUpwardDragKeepsTheFieldAtTheFingerAndTheHeaderFixed() {
+        show()
+        val list = compose.onNodeWithTag("theme-studio-fields")
+        val field = compose.onNodeWithTag("theme-studio-id")
+        val header = compose.onNodeWithTag("theme-studio-undo")
+        val headerBounds = header.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val viewport = list.getUnclippedBoundsInRoot()
+        val before = field.assertIsDisplayed().getUnclippedBoundsInRoot()
+        list.performTouchInput {
+            // Start in the list gutter, away from the single-line editor's horizontal scroller.
+            val start = Offset(10.dp.toPx(), centerY)
+            down(start)
+            for (step in 1..4) moveTo(start - Offset(0f, (step * 14).dp.toPx()), 32L)
+            moveTo(start - Offset(0f, 56.dp.toPx() + 1f), 200L)
+            advanceEventTime(80)
+        }
+        val held = field.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(before.top - held.top > 24.dp)
+        list.performTouchInput { up() }
+        repeat(4) {
+            compose.mainClock.advanceTimeBy(96L)
+            assertEquals(headerBounds, header.getUnclippedBoundsInRoot())
+            assertEquals(viewport, list.getUnclippedBoundsInRoot())
+            assertEquals(held, field.getUnclippedBoundsInRoot())
+        }
+    }
+
+    @Test fun changingImeSpaceAcross420dpKeepsTheSameListHeightAndScrollAnchor() {
+        val inset = mutableStateOf(39.dp)
+        val expanded = mutableStateMapOf<StudioSection, Boolean>()
+        compose.setContent {
+            DshTheme(false) {
+                // Drive the exact constraints delivered by imePadding, independent of the device IME.
+                StudioEditorBody(draft, work.dir, false, expanded, true, {}, {},
+                    Modifier.fillMaxWidth().requiredHeight(460.dp).padding(bottom = inset.value))
+            }
+        }
+        val list = compose.onNodeWithTag("theme-studio-fields")
+        list.performScrollToIndex(StudioSection.Colors.ordinal)
+        val anchor = compose.onNodeWithTag("theme-color-accent")
+        val before = list.getUnclippedBoundsInRoot()
+        val relative = anchor.getUnclippedBoundsInRoot().top - before.top
+        for (bottom in listOf(40, 41, 42, 41, 40, 39)) {
+            compose.runOnIdle { inset.value = bottom.dp }
+            val now = list.getUnclippedBoundsInRoot()
+            assertEquals((before.bottom - before.top).value, (now.bottom - now.top).value, 1f)
+            assertEquals(before.top.value + 39 - bottom, now.top.value, 1f)
+            assertEquals(relative.value, (anchor.getUnclippedBoundsInRoot().top - now.top).value, 1f)
+        }
     }
 
     @Test fun allSevenPackPatternsPaintTilesAtTheReferenceSpacing() {

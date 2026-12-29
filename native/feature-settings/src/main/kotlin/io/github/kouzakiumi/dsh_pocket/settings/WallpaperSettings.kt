@@ -56,7 +56,10 @@ fun WallpaperSettings(
     onBack: () -> Unit,
 ) {
     val slot = if (initialPage == "launch-screen") MediaSlot.Launch else MediaSlot.Wallpaper
-    key(slot) { strings.MediaSettings(slot, reducedMotion, lightweight, onBack) }
+    key(slot) {
+        val page = strings.mediaSettings(slot, reducedMotion, lightweight, onBack)
+        page()
+    }
 }
 
 /** Inline controls embedded inside Appearance's launch-screen / wallpaper sections (no scaffold or nested cards). */
@@ -68,8 +71,23 @@ fun WallpaperInlineSection(
     lightweight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val rows = rememberWallpaperRows(strings, initialPage, reducedMotion, lightweight, modifier)
+    rows()
+}
+
+/** Keep the file owner, picker and dialogs in the page. Only thumbnails and controls enter the lazy item. */
+@Composable
+fun rememberWallpaperRows(
+    strings: L10n,
+    initialPage: String,
+    reducedMotion: Boolean = false,
+    lightweight: Boolean = false,
+    modifier: Modifier = Modifier,
+): @Composable () -> Unit {
     val slot = if (initialPage == "launch-screen") MediaSlot.Launch else MediaSlot.Wallpaper
-    key(slot) { strings.MediaSettings(slot, reducedMotion, lightweight, onBack = {}, embedded = true, modifier = modifier) }
+    return key(slot) {
+        strings.mediaSettings(slot, reducedMotion, lightweight, onBack = {}, embedded = true, modifier = modifier)
+    }
 }
 
 private val LaunchMistTop = Color(0xFFEBF1FE)
@@ -106,10 +124,10 @@ private fun LaunchDefaultBrandScreen(modifier: Modifier = Modifier, markTag: Str
 }
 
 @Composable
-private fun L10n.MediaSettings(
+private fun L10n.mediaSettings(
     slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
     embedded: Boolean = false, modifier: Modifier = Modifier,
-) {
+): @Composable () -> Unit {
     val strings = this
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -237,10 +255,8 @@ private fun L10n.MediaSettings(
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                 customPreview()
             }
-        } else {
-            customPreview()
-        }
-        return
+        } else return customPreview
+        // The inline section still occupies its normal height under the dialog.
     }
     if (previewDefault) {
         Dialog(onDismissRequest = { previewDefault = false },
@@ -382,7 +398,7 @@ private fun L10n.MediaSettings(
                 finish = { draft?.let(::applyChange) })
         }
     }
-    if (embedded) {
+    if (embedded) return {
         Column(modifier.fillMaxWidth().testTag(if (launch) "appearance-launch-inline" else "appearance-wallpaper-inline")) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { message -> Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
@@ -398,33 +414,34 @@ private fun L10n.MediaSettings(
                 }
             }
         }
-        return
     }
-    DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,
-        Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonBack,
-        actions = {
-            if ((broken && current == null) || saveError) {
-                TextButton(onClick = ::save, enabled = !busy, modifier = Modifier.testTag("media-save")) {
-                    Text(if (broken && current == null) shellRestoreDefaults else commonRetry)
+    return {
+        DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,
+            Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonBack,
+            actions = {
+                if ((broken && current == null) || saveError) {
+                    TextButton(onClick = ::save, enabled = !busy, modifier = Modifier.testTag("media-save")) {
+                        Text(if (broken && current == null) shellRestoreDefaults else commonRetry)
+                    }
+                }
+            },
+        ) {
+            if (busy) item("progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            error?.let { message ->
+                item("error") { DshSettingsSection { DshSettingsRow(message, danger = true) } }
+            }
+            item("choice") {
+                DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
+                    choiceRows()
                 }
             }
-        },
-    ) {
-        if (busy) item("progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        error?.let { message ->
-            item("error") { DshSettingsSection { DshSettingsRow(message, danger = true) } }
-        }
-        item("choice") {
-            DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
-                choiceRows()
-            }
-        }
-        if (current != null && current.on) item("look") {
-            if (launch) {
-                DshSettingsSection(title = launchFit) { fitRows() }
-                DshSettingsSection(title = launchBackground) { backgroundRows() }
-            } else {
-                DshSettingsSection { wallpaperLookRows() }
+            if (current != null && current.on) item("look") {
+                if (launch) {
+                    DshSettingsSection(title = launchFit) { fitRows() }
+                    DshSettingsSection(title = launchBackground) { backgroundRows() }
+                } else {
+                    DshSettingsSection { wallpaperLookRows() }
+                }
             }
         }
     }
@@ -625,7 +642,7 @@ private fun WallpaperPreview(
                     TextButton(onClick = onCancel) { Text(commonCancel) }
                     TextButton(onClick = { item = item.copy(zoom = 1f, alignX = 0f, alignY = 0f) }) { Text(wallpaperEditorReset) }
                 }
-                TextButton(onClick = { onDone(item) }) { Text(commonDone) }
+                TextButton(onClick = { onDone(item) }, modifier = Modifier.testTag("media-preview-done")) { Text(commonDone) }
             }
         }
     }

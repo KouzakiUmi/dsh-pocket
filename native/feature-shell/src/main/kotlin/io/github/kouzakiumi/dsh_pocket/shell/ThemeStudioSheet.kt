@@ -48,8 +48,6 @@ internal fun ThemeStudioSheet(
     val s = draft.s
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var dark by remember { mutableStateOf(false) }
-    var newChat by remember { mutableStateOf(false) }
     var json by remember { mutableStateOf(false) }
     var template by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -58,7 +56,6 @@ internal fun ThemeStudioSheet(
     var picking by remember { mutableStateOf<StudioAsset?>(null) }
     val available = !busy && picking == null
     val expanded = remember { mutableStateMapOf<StudioSection, Boolean>() }
-    val list = rememberLazyListState()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { next ->
         if (next != SheetValue.Hidden) true else when {
             busy || picking != null -> false
@@ -136,50 +133,8 @@ internal fun ThemeStudioSheet(
                 StudioKey("json", 0xe09b, s.studio("直接编辑 JSON", "Edit as JSON"), available) { json = true }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val room = (maxHeight - 300.dp).coerceAtMost(250.dp)
-                Column(Modifier.fillMaxSize()) {
-                    if (room >= 120.dp) Row(Modifier.fillMaxWidth().height(room).padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioPreview(draft, work.dir, newChat, dark, blur, Modifier.weight(1f))
-                        Column(Modifier.widthIn(max = 104.dp)) {
-                            FilterChip(newChat, { newChat = !newChat }, label = { Text(s.commonNewChat, maxLines = 1) },
-                                modifier = Modifier.testTag("theme-studio-preview-page"))
-                            FilterChip(dark, { dark = !dark }, label = { Text(s.studio("深色", "Dark")) },
-                                modifier = Modifier.testTag("theme-studio-preview-dark"))
-                        }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioSection.entries.forEachIndexed { index, group ->
-                            AssistChip(onClick = {
-                                if (available) {
-                                    if (group == StudioSection.Empty) newChat = true
-                                    scope.launch { list.scrollToItem(index) }
-                                }
-                            }, label = { Text(s.studio(group.zh, group.en)) },
-                                modifier = Modifier.testTag("theme-studio-jump-${group.id}"))
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        LazyColumn(Modifier.fillMaxSize().testTag("theme-studio-fields"), state = list,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(StudioSection.entries, key = { _, it -> it.id }) { _, group ->
-                                val open = expanded[group] == true
-                                StudioFields(draft, group, dark, open, { expanded[group] = !open }, ::pick)
-                            }
-                            item {
-                                Button(onClick = ::commit, enabled = available,
-                                    modifier = Modifier.fillMaxWidth().testTag("theme-studio-save")) {
-                                    Text(s.studio("保存并启用主题包", "Save & Apply Theme Pack"))
-                                }
-                            }
-                        }
-                        if (!available) Box(Modifier.matchParentSize().blockTouches())
-                    }
-                }
-            }
+            StudioEditorBody(draft, work.dir, blur, expanded, available, ::pick, ::commit,
+                Modifier.fillMaxWidth().weight(1f))
         }
     }
     if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studio("主题尚未保存。", "Your theme has unsaved changes."),
@@ -206,6 +161,64 @@ internal fun ThemeStudioSheet(
     issue?.let { message -> AlertDialog(onDismissRequest = { issue = null },
         text = { Text(message, Modifier.testTag("theme-studio-error")) },
         confirmButton = { TextButton({ issue = null }) { Text(s.commonClose) } }) }
+}
+
+@Composable
+internal fun StudioEditorBody(
+    draft: ThemeStudioDraft, folder: File, blur: Boolean, expanded: MutableMap<StudioSection, Boolean>,
+    available: Boolean, pick: (StudioAsset) -> Unit, commit: () -> Unit, modifier: Modifier,
+) {
+    val s = draft.s
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    var dark by remember { mutableStateOf(false) }
+    var newChat by remember { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        // Keep the list's 300dp budget while IME insets animate. Removing a 120dp
+        // preview at once resized the focused list in the opposite direction.
+        val room = (maxHeight - 300.dp).coerceIn(0.dp, 250.dp)
+        Column(Modifier.fillMaxSize()) {
+            if (room > 0.dp) Row(Modifier.fillMaxWidth().height(room).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioPreview(draft, folder, newChat, dark, blur, Modifier.weight(1f))
+                if (room >= 96.dp) Column(Modifier.widthIn(max = 104.dp)) {
+                    FilterChip(newChat, { newChat = !newChat }, label = { Text(s.commonNewChat, maxLines = 1) },
+                        modifier = Modifier.testTag("theme-studio-preview-page"))
+                    FilterChip(dark, { dark = !dark }, label = { Text(s.studio("深色", "Dark")) },
+                        modifier = Modifier.testTag("theme-studio-preview-dark"))
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioSection.entries.forEachIndexed { index, group ->
+                    AssistChip(onClick = {
+                        if (available) {
+                            if (group == StudioSection.Empty) newChat = true
+                            scope.launch { list.scrollToItem(index) }
+                        }
+                    }, label = { Text(s.studio(group.zh, group.en)) },
+                        modifier = Modifier.testTag("theme-studio-jump-${group.id}"))
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize().testTag("theme-studio-fields"), state = list,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    itemsIndexed(StudioSection.entries, key = { _, it -> it.id }) { _, group ->
+                        val open = expanded[group] == true
+                        StudioFields(draft, group, dark, open, { expanded[group] = !open }, pick)
+                    }
+                    item {
+                        Button(onClick = commit, enabled = available,
+                            modifier = Modifier.fillMaxWidth().testTag("theme-studio-save")) {
+                            Text(s.studio("保存并启用主题包", "Save & Apply Theme Pack"))
+                        }
+                    }
+                }
+                if (!available) Box(Modifier.matchParentSize().blockTouches())
+            }
+        }
+    }
 }
 
 @Composable

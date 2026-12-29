@@ -33,7 +33,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
-import io.github.kouzakiumi.dsh_pocket.settings.WallpaperInlineSection
+import io.github.kouzakiumi.dsh_pocket.settings.rememberWallpaperRows
 import io.github.kouzakiumi.dsh_pocket.settings.readVoiceModeLabel
 import io.github.kouzakiumi.dsh_pocket.settings.LocalSettingsAccount
 import io.github.kouzakiumi.dsh_pocket.settings.SettingsAccountSession
@@ -383,8 +383,13 @@ internal fun SettingsAppearance(
     val wallpaper = rememberWallpaperSeed(
         config.appearance.accentSource == io.github.kouzakiumi.dsh_pocket.core.platform.storage.AccentSourcePreference.WALLPAPER,
     )
+    // A lazy row may disappear while a picker, save or preview is active. Keep one owner per page.
+    val launchRows = rememberWallpaperRows(strings, "launch-screen", !config.options.animations, config.options.lightweight)
+    val wallpaperRows = rememberWallpaperRows(strings, "wallpaper", !config.options.animations, config.options.lightweight)
+    val themeRows = rememberThemePackRows(model, config.pack, strings, saving)
     DshSettingsScaffold(
         title = strings.pluginsTheme, modifier = Modifier.testTag("page-Appearance"),
+        listModifier = Modifier.testTag("appearance-sections"),
         onNavigateBack = back, backContentDescription = strings.commonBack,
     ) {
         if (failed) item(key = "save-failed") {
@@ -425,7 +430,7 @@ internal fun SettingsAppearance(
                 title = strings.launchScreenTitle, footer = strings.launchFooter,
                 modifier = Modifier.testTag("appearance-launch-screen"),
             ) {
-                WallpaperInlineSection(strings, "launch-screen", !config.options.animations, config.options.lightweight)
+                launchRows()
             }
         }
         item(key = "wallpaper") {
@@ -433,12 +438,12 @@ internal fun SettingsAppearance(
                 title = strings.wallpaperTitle, footer = strings.wallpaperFooterMedia,
                 modifier = Modifier.testTag("appearance-wallpaper"),
             ) {
-                WallpaperInlineSection(strings, "wallpaper", !config.options.animations, config.options.lightweight)
+                wallpaperRows()
             }
         }
         item(key = "theme-packs") {
             DshSettingsSection(settingFocus("themePacks"), title = strings.studio("主题包", "Theme Packs")) {
-                ThemePacksSection(model, config.pack, strings, saving)
+                themeRows()
             }
         }
     }

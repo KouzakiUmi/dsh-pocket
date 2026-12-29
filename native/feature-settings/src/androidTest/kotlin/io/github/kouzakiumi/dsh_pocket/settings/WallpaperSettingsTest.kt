@@ -2,7 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -12,7 +16,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -123,6 +129,61 @@ class WallpaperSettingsTest {
         }
         rule.onNodeWithTag("media-choice-default").assertIsDisplayed().assertIsSelected()
         rule.onNodeWithTag("media-choice-custom").assertIsDisplayed()
+    }
+
+    @Test fun customPreviewPreservesItsSectionHeightAndSurvivesLazyItemDisposal() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val slot = MediaSlot.Wallpaper
+        val prefs = WallpaperFiles(context, slot).prefs
+        val previous = prefs.string(slot.key)
+        val folder = context.filesDir.canonicalFile.resolve(slot.folder)
+        check(folder.isDirectory || folder.mkdirs())
+        val file = File.createTempFile("appearance-", ".png", folder)
+        val visible = mutableStateOf(true)
+        try {
+            val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(android.graphics.Color.BLUE)
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            check(prefs.putString(slot.key, WallpaperMedia(slot, file, 24, 24, guard = false).encode()))
+            val state = LazyListState()
+            val strings = L10n.forTag("en")
+            rule.setContent {
+                DshTheme(false) {
+                    if (visible.value) {
+                        val rows = rememberWallpaperRows(strings, "wallpaper", reducedMotion = true, lightweight = true)
+                        LazyColumn(Modifier.height(360.dp), state = state) {
+                            item { rows() }
+                            items(12) { Spacer(Modifier.height(120.dp)) }
+                        }
+                    }
+                }
+            }
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(hasTestTag("media-choice-custom") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+            }
+            val section = rule.onNodeWithTag("appearance-wallpaper-inline")
+            val preview = rule.onNodeWithTag("media-preview").performScrollTo()
+            val before = section.getUnclippedBoundsInRoot()
+            preview.performClick()
+            rule.onNodeWithTag("media-preview-full").assertIsDisplayed()
+            assertEquals(before, section.getUnclippedBoundsInRoot())
+            rule.runOnIdle { state.requestScrollToItem(9) }
+            section.assertDoesNotExist()
+            rule.onNodeWithTag("media-preview-done").assertIsDisplayed().performClick()
+            rule.runOnIdle { state.requestScrollToItem(0) }
+            rule.onNodeWithTag("media-choice-custom").assertIsSelected()
+            val after = section.getUnclippedBoundsInRoot()
+            assertEquals((before.bottom - before.top).value, (after.bottom - after.top).value, .01f)
+            rule.runOnIdle { visible.value = false }
+            section.assertDoesNotExist()
+        } finally {
+            if (previous == null) prefs.remove(slot.key) else prefs.putString(slot.key, previous)
+            file.delete()
+        }
     }
 
     @Test fun inlineLaunchShowsDefaultBrandPreviewAndInlineControlsWithoutJumpRows() {

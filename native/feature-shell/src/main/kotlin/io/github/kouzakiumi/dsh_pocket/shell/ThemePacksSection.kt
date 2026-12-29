@@ -34,6 +34,15 @@ private data class ThemeReplacement(val stage: LocalThemeLibrary.Stage, val orig
 
 @Composable
 internal fun ThemePacksSection(model: ShellModel, pack: ThemePack?, s: L10n, saving: Boolean) {
+    val rows = rememberThemePackRows(model, pack, s, saving)
+    rows()
+}
+
+/** An editor or file operation belongs to the page, even if the source row scrolls away. */
+@Composable
+internal fun rememberThemePackRows(
+    model: ShellModel, pack: ThemePack?, s: L10n, saving: Boolean,
+): @Composable () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var generation by remember { mutableIntStateOf(0) }
@@ -116,61 +125,6 @@ internal fun ThemePacksSection(model: ShellModel, pack: ThemePack?, s: L10n, sav
             if (granted) export(item) else issue = s.viewShareNoPermission
         }
     }
-    DshSettingsRow(s.studio("晨雾玻璃（默认）", "Mist Glass (Default)"), Modifier.testTag("theme-pack-default"),
-        subtitle = s.studio("半透明磨砂玻璃与柔和环境光晕", "Translucent glass chrome with ambient hue glow"),
-        leading = { ChatGlyph(0xe0ce) }, trailing = {
-            if (pack == null) ChatGlyph(0xe02f, size = 18, color = MaterialTheme.colorScheme.primary)
-        }, enabled = enabled, onClick = { model.save { setThemePack(null) } })
-    for (item in ThemePack.BUILT_INS + installed) key(item.id) {
-        var menu by remember { mutableStateOf(false) }
-        val user = item.folderPath != null
-        val title = item.displayName(s.locale.tag)
-        DshSettingsRow(title, Modifier.testTag("theme-pack-${item.id}"), enabled = enabled,
-            subtitle = item.description.takeIf { it.isNotEmpty() } ?: item.author,
-            leading = { ThemeMiniature(item) },
-            trailing = {
-                Row {
-                    if (pack?.id == item.id) Box(Modifier.height(48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        ChatGlyph(0xe02f, size = 18, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Box {
-                        IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("theme-menu-${item.id}")) {
-                            ChatGlyph(0xe004, s.studio("更多操作", "More actions"), size = 18)
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(s.studio("以此为模板编辑", "Edit / Remix")) },
-                                onClick = { menu = false; open(item, user) })
-                            DropdownMenuItem(text = { Text(s.studio("导出主题包 (.zip)", "Export ZIP")) }, onClick = {
-                                menu = false
-                                val write = Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                if (Build.VERSION.SDK_INT >= 29 || context.checkSelfPermission(write) == PackageManager.PERMISSION_GRANTED)
-                                    export(item)
-                                else try {
-                                    permissionFor = item
-                                    permission.launch(write)
-                                } catch (_: Exception) { permissionFor = null; issue = s.viewShareNoPermission }
-                            })
-                            if (user) DropdownMenuItem(text = {
-                                Text(s.studio("移除主题包", "Remove"), color = MaterialTheme.colorScheme.error)
-                            }, onClick = { menu = false; removing = item })
-                        }
-                    }
-                }
-            },
-            onClick = { model.save { setThemePack(item.id) } })
-    }
-    DshSettingsRow(s.studio("自定义并创建主题包", "Create Custom Theme Pack"), Modifier.testTag("theme-pack-studio"),
-        subtitle = s.studio("实时预览 · 任意色号、材质、本地字体与背景/插画自由组合",
-            "Live preview · any color, surface, local font & artwork"), leading = { ChatGlyph(0xe0ce) },
-        enabled = enabled, onClick = { open(pack ?: ThemePack.PAPER, false) })
-    DshSettingsRow(s.studio("导入主题包 (.zip)", "Import Theme Pack (.zip)"), Modifier.testTag("theme-pack-import"),
-        subtitle = s.studio("导入含 theme.json、自定义字体或插画的主题压缩包",
-            "Load a declarative theme.json archive with fonts or artwork"), leading = { ChatGlyph(0xe02d) },
-        enabled = enabled, onClick = {
-            try { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-            catch (_: Exception) { issue = importError }
-        })
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     issue?.let { problem ->
         AlertDialog(onDismissRequest = { issue = null }, text = { Text(problem) },
             confirmButton = { TextButton({ issue = null }) { Text(s.commonClose) } })
@@ -202,6 +156,63 @@ internal fun ThemePacksSection(model: ShellModel, pack: ThemePack?, s: L10n, sav
             edit = null
             toast(s.studio("已保存并启用 ", "Saved and applied ") + data.displayName(s.locale.tag))
         }
+    }
+    return {
+        DshSettingsRow(s.studio("晨雾玻璃（默认）", "Mist Glass (Default)"), Modifier.testTag("theme-pack-default"),
+            subtitle = s.studio("半透明磨砂玻璃与柔和环境光晕", "Translucent glass chrome with ambient hue glow"),
+            leading = { ChatGlyph(0xe0ce) }, trailing = {
+                if (pack == null) ChatGlyph(0xe02f, size = 18, color = MaterialTheme.colorScheme.primary)
+            }, enabled = enabled, onClick = { model.save { setThemePack(null) } })
+        for (item in ThemePack.BUILT_INS + installed) key(item.id) {
+            var menu by remember { mutableStateOf(false) }
+            val user = item.folderPath != null
+            val title = item.displayName(s.locale.tag)
+            DshSettingsRow(title, Modifier.testTag("theme-pack-${item.id}"), enabled = enabled,
+                subtitle = item.description.takeIf { it.isNotEmpty() } ?: item.author,
+                leading = { ThemeMiniature(item) },
+                trailing = {
+                    Row {
+                        if (pack?.id == item.id) Box(Modifier.height(48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            ChatGlyph(0xe02f, size = 18, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("theme-menu-${item.id}")) {
+                                ChatGlyph(0xe004, s.studio("更多操作", "More actions"), size = 18)
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text(s.studio("以此为模板编辑", "Edit / Remix")) },
+                                    onClick = { menu = false; open(item, user) })
+                                DropdownMenuItem(text = { Text(s.studio("导出主题包 (.zip)", "Export ZIP")) }, onClick = {
+                                    menu = false
+                                    val write = Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                    if (Build.VERSION.SDK_INT >= 29 || context.checkSelfPermission(write) == PackageManager.PERMISSION_GRANTED)
+                                        export(item)
+                                    else try {
+                                        permissionFor = item
+                                        permission.launch(write)
+                                    } catch (_: Exception) { permissionFor = null; issue = s.viewShareNoPermission }
+                                })
+                                if (user) DropdownMenuItem(text = {
+                                    Text(s.studio("移除主题包", "Remove"), color = MaterialTheme.colorScheme.error)
+                                }, onClick = { menu = false; removing = item })
+                            }
+                        }
+                    }
+                },
+                onClick = { model.save { setThemePack(item.id) } })
+        }
+        DshSettingsRow(s.studio("自定义并创建主题包", "Create Custom Theme Pack"), Modifier.testTag("theme-pack-studio"),
+            subtitle = s.studio("实时预览 · 任意色号、材质、本地字体与背景/插画自由组合",
+                "Live preview · any color, surface, local font & artwork"), leading = { ChatGlyph(0xe0ce) },
+            enabled = enabled, onClick = { open(pack ?: ThemePack.PAPER, false) })
+        DshSettingsRow(s.studio("导入主题包 (.zip)", "Import Theme Pack (.zip)"), Modifier.testTag("theme-pack-import"),
+            subtitle = s.studio("导入含 theme.json、自定义字体或插画的主题压缩包",
+                "Load a declarative theme.json archive with fonts or artwork"), leading = { ChatGlyph(0xe02d) },
+            enabled = enabled, onClick = {
+                try { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+                catch (_: Exception) { issue = importError }
+            })
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
 
