@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -35,8 +36,10 @@ fun ChatDetailTabs(
     if (selected !in tabs.indices) return
     val scheme = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
-    val track = DshShapeTokens.cornerShape(style.scaleRadius(12f), style = style.shapes.cornerStyle)
-    val thumb = DshShapeTokens.cornerShape(style.scaleRadius(9f), style = style.shapes.cornerStyle)
+    val pill = DshThemeTokens.surfaces.pill
+    val trackRadius = style.scaleRadius(15f)
+    val track = DshShapeTokens.cornerShape(trackRadius, style = style.shapes.cornerStyle)
+    val thumb = DshShapeTokens.cornerShape((trackRadius - 4f).coerceAtLeast(0f), style = style.shapes.cornerStyle)
     val label = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -46,7 +49,8 @@ fun ChatDetailTabs(
             with(density) { maxOf(48.dp, pixels.toDp() + 12.dp) }
         }
     }
-    BoxWithConstraints(modifier.fillMaxWidth().clip(track).background(scheme.surfaceContainer)) {
+    BoxWithConstraints(modifier.fillMaxWidth().clip(track).background(pill.fallbackFill)
+        .border(style.borderWidth, pill.hairline, track)) {
         val minimum = minWidths.fold(0.dp) { sum, width -> sum + width }
         val icons = minimum + 22.dp * tabs.size <= maxWidth
         val extra = ((maxWidth - minimum) / tabs.size).coerceAtLeast(0.dp)
@@ -68,8 +72,9 @@ fun ChatDetailTabs(
             val left = edges[i] + widths[i] * (at - i)
             val width = widths[i] + (widths[next] - widths[i]) * (at - i)
             Box(Modifier.matchParentSize()) {
-                Box(Modifier.offset(x = left).width(width).fillMaxHeight().padding(3.dp)
-                    .background(scheme.primaryContainer, thumb))
+                Box(Modifier.offset(x = left).width(width).fillMaxHeight().padding(4.dp)
+                    .background(scheme.primaryContainer, thumb)
+                    .border(style.borderWidth, scheme.primary.copy(alpha = .55f), thumb))
             }
             Row(Modifier.selectableGroup()) {
                 tabs.forEachIndexed { index, tab ->

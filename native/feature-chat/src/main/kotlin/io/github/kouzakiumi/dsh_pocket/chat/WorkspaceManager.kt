@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -211,7 +212,7 @@ fun WorkspaceManager(
             if (initialWorkspace == null) selectedMenu = null
             begin(action)
         }
-        DrawerBottomSheet(
+        DshBottomSheet(
             onDismissRequest = { if (!busy && editor == null && grouping == null) closeMenu(menu) },
             modifier = Modifier.testTag("workspace-actions"), title = row.managerLabel(strings),
             closeContentDescription = strings.commonClose, showDragHandle = false,

@@ -166,13 +166,14 @@ private fun RecoveryCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecoverySheet(
     view: SessionAutoResumeView?, s: L10n, chosen: Set<String>, ready: Boolean,
     onDismiss: () -> Unit, onToggle: (String) -> Unit, onOpen: (String) -> Unit,
     submit: (SessionAutoResumeDecision?) -> Unit,
 ) {
-    DrawerBottomSheet(onDismiss, title = s.autoResumeTitle, closeContentDescription = s.commonClose) {
+    DshBottomSheet(onDismiss, title = s.autoResumeTitle, closeContentDescription = s.commonClose) {
         if (view?.visible != true) {
             Text(s.autoResumeNothing, Modifier.padding(24.dp), color = DshThemeTokens.colors.textTertiary)
         } else Column(Modifier.fillMaxWidth().fillMaxHeight(.7f).padding(bottom = 8.dp)) {

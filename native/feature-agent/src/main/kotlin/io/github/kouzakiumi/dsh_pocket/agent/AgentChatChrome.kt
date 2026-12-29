@@ -52,7 +52,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSuggestion
 import io.github.kouzakiumi.dsh_pocket.chat.ChatWelcomeContent
-import io.github.kouzakiumi.dsh_pocket.core.design.DshPalette
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -118,25 +117,29 @@ internal fun AgentOverviewRows(
     DshSheetGroup {
         if (chat.hasModelPicker || model.isNotBlank()) {
             DshSettingsRow(strings.agentControlModel, Modifier.testTag("agent-overview-model"),
-                subtitle = model.ifBlank { null }, leading = { ChatGlyph(0xe077, size = 18) },
+                subtitle = model.ifBlank { null }, leading = { ChatGlyph(0xe077, size = 20, color = MaterialTheme.colorScheme.primary) },
                 onClick = if (connected && chat.hasModelPicker) ({ onControls(false) }) else null)
         }
         if (chat.showsMode) {
             val risky = isBypassMode(caps.mode)
             DshSettingsRow(strings.agentControlMode, Modifier.testTag("agent-overview-mode"),
                 subtitle = caps.mode?.let { chat.modeLabel(strings, it) },
-                leading = { ChatGlyph(if (risky) 0xe082 else 0xe083, size = 18,
-                    color = if (risky) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurface) },
+                leading = { ChatGlyph(if (risky) 0xe082 else 0xe083, size = 20,
+                    color = if (risky) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.primary) },
                 danger = risky, onClick = if (connected && caps.modes.isNotEmpty()) ({ onControls(true) }) else null)
         }
         if (transfer) {
             DshSettingsRow(strings.agentHandoffTitle, Modifier.testTag(AgentHandoffTags.Open),
+                leading = { ChatGlyph(0xe0a3, size = 20, color = MaterialTheme.colorScheme.primary) },
                 enabled = !chat.sending && !chat.configuring, onClick = onHandoff)
         }
         if (chat.cwd.isNotBlank()) {
             var expanded by remember(chat.activity.attachment, chat.cwd, hostLabel) { mutableStateOf(false) }
             val summary = listOfNotNull(hostLabel?.takeIf { it.isNotBlank() }, chat.folder ?: chat.cwd).joinToString(" · ")
-            AgentFoldRow(strings.engineFieldCwd, summary, expanded, "agent-overview-location") { expanded = !expanded }
+            DshSettingsRow(strings.engineFieldCwd, Modifier.testTag("agent-overview-location"), subtitle = summary,
+                leading = { ChatGlyph(0xe089, size = 20, color = MaterialTheme.colorScheme.primary) },
+                trailing = { ChatGlyph(if (expanded) 0xe008 else 0xe007, size = 18, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = { expanded = !expanded })
             if (expanded) SelectionContainer {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                     if (!hostLabel.isNullOrBlank()) Text(strings.remoteHost + " · " + hostLabel,
@@ -144,7 +147,8 @@ internal fun AgentOverviewRows(
                     Text(chat.cwd, Modifier.testTag("agent-overview-directory"), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-        } else if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel)
+        } else if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel,
+            leading = { ChatGlyph(0xe07b, size = 20, color = MaterialTheme.colorScheme.primary) })
     }
 }
 
@@ -212,13 +216,13 @@ internal fun AgentWelcome(
 ) {
     val layout = DshThemeTokens.style.emptyState.layout
     val colors = DshThemeTokens.colors
-    val violet = if (DshThemeTokens.isDark) DshPalette.duskLift else DshPalette.dusk
-    val suggestions = remember(strings, colors, violet) {
+    val accent = MaterialTheme.colorScheme.primary
+    val suggestions = remember(strings, colors, accent) {
         with(strings) {
             listOf(
                 ChatSuggestion(0xe01c, colors.success, agentSuggestExplain, agentSuggestExplainHint, agentSuggestExplainPrompt),
                 ChatSuggestion(0xe0dc, colors.warning, agentSuggestFix, agentSuggestFixHint, agentSuggestFixPrompt),
-                ChatSuggestion(0xe02a, violet, agentSuggestTests, agentSuggestTestsHint, agentSuggestTestsPrompt),
+                ChatSuggestion(0xe02a, accent, agentSuggestTests, agentSuggestTestsHint, agentSuggestTestsPrompt),
                 ChatSuggestion(0xe091, colors.info, agentSuggestChanges, agentSuggestChangesHint, agentSuggestChangesPrompt),
             )
         }
@@ -251,7 +255,8 @@ internal fun AgentWelcome(
         onSuggestion = onSuggestion,
         options = {
             val alignment = if (layout == ThemeEmptyLayout.editorial) Alignment.Start else Alignment.CenterHorizontally
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, alignment)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, alignment),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (onPickEngine != null) key(onPickEngine) {
                     WelcomeOption(AgentTags.PickEngine, 0xe077, backend, strings.agentBackendGroup + ": " + backend,
                         strings.viewNewChatChange, onPickEngine)
@@ -291,16 +296,21 @@ internal fun AgentWelcome(
 private fun WelcomeOption(
     tag: String, icon: Int, label: String, description: String, hint: String?, open: () -> Unit,
 ) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(DshThemeTokens.style.cardShape())
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val material = if (surfaces.hasWallpaper) surfaces.chrome else surfaces.pill
+    val shape = style.pillShape(32f)
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.widthIn(max = 190.dp).heightIn(min = 32.dp).clip(shape)
+        .background(material.fallbackFill).border(style.borderWidth, material.hairline, shape)
         .testTag(tag).semantics { contentDescription = description }
         .clickable(role = Role.Button, onClickLabel = hint, onClick = open)
         .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ChatGlyph(icon, size = 14, color = muted)
+        ChatGlyph(icon, size = 14, color = scheme.primary)
         Spacer(Modifier.width(5.dp))
         Text(label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = muted)
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = scheme.onSurface)
         Spacer(Modifier.width(2.dp))
-        ChatGlyph(0xe007, size = 14, color = DshThemeTokens.colors.textTertiary)
+        ChatGlyph(0xe007, size = 14, color = scheme.onSurfaceVariant)
     }
 }

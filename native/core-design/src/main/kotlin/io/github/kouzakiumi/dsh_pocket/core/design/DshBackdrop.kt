@@ -143,7 +143,6 @@ fun Modifier.dshGlassSurface(
         LocalView.current.isHardwareAccelerated
     var surfaceOffset by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current.density
-    val fill = glass.effectiveFill(blurEnabled)
 
     val positioned = if (useLiveBlur) {
         this.onGloballyPositioned { coords -> surfaceOffset = coords.positionInRoot() }
@@ -171,7 +170,8 @@ fun Modifier.dshGlassSurface(
             val borderWidthPx = glass.hairlineWidthDp * density
             onDrawBehind {
                 if (size.isEmpty()) return@onDrawBehind
-                if (blurredLayer != null && backdrop != null && backdrop.ready) {
+                // A blur preference alone cannot obscure text under an unrecorded surface.
+                val fill = if (blurredLayer != null && backdrop != null && backdrop.ready) {
                     val targetSize = IntSize(
                         ceil(size.width).toInt().coerceAtLeast(1),
                         ceil(size.height).toInt().coerceAtLeast(1),
@@ -185,7 +185,8 @@ fun Modifier.dshGlassSurface(
                         }
                     }
                     drawLayer(blurredLayer)
-                }
+                    glass.fill
+                } else glass.fallbackFill
                 if (fill.alpha > 0f) {
                     drawOutline(outline, color = fill)
                 }

@@ -178,7 +178,8 @@ fun ChatPanelLayer(
                 .graphicsLayer { translationX = size.width * (1f - slide.fraction) * (if (left) -1 else 1) }.testTag(panelTag),
                 shape = style.chatPanelShape(left),
                 border = BorderStroke(style.borderWidth, surfaces.sheet.hairline),
-                color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+                color = surfaces.sheet.fallbackFill,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 content(width)
             }

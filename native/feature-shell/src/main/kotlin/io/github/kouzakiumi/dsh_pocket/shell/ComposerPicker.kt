@@ -92,7 +92,7 @@ internal fun PaletteView(
     val surfaces = DshThemeTokens.surfaces
     val style = DshThemeTokens.style
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("composer-candidates"),
-        shape = style.groupShape(), color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+        shape = style.groupShape(), color = surfaces.sheet.fallbackFill,
         border = BorderStroke(style.borderWidth, surfaces.sheet.hairline)) {
         AndroidView(factory = { context ->
             NativeComposerPalette(context, { method, data -> dispatch(method, data) }, { height = it.toFloat().dp })
