@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostReadyEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostRequestCancelledEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamOpener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTimelineProjection
@@ -51,6 +52,26 @@ class PendingHostRequest internal constructor(
 /** Identity belongs to one session/control cut, even if a replacement has the same preset ID. */
 class SessionPreset internal constructor(val id: String?, val selectable: Boolean)
 
+/** A present snapshot with no selection means the session explicitly cleared its override. */
+data class SessionModelSnapshot(val asOfSeq: Int, val selection: ModelSelection?)
+
+private const val MODEL_KEY = "modelSelection"
+
+private fun modelSnapshot(seq: Int, raw: Any?): SessionModelSnapshot? {
+    if (raw === JSONObject.NULL) return SessionModelSnapshot(seq, null)
+    val block = raw as? JSONObject ?: return null
+    // Keep the same next / lastUsed order as SessionDirectory. Older hosts can omit next.
+    val route = when {
+        !block.isNull("next") -> block.opt("next")
+        !block.isNull("lastUsed") -> block.opt("lastUsed")
+        block.has("next") || block.has("lastUsed") -> return SessionModelSnapshot(seq, null)
+        else -> return null
+    }
+    val selected = ModelSelection.fromJson(route) ?: return null
+    if (selected.provider.isBlank() || selected.model.isBlank()) return null
+    return SessionModelSnapshot(seq, selected)
+}
+
 /** One live registration. A replaced holder cannot use its old commands or answer a new request. */
 class SessionActions internal constructor(
     val sessionId: String,
@@ -65,6 +86,11 @@ class SessionActions internal constructor(
     }
     val commands = SessionCommands(sessionId, rpc)
     val directory = SessionDirectory(rpc)
+    private val modelState = MutableStateFlow<SessionModelSnapshot?>(null)
+    /** The model for the next request. Null until follow or control supplies the projection. */
+    val currentModel = modelState.asStateFlow()
+    internal fun publishModel(snapshot: SessionModelSnapshot?) { modelState.value = snapshot }
+
     private val presetState = MutableStateFlow<SessionPreset?>(null)
     val preset = presetState.asStateFlow()
     internal fun publishPreset(block: WireProjections?) {
@@ -211,6 +237,8 @@ internal class SessionControls(
     private var controlRetryAttempt = 0
     private var controlHasBaseline = false
     private val controlCut = mutableMapOf<String, WireProjections>()
+    // Track the model's own sequence. A newer title or usage delta cannot confirm an old model.
+    private val modelCuts = mutableMapOf<String, SessionModelSnapshot>()
     // Timeline owns its sequence. A newer change to another projection must not swallow its
     // delta. Defer converting payloads for unrelated resident sessions until they are selected.
     private class TimelineCut(val seq: Int, val raw: Any?) {
@@ -225,6 +253,7 @@ internal class SessionControls(
         active[session]?.let { return it }
         return SessionActions(session, this).also {
             active[session] = it
+            it.publishModel(modelCuts[session])
             followProjections[session]?.let(it.usageTracker::follow)
             if (controlHasBaseline) it.usageTracker.baseline(controlCut[session])
             if (controlHasBaseline) it.publishPreset(controlCut[session])
@@ -247,6 +276,7 @@ internal class SessionControls(
         closeQuestionStreams { it.sessionId == session }
         if (!keepSnapshot) {
             controlCut.remove(session)
+            modelCuts.remove(session)
             timelines.remove(session)
             followProjections.remove(session)
         }
@@ -256,6 +286,7 @@ internal class SessionControls(
             previous.publish(emptyList())
             previous.publishContinued(emptyList())
             previous.publishTimeline(null)
+            previous.publishModel(null)
             previous.publishPreset(null)
             previous.usageTracker.retire()
         }
@@ -286,6 +317,7 @@ internal class SessionControls(
         controlStream?.let { runCatching { it.close() } }
         controlStream = null
         controlCut.clear()
+        modelCuts.clear()
         timelines.clear()
         followProjections.clear()
         controlHasBaseline = false
@@ -330,11 +362,20 @@ internal class SessionControls(
             val previous = followProjections[session]
             if (previous == null || projections.asOfSeq >= previous.asOfSeq) {
                 followProjections[session] = projections
+                if (previous !== projections && mergeModel(session, projections.asOfSeq, projections.values.opt(MODEL_KEY))) {
+                    active[session]?.publishModel(modelCuts[session])
+                }
                 if (previous !== projections) active[session]?.usageTracker?.follow(projections)
                 if (previous !== projections && session in timelines) publishTimelineFor(session)
                 publishContinuedFor(session)
             }
         }
+    }
+
+    private fun mergeModel(session: String, seq: Int, value: Any?): Boolean {
+        if (seq <= (modelCuts[session]?.asOfSeq ?: Int.MIN_VALUE)) return false
+        modelCuts[session] = modelSnapshot(seq, value) ?: return false
+        return true
     }
 
     private fun publishTimelineFor(session: String) {
@@ -380,12 +421,20 @@ internal class SessionControls(
                                 }
                                 controlCut.clear()
                                 controlCut.putAll(next)
+                                // A fresh control generation replaces the previous one. The same
+                                // socket's follow snapshot may be newer or cover a cold session.
+                                modelCuts.clear()
                                 timelines.clear()
                                 for ((id, block) in next) {
+                                    mergeModel(id, block.asOfSeq, block.values.opt(MODEL_KEY))
                                     timelines[id] = TimelineCut(block.asOfSeq, block.values.opt("timeline"))
+                                }
+                                for ((id, block) in followProjections) {
+                                    mergeModel(id, block.asOfSeq, block.values.opt(MODEL_KEY))
                                 }
                                 controlHasBaseline = true
                                 active.keys.toList().forEach {
+                                    active[it]?.publishModel(modelCuts[it])
                                     active[it]?.usageTracker?.baseline(next[it])
                                     active[it]?.publishPreset(next[it])
                                     publishTimelineFor(it)
@@ -409,6 +458,10 @@ internal class SessionControls(
                                 }
                                 if (entries.isEmpty()) return
                                 active[sessionId]?.usageTracker?.change(seq, entries)
+                                val model = entries.lastOrNull { it.first == MODEL_KEY }
+                                if (model != null && seq >= 0 && mergeModel(sessionId, seq, model.second)) {
+                                    active[sessionId]?.publishModel(modelCuts[sessionId])
+                                }
                                 val timeline = entries.lastOrNull { it.first == "timeline" }
                                 if (timeline != null && seq > (timelines[sessionId]?.seq ?: -1)) {
                                     val cut = TimelineCut(seq, timeline.second)

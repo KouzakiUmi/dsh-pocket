@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionPeer
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
@@ -58,10 +59,12 @@ class SessionInteractionTest {
 
         fun actions() = owner.actions(life, "s", registration)
 
-        fun snapshot(origin: String = "main", seq: Int = 0, records: JSONArray = JSONArray()) {
+        fun snapshot(
+            origin: String = "main", seq: Int = 0, records: JSONArray = JSONArray(), projections: JSONObject? = null,
+        ) {
             val header = JSONObject().put("id", "s").put("origin", origin)
             peer.item(follow, JSONObject().put("type", "snapshot").put("cursor", seq)
-                .put("records", records).put("header", header))
+                .put("records", records).put("header", header).put("projections", projections))
             assertEquals(registration, publications.poll(5, TimeUnit.SECONDS)?.registration)
         }
 
@@ -648,6 +651,87 @@ class SessionInteractionTest {
             assertEquals(before + 1, host.server.requestCount)
             host.snapshot()
             assertNotSame(actions, host.actions())
+        }
+    }
+
+    private fun route(model: String) = JSONObject().put("provider", "fixture").put("model", model)
+
+    private fun modelBlock(seq: Int, value: Any) = JSONObject().put("asOfSeq", seq)
+        .put("values", JSONObject().put("modelSelection", value).put("agentPreset", "loaded"))
+
+    private fun modelBaseline(seq: Int, value: Any) = JSONObject().put("type", "baseline")
+        .put("value", JSONObject().put("projections", JSONObject().put("s", modelBlock(seq, value))))
+
+    private fun modelDelta(seq: Int, value: Any) = JSONObject()
+        .put("type", "projection").put("sessionId", "s").put("seq", seq)
+        .put("changes", JSONArray().put(JSONObject().put("key", "modelSelection").put("val", value)))
+
+    @Test(timeout = 15_000) fun reopenedChatUsesNextModelAndOnlyModelFramesAdvanceItsSequence(): Unit = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            val last = JSONObject().put("lastUsed", route("A1"))
+            val next = JSONObject().put("lastUsed", route("A1")).put("next", route("B1").put("reasoningEffort", "high"))
+            host.snapshot(seq = 10, projections = modelBlock(10, next))
+            val actions = checkNotNull(host.actions())
+            val shown = checkNotNull(actions.currentModel.value)
+            assertEquals(SessionModelSnapshot(10, ModelSelection("fixture", "B1", "high")), shown)
+            val stream = host.nextWs().getString("streamId")
+            host.sendWs(stream, modelBaseline(8, last))
+            actions.preset.first { it?.id == "loaded" }
+            assertSame(shown, actions.currentModel.value)
+            fun delta(seq: Int, key: String, value: Any) = host.sendWs(stream, JSONObject()
+                .put("type", "projection").put("sessionId", "s").put("seq", seq).put("key", key).put("value", value))
+            host.sendWs(stream, modelDelta(11, last).put("sessionId", "other"))
+            host.sendWs(stream, modelDelta(9, last))
+            delta(12, "title", "Renamed")
+            delta(13, "agentPreset", "barrier")
+            actions.preset.first { it?.id == "barrier" }
+            // A non-model projection must not make a stale choice look newer than a local receipt.
+            assertSame(shown, actions.currentModel.value)
+            host.sendWs(stream, modelDelta(11, JSONObject().put("next", route("B2"))))
+            val changed = actions.currentModel.first { it?.asOfSeq == 11 }
+            assertEquals(ModelSelection("fixture", "B2"), changed?.selection)
+            host.sendWs(stream, modelDelta(11, last))
+            host.sendWs(stream, modelDelta(14, JSONObject().put("next", "bad")))
+            delta(15, "agentPreset", "done")
+            actions.preset.first { it?.id == "done" }
+            assertSame(changed, actions.currentModel.value)
+            delta(16, "modelSelection", JSONObject().put("next", JSONObject.NULL).put("lastUsed", route("A2")))
+            assertEquals("A2", actions.currentModel.first { it?.asOfSeq == 16 }?.selection?.model)
+            host.sendWs(stream, modelDelta(17, JSONObject().put("lastUsed", JSONObject.NULL).put("next", JSONObject.NULL)))
+            assertNull(actions.currentModel.first { it?.asOfSeq == 17 }?.selection)
+            assertEquals(1, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
+            assertEquals(1, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 15_000) fun modelSnapshotBelongsToItsControlGenerationAndRegistration(): Unit = runBlocking {
+        Host(controlRetryBaseMs = 30).use { host ->
+            host.connect("client")
+            val stream = host.nextWs().getString("streamId")
+            val saved = JSONObject().put("next", route("saved"))
+            host.sendWs(stream, modelBaseline(20, saved))
+            host.snapshot(seq = 2, projections = modelBlock(2, JSONObject().put("lastUsed", route("older"))))
+            val old = checkNotNull(host.actions())
+            assertEquals("saved", old.currentModel.value?.selection?.model)
+            host.open()
+            assertNull(old.currentModel.value)
+            val active = checkNotNull(host.actions())
+            assertNotSame(old, active)
+            assertEquals("saved", active.currentModel.value?.selection?.model)
+            host.errorWs(stream)
+            val replacement = host.nextWs().getString("streamId")
+            host.sendWs(replacement, modelDelta(40, saved))
+            host.sendWs(replacement, modelBaseline(4, JSONObject().put("next", route("current"))))
+            assertEquals("current", active.currentModel.first { it?.asOfSeq == 4 }?.selection?.model)
+            host.sendWs(stream, modelDelta(30, saved))
+            host.sendWs(replacement, modelDelta(5, JSONObject.NULL))
+            assertEquals(SessionModelSnapshot(5, null), active.currentModel.first { it?.asOfSeq == 5 })
+            host.connect("client", binding = 2)
+            assertNull(active.currentModel.value)
+            host.snapshot()
+            assertNull(checkNotNull(host.actions()).currentModel.value)
         }
     }
 
