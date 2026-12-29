@@ -11,7 +11,6 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -248,15 +247,24 @@ private fun CallKey(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CallTranscript(s: L10n, turns: List<CallTurn>, close: () -> Unit) {
+internal fun CallTranscript(s: L10n, turns: List<CallTurn>, close: () -> Unit) {
     DshBottomSheet(close, title = s.speechCallTranscript) {
-        val state = rememberLazyListState()
-        LaunchedEffect(turns.size) { if (turns.isNotEmpty()) state.scrollToItem(turns.lastIndex) }
-        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.76f), state = state,
+        val count = turns.size
+        val state = rememberLazyListState(initialFirstVisibleItemIndex = (count - 1).coerceAtLeast(0))
+        var previousCount by remember(state) { mutableIntStateOf(count) }
+        SideEffect {
+            // Inspect the previous layout before the appended row makes the list scrollable again.
+            if (count > previousCount && !state.isScrollInProgress && !state.canScrollForward) {
+                state.requestScrollToItem(count - 1)
+            }
+            previousCount = count
+        }
+        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.76f).testTag("call-transcript-rows"), state = state,
             contentPadding = PaddingValues(horizontal = DshSheetGutter, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (turns.isEmpty()) item { Text(s.speechCallTranscriptEmpty) }
-            itemsIndexed(turns) { _, turn ->
+            if (count == 0) item { Text(s.speechCallTranscriptEmpty) }
+            items(count) { index ->
+                val turn = turns[index]
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(turn.you, Modifier.align(Alignment.End)
                         .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)).padding(12.dp),

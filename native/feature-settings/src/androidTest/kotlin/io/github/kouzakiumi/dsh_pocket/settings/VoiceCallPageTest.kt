@@ -48,6 +48,26 @@ class VoiceCallPageTest {
         rule.runOnIdle { assertEquals("end", last) }
     }
 
+    @Test fun liveTranscriptFollowsNewTurnsOnlyWhileReadingTheBottom() {
+        val turns = List(40) { CallTurn("Question $it", "Answer $it") }.toMutableStateList()
+        rule.setContent {
+            DshTheme(darkTheme = true) { CallTranscript(s, turns) {} }
+        }
+        val rows = rule.onNodeWithTag("call-transcript-rows")
+        rule.onNodeWithText("Answer 39").assertIsDisplayed()
+        rows.performScrollToIndex(5)
+        val anchor = rule.onNodeWithText("Question 5")
+        val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { turns.add(CallTurn("Question 40")) }
+        assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        rule.runOnIdle { turns[40] = turns[40].copy(answer = "Answer 40") }
+        assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        rows.performScrollToIndex(40)
+        rule.onNodeWithText("Answer 40").assertIsDisplayed()
+        rule.runOnIdle { turns.add(CallTurn("Question 41", "Answer 41")) }
+        rule.onNodeWithText("Answer 41").assertIsDisplayed()
+    }
+
     @Test fun backgroundLossEndsTheCallHidesCaptionsAndDisablesAllControls() {
         rule.setContent {
             DshTheme(darkTheme = false) {
