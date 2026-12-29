@@ -12,7 +12,10 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -698,6 +701,26 @@ data class PluginSettingsState(
             bundles.none { it.group == BundleGroup.Installed }
 }
 
+/** After the bundle check, the loader and config summaries are independent reads.
+ * A refusal retires both results. Ordinary loader errors still allow a partial catalogue. */
+internal suspend fun <T> readPluginDeclarations(
+    gateway: PluginSettingsGateway, current: () -> Boolean, configure: Boolean, read: suspend () -> T,
+): Pair<Result<T>, Result<List<PluginConfigEntrySummary>>> = coroutineScope {
+    suspend fun <R> optional(block: suspend () -> R): Result<R> = try {
+        Result.success(block())
+    } catch (failure: Exception) {
+        if (failure is CancellationException || failure is DshClosedException ||
+            failure is DshCarrierRefusedException || failure is DshHttpException && failure.requiresSignIn
+        ) throw failure
+        Result.failure(failure)
+    }
+    val declarations = async(start = CoroutineStart.UNDISPATCHED) { optional(read) }
+    val summaries = optional {
+        if (configure) readWhenReady(current, gateway::listPluginConfig).orEmpty() else emptyList()
+    }
+    declarations.await() to summaries
+}
+
 /**
  * Coordinates host capability checks, plugin list/detail/config loads, write-then-readback
  * confirmation, secret-path protection, and cancellation on dispose/host switch.
@@ -750,36 +773,24 @@ internal class PluginSettingsController(
                 // Login can finish before the loader and config editor register. Retry each
                 // lookup independently, never the surrounding operation or a write.
                 val bundles = if (caps.canListBundles) readWhenReady(::active, gateway::listBundles) else emptyList()
-                var entriesFailed = false
-                fun partial(failure: Exception, hasData: Boolean) {
-                    if (!hasData || failure is CancellationException || failure is DshClosedException ||
-                        failure is DshCarrierRefusedException || failure is DshHttpException && failure.requiresSignIn
-                    ) throw failure
-                    entriesFailed = true
+                val (entries, summaries) = readPluginDeclarations(gateway, ::active, caps.canConfigure) {
+                    if (caps.canListPlugins) readWhenReady(::active, gateway::listPlugins) else emptyList()
                 }
-                val plugins = if (!caps.canListPlugins) emptyList() else try {
-                    readWhenReady(::active, gateway::listPlugins)
-                } catch (failure: Exception) {
-                    partial(failure, bundles.isNotEmpty())
+                val plugins = entries.getOrElse {
+                    if (bundles.isEmpty()) throw it
                     emptyList()
                 }
-                val configs = if (caps.canConfigure) {
-                    try {
-                        readWhenReady(::active, gateway::listPluginConfig)?.associateBy { it.entryId } ?: emptyMap()
-                    } catch (failure: Exception) {
-                        partial(failure, bundles.isNotEmpty() || plugins.isNotEmpty())
-                        emptyMap()
-                    }
-                } else {
-                    emptyMap()
-                }
+                val configs = summaries.getOrElse {
+                    if (bundles.isEmpty() && plugins.isEmpty()) throw it
+                    emptyList()
+                }.associateBy { it.entryId }
                 if (!active()) return@launch
                 _state.update {
                     it.copy(
                         bundles = bundles,
                         plugins = plugins,
                         configSummaries = configs,
-                        entriesFailed = entriesFailed,
+                        entriesFailed = entries.isFailure || summaries.isFailure,
                         loading = false,
                         error = null,
                     )

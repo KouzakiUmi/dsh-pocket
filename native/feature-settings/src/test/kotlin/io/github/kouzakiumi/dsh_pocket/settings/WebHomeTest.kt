@@ -84,6 +84,60 @@ class WebHomeTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun settingsVisitsShareOnlyTheirOwnGuardedInventoryAndNeverReuseThePreparedPage(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=local"
+            val host = PluginWebHost(server.port, cookie)
+            val replacement = PluginWebHost(server.port, cookie)
+            val strings = L10n.forTag("en")
+            val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
+            val slot = """{"v":1,"routeGuard":true,"slots":{"settings.section":[{"package":"tools","cell":"tools"}]}}"""
+            var live = true
+            fun enqueue(inventory: String = slot, html: Int? = 200) {
+                server.enqueue(MockResponse().setResponseCode(401))
+                server.enqueue(MockResponse().setBody(inventory))
+                if (html != null) server.enqueue(MockResponse().setResponseCode(html)
+                    .setHeader("Content-Type", "text/html").setBody("<html/>"))
+            }
+            suspend fun visit() = host.prepareLocalEntry({ live }, { inventory ->
+                val declarations = conversationPluginsFrom(bundles, inventory, null, "en")
+                val page = PluginHostCatalog(bundles, declarations).rows(false, PluginSeats(), strings, true)
+                    .singleOrNull { it.id == "settings.section|tools|tools" }?.seam?.spec
+                page to page
+            }) { "open" to null }
+
+            enqueue(html = 503)
+            enqueue()
+            val (spec, first) = visit()
+            assertNotNull(spec)
+            assertEquals("open", checkNotNull(first).take(host, spec)?.opener)
+            assertNull(first.take(host, spec))
+            enqueue()
+            assertNull(checkNotNull(visit().second).take(replacement, spec))
+            enqueue()
+            assertNull(checkNotNull(visit().second).take(host, checkNotNull(spec).copy(cell = "other")))
+            enqueue(slot.replace("tools", "removed"), html = null)
+            assertNull(visit().second)
+            enqueue()
+            val retired = checkNotNull(visit().second)
+            live = false
+            assertNull(retired.take(host, spec))
+            assertEquals(17, server.requestCount)
+            repeat(6) { index ->
+                val path = "/dsh-go/v1/inventory"
+                val anonymous = server.takeRequest()
+                val signed = server.takeRequest()
+                assertEquals(path, anonymous.path)
+                assertNull(anonymous.getHeader("Cookie"))
+                assertEquals(path, signed.path)
+                assertEquals(cookie, signed.getHeader("Cookie"))
+                if (index != 4) assertEquals("/", server.takeRequest().path)
+            }
+        }
+    }
+
     @Test fun localBrowserStillRequiresBothGuardChecksBeforeReadingTheDocument(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()

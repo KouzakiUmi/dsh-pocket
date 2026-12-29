@@ -142,6 +142,7 @@ internal fun PluginIslandViewport(title: String, strings: L10n, onBack: () -> Un
 internal fun PluginSeamPage(
     page: PluginSeam, owner: String?, available: Boolean, host: PluginWebHost, views: PluginWebViews,
     local: Boolean, strings: L10n, live: () -> Boolean, onBack: () -> Unit, onWeb: (PluginWebPlace) -> Unit,
+    firstPage: PluginFirstPage? = null,
 ) {
     val spec = page.spec
     val seats = LocalHostUiConfig.current.pluginSeats(owner)
@@ -154,7 +155,7 @@ internal fun PluginSeamPage(
             failure != null || page.webOnly || mode == "web" -> PluginSeamRecovery(page.title, strings, failure,
                 retry = { if (live()) failure = null }, onWeb = { if (live()) onWeb(page.place) })
             else -> PluginWebFrame(host, views, null, null, local, strings, live,
-                island = spec, onIslandFailure = { failure = it })
+                island = spec, onIslandFailure = { failure = it }, firstPage = firstPage)
         }
     }
 }

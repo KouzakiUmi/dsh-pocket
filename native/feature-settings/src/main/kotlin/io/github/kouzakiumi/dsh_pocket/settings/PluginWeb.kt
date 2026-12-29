@@ -40,8 +40,10 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -134,6 +136,25 @@ internal class PluginPage(
             val hash = MessageDigest.getInstance("SHA-256").digest(it.toByteArray())
             "'sha256-${Base64.getEncoder().encodeToString(hash)}'"
         }
+}
+
+/** One local settings visit. Never publish the document or its cookie in the tile directory. */
+internal class PluginFirstPage(
+    private val host: PluginWebHost, private val island: PluginIsland, private val current: () -> Boolean,
+    page: PluginPage,
+) {
+    private var pending: PluginPage? = page
+
+    fun take(owner: PluginWebHost, target: PluginIsland?): PluginPage? {
+        val first = pending
+        pending = null
+        return first?.takeIf { owner === host && island == target && current() }
+    }
+}
+
+internal fun pluginBrowserResources(context: Context, island: PluginIsland?): Pair<String, IslandAssets?> {
+    val opener = context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }
+    return opener to island?.let { IslandAssets(context, it) }
 }
 
 /** The returning picker result belongs to one document, even on a same-URL reload. */
@@ -510,10 +531,31 @@ class PluginWebHost(
     }
 
     internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean, island: PluginIsland? = null): PluginPage =
-        prepareBrowser(local, current, island) {
-            val opener = context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }
-            opener to island?.let { IslandAssets(context, it) }
+        prepareBrowser(local, current, island) { pluginBrowserResources(context, island) }
+
+    private fun Reader.page(cookie: String, assets: Pair<String, IslandAssets?>): PluginPage {
+        val html = html()
+        val module = webBootModule(html.decodeToString(), this::module)
+        return PluginPage(html, assets.first, cookie, assets.second, module)
+    }
+
+    /** Resolve the clicked registration and prepare its browser from the same fresh guarded GETs.
+     * A startup retry starts at the anonymous guard again. SSH browser authority is separate. */
+    internal suspend fun <T> prepareLocalEntry(
+        current: () -> Boolean, resolve: (JsonObject) -> Pair<T, PluginIsland?>,
+        resources: (PluginIsland) -> Pair<String, IslandAssets?>,
+    ): Pair<T, PluginFirstPage?> = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext()
+        startupRead(true, { job.isActive && current() }) { reader ->
+            val inventory = checkNotNull(reader.inventory)
+            val (declarations, island) = resolve(inventory)
+            val first = island?.let {
+                check(it.valid(inventory))
+                PluginFirstPage(this@PluginWebHost, it, current, reader.page(cookie, resources(it)))
+            }
+            declarations to first
         }
+    }
 
     internal suspend fun prepareBrowser(
         local: Boolean, current: () -> Boolean, island: PluginIsland? = null,
@@ -527,10 +569,7 @@ class PluginWebHost(
             if (island != null) {
                 check(island.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
             }
-            val (opener, islandAssets) = assets
-            val html = reader.html()
-            val module = webBootModule(html.decodeToString(), reader::module)
-            PluginPage(html, opener, browserCookie, islandAssets, module)
+            reader.page(browserCookie, assets)
         }
     }
 
@@ -783,6 +822,7 @@ internal fun PluginWebFrame(
     island: PluginIsland? = null, onIslandFailure: ((PluginLoadFailure) -> Unit)? = null,
     place: PluginWebPlace? = null, landing: PluginIsland? = null, bridge: WebHomeBridge? = null,
     onIslandReady: (() -> Unit)? = null,
+    firstPage: PluginFirstPage? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -837,7 +877,9 @@ internal fun PluginWebFrame(
                             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
                         check(!unavailable)
                         bridge?.prepare(context)
-                        val page = host.prepare(context, local, { live.get() && owner() }, island)
+                        check(owner())
+                        val first = if (local && island != null && retry == 0) firstPage?.take(host, island) else null
+                        val page = first ?: host.prepare(context, local, { live.get() && owner() }, island)
                         check(owner())
                         val view = if (overlay) PluginOverlayView(context) else WebView(context)
                         ready = view

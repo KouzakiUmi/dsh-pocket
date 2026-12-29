@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
@@ -372,6 +373,50 @@ class PluginSettingsLogicTest {
         assertTrue(controller.navigateBack())
         assertEquals(PluginScreenPage.Detail("bundle"), controller.state.value.page)
         controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun configAndLoaderOverlapButARefusalCancelsThePendingLookupAndClearsPriorData(): Unit = runBlocking {
+        val bundle = PluginBundle("tools", enabled = true, installed = true)
+        val entry = PluginEntry("search-plugin", "search")
+        val config = PluginConfigEntrySummary(entry.entryId, configurable = true)
+        val loaderStarted = CompletableDeferred<Unit>()
+        val configStarted = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        var refused = false
+        val gateway = object : PluginSettingsGateway by FakeGateway(bundles = listOf(bundle)) {
+            override suspend fun listPlugins(): List<PluginEntry> {
+                loaderStarted.complete(Unit)
+                configStarted.await()
+                if (refused) try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+                return listOf(entry)
+            }
+
+            override suspend fun listPluginConfig(): List<PluginConfigEntrySummary> {
+                configStarted.complete(Unit)
+                loaderStarted.await()
+                if (refused) throw DshHttpException(403, "denied")
+                return listOf(config)
+            }
+        }
+        val controller = PluginSettingsController(gateway, this)
+        controller.load()
+        with(controller.state.first { !it.loading }) {
+            assertEquals(listOf(entry), plugins)
+            assertEquals(config, configSummaries[entry.entryId])
+        }
+        refused = true
+        controller.load()
+        with(controller.state.first { !it.loading }) {
+            assertTrue(cancelled.isCompleted)
+            assertEquals(PluginLoadFailure.Forbidden, error)
+            assertTrue(bundles.isEmpty() && plugins.isEmpty() && configSummaries.isEmpty())
+            assertFalse(entriesFailed)
+        }
     }
 
     @Test(timeout = 30_000)

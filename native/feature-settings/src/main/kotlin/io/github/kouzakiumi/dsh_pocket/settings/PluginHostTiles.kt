@@ -17,7 +17,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -154,24 +153,27 @@ class PluginHostDirectory {
     }
 }
 
+private class PluginHostVisit(val catalog: PluginHostCatalog, val firstPage: PluginFirstPage? = null)
+
 @Composable
 private fun pluginHostCatalog(
     host: PresetHost, scope: PaneScope, web: PluginWebHost?, features: Boolean, retry: Int,
     directory: PluginHostDirectory?, reuse: Boolean, probed: String? = null,
-): PluginHostCatalog? {
+    target: ((PluginHostCatalog) -> PluginIsland?)? = null,
+): PluginHostVisit? {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
     val initial = remember(host, directory, revision) {
-        if (reuse) directory?.read(scope, web, features, revision) else null
+        if (reuse) directory?.read(scope, web, features, revision)?.let { PluginHostVisit(it) } else null
     }
     val state by key(revision, directory) { produceState(initial, host, retry) {
         if (initial != null && retry == 0) return@produceState
-        suspend fun publish(catalog: PluginHostCatalog) {
+        suspend fun publish(catalog: PluginHostCatalog, firstPage: PluginFirstPage? = null) {
             host.verify()
             if (revision != pluginSurfaceRevision.longValue) return
             val result = catalog.afterProbe(probed)
             directory?.publish(scope, web, features, revision, result)
-            value = result
+            value = PluginHostVisit(result, firstPage?.takeUnless { result.failed })
         }
         try {
             host.verify()
@@ -182,20 +184,20 @@ private fun pluginHostCatalog(
                 publish(PluginHostCatalog(installed = installed.size))
                 return@produceState
             }
-            var readFailure: PluginLoadFailure? = null
-            val configs = if (features) emptyList() else try {
-                readWhenReady(host::live, api::listPluginConfig).orEmpty()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                if (failure is DshHttpException && failure.requiresSignIn) throw failure
-                readFailure = failure.pluginLoadFailure()
-                emptyList()
-            }
-            host.verify()
-            val plugins = try {
+            var firstPage: PluginFirstPage? = null
+            val (plugins, configs) = readPluginDeclarations(api, host::live, !features && api.capabilities().canConfigure) {
+                host.verify()
                 when {
                     web == null -> ConversationPlugins()
+                    !features && scope.local && target != null -> {
+                        fun active() = host.live() && revision == pluginSurfaceRevision.longValue
+                        val (pages, prepared) = web.prepareLocalEntry(::active, { inventory ->
+                            val pages = conversationPluginsFrom(bundles, inventory, null, scope.locale)
+                            pages to target(PluginHostCatalog(bundles, pages))
+                        }) { pluginBrowserResources(context, it) }
+                        firstPage = prepared
+                        pages
+                    }
                     !features -> conversationPluginsFrom(bundles, web.pluginInventory(scope.local, host::live), null, scope.locale)
                     else -> {
                         val hidden = withContext(Dispatchers.IO) {
@@ -206,13 +208,10 @@ private fun pluginHostCatalog(
                         all.copy(panels = all.panels.filterNot { it.pkg in hidden })
                     }
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                readFailure = failure.pluginLoadFailure()
-                ConversationPlugins()
             }
-            publish(PluginHostCatalog(bundles, plugins, configs, readFailure, installed.size))
+            val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
+            publish(PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
+                failure, installed.size), firstPage)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
@@ -244,7 +243,7 @@ fun PluginHostTiles(
         val revision = pluginSurfaceRevision.longValue
         var retry by remember { mutableIntStateOf(0) }
         var probed by remember(revision) { mutableStateOf<String?>(null) }
-        val catalog = pluginHostCatalog(host, scope, web, features, retry, directory, reuse = true, probed = probed)
+        val catalog = pluginHostCatalog(host, scope, web, features, retry, directory, reuse = true, probed = probed)?.catalog
         val views = PluginWebHost.views
         val render = web != null && views != null
         val rows = remember(catalog, seats, render) { catalog?.rows(features, seats, strings, render).orEmpty() }
@@ -327,26 +326,35 @@ fun PluginHostPageContent(
         var retry by remember { mutableIntStateOf(0) }
         // A cached tile never grants access. Opening a form always validates current registration
         // and the live host before publishing a replacement directory for the trip back.
-        val catalog = pluginHostCatalog(host, scope, web, page.features, retry, directory, reuse = false)
         val views = PluginWebHost.views
+        val visit = pluginHostCatalog(host, scope, web, page.features, retry, directory, reuse = false) { snapshot ->
+            // Only a declared embedded Web setting. The complete catalogue below decides
+            // what can mount, including any native form preference or late seat change.
+            snapshot.rows(false, seats, strings, views != null).singleOrNull { it.id == page.id }
+                ?.seam?.takeUnless { it.webOnly || seats[it.spec.slot, it.spec.pkg] == "native" }?.spec
+        }
+        if (visit == null) {
+            // A full-height lazy item below a large title makes the loading page
+            // scrollable. Keep the spinner in the space below the fixed header.
+            PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
+                CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
+            }
+            return@key
+        }
+        val catalog = visit.catalog
         val row = remember(catalog, seats, views) {
-            catalog?.takeUnless { it.failed }?.rows(page.features, seats, strings, web != null && views != null)
+            catalog.takeUnless { it.failed }?.rows(page.features, seats, strings, web != null && views != null)
                 ?.singleOrNull { it.id == page.id }
         }
         val seam = row?.seam
         var browser by remember(seam) { mutableStateOf(false) }
         when {
-            // A full-height lazy item below a large title makes the loading page
-            // scrollable. Keep the spinner in the space below the fixed header.
-            catalog == null -> PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
-                CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
-            }
             row?.config != null -> PluginHostForm(host, row.config, strings, onBack)
             seam != null && web != null && views != null -> {
                 if (browser) AuthenticatedWeb(web, views, null, null, local, strings, host::live,
                     onClose = { browser = false }, landing = seam.spec)
                 else PluginSeamPage(seam, scope.preferenceHost, true, web, views, local, strings, host::live,
-                    onBack = onBack, onWeb = { browser = true })
+                    onBack = onBack, onWeb = { browser = true }, firstPage = visit.firstPage)
             }
             row?.panel != null && web != null -> {
                 val runtime = rememberPluginRuntime(host, scope, web, strings, catalog.plugins)
