@@ -1,6 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -1333,12 +1332,10 @@ class AgentScreenTest {
         assertEquals(emptyList<String>(), recorded())
     }
 
-    // Match NativeMainActivity and its manifest. On Android 11 the default test window
-    // pans the entire conversation above the keyboard, including its title and first rows.
-    @Suppress("DEPRECATION")
+    // Match NativeMainActivity. The test manifest also requests adjustResize at launch.
+    // Setting it after the window attaches can still pan the whole screen on Android 11.
     private fun useChatWindow() {
         compose.activityRule.scenario.onActivity { activity ->
-            activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             activity.enableEdgeToEdge()
         }
     }
