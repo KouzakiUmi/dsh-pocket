@@ -67,6 +67,58 @@ class RuntimeInstallerRecoveryTest {
         })
     }
 
+    @Test fun incompleteLegacySwapBlocksBeforeDiscardingStagingOrReadingAnotherArchive() {
+        installed("old")
+        write("staging/opt/dsh/version", "extracted")
+        write("home.carry/workspace/notes.txt", "carried notes")
+        assertFalse(installer("old").isCurrent())
+        repeat(2) {
+            val failure = assertThrows(RuntimeUpgradeBlocked::class.java) {
+                installer("new").install { _, _ -> fail("must not start extraction") }
+            }
+            assertEquals("runtime_upgrade_blocked:legacy_interrupted", failure.message)
+            assertEquals("extracted", File(base, "staging/opt/dsh/version").readText())
+            assertEquals("carried notes", File(base, "home.carry/workspace/notes.txt").readText())
+            assertEquals("user notes", File(base, "rootfs/root/workspace/notes.txt").readText())
+        }
+    }
+
+    @Test fun committedLegacySwapReservesSpaceWithoutDeletingTheRetiredTreeDuringPreflight() {
+        installed("old")
+        write("rootfs/etc/dsh-app/runtime.json", JSONObject().put("runtimeVersion", "old").toString())
+        write("rootfs.old/usr/bin/retired-tool", "retired user tool")
+        assertTrue(installer("old").isCurrent())
+        expectArchiveReservation("new")
+        assertEquals("retired user tool", File(base, "rootfs.old/usr/bin/retired-tool").readText())
+    }
+
+    @Test fun matchingInheritedMetadataCannotCertifyAnUnfinishedLegacySwap() {
+        installed("old")
+        assertTrue(File(base, "rootfs.version").delete())
+        write("inherited-runtime.version", "old")
+        write("rootfs/etc/dsh-app/runtime.json", """{"runtimeVersion":"old"}""")
+        write("rootfs.old/root/workspace/notes.txt", "earlier notes")
+        val current = installer("old")
+        assertFalse(current.isCurrent())
+        val error = assertThrows(RuntimeUpgradeBlocked::class.java) {
+            current.install { _, _ -> fail("must not extract") }
+        }
+        assertEquals("runtime_upgrade_blocked:legacy_interrupted", error.message)
+        assertEquals("earlier notes", File(base, "rootfs.old/root/workspace/notes.txt").readText())
+        assertEquals("user notes", File(base, "rootfs/root/workspace/notes.txt").readText())
+    }
+
+    @Test fun linkedMarkersCannotMakeAnInstallationCurrent() {
+        installed("new")
+        write("rootfs/etc/dsh-app/runtime.json", """{"runtimeVersion":"new"}""")
+        write("other", "new")
+        assertTrue(File(base, "rootfs.version").delete())
+        for (name in listOf("rootfs.version", "inherited-runtime.version")) {
+            Files.createSymbolicLink(File(base, name).toPath(), File(base, "other").toPath())
+            assertFalse(name, installer("new").isCurrent())
+        }
+    }
+
     @Test fun aPublishedJournalForThisApkFinishesWithoutReservingAnotherArchive() {
         for (step in listOf("journal", "marker")) {
             installed("old")

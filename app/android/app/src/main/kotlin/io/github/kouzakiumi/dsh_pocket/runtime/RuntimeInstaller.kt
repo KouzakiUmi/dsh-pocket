@@ -8,6 +8,7 @@ import android.content.res.AssetManager
 import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -49,16 +50,26 @@ class RuntimeInstaller(
 
     /** Migrated runtimes may intentionally differ from the APK bundle; require an exact metadata match. */
     private fun inheritedVersion(): String? {
-        if (engineUpgrade.isPending() || !rootfs.isDirectory) return null
         val marker = File(baseDir, "inherited-runtime.version")
         val metadata = File(rootfs, "etc/dsh-app/runtime.json")
-        if (!marker.isFile || !metadata.isFile) return null
+        if (!Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS) || !metadata.isFile) return null
         val version = marker.readText().trim().ifEmpty { return null }
         return runCatching { JSONObject(metadata.readText()).getString("runtimeVersion") }.getOrNull()?.takeIf { it == version }
     }
 
-    fun installedVersion(): String? = inheritedVersion()
-        ?: if (!engineUpgrade.isPending() && rootfs.isDirectory && versionFile.isFile) versionFile.readText().trim().ifEmpty { null } else null
+    fun installedVersion(): String? {
+        if (engineUpgrade.isPending() || !Files.isDirectory(rootfs.toPath(), NOFOLLOW_LINKS)) return null
+        // A matching version would skip install entirely. Route an interrupted swap through
+        // the installer's preflight so the caller receives a reason without starting the engine.
+        try {
+            checkLegacyRootfs(baseDir)
+        } catch (_: RuntimeUpgradeBlocked) {
+            return null
+        }
+        return inheritedVersion() ?: if (Files.isRegularFile(versionFile.toPath(), NOFOLLOW_LINKS)) {
+            versionFile.readText().trim().ifEmpty { null }
+        } else null
+    }
 
     fun isCurrent(): Boolean = installedVersion() == manifest.runtimeVersion
 
@@ -81,9 +92,14 @@ class RuntimeInstaller(
         // The transaction owns its payload outside staging. Finish it before any
         // cleanup, including when a different APK resumes this install.
         val recoveredVersion = engineUpgrade.recover()
+        // Preserve the last extraction and both trees when a legacy swap needs recovery.
+        val retired = checkLegacyRootfs(baseDir, onLog, recoveredVersion)
         staging.deleteRecursivelySafely()
         // Recovery already installed this payload. A same-version repair without a journal still extracts.
-        if (recoveredVersion == manifest.runtimeVersion) return
+        if (recoveredVersion == manifest.runtimeVersion) {
+            retired?.deleteRecursivelySafely()
+            return
+        }
         if (resumeRootfsInstall(baseDir, manifest.runtimeVersion, manifest.abi, manifest.raw,
                 keepDir, dropKept, sync)) return
         prepareStaging()
@@ -96,7 +112,7 @@ class RuntimeInstaller(
     }
 
     private fun extractBundledRuntime(onProgress: (Long, Long) -> Unit) {
-        val archives = manifest.archivesForInstall(Files.exists(rootfs.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        val archives = manifest.archivesForInstall(Files.exists(rootfs.toPath(), NOFOLLOW_LINKS))
         checkFreeSpace(archives)
         staging.mkdirs()
 
@@ -241,17 +257,17 @@ internal fun activateRuntimeUpdate(
     onLog: (String) -> Unit = {},
 ) {
     val rootfs = File(base, "rootfs")
-    if (Files.exists(rootfs.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-        val spec = checkEngineCompatibility(base, raw, version, abi)
+    if (Files.exists(rootfs.toPath(), NOFOLLOW_LINKS)) {
+        val spec = checkEngineCompatibility(base, raw, version, abi, onLog = onLog)
         // Finish an interrupted first install before the engine journal can mark it ready.
         if (keep != null && !File(base, "rootfs.version").present()) restoreKept(keep, rootfs, dropKept)
         onLog("[dsh-app] upgrading engine; preserving installed Linux system and user tools")
         EngineUpgrade(base, sync).activate(version, spec)
+        // Compatibility alone cannot prove the new engine payload was complete or committed.
+        checkLegacyRootfs(base, onLog, version)?.deleteRecursivelySafely()
         File(base, "staging").deleteRecursivelySafely()
     } else {
-        if (File(base, "home.carry").exists() || File(base, "rootfs.old").exists()) {
-            throw RuntimeUpgradeBlocked("legacy_interrupted")
-        }
+        checkLegacyRootfs(base, onLog)
         // Only first install (or an explicit user-confirmed reset) may activate
         // an entire rootfs. Never use this as an incompatible-upgrade fallback.
         if (raw.optInt("schema", 1) == 2) {

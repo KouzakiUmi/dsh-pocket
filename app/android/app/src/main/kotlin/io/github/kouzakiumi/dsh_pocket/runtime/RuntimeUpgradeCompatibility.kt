@@ -3,17 +3,54 @@ package io.github.kouzakiumi.dsh_pocket.runtime
 import io.github.kouzakiumi.dsh_pocket.files.GuestFiles
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.MessageDigest
 import org.json.JSONObject
+
+/** Inspect the old whole-tree swap without touching either tree. Never log paths or marker contents. */
+internal fun checkLegacyRootfs(
+    base: File, onLog: (String) -> Unit = {}, activatedVersion: String? = null,
+): File? {
+    fun interrupted(evidence: String): Nothing {
+        onLog("[dsh-app] legacy runtime swap interrupted: $evidence")
+        throw RuntimeUpgradeBlocked("legacy_interrupted")
+    }
+    val rootfs = File(base, "rootfs")
+    val hasRoot = Files.isDirectory(rootfs.toPath(), NOFOLLOW_LINKS)
+    if (!hasRoot && !Files.notExists(rootfs.toPath(), NOFOLLOW_LINKS)) {
+        interrupted("rootfs is linked, unreadable or not a directory")
+    }
+    if (!Files.notExists(File(base, "home.carry").toPath(), NOFOLLOW_LINKS)) interrupted("home.carry present or unreadable")
+    val retired = File(base, "rootfs.old")
+    if (Files.notExists(retired.toPath(), NOFOLLOW_LINKS)) return null
+    if (!hasRoot || !Files.isDirectory(retired.toPath(), NOFOLLOW_LINKS)) {
+        interrupted("rootfs.old without a complete rootfs pair")
+    }
+    // Only the legacy ready marker proves the home was restored and synced. An inherited
+    // version or a symlink pointing at the right text cannot establish that.
+    val marker = File(base, "rootfs.version")
+    val committed = if (Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS)) {
+        runCatching { marker.readText() }.getOrNull()
+    } else null
+    if (committed.isNullOrBlank()) interrupted("rootfs.old with missing or unreadable rootfs.version")
+    val installed = try {
+        readRuntimeInfo(rootfs).opt("runtimeVersion")
+    } catch (_: RuntimeUpgradeBlocked) {
+        interrupted("rootfs.old with unreadable rootfs metadata")
+    }
+    if (committed != installed || (activatedVersion != null && committed != activatedVersion)) {
+        interrupted("rootfs.old with inconsistent rootfs.version")
+    }
+    return retired
+}
 
 internal fun checkEngineCompatibility(
     baseDir: File, raw: JSONObject, version: String, abi: String,
     payloadTree: File = File(baseDir, "staging"),
+    onLog: (String) -> Unit = {},
 ): EngineUpgradeSpec {
     val rootfs = File(baseDir, "rootfs")
-    if (Files.isSymbolicLink(rootfs.toPath()) || File(baseDir, "home.carry").exists()) {
-        throw RuntimeUpgradeBlocked("legacy_interrupted")
-    }
+    checkLegacyRootfs(baseDir, onLog)
     val next = parseUpgrade(raw)
     val shipped = readRuntimeInfo(payloadTree)
     if (parseUpgrade(shipped) != next || shipped.optString("runtimeVersion") != version) {
@@ -25,15 +62,6 @@ internal fun checkEngineCompatibility(
         }
     } else null
     val previous = readRuntimeInfo(rootfs)
-    if (File(baseDir, "rootfs.old").exists()) {
-        // Legacy activation wrote this marker after restoring home and syncing data,
-        // before deleting rootfs.old. A matching marker leaves only retired-tree cleanup.
-        val committed = runCatching { File(baseDir, "rootfs.version").readText() }.getOrNull()
-        if (committed.isNullOrEmpty() || committed != previous.optString("runtimeVersion")) {
-            throw RuntimeUpgradeBlocked("legacy_interrupted")
-        }
-        File(baseDir, "rootfs.old").deleteRecursivelySafely()
-    }
     if (previous.optString("abi") != abi || shipped.optString("abi") != abi ||
         osIdentity(rootfs) != (base?.osRelease ?: osIdentity(payloadTree))) throw RuntimeUpgradeBlocked("base")
     if (previous.has("upgrade")) {
