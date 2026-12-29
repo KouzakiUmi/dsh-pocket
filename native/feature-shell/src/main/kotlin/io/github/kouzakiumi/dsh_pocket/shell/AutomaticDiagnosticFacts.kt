@@ -123,7 +123,8 @@ internal class AutomaticDiagnosticFacts(
             "StateError", "ArgumentError", "RangeError", "TypeError", "FormatException", "TimeoutException",
             "PlatformException", "MissingPluginException", "FlutterError", "AssertionError", "SocketException",
             "HttpException", "FileSystemException", "UnsupportedError", "OtherError", "OutOfMemoryError",
-            "StackOverflowError", "IllegalStateException", "NullPointerException", "IndexOutOfBoundsException",
+            "StackOverflowError", "IllegalStateException", "IllegalArgumentException",
+            "NullPointerException", "IndexOutOfBoundsException",
         )
         val stages = setOf(
             "preparing", "listening", "stopping", "transcribing", "completed", "cancelled", "error",

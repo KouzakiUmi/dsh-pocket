@@ -82,6 +82,8 @@ if [[ "$stage" == test || "$stage" == all ]]; then
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeNetworkRestartTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.notify.ChatNotifierPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.notify.LiveActivityPolicyTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.diagnostics.CrashEvidenceTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.diagnostics.EvidenceStoreTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
     python3 -I tooling/test_pocket_plugins.py --check-profile-tests \

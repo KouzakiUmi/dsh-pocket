@@ -63,7 +63,7 @@ internal class EvidenceStore(private val directory: File) {
             "StateError", "ArgumentError", "RangeError", "TypeError", "FormatException", "TimeoutException",
             "PlatformException", "MissingPluginException", "FlutterError", "AssertionError", "SocketException",
             "HttpException", "FileSystemException", "UnsupportedError", "OtherError",
-            "OutOfMemoryError", "StackOverflowError", "IllegalStateException",
+            "OutOfMemoryError", "StackOverflowError", "IllegalStateException", "IllegalArgumentException",
             "NullPointerException", "IndexOutOfBoundsException",
         )
         // Keep previously sanitized records readable across in-place upgrades.
@@ -72,6 +72,8 @@ internal class EvidenceStore(private val directory: File) {
                 "(?:io\\.github\\.kouzakiumi\\.dsh_pocket|androidx\\.compose|io\\.flutter)\\.[A-Za-z0-9_.\$]+" +
                 "\\([A-Za-z0-9_.-]{1,120}\\.(?:kt|java):[0-9]{1,7}\\))",
         )
+
+        internal fun allowsLocation(line: String): Boolean = line.length <= 160 && location.matches(line)
 
         fun sanitize(kind: String, fields: Map<*, *>, at: Long): Map<String, Any?>? {
             if (at < 0) return null
@@ -83,7 +85,7 @@ internal class EvidenceStore(private val directory: File) {
                     mapOf(
                         "at" to at, "source" to source,
                         "errorType" to (fields["errorType"] as? String)?.takeIf { it.length <= 32 && it in ERROR_TYPES }.orEmpty().ifEmpty { "OtherError" },
-                        "stack" to stack.lineSequence().filter { it.length <= 160 && location.matches(it) }.take(6).joinToString("\n"),
+                        "stack" to stack.lineSequence().filter(::allowsLocation).take(6).joinToString("\n"),
                     )
                 }
                 "voiceStages" -> {

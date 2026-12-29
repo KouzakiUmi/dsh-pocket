@@ -90,6 +90,21 @@ class AutomaticDiagnosticsTest {
         assertFalse(checkpoint.encode().contains("private"))
     }
 
+    @Test fun platformArgumentErrorsKeepOnlyTheAppLocationAndKnownType() {
+        val app = "io.github.kouzakiumi.dsh_pocket.agent.AgentRouteKt(AgentRoute.kt:55)"
+        val frames = (1..5).map { "androidx.compose.ui.Node(Node.kt:$it)" } + app
+        val text = AutomaticDiagnosticFacts(sample(errors = listOf(
+            mapOf("at" to 4, "source" to "platform", "errorType" to "IllegalArgumentException",
+                "message" to "private key", "stack" to frames.joinToString("\n")),
+            mapOf("at" to 5, "source" to "platform", "errorType" to "IllegalArgumentException: private"),
+        )), 19).prompt()
+        assertTrue(text.contains("IllegalArgumentException"))
+        assertTrue(text.contains("OtherError"))
+        assertTrue(text.contains(app))
+        assertFalse(text.contains("androidx.compose"))
+        assertFalse(text.contains("private"))
+    }
+
     @Test fun onlyFailingStagesAppFaultsAndCrashExitsCanTrigger() {
         val session = listOf(mapOf("source" to "session", "errorType" to "StateError", "at" to 60))
         for (reason in 1..11) {
