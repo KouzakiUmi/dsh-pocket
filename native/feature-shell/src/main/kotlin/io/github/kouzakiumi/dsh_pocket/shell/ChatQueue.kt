@@ -292,8 +292,10 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                             try {
                                 actions.commands.removeQueueItem(target.id)
                             } catch (e: Exception) {
-                                if (kept != null && e !is kotlinx.coroutines.CancellationException &&
-                                    !uncertainDelivery(e, count > 0 || originals != null)) chat.shelf.remove(chat.id, kept)
+                                if (kept != null && e !is kotlinx.coroutines.CancellationException) {
+                                    if (!uncertainDelivery(e, count > 0 || originals != null)) chat.shelf.remove(chat.id, kept)
+                                    else if (kept in chat.heldPrompts) return@submit
+                                }
                                 if (e !is DshRemoteException || e.code != "session/queue-item-not-found") throw e
                                 if (model.selection === chat && chat.owns(actions)) model.error = strings.stateChatUndoTooLate
                                 return@submit

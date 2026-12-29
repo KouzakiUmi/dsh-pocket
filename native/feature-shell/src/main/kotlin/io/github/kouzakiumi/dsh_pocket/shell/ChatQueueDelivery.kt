@@ -175,7 +175,8 @@ internal fun ChatHostModel.sendQueuedNow(
             throw cancelled
         } catch (e: Exception) {
             if (!uncertainDelivery(e, row.payload != null)) chat.shelf.remove(chat.id, backup)
-            if (current() && (e !is DshRemoteException || e.code != "session/queue-item-not-found")) {
+            if (current() && backup !in chat.heldPrompts &&
+                (e !is DshRemoteException || e.code != "session/queue-item-not-found")) {
                 error = strings.stateSendFailed
             }
             return false
@@ -218,8 +219,9 @@ internal fun ChatHostModel.sendQueuedNow(
                     if (row.attempt.submittedText != null) {
                         row.attempt.started(draft, original = true)
                         chat.retry = row.attempt
-                        chat.trackPrompt(draft.copy(attachments = row.payload?.attachments.orEmpty()),
+                        val tracked = chat.trackPrompt(draft.copy(attachments = row.payload?.attachments.orEmpty()),
                             row.payload, row.workspace?.generation, row.attempt)
+                        if (tracked && error == strings.chatTimelineReceiptUnknown) error = null
                     }
                     chat.saveDraft()
                 }

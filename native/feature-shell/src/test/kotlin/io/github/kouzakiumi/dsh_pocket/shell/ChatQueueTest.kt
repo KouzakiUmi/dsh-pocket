@@ -360,6 +360,29 @@ class ChatQueueTest {
         }
     }
 
+    @Test fun rejoinedEditorCannotRestoreAnAlreadyProvenPrompt() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403))
+            val draft = ChatDraftSubmission("lost")
+            val attempt = Attempt(draft.text, emptyList()).also { it.started(draft) }
+            val chat = Conversation("session", server.url("/").toString(), "cookie=a", "host", draft.text, attempt)
+            try {
+                assertTrue(chat.trackPrompt(draft, null, null, attempt))
+                val mounted = chat.draftVersion
+                assertTrue(chat.acceptReceipt(attempt, null, fromFollow = true))
+                assertFalse(chat.updateEditorDraft(mounted, draft.text))
+                assertEquals("", chat.draft)
+                assertNull(chat.retry)
+                assertTrue(chat.heldPrompts.isEmpty())
+                assertTrue(chat.updateEditorDraft(chat.draftVersion, "newer"))
+                assertFalse(chat.updateEditorDraft(mounted, draft.text))
+                assertEquals("newer", chat.draft)
+            } finally {
+                chat.close()
+            }
+        }
+    }
+
     @Test fun confirmedWithdrawalAfterALostReplyRetainsOneCopyAndKeepsOtherSessionsSeparate() {
         val shelf = ChatDraftShelf()
         val source = queued("item")

@@ -65,6 +65,7 @@ class NativeChatDeviceTest {
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
     private val loseNextPromptReceipt = AtomicBoolean()
+    private val nextMainReceipt = LinkedBlockingQueue<JSONObject>()
     private val queueUpdates = LinkedBlockingQueue<JSONObject>()
     private val loseNextWithdrawalReceipt = AtomicBoolean()
     private val withSchedule = AtomicBoolean()
@@ -105,7 +106,7 @@ class NativeChatDeviceTest {
     private val workspaceStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val workspaceCalls = LinkedBlockingQueue<Pair<String, JSONObject>>()
     private val workspaceReplies = LinkedBlockingQueue<JSONObject>()
-    // The fixture snapshot ends at cursor 0, so the first live log record is seq 1.
+    // The default fixture snapshot is empty. A recheck can include the prompt in the baseline.
     private var followSeq = 0
     private val controlStreams = LinkedBlockingQueue<String>()
     private val replies = LinkedBlockingQueue<JSONObject>()
@@ -329,7 +330,13 @@ class NativeChatDeviceTest {
                         if (hiveEnabled.get()) selectedSessions.add(address.getString("sessionId"))
                         restore?.addresses?.add(address)
                         followStreams.add(webSocket to frame.getString("streamId"))
-                        JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
+                        val records = JSONArray()
+                        if (address.getString("sessionId") == "main") nextMainReceipt.poll()?.let { message ->
+                            records.put(JSONObject().put("type", "event").put("event", JSONObject()
+                                .put("type", "user/message").put("seq", 1).put("time", System.currentTimeMillis())
+                                .put("data", message)))
+                        }
+                        JSONObject().put("type", "snapshot").put("cursor", records.length()).put("records", records)
                             .put("header", JSONObject().put("id", address.getString("sessionId")))
                             .apply {
                                 models?.takeIf { it.staleList && address.getString("sessionId") == "main" }
@@ -2082,6 +2089,29 @@ class NativeChatDeviceTest {
         assertEquals(value, args.getJSONObject("outcome").getString("value"))
     }
 
+    @Test fun checkingDeliveryFromTheTrayClearsTheUneditedDraftOnTheFirstSnapshot() = withMainChat(2) {
+        take(followStreams)
+        loseNextPromptReceipt.set(true)
+        node("composer-field").performTextReplacement("lost")
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        val request = take(prompts)
+        assertEquals("main", request.getString("sessionId"))
+        enabledNode("chat-hold").assertExists()
+        node("composer-field").assert(hasText("lost"))
+        compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
+        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
+        nextMainReceipt.add(JSONObject().put("role", "user").put("id", "arrived")
+            .put("source", JSONObject().put("kind", "user").put("rpcId", request.getString("requestId")))
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "lost"))))
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-check-delivery").performSemanticsAction(SemanticsActions.OnClick)
+        take(followStreams)
+        compose.waitUntil(10_000) { gone("chat-held") && gone("chat-hold") }
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        compose.onNodeWithText("lost").assertExists()
+        assertTrue(nextMainReceipt.isEmpty() && prompts.isEmpty() && queueUpdates.isEmpty())
+    }
+
     @Test fun lostReceiptSurvivesRejoinAndOnlyItsExactEchoSettlesIt() = withMainChat(2) {
         take(followStreams)
         loseNextPromptReceipt.set(true)
@@ -2181,6 +2211,7 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) { gone("chat-queue") }
         node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
         enabledNode("chat-check-delivery").assertExists()
+        compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
         node("chat-held-restore-0").assertIsNotEnabled()
         splice(0, JSONArray().put(original))
         node("chat-queue").assertExists()

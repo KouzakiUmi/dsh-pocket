@@ -1631,7 +1631,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     checkCurrent(chat, actions)
                     if (retrying || uncertainDelivery(e, false)) {
-                        error = shortcutStrings?.chatTimelineReceiptUnknown ?: failure
+                        // The shelf offers an exact receipt check. A generic retry only restarts the reader.
+                        if (chat.heldPrompts.none { it.attempt === attempt }) {
+                            error = shortcutStrings?.chatTimelineReceiptUnknown ?: failure
+                        }
                         return@runOperation
                     }
                     chat.settlePrompt(attempt)
@@ -1746,8 +1749,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (e is DshRemoteException && e.code == "session/steer-unavailable") {
                     if (!retrying) chat.retry = null
                     error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
-                } else if (uncertain || retrying) error = strings.chatTimelineReceiptUnknown
-                else if (e is PromptStageFailure) error = strings.stateAttachmentUploadFailed
+                } else if (uncertain || retrying) {
+                    if (chat.heldPrompts.none { it.attempt === attempt }) error = strings.chatTimelineReceiptUnknown
+                } else if (e is PromptStageFailure) error = strings.stateAttachmentUploadFailed
                 else if (e.imagesRefused()) error = strings.stateChatImageModelRequired
                 else throw e
                 return@runOperation
@@ -2412,6 +2416,16 @@ internal class Conversation private constructor(
     val replying = mutableSetOf<PendingHostRequest>()
 
     fun retryDraft() = RetryDraft(this)
+
+    // The new reader's first snapshot can settle the submission before the freshly mounted
+    // editor reports its initial text. That old revision must not restore an accepted draft.
+    fun updateEditorDraft(revision: Int, text: String): Boolean {
+        if (!active || revision != draftVersion) return false
+        if (draft != text && retry?.submittedText != text) detachPending()
+        if (text != importedText) importedText = null
+        draft = text
+        return true
+    }
 
     fun accept(submitted: String, prompt: Boolean = false) {
         if (prompt) acceptedPrompts.tryEmit(Unit)

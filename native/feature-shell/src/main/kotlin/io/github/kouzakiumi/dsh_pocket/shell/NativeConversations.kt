@@ -3201,10 +3201,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 } else sendPrompt(draft, null)
             },
             onDraftChanged = {
-                if (chat.draft != it && chat.retry?.submittedText != it) chat.detachPending()
-                if (it != chat.importedText) chat.importedText = null
-                chat.draft = it
-                model.scheduleDraft(chat)
+                if (chat === model.selection && chat.updateEditorDraft(state.draftRevision, it)) {
+                    model.scheduleDraft(chat)
+                }
             },
             onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
             onDraftAnswer = { ticket, draft ->
