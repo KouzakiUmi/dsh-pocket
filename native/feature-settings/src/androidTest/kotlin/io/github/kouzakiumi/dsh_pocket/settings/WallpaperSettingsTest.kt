@@ -1,22 +1,100 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import org.junit.Rule
-import org.junit.Test
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleTitle
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
 
 class WallpaperSettingsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun terminalNoirGuardKeepsTheWallpaperVisibleAndSwitchingOffRestoresItsColors() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val file = File.createTempFile("wallpaper-guard-", ".png", cache)
+        try {
+            val side = 128
+            val colors = IntArray(side * side) {
+                if (it % side < side / 2) android.graphics.Color.RED else android.graphics.Color.CYAN
+            }
+            val bitmap = Bitmap.createBitmap(colors, side, side, Bitmap.Config.ARGB_8888)
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            val original = file.readBytes()
+            val media = WallpaperMedia(MediaSlot.Wallpaper, file, side, side, blur = 0f, dim = 0f, lighten = 0f)
+            val guard = mutableStateOf(false)
+            val ready = AtomicBoolean()
+            rule.setContent {
+                DshTheme(darkTheme = true, themePack = ThemePack.TERMINAL_NOIR) {
+                    Box(Modifier.size(192.dp).testTag("test-wallpaper")) {
+                        WallpaperSurface(
+                            media.copy(guard = guard.value), reducedMotion = false, lightweight = false,
+                            onReady = { ready.set(true) }, onFailure = { error("Failed to decode test wallpaper") },
+                        )
+                    }
+                }
+            }
+            fun sample(): Pair<Color, Color> {
+                val pixels = rule.onNodeWithTag("test-wallpaper").assertIsDisplayed().captureToImage().toPixelMap()
+                return pixels[pixels.width / 4, pixels.height / 2] to pixels[3 * pixels.width / 4, pixels.height / 2]
+            }
+            fun assertOriginal() {
+                rule.onNodeWithTag("wallpaper-guard-mask").assertDoesNotExist()
+                val (red, cyan) = sample()
+                for ((expected, pixel) in listOf(Color.Red to red, Color.Cyan to cyan)) {
+                    assertEquals(expected.red, pixel.red, .03f)
+                    assertEquals(expected.green, pixel.green, .03f)
+                    assertEquals(expected.blue, pixel.blue, .03f)
+                }
+            }
+            rule.waitUntil(10_000) { ready.get() }
+            assertOriginal()
+            rule.runOnIdle { guard.value = true }
+            // The temporary uniform tint also preserves colors. Wait for the actual mask.
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(hasTestTag("wallpaper-guard-mask")).fetchSemanticsNodes().isNotEmpty()
+            }
+            val (red, cyan) = sample()
+            assertTrue("Left half lost its red hue: $red", red.red > red.green + .08f)
+            assertTrue("Right half lost its cyan hue: $cyan", cyan.green > cyan.red + .08f)
+            assertTrue("Bright half was not dimmed: $cyan", cyan.green < .85f)
+            rule.runOnIdle { guard.value = false }
+            assertOriginal()
+            assertArrayEquals(original, file.readBytes())
+        } finally {
+            file.delete()
+        }
+    }
 
     @Test fun wallpaperAndLaunchModesShowDefaultAndCustomMiniPhoneChoices() {
         val strings = L10n.forTag("en")
