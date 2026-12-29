@@ -101,8 +101,8 @@ private suspend fun download(url: String): ByteArray? = suspendCancellableCorout
     })
 }
 
-// Only public plugin pictures are shared. Limit decoded pixels and key storage, coalesce
-// simultaneous requests and keep every account picture inside its own composition.
+// Only public plugin pictures enter the shared LRU. A portrait belongs to a single
+// confirmed profile and is released together with that profile on a credential change.
 private val pluginPictures by lazy {
     object : LruCache<String, ImageBitmap>(3 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 + key.length * 2 + 4096
@@ -111,7 +111,13 @@ private val pluginPictures by lazy {
 private val locks = Array(16) { Mutex() }
 private val imageSlots = Semaphore(3)
 
-private suspend fun loadAvatar(source: String, side: Int, plugin: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
+internal class AccountPortrait {
+    private var decoded: Pair<Int, ImageBitmap>? = null
+    fun read(side: Int) = decoded?.takeIf { it.first == side }?.second
+    fun store(side: Int, image: ImageBitmap) { decoded = side to image }
+}
+
+private suspend fun loadAvatar(source: String, side: Int, pluginKey: String?): ImageBitmap? = withContext(Dispatchers.IO) {
     suspend fun decode(): ImageBitmap? = imageSlots.withPermit {
         val bytes = if (source.startsWith("data:")) pluginImageBytes(source, null) else download(source) ?: return@withPermit null
         ensureActive()
@@ -123,8 +129,7 @@ private suspend fun loadAvatar(source: String, side: Int, plugin: Boolean): Imag
         while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > side) opts.inSampleSize *= 2
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
     }
-    if (!plugin) return@withContext decode()
-    val key = "$side|$source"
+    val key = pluginKey ?: return@withContext decode()
     locks[key.hashCode() and 15].withLock {
         pluginPictures.get(key) ?: decode()?.also { pluginPictures.put(key, it) }
     }
@@ -147,12 +152,13 @@ internal fun PluginAvatar(name: String, title: String, icon: String?, size: Int 
 internal fun AccountAvatar(profile: AccountProfile?, size: Int) = key(profile) {
     val initial = profile?.name?.caption(1).orEmpty()
     IdentityAvatar(profile?.id ?: profile?.contact ?: profile?.name.orEmpty(), initial,
-        if (initial.isEmpty()) 0xe0bb else null, profile?.avatarUrl, size, plugin = false)
+        if (initial.isEmpty()) 0xe0bb else null, profile?.avatarUrl, size, plugin = false, portrait = profile?.portrait)
 }
 
 @Composable
 private fun IdentityAvatar(
     name: String, initial: String, glyph: Int?, source: String?, size: Int, plugin: Boolean,
+    portrait: AccountPortrait? = null,
 ) {
     val colors = DshThemeTokens.colors
     val style = DshThemeTokens.style
@@ -160,9 +166,18 @@ private fun IdentityAvatar(
         else CircleShape
     val slot = if (name.isEmpty()) 0 else DshColors.identityIndex(name, colors.identity.size)
     val side = with(LocalDensity.current) { size.dp.roundToPx().coerceIn(16, 256) }
-    val image = if (source == null) null else key(name, source, side) {
-        val picture by produceState<ImageBitmap?>(null) {
-            try { value = loadAvatar(source, side, plugin) }
+    val image = if (source == null) null else key(name, source, side, portrait) {
+        // A returning lazy item must draw the cached pixels in its very first frame.
+        val pluginKey = remember { if (plugin) "$side|$source" else null }
+        val initialImage = remember { pluginKey?.let { pluginPictures.get(it) } ?: portrait?.read(side) }
+        val picture by produceState(initialImage) {
+            if (value != null) return@produceState
+            try {
+                val decoded = loadAvatar(source, side, pluginKey) ?: return@produceState
+                ensureActive()
+                portrait?.store(side, decoded)
+                value = decoded
+            }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Invalid or unavailable image. Keep the local fallback. */ }
         }

@@ -10,71 +10,108 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.filterNotNull
 
 private class SignOutCheck(val view: AccountView, val profileId: String?, val running: Boolean?)
 
 /** Only the display text and composable escape the settings module, never the account ID or URL. */
-class SettingsAccountOverview internal constructor(private val profile: AccountProfile) {
+class SettingsAccountOverview internal constructor(internal val profile: AccountProfile) {
     val label get() = profile.name ?: profile.contact
     @Composable fun Avatar() = AccountAvatar(profile, DshSettingsMetrics.iconSlot.value.toInt())
 }
 
-/** Keep the read above the lazy list. A new login, credential change or return from the
- * account screen must clear the last identity before the replacement read completes. */
-@Composable
-fun rememberSettingsAccount(
-    carrier: DshCarrier, localOrigin: String, version: String, locale: String,
-    revision: Int, current: () -> Boolean,
-): SettingsAccountOverview? = key(PresetOwnerKey(carrier), localOrigin, revision, version, locale) {
-    val valid by rememberUpdatedState(current)
-    var resumed by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
-        resumed = true
-        onPauseOrDispose { resumed = false }
+/** One settings-menu visit, scoped to the actual transport and credential revision.
+ * The account detail can borrow this watch, but never its owner's permission to write. */
+class SettingsAccountSession internal constructor(
+    private val host: PresetHost, private val origin: String,
+) {
+    internal var observing by mutableStateOf(host.allows("account/watch"))
+    internal var snapshot by mutableStateOf<AccountView?>(null)
+        private set
+    internal var identity by mutableStateOf<AccountView?>(null)
+        private set
+    internal var reading by mutableStateOf(false)
+        private set
+    var overview by mutableStateOf<SettingsAccountOverview?>(null)
+        private set
+
+    internal fun matches(carrier: DshCarrier, localOrigin: String) =
+        host.carrier === carrier && origin == localOrigin && host.live()
+
+    internal fun update(next: AccountView?) {
+        snapshot = next
+        if (next?.signedIn != true || next.changed || identity == null) {
+            overview = null
+            identity = next?.takeIf { it.signedIn }
+            reading = identity != null
+        }
     }
-    if (!resumed || !valid()) null else LiveAccountOverview(carrier, localOrigin, version, locale, valid)
+
+    internal fun publish(owner: AccountView, profile: AccountProfile?) {
+        if (identity !== owner || !host.live()) return
+        overview = profile?.let(::SettingsAccountOverview)
+        reading = false
+    }
+}
+
+val LocalSettingsAccount = compositionLocalOf<SettingsAccountSession?> { null }
+
+@Composable
+fun rememberSettingsAccountSession(
+    carrier: DshCarrier, localOrigin: String, version: String, locale: String,
+    revision: Int, visible: Boolean, current: () -> Boolean,
+): SettingsAccountSession? = key(PresetOwnerKey(carrier), localOrigin, revision) {
+    val valid by rememberUpdatedState(current)
+    val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    if (!started || !valid()) null else LiveAccountOverview(carrier, localOrigin, version, locale, visible, valid)
 }
 
 @Composable
 private fun LiveAccountOverview(
-    carrier: DshCarrier, localOrigin: String, version: String, locale: String, current: () -> Boolean,
-): SettingsAccountOverview? {
+    carrier: DshCarrier, localOrigin: String, version: String, locale: String, visible: Boolean, current: () -> Boolean,
+): SettingsAccountSession? {
     val valid by rememberUpdatedState(current)
     val host = remember { PresetHost(carrier) { valid() } }
     val api = remember { AccountService(host, localOrigin, version.substringBefore('+'), locale) }
     DisposableEffect(host) { onDispose { host.retire() } }
-    var view by remember { mutableStateOf<AccountView?>(null) }
-    LaunchedEffect(api) {
-        if (!api.supported || !host.allows("account/getProfile")) return@LaunchedEffect
-        var observed = false
-        try {
-            view = api.state()
-            api.watch { next ->
-                // The first subscription snapshot can already belong to a different signed-in user.
-                if (!observed || next.changed || view?.signedIn != next.signedIn) view = next
-                observed = true
-            }
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { /* The account page still owns sign-in and explicit retry. */ }
-        finally { if (observed) view = null }
-    }
-    val status = view
-    val overview by key(status) {
-        produceState<SettingsAccountOverview?>(null) {
-            if (status?.signedIn == true) {
-                try {
-                    val profile = api.profile()
-                    if (profile != null && host.live() && status === view) value = SettingsAccountOverview(profile)
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { /* The host changed during the optional read. */ }
-            }
+    if (!api.supported || !host.allows("account/getProfile")) return null
+    val session = remember(host) { SettingsAccountSession(host, localOrigin) }
+    if (session.observing) {
+        // account/watch starts with an authoritative snapshot. Racing it with getState
+        // would trigger two profile reads and momentarily display the earlier user.
+        LaunchedEffect(api) {
+            try { api.watch(session::update) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* A disconnected observer cannot certify the last user. */ }
+            session.observing = false
+            session.update(null)
         }
+    } else {
+        // A legacy host cannot invalidate a cached portrait while another page covers us.
+        if (!visible) return null
+        LaunchedEffect(api) {
+            try { session.update(api.state()) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* The account page still owns sign-in and explicit retry. */ }
+        }
+        DisposableEffect(session) { onDispose { session.update(null) } }
     }
-    return overview
+    val identity = session.identity
+    LaunchedEffect(identity) {
+        if (identity == null) return@LaunchedEffect
+        try {
+            session.publish(identity, api.profile())
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { session.publish(identity, null) }
+    }
+    return session
 }
 
 private fun AccountView.failure(s: L10n): String? = when {
@@ -114,11 +151,15 @@ fun AccountSettings(
     val scope = rememberCoroutineScope()
     val dark = DshThemeTokens.isDark
     val s = strings
-    var view by remember { mutableStateOf<AccountView?>(null) }
+    val menu = LocalSettingsAccount.current?.takeIf { it.observing && it.matches(carrier, localOrigin) }
+    var view by remember(menu) { mutableStateOf(menu?.snapshot) }
     var profile by remember(view) { mutableStateOf<AccountProfile?>(null) }
+    val shared = menu?.takeIf { it.snapshot === view }
+    val displayed = profile ?: shared?.overview?.profile
     var wallets by remember(view) { mutableStateOf<AccountWallets?>(null) }
-    var loading by remember(view) { mutableStateOf(true) }
-    var check by remember { mutableStateOf<SignOutCheck?>(null) }
+    var fetching by remember(view) { mutableStateOf(true) }
+    val loading = fetching || shared?.reading == true
+    var check by remember(menu) { mutableStateOf<SignOutCheck?>(null) }
     var busy by remember { mutableStateOf(false) }
     var operation by remember { mutableStateOf<Job?>(null) }
     var starting by remember { mutableStateOf(false) }
@@ -131,7 +172,7 @@ fun AccountSettings(
     var message by remember { mutableStateOf<String?>(null) }
     val ready = host.live() && !busy
 
-    fun adopt(next: AccountView, directStart: Boolean = false) {
+    fun adopt(next: AccountView, directStart: Boolean = false, initial: Boolean = false) {
         if (!host.live()) return
         val previous = view
         view = next
@@ -140,7 +181,7 @@ fun AccountSettings(
         val completion = next.setupResult(owned, directStart)
         completion?.let(accountSetup)
         val initialize = completion == true
-        if (!initialize && (next.changed || previous != null && previous.signedIn != next.signedIn)) credentialsChanged()
+        if (!initialize && (!initial && next.changed || previous != null && previous.signedIn != next.signedIn)) credentialsChanged()
         if (next.signedIn || !next.active || next.attempt != owned) {
             owned = null
             openOnce = false
@@ -252,8 +293,19 @@ fun AccountSettings(
         onPauseOrDispose { resumed = false }
     }
     // Relocalizing the page must not create another watch or detach a pending browser attempt.
-    LaunchedEffect(host) {
+    LaunchedEffect(host, menu) {
         if (!api.supported) return@LaunchedEffect
+        if (menu != null) {
+            watching = true
+            var initial = true
+            try {
+                snapshotFlow { menu.snapshot }.filterNotNull().collect { next ->
+                    adopt(next, initial = initial)
+                    initial = false
+                }
+            } finally { watching = false }
+            return@LaunchedEffect
+        }
         refresh()
         while (host.live() && host.allows("account/watch")) {
             try {
@@ -280,13 +332,22 @@ fun AccountSettings(
         if (status?.signedIn != true) return@LaunchedEffect
         try {
             coroutineScope {
-                launch { profile = api.profile() }
+                if (shared == null) launch {
+                    // A manual refresh also updates the menu, but a credential switch
+                    // while this request was in flight must win over the old reply.
+                    val identity = menu?.identity
+                    val refreshed = api.profile()
+                    if (view === status) {
+                        profile = refreshed
+                        if (menu != null && identity != null) menu.publish(identity, refreshed)
+                    }
+                }
                 launch { wallets = api.balance() }
             }
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             message = s.engineSettingsHostChanged
-        } finally { loading = false }
+        } finally { fetching = false }
     }
     LaunchedEffect(status?.attempt, status?.active, status?.expires) {
         if (status?.active != true) return@LaunchedEffect
@@ -357,11 +418,11 @@ fun AccountSettings(
             }
             status?.signedIn == true -> {
                 item {
-                    val name = profile?.name ?: profile?.contact ?: s.engineAccountDeepSeek
+                    val name = displayed?.name ?: displayed?.contact ?: s.engineAccountDeepSeek
                     DshSettingsSection {
-                        DshSettingsRow(name, subtitle = if (!loading && profile == null) s.engineAccountProfileUnavailable
-                            else profile?.contact?.takeUnless { it == name } ?: s.commonSignedIn,
-                            leading = { AccountAvatar(profile, DshSettingsMetrics.iconSlot.value.toInt()) },
+                        DshSettingsRow(name, subtitle = if (!loading && displayed == null) s.engineAccountProfileUnavailable
+                            else displayed?.contact?.takeUnless { it == name } ?: s.commonSignedIn,
+                            leading = { AccountAvatar(displayed, DshSettingsMetrics.iconSlot.value.toInt()) },
                             modifier = Modifier.testTag("account-profile"))
                     }
                 }
@@ -390,7 +451,7 @@ fun AccountSettings(
                             danger = true, modifier = Modifier.testTag("account-sign-out"), onClick = {
                                 action(s.engineAccountSignOutFailed) {
                                     val running = api.running()
-                                    if (view === status) check = SignOutCheck(status, profile?.id, running)
+                                    if (view === status) check = SignOutCheck(status, displayed?.id, running)
                                 }
                             })
                     }

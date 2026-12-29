@@ -353,6 +353,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
         CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles,
             LocalPageMotion provides motion, LocalDshBackdropOverlay provides backdropOverlay) {
         HostUiBox(ui, model.hostUi.restored) {
+            SettingsMenuScope(nav, model, engine.takeIf { managed }, strings) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { motion.enter(pop = false) },
                 exitTransition = { motion.exit(pop = false) },
@@ -380,7 +381,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         val owner = remember(entry) { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
                         val host = if (owner != null) viewModel<ChatHostModel>(viewModelStoreOwner = owner) else null
                         SettingsHome(
-                            strings, model, config, mode.label(strings), checkNotNull(engine),
+                            strings, model, config, mode.label(strings),
                             remote = host?.remoteHost == true, host = host,
                             navigate = { if (nav.currentBackStackEntry === entry) openPage(it) },
                             back = ::leave,
@@ -661,6 +662,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         }
                     }
                 }
+            }
             }
             if (managed) LaunchScreenOverlay(strings, !options.animations, options.lightweight)
             if (standalone) editor?.let { target ->

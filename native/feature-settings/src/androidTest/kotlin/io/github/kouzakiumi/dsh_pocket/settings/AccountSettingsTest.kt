@@ -4,9 +4,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -19,6 +24,82 @@ import org.junit.Test
 
 class AccountSettingsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun accountPixelsSurviveRowRecyclingButNeverCrossAProfileBoundary() {
+        // Preload a tiny bitmap. An invalid local URL keeps the replacement row offline.
+        val first = AccountProfile("one", "River", null, "invalid")
+        val second = AccountProfile("one", "River", null, "invalid")
+        val shown = mutableStateOf<AccountProfile?>(first)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val side = with(LocalDensity.current) { 32.dp.roundToPx().coerceIn(16, 256) }
+                remember(side) { ImageBitmap(2, 2).also { first.portrait.store(side, it) } }
+                shown.value?.let { AccountAvatar(it, 32) }
+            }
+        }
+        rule.onNodeWithTag("account-avatar-image").assertIsDisplayed()
+        rule.runOnIdle { shown.value = null }
+        rule.onNodeWithTag("account-avatar-image").assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.runOnIdle { shown.value = first }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithTag("account-avatar-image").assertExists()
+            rule.runOnIdle { shown.value = second }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithTag("account-avatar-image").assertDoesNotExist()
+            rule.onNodeWithTag("account-avatar-initial").assertExists()
+        } finally { rule.mainClock.autoAdvance = true }
+    }
+
+    @Test fun watchlessHostsRecheckOnReturnAndValueEqualConnectionsCannotReuseAnIdentity() {
+        class Carrier(val name: String) : DshCarrier {
+            var profiles = 0
+            val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+            override val kind = "http"
+            override fun equals(other: Any?) = other is Carrier
+            override fun hashCode() = 1
+            override fun allowsEndpoint(endpoint: String) = endpoint != "account/watch"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected subscription")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val reply = when (endpoint) {
+                    "account/getState" -> """{"status":"credential-stored"}"""
+                    "account/getProfile" -> {
+                        profiles++
+                        ready.await()
+                        """{"status":"ready","value":{"id":"1","name":"$name"}}"""
+                    }
+                    else -> error(endpoint)
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement(reply))
+            }
+        }
+        val first = Carrier("River").apply { ready.complete(Unit) }
+        val second = Carrier("Lake")
+        val connected = mutableStateOf(first, referentialEqualityPolicy())
+        val visible = mutableStateOf(true)
+        val valid = mutableStateOf(true)
+        rule.setContent {
+            val source = connected.value
+            val session = rememberSettingsAccountSession(source, "http://127.0.0.1:4000", "1", "en",
+                0, visible.value) { connected.value === source && valid.value }
+            Text(session?.overview?.label ?: "Unknown")
+        }
+        rule.onNodeWithText("River").assertExists()
+        rule.runOnIdle { visible.value = false }
+        rule.onNodeWithText("River").assertDoesNotExist()
+        rule.runOnIdle { visible.value = true }
+        rule.onNodeWithText("River").assertExists()
+        rule.runOnIdle {
+            assertEquals(2, first.profiles)
+            connected.value = second
+        }
+        rule.onNodeWithText("River").assertDoesNotExist()
+        rule.runOnIdle { second.ready.complete(Unit) }
+        rule.onNodeWithText("Lake").assertExists()
+        rule.runOnIdle { valid.value = false }
+        rule.onNodeWithText("Lake").assertDoesNotExist()
+    }
 
     @Test fun overviewDropsAnOldProfileOnCredentialChangeBeforeTheNextReplyArrives() {
         val revision = mutableStateOf(0)
@@ -40,8 +121,9 @@ class AccountSettingsTest {
         }
         rule.setContent {
             DshTheme(darkTheme = true) {
-                val overview = rememberSettingsAccount(host, "http://127.0.0.1:4000", "1", "en", revision.value) { true }
-                overview?.Avatar()
+                val session = rememberSettingsAccountSession(host, "http://127.0.0.1:4000", "1", "en",
+                    revision.value, visible = true) { true }
+                session?.overview?.Avatar()
             }
         }
         rule.onNodeWithTag("account-avatar-initial").assertExists()

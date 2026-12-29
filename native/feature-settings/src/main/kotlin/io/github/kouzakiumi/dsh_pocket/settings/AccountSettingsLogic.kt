@@ -95,7 +95,9 @@ internal class AccountView(
     }
 }
 
-internal class AccountProfile(val id: String?, val name: String?, val contact: String?, val avatarUrl: String? = null)
+internal class AccountProfile(val id: String?, val name: String?, val contact: String?, val avatarUrl: String? = null) {
+    val portrait = AccountPortrait()
+}
 internal class AccountWallets(
     val recharge: List<String>,
     val bonus: List<String>,

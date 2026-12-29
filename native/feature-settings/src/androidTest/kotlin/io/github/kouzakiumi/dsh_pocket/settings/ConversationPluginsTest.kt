@@ -41,11 +41,20 @@ class ConversationPluginsTest {
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
         compose.setContent { DshTheme(darkTheme = true) { PluginAvatar("tools", "Tools", icon.value) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("plugin-avatar-image").fetchSemanticsNodes().isNotEmpty() }
+        val original = icon.value
         compose.runOnIdle { icon.value = "chart" }
         compose.onNodeWithTag("plugin-avatar-image").assertDoesNotExist()
         compose.onNodeWithTag("plugin-avatar-glyph").assertIsDisplayed()
         compose.runOnIdle { icon.value = null }
         compose.onNodeWithTag("plugin-avatar-initial").assertIsDisplayed()
+        // Re-enter the loaded row after recycling. Even the first frame must use its pixels.
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { icon.value = original }
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("plugin-avatar-image").assertExists()
+            compose.onNodeWithTag("plugin-avatar-initial").assertDoesNotExist()
+        } finally { compose.mainClock.autoAdvance = true }
     }
 
     @Test fun transparentOverlayLeavesAllTapsOutsideItsReportedControlsToTheChat() {

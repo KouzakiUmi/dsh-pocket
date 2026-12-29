@@ -21,14 +21,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.currentBackStackEntryAsState
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperInlineSection
 import io.github.kouzakiumi.dsh_pocket.settings.readVoiceModeLabel
-import io.github.kouzakiumi.dsh_pocket.settings.rememberSettingsAccount
+import io.github.kouzakiumi.dsh_pocket.settings.LocalSettingsAccount
+import io.github.kouzakiumi.dsh_pocket.settings.SettingsAccountSession
+import io.github.kouzakiumi.dsh_pocket.settings.rememberSettingsAccountSession
 import io.github.kouzakiumi.dsh_pocket.ssh.sshBookmarks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -73,21 +82,50 @@ private fun engineOverview(host: EngineSettingsHost): EngineReport? {
     return report
 }
 
+private class SettingsSummary(
+    val report: EngineReport?, val version: String?, val account: SettingsAccountSession?,
+    val blocked: BlockedAlerts?, val battery: Boolean?, val voice: String?, val sshCount: Int?,
+)
+
+private val LocalSettingsSummary = compositionLocalOf<SettingsSummary?> { null }
+
+/** A child destination disposes Home's composition. Keep its reads above NavHost until
+ * the menu is popped, including the last frame of the outgoing transition. */
 @Composable
-internal fun SettingsHome(
-    strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String, engine: EngineSettingsHost,
-    remote: Boolean, navigate: (ShellPage) -> Unit, back: () -> Unit, host: ChatHostModel? = null,
+internal fun settingsMenuEntry(nav: NavController): NavBackStackEntry? {
+    val current by nav.currentBackStackEntryAsState()
+    val visible by nav.visibleEntries.collectAsState()
+    return remember(nav, current, visible) {
+        if (current == null) null
+        else runCatching { nav.getBackStackEntry<Home>() }.getOrNull()
+            ?: visible.lastOrNull { it.destination.hasRoute<Home>() }
+    }
+}
+
+@Composable
+internal fun SettingsMenuScope(
+    nav: NavController, model: ShellModel, engine: EngineSettingsHost?, strings: L10n,
+    content: @Composable () -> Unit,
 ) {
+    val menu = if (engine != null) settingsMenuEntry(nav) else null
+    val summary = if (menu != null && engine != null) key(menu) {
+        val owner = remember { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
+        val host = if (owner == null) null else viewModel<ChatHostModel>(viewModelStoreOwner = owner)
+        rememberSettingsSummary(menu, strings, model.device != null, engine, host)
+    } else null
+    CompositionLocalProvider(LocalSettingsSummary provides summary, LocalSettingsAccount provides summary?.account,
+        content = content)
+}
+
+private fun ChatHostModel.connectedForMenu() = !safeMode && !connecting &&
+    status != ChatHomeStatus.SignInRequired && carrier?.let(::owns) == true
+
+@Composable
+private fun rememberSettingsSummary(
+    menu: NavBackStackEntry, strings: L10n, device: Boolean, engine: EngineSettingsHost, host: ChatHostModel?,
+): SettingsSummary {
     val context = LocalContext.current
-    val options = config.options
-    val plugins = rememberPluginEntries(host, strings, features = false)
-    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
-    val availability = SettingsAvailability(true, model.device != null, model.launcherIcons != null, options.simple)
     val report = engineOverview(engine)
-    val phase = report?.statusLabel(strings)
-    val update by model.updates.state.collectAsState()
-    val failed by model.saveFailed.collectAsState()
-    val saving by model.saving.collectAsState()
     val version by produceState<String?>(null, context) {
         value = withContext(Dispatchers.IO) {
             @Suppress("DEPRECATION")
@@ -97,26 +135,26 @@ internal fun SettingsHome(
     var blocked by remember { mutableStateOf<BlockedAlerts?>(null) }
     var battery by remember { mutableStateOf<Boolean?>(null) }
     var resume by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(context) {
+    LifecycleResumeEffect(context, lifecycleOwner = menu) {
         resume++
         blocked = blockedAlerts(context)
         battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
         onPauseOrDispose {}
     }
-    val connected = host?.takeIf { current ->
-        !current.safeMode && !current.connecting && current.carrier?.let(current::owns) == true
-    }
+    val connected = host?.takeIf { it.connectedForMenu() }
     val relay = connected?.takeIf { it.relayHost && !it.agentOnly }?.carrier
-    val local = connected?.takeIf { !remote && availability.device && it.managedLocal && !it.agentOnly }
+    val local = connected?.takeIf { !it.remoteHost && device && it.managedLocal && !it.agentOnly }
     val origin = local?.localOrigin
     val carrier = local?.carrier
     val login = local?.loginIdentity
     val appVersion = version
-    val accountOverview = if (local != null && carrier != null && origin != null && appVersion != null) {
+    val revision = local?.modelRevision
+    val account = if (local != null && carrier != null && origin != null && appVersion != null && revision != null) {
         key(login) {
-            rememberSettingsAccount(carrier, origin, appVersion, strings.locale.tag, local.modelRevision) {
-                local.loginIdentity == login && local.owns(carrier) && !local.connecting &&
-                    !local.safeMode && !local.agentOnly && local.localOrigin == origin
+            rememberSettingsAccountSession(carrier, origin, appVersion, strings.locale.tag, revision,
+                visible = menu.lifecycle.currentStateAsState().value.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                local.loginIdentity == login && local.modelRevision == revision && local.carrier === carrier &&
+                    local.connectedForMenu() && !local.agentOnly && local.localOrigin == origin
             }
         }
     } else null
@@ -136,6 +174,28 @@ internal fun SettingsHome(
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     }
+    return SettingsSummary(report, version, account, blocked, battery, voice, sshCount)
+}
+
+@Composable
+internal fun SettingsHome(
+    strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String,
+    remote: Boolean, navigate: (ShellPage) -> Unit, back: () -> Unit, host: ChatHostModel? = null,
+) {
+    val options = config.options
+    val plugins = rememberPluginEntries(host, strings, features = false)
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val availability = SettingsAvailability(true, model.device != null, model.launcherIcons != null, options.simple)
+    val summary = LocalSettingsSummary.current
+    val report = summary?.report
+    val phase = report?.statusLabel(strings)
+    val blocked = summary?.blocked
+    val battery = summary?.battery
+    val update by model.updates.state.collectAsState()
+    val failed by model.saveFailed.collectAsState()
+    val saving by model.saving.collectAsState()
+    val connected = host?.takeIf { it.connectedForMenu() }
+    val accountOverview = if (!remote && connected?.managedLocal == true) summary?.account?.overview else null
     val remoteKind = when (connected?.remoteProfile?.kind) {
         "relay" -> strings.remotePathRelay
         "ssh" -> "SSH"
@@ -150,8 +210,8 @@ internal fun SettingsHome(
             val selected = current.chatView?.engine?.selected.takeIf { current.agentCarrier != null }
             settingsAgentLabel(strings, selected, current.knownAgents, current.agentOnly)
         }
-        ShellPage.Voice -> voice
-        ShellPage.Remote -> sshCount?.let { strings.hubValueHosts(it.toLong()) }
+        ShellPage.Voice -> summary?.voice
+        ShellPage.Remote -> summary?.sshCount?.let { strings.hubValueHosts(it.toLong()) }
         ShellPage.Appearance -> appearanceSummary(strings, config, mode)
         ShellPage.ChatTextSize -> chatSizeLabel(options.chat.textScale)
         ShellPage.Language -> config.appearance.language.displayName(strings)
@@ -172,7 +232,7 @@ internal fun SettingsHome(
         ShellPage.Background -> battery?.let { if (it) strings.hubValueAllowed else strings.hubValueNeedsSetup }
         ShellPage.Engine -> phase
         ShellPage.EngineSettings -> hostName
-        ShellPage.About -> if (update.offer != null) strings.hubAboutNewVersion else version
+        ShellPage.About -> if (update.offer != null) strings.hubAboutNewVersion else summary?.version
         else -> null
     }
 
