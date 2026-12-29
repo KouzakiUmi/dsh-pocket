@@ -26,6 +26,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -71,6 +72,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemant
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlAccount
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInSwitchTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInMissing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModeBypass
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
@@ -383,6 +385,8 @@ class AgentScreenTest {
                     action == "logout" && pi -> """{"backend":"acp:pi","providers":[]}"""
                     action == "status" && pi -> """{"backend":"acp:pi","login":true,"providers":[
                         {"id":"fixture","name":"Fixture","signIn":"browser"}]}"""
+                    action == "status" && configured && pending && "cancel" in calls ->
+                        """{"backend":"claude","auth":"missing","login":true}"""
                     action == "status" && configured -> """{"backend":"claude","auth":"ok","login":true}"""
                     action == "status" && terminal != null -> """{"backend":"claude","auth":"missing","login":false}"""
                     action == "status" -> """{"backend":"claude","auth":"missing","login":true}"""
@@ -463,6 +467,17 @@ class AgentScreenTest {
         compose.onNodeWithText(strings.commonCancel).performClick()
         assertSignedInAccount()
         assertEquals(listOf("status"), calls)
+    }
+
+    @Test fun cancellingAnAccountSwitchRechecksTheHostBeforeClaimingAnAccountIsSignedIn() {
+        val calls = showChoosingLogin(configured = true, pending = true)
+        loginRow("agent-login-switch").performClick()
+        compose.onNodeWithTag("agent-login-switch-confirm").performClick()
+        loginRow("agent-login-cancel").performClick()
+        compose.waitUntil(5_000) { "cancel" in calls && calls.last() == "status" }
+        loginRow("agent-login-account").assertHasClickAction().assertTextContains(strings.agentSignInMissing)
+        compose.onNodeWithTag("agent-login-switch").assertDoesNotExist()
+        assertEquals(1, calls.count { it == "login" })
     }
 
     @Test fun piOnlyDisconnectsAStoredProviderAfterExplicitConfirmation() {

@@ -173,7 +173,7 @@ class AgentControllerTest {
         val store = AgentKeyStore(channel, "codex") { signedIn }
         val json = """{"backend":"codex","active":"one","keys":[{"name":"OpenAI","id":"one","keyTail":"masked1234","model":"m[1m]"}]}"""
         replies["api-keys"] = { json }
-        replies["api-key-use"] = { json }
+        replies["api-key-use"] = { json.replace("\"active\":\"one\"", "\"active\":null") }
         val first = store.load()
         assertEquals("API Key …1234 · m", first.rows.single().detail)
         val current = store.load()
@@ -194,15 +194,18 @@ class AgentControllerTest {
         val records = mutableMapOf(key to original, other to original)
         val defaults = AgentModeDefaults("ssh.office", records::get, { k, v -> records[k] = v; true }, Dispatchers.Unconfined)
         fun prefs() = Json.parseToJsonElement(records.getValue(key)).jsonObject
-        fun endpoint(models: String) = """{"backend":"acp:pi","keys":[{"id":"id","name":"work","model":"$models"}]}"""
+        fun endpoint(models: String) = """{"backend":"acp:pi","keys":[{"id":"id","name":"id","model":"$models"}]}"""
         replies["api-keys"] = { endpoint("a,b") }
         replies["api-key-save"] = { endpoint("a,c") }
         replies["api-key-remove"] = { """{"backend":"acp:pi","keys":[]}""" }
         val store = AgentKeyStore(channel, "acp:pi", defaults) { true }
-        val saved = store.save(store.load(), "work", "https://example.org/v1", "test", "a,c", "openai-responses")
+        val before = store.load()
+        val saved = store.save(before, "id", "https://example.org/v1", "test", "a,c", "openai-responses",
+            replacing = before.rows.single())
         assertEquals("dsh-go-id/a", prefs()["model"]!!.jsonPrimitive.content)
         assertNull(prefs()["effort"])
         assertEquals(Json.parseToJsonElement("""[{"id":"dsh-go-id/a"},{"id":"dsh-go-id2/f"}]"""), prefs()["models"])
+        replies["api-keys"] = { endpoint("a,c") }
         store.remove(saved, saved.rows.single())
         assertNull(prefs()["model"])
         assertEquals("ask", prefs()["mode"]!!.jsonPrimitive.content)
@@ -220,7 +223,7 @@ class AgentControllerTest {
     @Test fun apiKeyTargetRulesAndPiModelRequirementsAreEnforcedBeforeSaving() = runBlocking {
         val pi = AgentKeyStore(channel, "acp:pi") { true }
         replies["api-keys"] = { """{"backend":"acp:pi","keys":[]}""" }
-        replies["api-key-save"] = { """{"backend":"acp:pi","keys":[]}""" }
+        replies["api-key-save"] = { """{"backend":"acp:pi","keys":[{"id":"example-org","name":"example.org","model":"a,b"}]}""" }
         val endpoints = pi.load()
         suspend fun save(url: String, model: String) = pi.save(endpoints, "", url, "demo value", model, "openai-responses")
         assertTrue(runCatching { save("https://example.org/v1", "") }.isFailure)
