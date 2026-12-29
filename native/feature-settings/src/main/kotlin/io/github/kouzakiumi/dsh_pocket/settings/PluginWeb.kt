@@ -451,6 +451,23 @@ class PluginWebHost(
         panel.lines(checkNotNull(Reader(local, current).document(path, query)))
     }
 
+    /** A static view works without a stream. Only try a passive connection when
+     * this bridge explicitly advertises it, and never block the first view on it. */
+    internal suspend fun supportsPanelStream(local: Boolean, current: () -> Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!current()) return@withContext false
+                val info = Reader(local, current).document("dsh-go/v1/capabilities", optional = true)
+                    ?: return@withContext false
+                info["v"] == JsonPrimitive(1) &&
+                    (info["capabilities"] as? JsonArray)?.contains(JsonPrimitive("native-stream")) == true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                false
+            }
+        }
+
     internal suspend fun pluginView(
         scope: PaneScope, panel: ConversationPanelEntry, current: () -> Boolean,
     ): PluginDocument = withContext(Dispatchers.IO) {

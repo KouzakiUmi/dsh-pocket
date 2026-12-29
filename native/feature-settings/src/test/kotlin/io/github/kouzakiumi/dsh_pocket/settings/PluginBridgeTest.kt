@@ -43,12 +43,13 @@ class PluginBridgeTest {
     private class Peer : WebSocket {
         lateinit var listener: WebSocketListener
         val sent = mutableListOf<JsonObject>()
+        var closed = false
         val subscribed = CompletableDeferred<String>()
         fun frame(raw: String) = listener.onMessage(this, raw)
         override fun request(): Request = error("no network")
         override fun queueSize() = 0L
         override fun send(bytes: ByteString) = error("text only")
-        override fun close(code: Int, reason: String?) = true
+        override fun close(code: Int, reason: String?): Boolean { closed = true; return true }
         override fun cancel() = Unit
         override fun send(text: String): Boolean {
             val body = Json.parseToJsonElement(text).jsonObject
@@ -57,6 +58,79 @@ class PluginBridgeTest {
             if (body.field("t") == "sub") subscribed.complete(checkNotNull(body.field("sub")))
             return true
         }
+    }
+
+    @Test fun anOpenStaticQuotaFollowsTheRegisteredRevisionWithoutSubscribingToTheOldView(): Unit = runBlocking {
+        val peer = Peer()
+        var connects = 0
+        val stream = PluginStream("en", this) { events, _ -> connects++; peer.apply { listener = events } }
+        val pkg = "dsh-unified-router"
+        val bundles = listOf(PluginBundle(pkg, enabled = true, installed = true))
+        fun catalog(live: Boolean) = conversationPluginsFrom(bundles, null, json(
+            """{"v":1,"plugins":[{"pkg":"$pkg","contributes":{"panels":[{"id":"quota","title":"Quota",
+            "placement":["chat.panel","session.tab","features"],"live":$live}]}}]}"""), "en")
+        val original = catalog(false).panels.single()
+        val first = original.document(json("""{"v":1,"view":{},"rev":"d0","data":{"balance":1}}"""))
+        assertEquals(PanelFeed.Static, first.panelFeed(original.live, requestedLive = false))
+        val ready = CompletableDeferred<Unit>()
+        val observer = launch { stream.observeCatalog({ true }) { ready.complete(Unit) } }
+        try {
+            withTimeout(3000L) {
+                ready.await()
+                assertEquals(listOf("hello"), peer.sent.map { it.field("t") })
+                val revision = pluginSurfaceRevision.longValue
+                peer.frame("""{"t":"changed"}""")
+                while (pluginSurfaceRevision.longValue == revision) delay(5)
+                val panel = checkNotNull(catalog(true).openedPanel(pkg, original.id, true, original.sessionScoped))
+                assertEquals(PanelFeed.Refresh, first.panelFeed(panel.live, requestedLive = false))
+                assertEquals(PanelFeed.Live, first.panelFeed(panel.live, requestedLive = true))
+                val fresh = panel.document(json("""{"v":1,"view":{},"live":true,"rev":"d1","data":{"balance":12}}"""))
+                assertEquals(PanelFeed.Live, fresh.panelFeed(panel.live, requestedLive = true))
+                val changed = CompletableDeferred<JsonElement>()
+                val watch = launch {
+                    stream.watch(pkg, panel.id, pluginScope("old-session"), { true }, fresh.data, fresh.rev,
+                        onData = { changed.complete(it) }, onStale = { fail("unexpected stale quota") })
+                }
+                try {
+                    val sid = peer.subscribed.await()
+                    val sub = peer.sent.single { it.field("t") == "sub" }
+                    assertEquals("d1", sub.field("rev"))
+                    assertEquals(pluginScope("old-session"), sub["scope"])
+                    assertEquals(1, connects)
+                    peer.frame("""{"t":"patch","sub":"$sid","base":"d1","rev":"d2","merge":{"balance":99}}""")
+                    assertEquals(json("""{"balance":99}"""), changed.await())
+                    assertEquals(1, peer.sent.count { it.field("t") == "sub" })
+                } finally { watch.cancelAndJoin() }
+                assertEquals("unsub", peer.sent.last().field("t"))
+                assertFalse(peer.closed)
+            }
+        } finally { observer.cancelAndJoin() }
+        assertTrue(peer.closed)
+    }
+
+    @Test fun aStaticPanelRechecksTheDirectoryAfterReconnectButNeverReplaysASubscription(): Unit = runBlocking {
+        val peers = mutableListOf<Peer>()
+        val stream = PluginStream("en", this) { events, _ ->
+            Peer().also { it.listener = events; peers.add(it) }
+        }
+        val revision = pluginSurfaceRevision.longValue
+        var welcomes = 0
+        val observer = launch { stream.observeCatalog({ true }) { welcomes++ } }
+        try {
+            withTimeout(5000L) {
+                while (welcomes == 0) delay(5)
+                val first = peers.single()
+                first.listener.onClosed(first, 1000, "closed")
+                while (welcomes < 2) delay(5)
+                assertTrue(first.closed)
+                assertEquals(2, peers.size)
+                assertEquals(revision, pluginSurfaceRevision.longValue)
+                peers.forEach { assertEquals(listOf("hello"), it.sent.map { body -> body.field("t") }) }
+            }
+        } finally { observer.cancelAndJoin() }
+        assertTrue(peers.last().closed)
+        stream.observeCatalog({ false }) { fail("retired owner") }
+        assertEquals(2, peers.size)
     }
 
     @Test fun streamKeepsTheAcknowledgementWhileDoneRacesItAndCancelsOnlyOnce(): Unit = runBlocking {

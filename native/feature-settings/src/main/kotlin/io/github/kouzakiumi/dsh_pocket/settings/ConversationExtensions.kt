@@ -183,7 +183,8 @@ fun rememberConversationExtensions(
         var revision by remember { mutableIntStateOf(0) }
         val catalog = loadPanes(scope, host, web, publish = false, retry = revision).panes
         val panes = remember(catalog, sessionId) { if (sessionId == null) catalog?.newComposerOnly() else catalog }
-        val runtime = rememberPluginRuntime(host, scope, web, strings, panes, PluginHandlers(onInsert, onCommand, onOpenPage))
+        val runtime = rememberPluginRuntime(host, scope, web, strings, panes,
+            PluginHandlers(onInsert, onCommand, onOpenPage), recheckPanels = { revision++ })
         val jobs = rememberCoroutineScope()
         if (panes == null) null else remember(runtime, panes) {
             ConversationExtensions(runtime, panes, jobs) { if (host.live()) revision++ }

@@ -50,6 +50,17 @@ internal data class PluginDocument(
     val issues: List<String> = emptyList(),
 )
 
+internal enum class PanelFeed { Static, Refresh, Live }
+
+/** A view read before registration has no usable live revision. Re-read once,
+ * even if a legacy host advertises live only on its declaration. */
+internal fun PluginDocument.panelFeed(declaredLive: Boolean, requestedLive: Boolean) = when {
+    live -> PanelFeed.Live
+    !declaredLive -> PanelFeed.Static
+    !requestedLive -> PanelFeed.Refresh
+    else -> PanelFeed.Live
+}
+
 internal fun ConversationPanelEntry.document(response: JsonObject): PluginDocument {
     check(response["v"].presetNumber() == 1L &&
         ("pkg" !in response || response.field("pkg") == pkg) && ("id" !in response || response.field("id") == id))

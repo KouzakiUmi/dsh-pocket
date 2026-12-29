@@ -109,6 +109,52 @@ class ConversationPluginsLogicTest {
         assertTrue(read("dsh").panels.any { it.id == "quota" })
     }
 
+    @Test fun staticViewsOnlyOfferPassiveStreamsAfterAProtectedCapabilityRead(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=fixture"
+            val remote = PluginWebHost(server.port, cookie, 4100)
+            assertFalse(remote.supportsPanelStream(false) { false })
+            assertEquals(0, server.requestCount)
+            for (response in listOf(
+                MockResponse().setResponseCode(404), MockResponse().setResponseCode(403),
+                MockResponse().setBody("""{"v":1,"capabilities":["native-ui"]}"""),
+                MockResponse().setBody("""{"v":2,"capabilities":["native-stream"]}"""),
+                MockResponse().setBody("broken"),
+            )) {
+                server.enqueue(response)
+                assertFalse(remote.supportsPanelStream(false) { true })
+                val request = server.request()
+                assertEquals("/dsh-go/v1/capabilities", request.path)
+                assertEquals("127.0.0.1:4100", request.getHeader("Host"))
+                assertEquals(cookie, request.getHeader("Cookie"))
+            }
+            val local = PluginWebHost(server.port, cookie)
+            server.enqueue(MockResponse().setBody("""{"routeGuard":true}"""))
+            assertFalse(local.supportsPanelStream(true) { true })
+            assertNull(server.request().getHeader("Cookie"))
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setBody("""{"v":1,"routeGuard":true}"""))
+            server.enqueue(MockResponse().setBody("""{"v":1,"capabilities":["native-ui","native-stream"]}"""))
+            assertTrue(local.supportsPanelStream(true) { true })
+            assertNull(server.request().getHeader("Cookie"))
+            assertEquals(cookie, server.request().getHeader("Cookie"))
+            assertEquals("/dsh-go/v1/capabilities", server.request().path)
+            assertEquals(9, server.requestCount)
+        }
+    }
+
+    @Test fun recheckingAnOpenPanelNeverMovesItBetweenGlobalAndSessionScopes() {
+        val entry = ConversationPanelEntry("tools", "quota", "Quota", "Tools", true, true, false, live = true)
+        val global = entry.copy(sessionScoped = false)
+        val both = ConversationPlugins(panels = listOf(entry), pluginPanels = listOf(global))
+        assertEquals(entry, both.openedPanel("tools", "quota", true, true))
+        assertEquals(global, both.openedPanel("tools", "quota", true, false))
+        assertEquals(global, both.openedPanel("tools", "quota", false, false))
+        assertNull(both.copy(panels = emptyList()).openedPanel("tools", "quota", true, true))
+        assertNull(both.openedPanel("other", "quota", true, true))
+    }
+
     @Test fun externalDiscoveryKeepsSessionPrivateUntilAnOptedInViewOpens(): Unit = runBlocking {
         val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
         val main = PaneScope(PresetOwnerKey(carrier), "session & 1", "en", false, null, "2.3.33")
