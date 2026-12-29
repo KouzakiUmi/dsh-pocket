@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
@@ -276,7 +277,8 @@ class AgentController(
         submit(item.text, emptyList(), retry = item)
     }
 
-    private val timeline = AgentTimeline(strings = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag(lang))
+    private val strings = L10n.forTag(lang)
+    private val timeline = AgentTimeline(strings = strings)
     private var turn: AgentTurnTarget? = null
 
     /** Bumped whenever the open conversation changes. */
@@ -681,7 +683,10 @@ class AgentController(
                     val copy = operations.codexFork(checkNotNull(previous.offer))
                     if (!owns(pending)) return@launch
                     // A new visit and draft key leave the source text and attachments in their own editor.
-                    openChat(AgentChat("codex", sessionId = copy.sessionId, title = shown.title, cwd = copy.cwd),
+                    // While the fork has no title of its own, its row must be distinguishable
+                    // from the original. A real title from the watch still takes precedence.
+                    val sourceTitle = shown.title?.takeIf { it.isNotBlank() } ?: "Codex"
+                    openChat(AgentChat("codex", sessionId = copy.sessionId, title = strings.featuresPresetCopyName(sourceTitle), cwd = copy.cwd),
                         entry = AgentEntryTarget("codex", current = current), copied = true) {
                         operations.resume("codex", copy.sessionId, copy.cwd, lang)
                     }

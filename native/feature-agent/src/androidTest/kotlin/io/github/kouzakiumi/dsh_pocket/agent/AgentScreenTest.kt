@@ -261,6 +261,7 @@ class AgentScreenTest {
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
         compose.runOnIdle {
             assertEquals("codex/s2", controller.state.value.chat?.key)
+            assertEquals(strings.featuresPresetCopyName("Original"), controller.state.value.chat?.title)
             assertEquals("private draft", saved[originalKey])
             assertEquals(1, host.requests.count { it.first == "codex-fork" })
             assertEquals(0, host.requests.count { it.first == "submit" })
