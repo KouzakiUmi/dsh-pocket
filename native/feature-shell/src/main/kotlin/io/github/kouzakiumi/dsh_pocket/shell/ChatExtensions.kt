@@ -7,10 +7,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.agent.AgentPluginPane
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.*
@@ -38,6 +40,21 @@ internal class ExtensionEditor {
     }
 }
 
+/** The Agent socket may differ from the DSH socket that owns the Go plugin login. */
+internal fun agentPluginPane(model: ChatHostModel, carrier: DshCarrier, strings: L10n): AgentPluginPane =
+    { backend, sessionId, current ->
+        val login = model.loginIdentity
+        val grant = model.pluginEntryGrant
+        val owner = model.pluginPreferenceHost
+        fun live() = current() && model.owns(carrier) && model.loginIdentity === login &&
+            model.pluginEntryGrant === grant && model.pluginPreferenceHost == owner &&
+            !model.agentOnly && !model.safeMode && (model.managedLocal || model.hostKind == "ssh")
+        if (login == null || grant == null || owner == null || !live()) null else key(login, grant, owner) {
+            rememberAgentPluginPane(carrier, backend, sessionId, strings, ::live, model.managedLocal,
+                rememberStablePluginWeb(model, carrier, grant.web), model.safeMode, owner)
+        }
+    }
+
 @Composable
 internal fun WithChatExtensions(
     model: ChatHostModel, chat: Conversation?, strings: L10n, openPage: (String) -> Unit,
@@ -46,7 +63,14 @@ internal fun WithChatExtensions(
     val host = model.carrier ?: return
     val draft = if (chat == null) model.newChat else null
     val editor = remember(host, chat, draft) { ExtensionEditor() }
-    fun live() = chat === model.selection && model.owns(host) && (chat != null || draft != null && model.newChat === draft)
+    fun dshVisible() = model.chatView?.engine?.selected == null || model.agentCarrier == null
+    fun live() = dshVisible() && chat === model.selection && model.owns(host) &&
+        (chat != null || draft != null && model.newChat === draft)
+    // The DSH selection survives an in-place engine switch. Its actions and streams must not.
+    if (!dshVisible()) {
+        content(editor)
+        return
+    }
     fun insert(text: String) {
         if (!live() || draft?.busy == true) return
         reveal()

@@ -48,7 +48,7 @@ internal fun AgentConversationPanel(
     }
 }
 
-internal enum class AgentPane { Info, Progress, Lanes, Changes, Usage }
+internal enum class AgentPane { Info, Progress, Lanes, Changes, Usage, Plugins }
 
 /** Title and /status remain available without swipe gestures, including on a permanent sidebar. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +91,7 @@ private fun AgentPanelContent(
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
     val tools = remember(log.items) { log.items.filterIsInstance<ToolChatItem>().filter { it.status == ToolStatus.SUCCEEDED } }
     val changed = remember(tools) { sessionChangedPaths(tools).isNotEmpty() }
+    val plugins = actions.pluginPane?.invoke()
     val panes = buildList {
         add(AgentPane.Info to strings.shellPanelOverview)
         if (log.goal != null || log.todos.isNotEmpty() || log.plans.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
@@ -99,6 +100,7 @@ private fun AgentPanelContent(
         if (chat.hasUsageInfo) {
             add(AgentPane.Usage to strings.activityUsage)
         }
+        if (plugins != null) add(AgentPane.Plugins to strings.hubPlugins)
     }
     // Pane selection belongs to this attachment, not the lifetime of the overlay.
     var selected by pane
@@ -150,6 +152,7 @@ private fun AgentPanelContent(
                     AgentPane.Lanes -> 0xe0a3
                     AgentPane.Changes -> 0xe091
                     AgentPane.Usage -> 0xe0bd
+                    AgentPane.Plugins -> 0xe0a0
                 })
             },
             panes.indexOfFirst { it.first == active }, Modifier.padding(horizontal = DshSheetGutter),
@@ -200,6 +203,7 @@ private fun AgentPanelContent(
                 AgentPane.Usage -> AgentUsagePanel(chat, strings, actions.activity, openDetails = {
                     leavePanel { actions.activity.open(chat, AgentPanel.Usage) }
                 })
+                AgentPane.Plugins -> plugins?.invoke()
             }
         }
         if (started && links.isNotEmpty()) {

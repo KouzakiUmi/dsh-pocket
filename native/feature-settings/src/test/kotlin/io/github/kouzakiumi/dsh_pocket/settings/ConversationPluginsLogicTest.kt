@@ -84,6 +84,31 @@ class ConversationPluginsLogicTest {
         assertEquals(0, conversationPluginsFrom(bundles, json(inventory), json(contributions), "en", backend = "codex").choices)
     }
 
+    @Test fun agentSidebarIncludesOnlyOptedInSessionPanelsEvenWhenTheRouterIsInstalled() {
+        val installed = bundles + PluginBundle("dsh-unified-router", enabled = true, installed = true)
+        val manifest = json("""{"v":1,"plugins":[
+            {"pkg":"dsh-unified-router","contributes":{"panels":[
+                {"id":"quota","placement":["chat.panel","session.tab","features"]}]}},
+            {"pkg":"tools","contributes":{"panels":[
+                {"id":"sidebar","placement":["chat.panel"],"backends":["external"]},
+                {"id":"session","placement":["session.tab"],"backends":["codex"]},
+                {"id":"global","placement":["features"],"backends":["*"]},
+                {"id":"settings","placement":["plugin"],"backends":["*"]}]}},
+            {"pkg":"@acme/meter","contributes":{"panels":[
+                {"id":"both","placement":["chat.panel","session.tab"],"backends":["*"]},
+                {"id":"disabled","ready":false,"backends":["codex"]},
+                {"id":"other","backends":["acp:agy"]}]}}]}""")
+        fun read(id: String) = conversationPluginsFrom(installed, json(inventory), manifest, "en", backend = id)
+        val native = read("codex").agentPanels(PluginSeats())
+        assertFalse(native.web)
+        assertTrue(native.pluginPanels.isEmpty())
+        assertEquals(listOf("sidebar", "session", "both"), native.panels.map { it.id })
+        val reassigned = PluginSeats(mapOf(TAB to mapOf("tools" to "hidden", "@acme/meter" to "web")))
+        assertEquals(listOf("sidebar", "both"), read("codex").agentPanels(reassigned).panels.map { it.id })
+        assertEquals(listOf("sidebar", "both", "other"), read("acp:agy").agentPanels(PluginSeats()).panels.map { it.id })
+        assertTrue(read("dsh").panels.any { it.id == "quota" })
+    }
+
     @Test fun externalDiscoveryKeepsSessionPrivateUntilAnOptedInViewOpens(): Unit = runBlocking {
         val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
         val main = PaneScope(PresetOwnerKey(carrier), "session & 1", "en", false, null, "2.3.33")
@@ -92,13 +117,24 @@ class ConversationPluginsLogicTest {
         MockWebServer().use { server ->
             server.start()
             val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
-            server.enqueue(MockResponse().setBody("""{"v":1,"plugins":[{"pkg":"tools","contributes":{"panels":[
-                {"id":"unrelated"},{"id":"opted","backends":["external"],"placement":["chat.panel"]}]}}]}"""))
-            val panes = web.conversationPlugins(false, "en", bundles, extensions = true, backend = external.backend) { true }
+            val manifest = """{"v":1,"plugins":[{"pkg":"tools","contributes":{"panels":[
+                {"id":"unrelated"},{"id":"opted","backends":["external"],"placement":["chat.panel"]}]}}]}"""
+            server.enqueue(MockResponse().setBody(manifest))
+            val panes = web.conversationPlugins(false, "en", bundles, backend = external.backend) { true }
+                .agentPanels(PluginSeats())
             val discovery = checkNotNull(server.request().requestUrl)
             assertEquals("/dsh-go/v1/contributions", discovery.encodedPath)
+            assertEquals("panels,plugin", discovery.queryParameter("surfaces"))
             assertNull(discovery.queryParameter("sessionId"))
             assertNull(discovery.queryParameter("backend"))
+            assertEquals(1, server.requestCount)
+            server.enqueue(MockResponse().setBody(manifest))
+            val all = web.conversationPlugins(false, "en", bundles, extensions = true, backend = external.backend) { true }
+            val full = checkNotNull(server.request().requestUrl)
+            assertEquals(discovery.encodedPath, full.encodedPath)
+            assertNull(full.queryParameter("sessionId"))
+            assertNull(full.queryParameter("backend"))
+            assertEquals(panes.panels, all.panels)
             val panel = panes.panels.single()
             assertEquals("opted", panel.id)
             for (scoped in listOf(true, false)) {

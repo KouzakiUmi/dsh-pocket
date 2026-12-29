@@ -67,6 +67,30 @@ class AgentInitialSessionTest {
         assertEquals(List(4) { "list" }, calls.map { it.first })
     }
 
+    @Test fun goPanelsRequireTheLiveBackendIdAndAttachmentAndDoNotFollowTheInputTurn() {
+        val chat = AgentChat("acp:agy", sessionId = "s/1", key = "acp:agy/s/1", instanceId = "a",
+            connection = AgentConnection.Connected)
+        fun ticket(shown: AgentChat?) = AgentUiState(chat = shown).pluginSession()
+        val original = checkNotNull(ticket(chat))
+        assertEquals("acp:agy", original.backend)
+        assertEquals("s/1", original.sessionId)
+        assertNull(ticket(null))
+        assertNull(ticket(chat.copy(sessionId = null)))
+        assertNull(ticket(chat.copy(key = null)))
+        assertNull(ticket(chat.copy(sessionId = " ", key = "acp:agy/ ")))
+        assertNull(ticket(chat.copy(backendId = "dsh", key = "dsh/s/1")))
+        assertNull(ticket(chat.copy(key = "codex/s/1")))
+        assertNull(AgentUiState(chat = chat, history = AgentHistory("acp:agy")).pluginSession())
+        for (state in AgentConnection.entries.filterNot { it == AgentConnection.Connected }) {
+            assertNull(ticket(chat.copy(connection = state)))
+        }
+        assertEquals(original, ticket(chat.copy(activity = chat.activity.copy(inputTurn = AgentWorkId()))))
+        assertTrue(ticket(chat.copy(instanceId = "b")) != original)
+        assertTrue(ticket(chat.copy(activity = AgentActivityState())) != original)
+        assertTrue(ticket(chat.copy(backendId = "codex", key = "codex/s/1")) != original)
+        assertTrue(ticket(chat.copy(sessionId = "next", key = "acp:agy/next")) != original)
+    }
+
     @Test fun newMemberEntryNeverBorrowsTheBackendsExistingChatOrLoadsHistory() {
         list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
         attached = """{"key":"codex/new","backendId":"codex","sessionId":"new","instanceId":"new"}"""

@@ -43,7 +43,22 @@ internal typealias AgentImageReader = suspend (ImageAttachment) -> ByteArray
 
 typealias AgentWorkspacePicker = @Composable (String?, (String?) -> Unit, () -> Unit) -> Unit
 typealias AgentShareReply = @Composable (List<ChatItem>, String, String, () -> Boolean, () -> Unit) -> Unit
+/** Resolve the tab while the sidebar is visible. Only the selected tab composes its contents. */
+typealias AgentPluginPane = @Composable (backend: String, sessionId: String, current: () -> Boolean) -> (@Composable () -> Unit)?
 class AgentReplyReader(val reading: Boolean, val read: (String) -> Unit, val stop: () -> Unit)
+
+/** Host keys are backend/sessionId. Reattaching the same key still retires the old controls. */
+internal data class AgentPluginSession(
+    val backend: String, val sessionId: String, val instanceId: String?, val attachment: AgentWorkId,
+)
+
+internal fun AgentUiState.pluginSession(): AgentPluginSession? {
+    val shown = chat ?: return null
+    val id = shown.sessionId?.takeIf { it.isNotBlank() } ?: return null
+    if (history != null || shown.connection != AgentConnection.Connected || shown.backendId.isBlank() ||
+        shown.backendId == "dsh" || shown.key != "${shown.backendId}/$id") return null
+    return AgentPluginSession(shown.backendId, id, shown.instanceId, shown.activity.attachment)
+}
 
 /** A local-only projection of the pending turn when a member overlay is popped. */
 class AgentReplyTail(
@@ -215,6 +230,7 @@ fun AgentRoute(
     modeDefaults: AgentModeDefaults? = null,
     sessionSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore? = null,
     initialBackends: List<AgentBackendInfo>? = null,
+    pluginPane: AgentPluginPane? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -416,6 +432,14 @@ fun AgentRoute(
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
                     sessionNavigation = !overHive, quickPanelEnabled = quickPanelEnabled,
                     quickLinks = quickLinks, hostLabel = hostLabel,
+                    pluginPane = if (overHive || pluginPane == null) null else ({
+                        val session = state.pluginSession()
+                        if (session == null) null else key(session) {
+                            fun live() = rosterCurrent() && session.backend !in hidden &&
+                                controller.state.value.pluginSession() == session
+                            if (live()) pluginPane(session.backend, session.sessionId, ::live) else null
+                        }
+                    }),
                     onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick() } },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,

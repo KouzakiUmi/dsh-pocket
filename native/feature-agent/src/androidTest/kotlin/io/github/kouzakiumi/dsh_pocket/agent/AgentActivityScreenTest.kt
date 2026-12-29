@@ -519,6 +519,64 @@ class AgentActivityScreenTest {
         node(ChatComposerTags.Quote).assertDoesNotExist()
     }
 
+    @Test fun goTabDiscoversOnlyInsideThePanelAndRetiresWhenTheGrantOrCarrierChanges() {
+        var carrier by mutableStateOf(MemberCarrier("same host"), referentialEqualityPolicy())
+        var offered by mutableStateOf(true)
+        var discoveries = 0
+        var displays = 0
+        lateinit var live: () -> Boolean
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentRoute(carrier, strings, onBack = {}, initialSessionKey = "claude/s",
+                    pluginPane = { backend, sessionId, current ->
+                        check(backend == "claude" && sessionId == "s" && current())
+                        androidx.compose.runtime.DisposableEffect(Unit) {
+                            discoveries++
+                            live = current
+                            onDispose {}
+                        }
+                        if (!offered) null else ({
+                            androidx.compose.runtime.DisposableEffect(Unit) {
+                                displays++
+                                onDispose { displays-- }
+                            }
+                            androidx.compose.material3.Text("Plugin for $backend $sessionId")
+                        })
+                    })
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(AgentActivityTags.Tasks).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { assertEquals(0, discoveries) }
+        click("chat-title-pill")
+        val tab = node("agent-pane-plugins")
+        tab.assertExists()
+        compose.runOnIdle {
+            assertEquals(1, discoveries)
+            assertEquals(0, displays)
+        }
+        tab.performClick()
+        compose.onNodeWithText("Plugin for claude s").assertIsDisplayed()
+        compose.runOnIdle { offered = false }
+        tab.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, displays)
+            offered = true
+        }
+        tab.performClick()
+        compose.runOnIdle {
+            assertEquals(1, displays)
+            carrier = MemberCarrier("same host")
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(AgentTags.live("claude/s")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle {
+            check(!live())
+            assertEquals(0, displays)
+            assertEquals(1, discoveries)
+        }
+    }
+
     @Test fun aHiveHandoffUsesTheActualRouteAndAnEqualCarrierReplacementDoesNotReopenTheSameKey() {
         val first = MemberCarrier("same host")
         val replacement = MemberCarrier("same host")
