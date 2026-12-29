@@ -386,12 +386,9 @@ internal class ChatModelSheetController(
                                 ModelDefaultSaveStatus.UNKNOWN, null -> it.defaultSaveFailed
                             })
                         }
-                        // SessionDirectory can substitute the request when an older Host
-                        // omits "selected". Only changed values or a real save receipt prove
-                        // acceptance. An inconclusive success still must not be replayed.
-                        val saved = result.defaultSave?.status
-                        val acknowledged = result.selected != selection ||
-                            (saved != null && saved != ModelDefaultSaveStatus.UNKNOWN)
+                        // Some older hosts acknowledge the command without reporting a model.
+                        // Only label the route as accepted when the Host identified it.
+                        val acknowledged = result.selectedReported
                         ChatModelStep.Confirm(result.selected, acknowledged)
                     }
                 }

@@ -392,7 +392,7 @@ class ChatModelSheetLogicTest {
             assertEquals(1, gateway.setCalls.size)
 
             failReadback = true
-            writeGate.complete(ModelSelectionResult(selected = target))
+            writeGate.complete(ModelSelectionResult(selected = target, selectedReported = false))
             yield()
             assertTrue(confirmed.isEmpty())
             assertEquals("", controller.state.value.actionError)

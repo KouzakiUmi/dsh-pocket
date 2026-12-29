@@ -547,6 +547,7 @@ class SessionDirectoryTest {
 
         assertEquals("normalized", result.selected.model)
         assertEquals("medium", result.selected.reasoningEffort)
+        assertEquals(true, result.selectedReported)
         assertEquals(ModelDefaultSaveStatus.SAVED, result.defaultSave?.status)
         assertNull(result.defaultSave?.code)
         assertEquals(
@@ -579,11 +580,13 @@ class SessionDirectoryTest {
 
         val missing = directory.setModelResult("s", provider = "p", model = "requested")
         assertEquals("requested", missing.selected.model)
+        assertEquals(false, missing.selectedReported)
         assertEquals(ModelDefaultSaveStatus.FAILED, missing.defaultSave?.status)
         assertEquals("settings/default-save-failed", missing.defaultSave?.code)
 
         val malformed = directory.setModelResult("s", provider = "p", model = "requested")
         assertEquals("requested", malformed.selected.model)
+        assertEquals(false, malformed.selectedReported)
         assertEquals(ModelDefaultSaveStatus.UNKNOWN, malformed.defaultSave?.status)
 
         val unknown = directory.setModelResult("s", provider = "p", model = "requested")
@@ -592,6 +595,7 @@ class SessionDirectoryTest {
 
         val legacy = directory.setModelResult("s", provider = "p", model = "requested")
         assertEquals("accepted", legacy.selected.model)
+        assertEquals(true, legacy.selectedReported)
         assertNull(legacy.defaultSave)
     }
 

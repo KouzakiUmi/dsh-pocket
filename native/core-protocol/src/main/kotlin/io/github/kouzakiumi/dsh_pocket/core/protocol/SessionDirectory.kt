@@ -245,7 +245,12 @@ data class ModelDefaultSave(val status: ModelDefaultSaveStatus, val code: String
 }
 
 /** Result of `session/selectModel`; [defaultSave] is absent on older Hosts. */
-data class ModelSelectionResult(val selected: ModelSelection, val defaultSave: ModelDefaultSave? = null)
+data class ModelSelectionResult(
+    val selected: ModelSelection,
+    val defaultSave: ModelDefaultSave? = null,
+    /** Older hosts can return success without "selected". The request is only a hint in that case. */
+    val selectedReported: Boolean = true,
+)
 
 /** Registered workspace row. */
 data class Workspace(
@@ -492,10 +497,12 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
                 }
             },
         )
+        val reported = modelSelectionFromJson(result["selected"])
+            ?.takeIf { it.provider.isNotBlank() && it.model.isNotBlank() }
         return ModelSelectionResult(
-            selected = modelSelectionFromJson(result["selected"])
-                ?: ModelSelection(provider, model, reasoningEffort),
+            selected = reported ?: ModelSelection(provider, model, reasoningEffort),
             defaultSave = ModelDefaultSave.fromJson(result["defaultSave"]),
+            selectedReported = reported != null,
         )
     }
 
