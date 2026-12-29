@@ -241,6 +241,7 @@ export class AgentHub {
   #querying = new Set();
   #catalogs = new Map();
   #rebindCatalog = new WeakSet();
+  #catalogReaders = new Map();
   #live = new Map();
   #closedLogs = new Map(); // recently evicted/closed session key -> last messages, so peer read survives maxLive eviction
   #opening = Promise.resolve();
@@ -1111,6 +1112,45 @@ export class AgentHub {
     };
   }
 
+  #catalogBusy(id) {
+    if (kindOf(id) !== 'acp') return false;
+    for (const live of this.#live.values()) {
+      if (live.backendId === id && (live.activeTurn || live.cancellation || live.queue.length ||
+          live.session.status === 'running' || live.session.status === 'requires-action')) return true;
+    }
+    return false;
+  }
+
+  // Some ACP CLIs serialize all requests behind session/prompt. On a cold miss,
+  // isolate discovery from the working connection. One reader per backend at
+  // a time, shared by requests in the same catalog scope. The vendor closes
+  // this unborrowed initialize/list connection in finally, even on timeout.
+  #readBusyCatalog(id, entry, options, locale, owner) {
+    if (entry.busyRead) return entry.busyRead;
+    const previous = this.#catalogReaders.get(id) ?? Promise.resolve();
+    const read = previous.then(async () => {
+      owner.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      const spec = this.#specs.get(id);
+      const reader = spec && this.#vendor.createAcpBackend(spec);
+      const host = this.#host(id, this.#detected.get(id)?.cwd ?? process.cwd(), locale);
+      const found = reader && await this.#probe(reader, host);
+      owner.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (!found?.installed || !reader.catalog) {
+        throw new AgentError('catalog-unavailable', 'agent session catalog is temporarily unavailable, retry later');
+      }
+      return reader.catalog.list(options);
+    });
+    const done = read.catch(() => {}).finally(() => {
+      if (this.#catalogReaders.get(id) === done) this.#catalogReaders.delete(id);
+      entry.busyRead = undefined;
+    });
+    this.#catalogReaders.set(id, done);
+    entry.busyRead = read;
+    return read;
+  }
+
   /** The backend's own session catalog (resume picker), when it has one. */
   async sessions(backendId, { cwd, locale, cached = false, onRefresh, signal } = {}) {
     const backend = (await this.#backends()).backends.get(backendId);
@@ -1119,6 +1159,11 @@ export class AgentHub {
     const scope = cwd || null;
     const owner = this.#catalogOwner(backendId);
     const { scopes } = owner;
+    const snapshot = scopes.get(scope);
+    if (snapshot?.rows !== undefined && this.#catalogBusy(backendId)) {
+      snapshot.afterTurn = true;
+      return snapshot.rows;
+    }
     // A previously loaded ACP catalog may be the first thing requested after a switch.
     // Reuse a fresh list probe, or bind it once without opening any conversation.
     const rebind = this.#rebindCatalog.has(backend);
@@ -1155,7 +1200,13 @@ export class AgentHub {
         owner.check();
         if (!backend.catalog) throw new AgentError('catalog-unavailable', 'agent session catalog is temporarily unavailable, retry later');
       }
-      const query = backend.catalog.list(cwd ? { cwd } : { allProjects: true });
+      const options = cwd ? { cwd } : { allProjects: true };
+      const busy = this.#catalogBusy(backendId);
+      if (busy) {
+        entry.afterTurn = true;
+        if (entry.rows !== undefined) return entry.rows;
+      }
+      const query = busy ? this.#readBusyCatalog(backendId, entry, options, locale, owner) : backend.catalog.list(options);
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);
       let result;
@@ -1172,11 +1223,15 @@ export class AgentHub {
       if (!this.#disposed && sequence > entry.committed) {
         entry.rows = rows;
         entry.committed = sequence;
+        entry.afterTurn = busy || this.#catalogBusy(backendId);
       }
       return rows;
     };
-    if (!cached) return query();
-    const rows = entry.rows;
+    // Busy misses already coalesce in #readBusyCatalog. Keep them separate from
+    // the first idle refresh, even if a slow isolated reader is still draining.
+    if (!cached || this.#catalogBusy(backendId)) return query();
+    // The first post-turn request must wait for an up-to-date list even on a cached channel.
+    const rows = entry.afterTurn ? undefined : entry.rows;
     let refresh = entry.refresh;
     if (!refresh) {
       refresh = { listeners: new Map() };

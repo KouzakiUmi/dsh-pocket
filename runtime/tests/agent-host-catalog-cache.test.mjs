@@ -410,6 +410,48 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.deepEqual(f.hub.liveSessions().map(item => item.key), [key]);
   });
 
+  test(`${name}: the saved catalog never borrows a prompting ACP child for direct or cached reads`, { timeout: 10000 }, async t => {
+    const peer = `
+      let loaded = false, pending;
+      const rl = require('node:readline').createInterface({input:process.stdin});
+      rl.on('line', line => {
+        const {method,id} = JSON.parse(line);
+        const reply = (id, result) => console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+        if (method === 'initialize') return reply(id,{protocolVersion:1,
+          agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}});
+        if (method === 'session/load') { loaded = true; return reply(id,{}); }
+        if (method === 'session/prompt') { pending = id; return; }
+        if (method === 'session/cancel') { reply(pending,{stopReason:'cancelled'}); pending = undefined; return; }
+        if (method === 'session/list' && !pending)
+          return reply(id,{sessions:[{sessionId:loaded?'idle':'isolated',cwd:process.cwd()}]});
+        console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32001,message:'busy during prompt'}}));
+      });`;
+    let readers = 0;
+    const backend = 'acp:fixture', f = fixture(t, {
+      presets: [{ key: 'fixture', label: 'ACP', command: process.execPath, args: ['-e', peer] }],
+      createAcpBackend(spec) { readers++; return vendor.createAcpBackend(spec); },
+    });
+    const socket = f.connect();
+    const key = await f.hub.start({ backendId: backend, target: { kind: 'resume', sessionId: 'old', cwd: process.cwd() } });
+    assert.deepEqual(ids(await request(socket, { backend })), ['idle']);
+    assert.equal((await f.hub.submit(key, { text: 'held', clientMessageId: 'prompt' })).accepted, true);
+    assert.deepEqual(ids(await request(socket, { backend })), ['idle']);
+    assert.deepEqual(ids(await request(socket, { backend, cached: true })), ['idle']);
+    assert.equal(readers, 1);
+    const cold = { backend, cwd: process.cwd() };
+    for (const reply of await Promise.all([request(socket, cold), request(socket, { ...cold, cached: true })])) {
+      assert.deepEqual(ids(reply), ['isolated']);
+    }
+    assert.deepEqual(ids(await request(socket, cold)), ['isolated']);
+    assert.equal(readers, 2);
+    assert.deepEqual(notices(socket), []);
+    const live = f.hub.liveSessions().find(item => item.key === key);
+    assert.equal(live.status, 'running');
+    await f.hub.cancel(key, 'user', { instanceId: live.instanceId, turnToken: live.activeTurn.turnToken });
+    await until(() => f.hub.liveSessions().find(item => item.key === key)?.status === 'idle');
+    assert.deepEqual(ids(await request(socket, { ...cold, cached: true })), ['idle']);
+  });
+
   test(`${name}: removing a custom backend prevents a late refresh notification`, async t => {
     const f = fixture(t), socket = f.connect();
     const custom = await f.hub.addCustomAgent({ label: 'Fixture', command: 'never-run', args: [] });
