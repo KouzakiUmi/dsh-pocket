@@ -230,9 +230,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     // During a page transition the incoming destination may start before the old one stops.
     // A retired page must never stop a directory now owned by a different visible destination.
     private var foregroundOwner: Any? = null
-    var firstLogin = true
-        private set
-    fun stayOnLogin() { firstLogin = false }
+    private val loginIntent = HomeLoginIntent()
+    val firstLogin get() = loginIntent.first
+    val maySignInLocally get() = loginIntent.local
+    fun stayOnLogin() = loginIntent.consume()
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
     internal val pluginEntryGrant get() = host?.pluginEntries?.grant(status)
@@ -561,7 +562,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
-        firstLogin = false
+        loginIntent.consume()
         connecting = true
         loginFailed = false
         login = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -578,7 +579,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (owner != null) {
                         if (previous == null) stopObserving = owner.observe {
-                            if (host === result && !result.current()) closeHost(signOut = false)
+                            if (host === result && !result.current()) retireRun(result)
                         }
                         connection.restoreProviderKeys(saved = {
                             val vault = FlutterSecureSecretStore(getApplication<Application>())
@@ -604,7 +605,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
                 if (previous != null && owner != null) stopObserving = owner.observe {
-                    if (host === connectedHost && !connectedHost.current()) closeHost(signOut = false)
+                    if (host === connectedHost && !connectedHost.current()) retireRun(connectedHost)
                 }
                 connectedHost.voiceModel?.refresh()
                 watchExecHosts(connectedHost)
@@ -701,6 +702,18 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() = closeHost(signOut = true)
+
+    /** Only the owner of the published connection can request a new local sign-in.
+     * Never reuse its cookie or let this path reselect a saved remote on startup. */
+    private fun retireRun(previous: Host) {
+        if (host !== previous) return
+        val run = previous.run
+        if (run != null && engine != null) {
+            loginIntent.retired(run)
+            setupRuntime.retireReport()
+        }
+        closeHost(signOut = false)
+    }
 
     private var hiveReply: Job? = null
 
@@ -1485,7 +1498,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         } catch (failure: IllegalArgumentException) {
             // The service can retire the owner between selecting the row and starting the reader.
             if (source.current()) throw failure
-            if (host === source) closeHost(signOut = false)
+            if (host === source) retireRun(source)
             return
         }
         if (draft == null && saved != null) {

@@ -10,6 +10,23 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class NativeOnboardingTest {
+    @Test fun onlyARetiredNormalLocalRunCanRearmLocalSignInAndNeverRemoteRestore() {
+        val intent = HomeLoginIntent()
+        assertEquals(true, intent.first)
+        assertEquals(true, intent.local)
+        intent.consume()
+        assertEquals(false, intent.first)
+        assertEquals(false, intent.local)
+        val normal = ManagedEngineRun("http://127.0.0.1:7000", "test") { false }
+        intent.retired(normal)
+        assertEquals(false, intent.first)
+        assertEquals(true, intent.local)
+        intent.consume()
+        assertEquals(false, intent.local)
+        intent.retired(ManagedEngineRun("http://127.0.0.1:7000", "test", safeMode = true) { false })
+        assertEquals(false, intent.local)
+    }
+
     @Test fun switchDirectionAndDriftMatchFlutterOnboardingSwitcher() {
         org.junit.Assert.assertTrue(onboardingSwitchForward(LaunchPage.Welcome, LaunchPage.Key))
         org.junit.Assert.assertFalse(onboardingSwitchForward(LaunchPage.Finishing, LaunchPage.Runtime))

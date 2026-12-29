@@ -536,7 +536,7 @@ internal fun EngineStatus(
         if ((setup == LaunchPage.Runtime || setup == LaunchPage.Finishing) && snapshot.installed != null &&
             snapshot.bundled == snapshot.installed && snapshot.phase in setOf("installed", "starting", "running")) {
             refreshSetup()
-        } else if (setup == LaunchPage.Home && login.firstLogin && snapshot.phase == "running" && !snapshot.safe) {
+        } else if (setup == LaunchPage.Home && login.maySignInLocally && snapshot.phase == "running" && !snapshot.safe) {
             login.connectManaged(automatic = !manualStart)
         }
     }

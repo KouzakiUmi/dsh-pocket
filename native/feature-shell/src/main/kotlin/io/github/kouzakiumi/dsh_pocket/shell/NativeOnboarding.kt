@@ -181,6 +181,72 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
 }
 
 
+/** Restoring the previous remote belongs to initial launch only. A normal local
+ * process replacement gets one attempt, never an automatic engine start. */
+internal class HomeLoginIntent {
+    var first = true
+        private set
+    var local = true
+        private set
+
+    fun consume() {
+        first = false
+        local = false
+    }
+
+    fun retired(run: ManagedEngineRun) {
+        first = false
+        local = !run.safeMode
+    }
+}
+
+/** The signed-out engine is rendered inside Conversations, not on the navigation
+ * stack. Return to settings once, then expose a connection choice so a second
+ * Back from settings does not bounce straight into the same engine page. */
+@Composable
+internal fun SignedOutEngine(
+    strings: L10n, report: EngineReport?, connecting: Boolean, failed: Boolean,
+    settings: () -> Unit, remote: () -> Unit, signIn: () -> Unit,
+    controls: @Composable (() -> Unit) -> Unit,
+) {
+    val leftEngine = rememberSaveable { mutableStateOf(false) }
+    // Keep the outgoing page intact during the transition to settings.
+    var picker by remember { mutableStateOf(leftEngine.value) }
+    if (!picker) {
+        fun back() {
+            if (leftEngine.value) picker = true
+            else {
+                leftEngine.value = true
+                settings()
+            }
+        }
+        androidx.activity.compose.BackHandler(onBack = ::back)
+        controls(::back)
+        return
+    }
+    val ready = report?.phase == "running" && !report.safe && !report.maintenance && report.rootProgress == null
+    OnboardingScaffold {
+        Text(strings.phoneEngineTitle, style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(when {
+            connecting -> strings.chatConnecting
+            failed -> strings.remoteErrSignIn
+            else -> report?.statusLabel(strings) ?: strings.engineSettingsReadFailed
+        }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(24.dp))
+        if (ready) {
+            SetupButton(strings.commonSignIn, "home-local-login", !connecting, signIn)
+            TextButton({ picker = false }, enabled = !connecting, modifier = Modifier.testTag("home-local-controls")) {
+                Text(strings.phoneEngineTitle)
+            }
+        } else SetupButton(strings.phoneEngineTitle, "home-local-controls", !connecting) { picker = false }
+        TextButton(onClick = remote, enabled = !connecting, modifier = Modifier.testTag("home-remote-host")) {
+            Text(strings.commonRemoteHost)
+        }
+        TextButton(onClick = settings, modifier = Modifier.testTag("home-settings")) { Text(strings.commonSettings) }
+    }
+}
+
 /** Home already observes the managed runtime through SetupRuntime. Do not open the settings
  * screen (and its separate repair, log and capability readers) to start a normal login. */
 @Composable

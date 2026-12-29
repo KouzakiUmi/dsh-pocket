@@ -16,6 +16,13 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
     private var attempted = false
     private var generation = 0L
 
+    /** A report from the retiring process cannot authorize the next sign-in. */
+    fun retireReport() {
+        generation++
+        report = null
+        failed = false
+    }
+
     suspend fun watch() {
         val refresh = Channel<Unit>(Channel.CONFLATED)
         val stop = host.observe { refresh.trySend(Unit) }

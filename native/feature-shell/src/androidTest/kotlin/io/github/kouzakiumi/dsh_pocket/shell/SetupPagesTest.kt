@@ -118,6 +118,46 @@ class SetupPagesTest {
         }
     }
 
+    @Test fun embeddedEngineBackAndArrowReturnToSettingsOnceAndDoNotLoop() {
+        var settings by mutableStateOf(false)
+        var opens by mutableIntStateOf(0)
+        var exits = 0
+        var modal by mutableStateOf(true)
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        val report = EngineReport("installed", "arm64", "2", "2", false, true, false)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                back = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                androidx.activity.compose.BackHandler { exits++ }
+                if (settings) androidx.activity.compose.BackHandler { settings = false }
+                else holder.SaveableStateProvider("login") {
+                    SignedOutEngine(strings, report, connecting = false, failed = false,
+                        settings = { opens++; settings = true }, remote = { fail() }, signIn = { fail() }) { leave ->
+                        androidx.compose.material3.TextButton(onClick = leave) { androidx.compose.material3.Text("Engine arrow") }
+                        androidx.activity.compose.BackHandler(modal) { modal = false }
+                    }
+                }
+            }
+        }
+        fun pressBack() {
+            compose.runOnIdle { back.onBackPressed() }
+            compose.waitForIdle()
+        }
+        pressBack()
+        compose.onNodeWithText("Engine arrow").assertIsDisplayed()
+        assertEquals(0, opens)
+        pressBack()
+        assertEquals(1, opens)
+        assertTrue(settings)
+        pressBack()
+        compose.onNodeWithTag("home-local-controls").performClick()
+        compose.onNodeWithText("Engine arrow").performClick()
+        compose.onNodeWithTag("home-settings").assertExists()
+        assertEquals(1, opens)
+        assertEquals(0, exits)
+    }
+
     @Test fun backDismissesCandidatesAndArgumentHintsBeforeLeavingTheConversation() {
         var left = false
         var stage by mutableIntStateOf(0)
