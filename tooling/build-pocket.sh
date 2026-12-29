@@ -58,9 +58,15 @@ fi
 if [[ "$stage" == test || "$stage" == all ]]; then
   # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
   (
+    export POCKET_PLUGIN_SNAPSHOT="$plugins"
     export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
-    python3 -I tooling/test_pocket_plugins.py PluginReleaseTests.test_packaged_router
-    bash native/gradlew -p app/android :app:testArm64DebugUnitTest \
+    before="$(realpath "$work")/plugins-before.zip"
+    POCKET_TEST_ORIGINAL_OUT="$before" python3 -I tooling/test_pocket_plugins.py PluginReleaseTests.test_packaged_router
+    unset POCKET_TEST_PLUGINS_BEFORE
+    if [[ -s "$before" ]]; then export POCKET_TEST_PLUGINS_BEFORE="$before"; fi
+    # The archive paths are environment variables, not declared Gradle inputs.
+    # Rerun only this test task and reject JUnit assumptions for required cases.
+    bash native/gradlew -p app/android :app:testArm64DebugUnitTest --rerun \
       --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProfilePatchMigrationTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DirectLaunchTest' \
@@ -78,5 +84,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
       --tests 'io.github.kouzakiumi.dsh_pocket.notify.LiveActivityPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
+    python3 -I tooling/test_pocket_plugins.py --check-profile-tests \
+      app/build/app/test-results/testArm64DebugUnitTest/TEST-io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest.xml
   )
 fi

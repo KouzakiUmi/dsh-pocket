@@ -1,4 +1,5 @@
 """Release guards for the upstream selector, frozen graph and offline update marker."""
+from copy import copy
 import hashlib
 import json
 import os
@@ -8,11 +9,28 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bundle_plugins as bundle
 import resolve_pocket_plugins as upstream
+
+
+def packaged_source():
+    # The release job resolves the rolling lock after running the baseline tests.
+    return Path(os.environ.get('POCKET_PLUGIN_SNAPSHOT') or bundle.SOURCE)
+
+
+def check_profile_tests(report):
+    _, lock = bundle.metadata(packaged_source())
+    required = {'realArchiveFingerprintsMatchItsMarker'}
+    if lock[bundle.ROUTER]['version'] == bundle.ROUTER_VERSION:
+        required.add('realManagedRouterCanReceiveTheExactBundledRepairAcrossApkUpdates')
+    passed = {case.get('name') for case in ElementTree.parse(report).iter('testcase')
+              if all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))}
+    if required - passed:
+        sys.exit('Missing successful PocketPluginsTest results: ' + ', '.join(sorted(required - passed)))
 
 
 class PluginReleaseTests(unittest.TestCase):
@@ -80,29 +98,47 @@ class PluginReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unexpected upstream router package'):
                 bundle.patch_router(work, {bundle.ROUTER: pin}, [])
 
+    def write_original_profile(self, archive, lock, original, output):
+        # Reproduce the pristine managed profile, keeping this APK's exact other
+        # plugins, user defaults, archive order and file attributes.
+        marker = json.loads(archive.read(bundle.MARKER))
+        marker['packages'][self.name]['sha256'] = bundle.ROUTER_ORIGINAL
+        changes = {bundle.MARKER: json.dumps(marker, sort_keys=True).encode(), bundle.QUOTA: original}
+        with zipfile.ZipFile(output, 'x') as before:
+            for entry in archive.infolist():
+                data = changes[entry.filename] if entry.filename in changes else archive.read(entry)
+                before.writestr(copy(entry), data)
+        with zipfile.ZipFile(output) as before:
+            self.assertEqual(before.namelist(), archive.namelist())
+            self.assertEqual(json.loads(before.read(bundle.MARKER)),
+                             bundle.managed_record(lock, before.namelist(), before.read))
+
     @unittest.skipUnless(os.environ.get('POCKET_TEST_PLUGINS'), 'requires the Android offline plugin archive')
     def test_packaged_router(self):
         # Only run the reviewed fixture. The rolling release selector may already
         # have advanced beyond the version for which the patch is maintained.
-        with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(os.environ['POCKET_TEST_PLUGINS']) as z:
+        asset = Path(os.environ['POCKET_TEST_PLUGINS'])
+        source = packaged_source()
+        bundle.verify(asset, source)
+        _, lock = bundle.metadata(source)
+        if lock[bundle.ROUTER]['version'] != bundle.ROUTER_VERSION:
+            self.skipTest('router version outside the Pocket patch')
+        with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(asset) as z:
             work = Path(temp)
-            pkg = json.loads(z.read(bundle.ROUTER + '/package.json'))
-            if pkg['version'] != bundle.ROUTER_VERSION:
-                self.skipTest('router version outside the Pocket patch')
             files = [p for p in z.namelist() if p.startswith(bundle.ROUTER + '/')]
-            self.assertEqual(bundle.package_digest(bundle.ROUTER, files, z.read), bundle.ROUTER_PATCHED)
             z.extractall(work, members=files)
             module = work / bundle.QUOTA
             expected = module.read_bytes()
             diff = bundle.SOURCE / f'dsh-unified-router-{bundle.ROUTER_VERSION}.diff'
             [(path, hunks)] = bundle.parse_unified_diff(diff.read_text(encoding='utf-8'))
             self.assertEqual(path, bundle.QUOTA)
-            upstream_source = bundle.apply_hunks(expected.decode(), [(n, o) for o, n in reversed(hunks)], path)
-            module.write_bytes(upstream_source.encode())
-            pin = {'version': bundle.ROUTER_VERSION, 'integrity': bundle.ROUTER_INTEGRITY}
-            bundle.patch_router(work, {bundle.ROUTER: pin}, files)
+            original = bundle.apply_hunks(expected.decode(), [(n, o) for o, n in reversed(hunks)], path).encode()
+            module.write_bytes(original)
+            bundle.patch_router(work, lock, files)
             self.assertEqual(module.read_bytes(), expected)
-            module.with_name('quota-original.js').write_bytes(upstream_source.encode())
+            if output := os.environ.get('POCKET_TEST_ORIGINAL_OUT'):
+                self.write_original_profile(z, lock, original, output)
+            module.with_name('quota-original.js').write_bytes(original)
             subprocess.run(['node', Path(__file__).with_name('test_router_quota.mjs'), work / bundle.ROUTER],
                            check=True, timeout=30)
 
@@ -119,4 +155,7 @@ class PluginReleaseTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--check-profile-tests':
+        check_profile_tests(Path(sys.argv[2]))
+    else:
+        unittest.main()
