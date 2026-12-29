@@ -217,7 +217,7 @@ fun NewChatModelSheet(
     val snapshot by catalogs.state.collectAsState()
     val shown = snapshot
     val phase = shown.catalog?.let { ChatModelPhase.Ready(it, selected) }
-        ?: if (shown.loading) ChatModelPhase.Loading else ChatModelPhase.Error(null)
+        ?: if (shown.loading) ChatModelPhase.Loading else ChatModelPhase.Error(shown.failure)
     val state = ChatModelSheetState(phase, query)
     DshBottomSheet(
         onDismissRequest = dismissal::close, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
@@ -343,7 +343,8 @@ internal fun ChatModelSheetContent(
 
         if (state.actionError != null) {
             val message = when {
-                confirmation == null -> state.actionError.ifBlank { strings.stateChatModelSwitchFailed }
+                confirmation == null -> (state.pendingRetry as? ChatModelStep.Write)?.failure?.message(strings)
+                    ?: state.actionError.ifBlank { strings.stateChatModelSwitchFailed }
                 !confirmation.acknowledged -> strings.sessionModelMismatch
                 else -> {
                     val applied = confirmation.selection
@@ -406,7 +407,7 @@ internal fun ChatModelSheetContent(
                     modifier = Modifier.size(28.dp),
                 )
                 Text(
-                    text = phase.message ?: strings.viewModelLoadFailed,
+                    text = phase.failure?.message(strings) ?: strings.viewModelLoadFailed,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurface,
                 )
@@ -551,4 +552,13 @@ private fun ModelBanner(
             }
         }
     }
+}
+
+private fun ModelRequestFailure.message(strings: L10n) = when (this) {
+    ModelRequestFailure.SignIn -> strings.stateEngineDisconnectedSignIn
+    ModelRequestFailure.Refused -> strings.stateHostAuthFailed
+    ModelRequestFailure.Unavailable -> strings.stateServiceUnavailableRetry
+    ModelRequestFailure.Network -> strings.stateSubscriptionDisconnected
+    ModelRequestFailure.Unsupported -> strings.sessionModelUnavailable
+    ModelRequestFailure.Model -> strings.stateChatModelUnavailable
 }

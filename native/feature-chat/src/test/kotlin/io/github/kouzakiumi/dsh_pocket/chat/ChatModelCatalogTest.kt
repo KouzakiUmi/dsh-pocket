@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
@@ -17,6 +18,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatModelCatalogTest {
+    @Test fun sharedCatalogReportsARecoveryHintAndClearsItOnExplicitRetry() = runBlocking {
+        var calls = 0
+        val catalog = ChatModelCatalog(this) {
+            if (++calls == 1) throw DshHttpException(503, "HTTP 503 from models/catalog")
+            rows("Healthy")
+        }
+        catalog.start()
+        assertEquals(ModelRequestFailure.Unavailable, catalog.state.first { !it.loading }.failure)
+        assertEquals(1, calls)
+        catalog.retry()
+        val recovered = catalog.state.first { !it.loading }
+        assertNull(recovered.failure)
+        assertEquals("Healthy", recovered.catalog?.models?.single()?.name)
+        assertEquals(2, calls)
+        assertEquals(ModelRequestFailure.SignIn, modelRequestFailure(DshHttpException(401, "login")))
+        assertEquals(ModelRequestFailure.Refused, modelRequestFailure(DshHttpException(403, "guard")))
+        assertNull(modelRequestFailure(IllegalArgumentException("unexpected response")))
+    }
+
     private val choice = ModelSelection("p", "one")
     private fun rows(name: String) = ModelCatalog(choice, listOf("p"),
         listOf(ProviderGroup("p", "Provider", listOf(ModelInfo("p", "one", name)))), emptyList())

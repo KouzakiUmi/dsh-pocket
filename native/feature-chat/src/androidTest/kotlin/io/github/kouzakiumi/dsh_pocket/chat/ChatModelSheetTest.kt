@@ -218,10 +218,10 @@ class ChatModelSheetTest {
 
         rule.onNodeWithTag(ChatModelSheetTags.Loading).assertIsDisplayed()
 
-        state = ChatModelSheetState(phase = ChatModelPhase.Error("Host unreachable"))
+        state = ChatModelSheetState(phase = ChatModelPhase.Error(ModelRequestFailure.Unavailable))
         rule.waitForIdle()
         rule.onNodeWithTag(ChatModelSheetTags.LoadError).assertIsDisplayed()
-        rule.onNodeWithText("Host unreachable").assertIsDisplayed()
+        rule.onNodeWithText("Service unavailable. Try again later.").assertIsDisplayed()
         rule.onNodeWithTag(ChatModelSheetTags.Retry).performClick()
         assertEquals(1, retried)
     }

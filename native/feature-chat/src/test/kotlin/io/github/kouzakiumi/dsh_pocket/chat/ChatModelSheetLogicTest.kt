@@ -395,7 +395,7 @@ class ChatModelSheetLogicTest {
             val controller = ChatModelSheetController(gateway, scope)
             controller.load()
             yield()
-            assertEquals("Host offline", (controller.state.value.phase as ChatModelPhase.Error).message)
+            assertEquals(ModelRequestFailure.Unavailable, (controller.state.value.phase as ChatModelPhase.Error).failure)
             assertEquals(1, gateway.listCalls)
 
             // Retry load succeeds.
@@ -409,7 +409,8 @@ class ChatModelSheetLogicTest {
             controller.select(target) { confirmed.add(it) }
             yield()
             assertEquals(1, gateway.setCalls.size)
-            assertEquals("Unavailable", controller.state.value.actionError)
+            assertEquals("", controller.state.value.actionError)
+            assertEquals(ModelRequestFailure.Model, (controller.state.value.pendingRetry as ChatModelStep.Write).failure)
             assertEquals(target, (controller.state.value.pendingRetry as ChatModelStep.Write).selection)
             assertTrue(confirmed.isEmpty())
 

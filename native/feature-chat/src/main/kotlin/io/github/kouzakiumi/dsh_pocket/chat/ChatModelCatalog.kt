@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +14,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Retain only a recovery hint. The transport message can contain internal URLs or endpoint names. */
+enum class ModelRequestFailure { SignIn, Refused, Unavailable, Network, Unsupported, Model }
+
+internal fun modelRequestFailure(error: Exception): ModelRequestFailure? = when (error) {
+    is DshHttpException -> when (error.statusCode) {
+        401 -> ModelRequestFailure.SignIn
+        403 -> ModelRequestFailure.Refused
+        404 -> ModelRequestFailure.Unsupported
+        408, 429, in 500..599 -> ModelRequestFailure.Unavailable
+        else -> null
+    }
+    is DshTransportException, is DshClosedException -> ModelRequestFailure.Network
+    is DshRemoteException -> when (error.code) {
+        "session/model-unavailable" -> ModelRequestFailure.Model
+        "gateway/not-ready", "gateway/unavailable" -> ModelRequestFailure.Unavailable
+        else -> null
+    }
+    else -> null
+}
+
 /** One main-thread owner for the header and both pickers of a single DSH login.
  * Projections, model writes and their confirmations stay session-bound. */
 class ChatModelCatalog(
@@ -18,7 +42,9 @@ class ChatModelCatalog(
     private val read: suspend () -> ModelCatalog,
 ) {
     // Identity matters even if two consecutive replies have exactly the same model rows.
-    class Snapshot internal constructor(val catalog: ModelCatalog?, val loading: Boolean)
+    class Snapshot internal constructor(
+        val catalog: ModelCatalog?, val loading: Boolean, internal val failure: ModelRequestFailure? = null,
+    )
 
     private val result = MutableStateFlow(Snapshot(null, true))
     val state = result.asStateFlow()
@@ -53,15 +79,15 @@ class ChatModelCatalog(
         result.value = pending
         job = scope.launch {
             if (!current()) return@launch
-            val catalog = try {
-                read()
+            val completed = try {
+                Snapshot(read(), false)
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                null // Offer explicit retry without exposing transport details.
+            } catch (e: Exception) {
+                Snapshot(null, false, modelRequestFailure(e))
             }
             if (isActive && !retired && pending === result.value && current()) {
-                result.value = Snapshot(catalog, false)
+                result.value = completed
             }
         }
     }

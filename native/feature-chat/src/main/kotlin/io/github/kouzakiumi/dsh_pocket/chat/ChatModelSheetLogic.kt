@@ -72,7 +72,7 @@ class ChatModelReading(val selection: ModelSelection, val previous: SessionModel
 /** Loading state of the model catalog. */
 sealed interface ChatModelPhase {
     data object Loading : ChatModelPhase
-    data class Error(val message: String?) : ChatModelPhase
+    data class Error(val failure: ModelRequestFailure?) : ChatModelPhase
     data class Ready(
         val catalog: ModelCatalog,
         val currentSelection: ModelSelection?,
@@ -85,7 +85,7 @@ sealed interface ChatModelPhase {
 /** A write can be retried only until the Host has returned its normalized selection. */
 sealed interface ChatModelStep {
     val selection: ModelSelection
-    class Write(override val selection: ModelSelection) : ChatModelStep
+    class Write(override val selection: ModelSelection, val failure: ModelRequestFailure? = null) : ChatModelStep
     class Confirm(override val selection: ModelSelection, val acknowledged: Boolean) : ChatModelStep
 }
 
@@ -259,7 +259,7 @@ internal class ChatModelSheetController(
                 snapshot.loading -> if (previous == null || catalog == null) {
                     _state.update { it.copy(phase = ChatModelPhase.Loading) }
                 }
-                catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(null)) }
+                catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(snapshot.failure)) }
                 else -> if (catalogs.accepts(snapshot)) showCatalog(catalog, previous, snapshot)
             }
         }
@@ -343,10 +343,10 @@ internal class ChatModelSheetController(
                 showCatalog(catalog)
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 if (cancelled || gen != loadGeneration) return@launch
                 _state.update {
-                    it.copy(phase = ChatModelPhase.Error(error.message?.takeIf { m -> m.isNotBlank() }))
+                    it.copy(phase = ChatModelPhase.Error(modelRequestFailure(error)))
                 }
             }
         }
@@ -401,8 +401,8 @@ internal class ChatModelSheetController(
                                 _state.update {
                                     it.copy(
                                         selecting = null,
-                                        actionError = if (retry) error.message.orEmpty() else "",
-                                        pendingRetry = if (retry) ChatModelStep.Write(selection) else null,
+                                        actionError = "",
+                                        pendingRetry = if (retry) ChatModelStep.Write(selection, modelRequestFailure(error)) else null,
                                     )
                                 }
                             }
