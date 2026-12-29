@@ -28,6 +28,17 @@ class AgentCustomTest {
         assertEquals("goose acp", customAgentPresets.last().second)
     }
 
+    @Test fun copilotUsesStdioAndRecognizesOnlyTheCurrentAndPriorPresetCommands() {
+        val preset = customAgentPresets.single { it.first == "GitHub Copilot" }
+        val words = agentWords(preset.second)
+        assertEquals(listOf("copilot", "--acp", "--stdio"), words)
+        assertTrue(isCopilotPreset(words))
+        assertTrue(isCopilotPreset(agentWords("copilot  --acp")))
+        assertFalse(isCopilotPreset(words + "--allow-all"))
+        assertFalse(isCopilotPreset(listOf("other", "--acp", "--stdio")))
+        assertFalse(isCopilotPreset(listOf("copilot", "login")))
+    }
+
     @Test fun onlyTheCurrentRosterCanRemoveItsOriginalRow() = runBlocking {
         var active = true
         val channel = Fake { op, args ->

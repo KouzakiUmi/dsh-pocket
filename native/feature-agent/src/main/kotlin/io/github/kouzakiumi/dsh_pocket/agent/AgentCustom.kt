@@ -5,6 +5,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
+internal val copilotPreset = "GitHub Copilot" to "copilot --acp --stdio"
+
 internal val customAgentPresets = listOf(
     "TRAE CLI" to "traecli acp serve",
     "WorkBuddy Code CLI" to "codebuddy --acp",
@@ -15,13 +17,19 @@ internal val customAgentPresets = listOf(
     "Devin" to "devin acp",
     "Perch" to "perch acp",
     "Kimi" to "kimi acp",
-    "GitHub Copilot" to "copilot --acp",
+    copilotPreset,
     "Cursor" to "cursor-agent acp",
     "Cline" to "cline --acp",
     "Kilo Code" to "kilo acp",
     "Mistral Vibe" to "vibe-acp",
     "Goose" to "goose acp",
 )
+
+private val copilotWords = agentWords(copilotPreset.second)
+
+// Hosts keep their original argv. Older Pocket builds omitted the default stdio transport.
+internal fun isCopilotPreset(words: List<String>) =
+    words == copilotWords || words == listOf("copilot", "--acp")
 
 /** ACP passes an executable and an argument vector directly to the Host. Backslashes
  * in Windows paths are literal and adjacent quoted fragments are one argument. */

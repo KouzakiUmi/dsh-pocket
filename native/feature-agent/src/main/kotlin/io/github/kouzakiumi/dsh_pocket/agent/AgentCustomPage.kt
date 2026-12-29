@@ -38,7 +38,7 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
     var data by remember { mutableStateOf<CustomAgentList?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf<Pair<String, String>?>(null) }
     var menu by remember { mutableStateOf<CustomAgent?>(null) }
     var deleting by remember { mutableStateOf<CustomAgent?>(null) }
     var revision by remember { mutableIntStateOf(0) }
@@ -47,7 +47,7 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
         data = null
         menu = null
         deleting = null
-        adding = false
+        draft = null
         if (connected) {
             failure = null
             try {
@@ -60,6 +60,12 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
     BackHandler(onBack = ::exit)
     val shown = data
     fun valid() = shown != null && !busy && data === shown && api.owns(shown)
+    fun openForm(initial: Pair<String, String>) {
+        if (valid()) {
+            failure = null
+            draft = initial
+        }
+    }
     fun write(removing: Boolean, submit: suspend () -> Unit) {
         if (!valid()) return
         busy = true
@@ -70,7 +76,7 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
                 if (isActive && live() && shown === data) {
                     feedback.emit(if (removing) DshBeat.Thud else DshBeat.Success)
                     data = null
-                    adding = false
+                    draft = null
                     revision++
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -89,7 +95,7 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
             else -> item {
                 DshSettingsSection {
                     var hasRow = false
-                    failure?.takeUnless { adding }?.let {
+                    failure?.takeUnless { draft != null }?.let {
                         DshSettingsRow(s.commonRetry, subtitle = it, enabled = !busy, onClick = {
                             if (!busy && live()) revision++
                         })
@@ -109,24 +115,38 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
                                 onClick = { if (valid() && shown.owns(agent)) menu = agent })
                             hasRow = true
                         }
-                        if (busy && !adding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (busy && draft == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (hasRow) DshSettingsDivider()
                         DshSettingsRow(s.agentCustomAdd, Modifier.testTag("agent-custom-add"),
                             leading = { ChatGlyph(0xe030) }, enabled = !busy,
-                            onClick = { if (valid()) { failure = null; adding = true } })
+                            onClick = { openForm("" to "") })
+                        if (shown.entries.none { isCopilotPreset(listOf(it.command) + it.args) }) {
+                            DshSettingsDivider()
+                            DshSettingsRow(copilotPreset.first, Modifier.testTag("agent-custom-copilot"),
+                                subtitle = copilotGuide(s.locale).plan, value = s.commonAdd,
+                                leading = { ChatGlyph(0xe030) }, enabled = !busy,
+                                onClick = { openForm(copilotPreset) })
+                        }
                     }
                 }
             }
         }
     }
     if (connected && shown != null) {
-        if (adding) CustomAgentForm(s, busy, failure,
-            close = { if (!busy) { adding = false; failure = null } },
-            edited = { failure = null },
-            add = { name, words -> if (adding) write(false) { api.add(shown, name, words) } })
+        draft?.let { initial ->
+            CustomAgentForm(s, initial, busy, failure,
+                close = { if (!busy) { draft = null; failure = null } },
+                edited = { failure = null },
+                add = { name, words -> if (draft === initial) write(false) { api.add(shown, name, words) } })
+        }
         menu?.let { row ->
             fun owns() = menu === row && valid() && shown.owns(row)
             DshBottomSheet({ if (menu === row) menu = null }, title = row.label, closeContentDescription = s.commonClose) {
+                if (isCopilotPreset(listOf(row.command) + row.args)) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+                        CopilotSetup(copilotGuide(s.locale))
+                    }
+                }
                 DshSettingsRow(s.agentCustomCopyCommand, Modifier.testTag("agent-custom-copy"), onClick = {
                     if (owns()) {
                         menu = null
@@ -164,24 +184,20 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CustomAgentForm(
-    s: L10n, busy: Boolean, error: String?, close: () -> Unit, edited: () -> Unit,
+    s: L10n, initial: Pair<String, String>, busy: Boolean, error: String?, close: () -> Unit, edited: () -> Unit,
     add: (String, List<String>) -> Unit,
 ) {
-    var label by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf(initial.first) }
+    var command by remember { mutableStateOf(initial.second) }
     val words = remember(command) { agentWords(command) }
+    val guide = if (isCopilotPreset(words)) copilotGuide(s.locale) else null
+    var confirming by remember(label, command) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     DshBottomSheet(close, title = s.agentCustomAdd, closeContentDescription = s.commonClose) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp)) {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Text(s.agentCustomPresets, style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((name, line) in customAgentPresets) {
-                        FilterChip(selected = label == name && command == line, enabled = !busy,
-                            shape = DshThemeTokens.style.pillShape(32f),
-                            onClick = { if (!busy) { label = name; command = line; edited() } },
-                            label = { Text(name) })
-                    }
-                }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
+                if (guide != null) CopilotSetup(guide)
                 OutlinedTextField(label, { label = it; edited() },
                     Modifier.fillMaxWidth().testTag("agent-custom-name"), singleLine = true,
                     enabled = !busy, shape = MaterialTheme.shapes.medium, label = { Text(s.commonName) })
@@ -203,12 +219,39 @@ private fun CustomAgentForm(
                     }
                 }
                 if (error != null) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
+                Text(s.agentCustomPresets, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((name, line) in customAgentPresets) {
+                        FilterChip(selected = label == name && command == line, enabled = !busy,
+                            modifier = if (line == copilotPreset.second) Modifier.testTag("agent-custom-copilot-preset") else Modifier,
+                            shape = DshThemeTokens.style.pillShape(32f),
+                            onClick = {
+                                if (!busy) {
+                                    label = name
+                                    command = line
+                                    edited()
+                                    scope.launch { scroll.scrollTo(0) }
+                                }
+                            },
+                            label = { Text(name) })
+                    }
+                }
             }
-            Button({ add(label, words) }, Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("agent-custom-save"),
+            Button({ if (guide != null) confirming = true else add(label, words) },
+                Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("agent-custom-save"),
                 shape = DshThemeTokens.style.pillShape(40f),
                 enabled = !busy && label.isNotBlank() && !words.firstOrNull().isNullOrBlank()) {
                 Text(if (busy) s.agentCustomAdding else s.commonAdd)
             }
         }
+    }
+    if (confirming && guide != null) {
+        DshConfirmDialog(
+            title = copilotPreset.first, message = guide.confirm,
+            confirmLabel = s.commonAdd, dismissLabel = s.commonCancel,
+            confirmModifier = Modifier.testTag("agent-custom-copilot-confirm"),
+            onConfirm = { if (confirming && !busy) { confirming = false; add(label, words) } },
+            onDismiss = { confirming = false },
+        )
     }
 }
