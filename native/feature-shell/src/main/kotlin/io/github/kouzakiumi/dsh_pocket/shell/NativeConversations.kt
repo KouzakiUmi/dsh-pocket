@@ -1791,9 +1791,10 @@ private fun ChatListContent(
         val agentOwner = embeddedStore.owner(view.engine, agentSocket)
         val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
         val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
+            val appContext = LocalContext.current.applicationContext
             val snapshotStore = remember(model.loginIdentity, model.chatView?.hostId) {
                 model.chatView?.hostId?.let {
-                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
+                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(appContext), it.replaceFirst(':', '.'))
                 }
             }
             remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd, snapshotStore) {

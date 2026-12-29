@@ -229,10 +229,9 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             return JsonObject(emptyMap())
         }
         if (op == "attach" && args.boolean("feed") != true) return attach(key, operation)
-        if (op == "close") {
-            detach(key)
-            ensureCurrent(operation)
-        }
+        // A channel switch waits for the original instance's closed frame before resuming.
+        // Keep its watch through the RPC, including when the Host refuses to close.
+        if (op == "close") ensureCurrent(operation)
         // The watch supplies the authoritative snapshot. Asking open for the full log
         // too can exceed the unary reply budget before the watch is even started.
         val watchOpened = op == "open" && args.boolean("feed") != true

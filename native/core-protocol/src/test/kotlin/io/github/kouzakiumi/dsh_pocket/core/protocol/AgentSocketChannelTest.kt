@@ -178,6 +178,46 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun channelRestartKeepsTheWatchUntilTheMatchingProcessCloses(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val ops = AgentOperations(channel)
+        val key = "codex/s"
+        try {
+            val opened = async(start = CoroutineStart.UNDISPATCHED) { ops.attach(key) }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, buildJsonObject {
+                put("key", key)
+                put("backendId", "codex")
+                put("sessionId", "s")
+                put("instanceId", "old")
+            })
+            opened.await()
+            carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(errorCode = "busy")) }
+            assertTrue(runCatching { ops.close(key) }.exceptionOrNull() is DshRemoteException)
+            assertTrue(stream.id !in carrier.link.cancelled)
+            val closed = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.pushes.first { it is AgentPush.Closed } as AgentPush.Closed
+            }
+            carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply()) }
+            ops.close(key)
+            assertTrue(stream.id !in carrier.link.cancelled)
+            for (instance in listOf("unrelated", "old")) {
+                carrier.link.emit(stream.id, buildJsonObject {
+                    put("op", "closed")
+                    put("key", key)
+                    put("instanceId", instance)
+                    put("reason", instance)
+                })
+            }
+            assertEquals("old", withTimeout(2_000) { closed.await() }.reason)
+            assertTrue(stream.id in carrier.link.cancelled)
+            assertEquals(listOf("close", "close"), carrier.calls.map { it.op })
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun detachCancelsWatchAndReturnsEmptyObject(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }

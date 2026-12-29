@@ -36,6 +36,9 @@ internal fun agentKnownAccountAuth(
     if (backend.id == "acp:agy" || backend.id == "acp:kiro") {
         if (backend.id == "acp:kiro" && backend.cliConfigured && backend.oauth != "ok" && checked != "ok") return checked
         if (justSignedIn) return "unknown"
+        // AGY's generic status may still say missing after its OAuth probe succeeded.
+        // Kiro's explicit whoami result, including unknown, takes precedence instead.
+        if (backend.id == "acp:agy" && backend.oauth == "ok" && checked == "missing") return "ok"
         if (checked != null) return checked
         if (backend.oauth == "ok") return "ok"
         if (backend.oauth != null) return backend.oauth
