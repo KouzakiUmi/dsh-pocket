@@ -1,0 +1,87 @@
+# Pocket on Core 0.4.0-rc.1 opens persisted chats without activation. Use read-only modelSelection projections.
+--- a/node_modules/dsh-unified-router/lib/go-quota.js
++++ b/node_modules/dsh-unified-router/lib/go-quota.js
+@@ -39,8 +39,15 @@
+ }
+
+-function selectionFor(ctx, sessionId) {
++function selectionFor(ctx, sessionId, subject) {
+   if (!sessionId) return {}
+   try {
+-    const session = ctx.get?.('sessions', false)?.get?.(sessionId)
++    const session = subject ?? ctx.get?.('sessions', false)?.get?.(sessionId)
++    if (session) {
++      try {
++        const snapshot = ctx.get?.('sessionProjections')?.getProjections?.(session, ['modelSelection'])
++        const next = snapshot?.values?.modelSelection?.next
++        if (next && !('error' in snapshot)) return next
++      } catch { /* 旧版宿主使用事件回放 */ }
++    }
+     const selected = modelSelectionFromEvents(session?.snapshotEvents?.())
+     if (selected) return selected
+@@ -97,7 +104,32 @@
+       return read()
+     })
++    // Pocket 只读 follow 不激活历史会话。共享同一会话的读取，关闭或收到新选择时撤销旧读。
++    const reads = new Map()
++    const cancelRead = key => {
++      const controller = reads.get(key)
++      reads.delete(key)
++      controller?.abort()
++    }
++    const readSelection = async key => {
++      if (!key || !selections.has(key) || reads.has(key)) return
++      const live = selectionFor(ctx, key)
++      if (live.provider && live.model) { selections.set(key, live); return }
++      const controller = new AbortController()
++      reads.set(key, controller)
++      try {
++        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
++        const result = await ctx.get?.('sessionController')?.projections?.({ sessionId: key }, signal)
++        if (signal.aborted || reads.get(key) !== controller) return
++        const next = result?.kind === 'sequenced' && result.values?.modelSelection?.next
++        const valid = typeof next?.provider === 'string' && next.provider && typeof next.model === 'string' && next.model
++        selections.set(key, valid ? { provider: next.provider, model: next.model } : {})
++        publish(key)
++      } catch { /* 无投影或读取超时仍可浏览额度，重读时重试 */ }
++      finally { if (reads.get(key) === controller) reads.delete(key) }
++    }
+     const offSession = ctx.on?.('session/event', (session, event) => {
+       if (!selections.has(session?.id) || !['model/selection', 'request/header'].includes(event?.type)) return
+-      selections.set(session.id, selectionFor(ctx, session.id)); publish(session.id)
++      cancelRead(session.id)
++      selections.set(session.id, selectionFor(ctx, session.id, session)); publish(session.id)
+     })
+     const keyOf = target => target?.sessionId || ''
+@@ -113,5 +145,5 @@
+         if (disposed) return () => {}
+         const key = keyOf(target), listener = { key, emit }
+-        if (!selections.has(key)) selections.set(key, selectionFor(ctx, key))
++        if (!selections.has(key)) { selections.set(key, {}); void readSelection(key) }
+         listeners.add(listener); emitTo(listener)
+         if (!timer) { timer = setInterval(read, interval); timer.unref?.() }
+@@ -119,5 +151,5 @@
+         return () => {
+           listeners.delete(listener)
+-          if (![...listeners].some(other => other.key === key)) { navigation.delete(key); selections.delete(key) }
++          if (![...listeners].some(other => other.key === key)) { cancelRead(key); navigation.delete(key); selections.delete(key) }
+           if (!listeners.size) { clearInterval(timer); timer = undefined }
+         }
+@@ -129,5 +161,5 @@
+           return quotaChannelVisible(cache?.entries, id) ? navigate(target, id) : { toast: '渠道不可用' }
+         },
+-        refresh: () => { void read(); return { toast: '正在重读额度快照' } },
++        refresh: target => { void readSelection(keyOf(target)); void read(); return { toast: '正在重读额度快照' } },
+         copy: target => {
+           const data = dataFor(keyOf(target))
+@@ -136,5 +168,9 @@
+       },
+     })
+-    scope.effect(() => () => { disposed = true; onPublisherReady?.(null); clearInterval(timer); offSession?.(); listeners.clear(); selections.clear(); navigation.clear(); cache = null }, 'unified-router: Go quota')
++    scope.effect(() => () => {
++      disposed = true; onPublisherReady?.(null); clearInterval(timer); offSession?.()
++      for (const key of reads.keys()) cancelRead(key)
++      listeners.clear(); selections.clear(); navigation.clear(); cache = null
++    }, 'unified-router: Go quota')
+   })
+ }
