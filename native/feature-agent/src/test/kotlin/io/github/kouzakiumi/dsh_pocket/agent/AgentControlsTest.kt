@@ -111,6 +111,91 @@ class AgentControlsTest {
         assertFalse(chat.configuring)
     }
 
+    @Test fun emptyModelListCanRecoverOnTheFirstPickerTapWithoutSendingOrReopening() {
+        replies["open"] = {
+            """{"key":"codex/s1","backendId":"codex","capabilities":{"models":{"options":[]},
+                "effort":{"levels":[]},"modes":{"options":[{"id":"default"}]}},"events":[]}"""
+        }
+        replies["capabilities"] = { capabilities() }
+        controller.startNew("codex")
+        assertTrue(chat.hasModelPicker)
+        assertTrue(chat.needsModelOptions)
+        val controls = controller.controlActions()
+        controls.onOpenMode()
+        assertEquals(0, ops("capabilities"))
+        controls.onOpen()
+        assertEquals(listOf("m1", "m2"), chat.capabilities.models.map { it.id })
+        assertFalse(chat.needsModelOptions)
+        controller.controlActions().onOpen()
+        assertEquals(1, ops("capabilities"))
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("submit"))
+        assertEquals(0, ops("model"))
+    }
+
+    @Test fun aDelayedPickerReadCannotReplaceTheReattachedInventoryOrSendTwice() {
+        val delayed = CompletableDeferred<String>()
+        val empty = """{"key":"codex/s1","backendId":"codex","capabilities":{
+            "models":{"current":"before","options":[]}},"events":[]}"""
+        replies["open"] = { empty }
+        replies["attach"] = { empty }
+        replies["capabilities"] = { delayed.await() }
+        controller.startNew("codex")
+        val controls = controller.controlActions()
+        controls.onOpen()
+        controls.onOpen()
+        assertTrue(chat.configuring)
+        assertEquals(1, ops("capabilities"))
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(1, ops("attach"))
+        assertTrue(chat.hasModelPicker)
+        controls.onOpen()
+        assertEquals(1, ops("capabilities"))
+        replies["capabilities"] = { capabilities(model = "m2") }
+        controller.controlActions().onOpen()
+        delayed.complete(capabilities(model = "m1"))
+        assertEquals(2, ops("capabilities"))
+        assertEquals("m2", chat.capabilities.model)
+        assertFalse(chat.configuring)
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aRetiredPickerCannotInstallOptionsOrErrorsAfterTheHostChanges() {
+        replies["open"] = { """{"key":"codex/s1","backendId":"codex","capabilities":{"models":{"current":"before","options":[]}},"events":[]}""" }
+        controller.startNew("codex")
+        for (failure in listOf(false, true)) {
+            var current = true
+            val read = CompletableDeferred<String>()
+            replies["capabilities"] = { read.await() }
+            controller.controlActions { current }.onOpen()
+            assertTrue(chat.configuring)
+            current = false
+            if (failure) read.completeExceptionally(DshRemoteException("unauthorized", "retired"))
+            else read.complete(capabilities())
+            assertFalse(chat.configuring)
+            assertTrue(chat.needsModelOptions)
+            assertEquals("before", chat.capabilities.model)
+            assertNull(notice)
+        }
+    }
+
+    @Test fun acpModelCommandMayReadLateOptionsOnlyOnAnExistingAttachment() {
+        replies["open"] = { """{"key":"acp:test/s1","backendId":"acp:test","capabilities":{"models":null},"events":[]}""" }
+        replies["capabilities"] = { capabilities() }
+        assertFalse(AgentChat("acp:test").offersModelCommand)
+        controller.startNew("acp:test")
+        assertFalse(chat.hasModelPicker)
+        assertTrue(chat.offersModelCommand)
+        controller.controlActions().onOpenMode()
+        assertEquals(0, ops("capabilities"))
+        controller.controlActions().onOpen()
+        assertTrue(chat.hasModelPicker)
+        assertEquals(1, ops("capabilities"))
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun openingUsesAttachmentAndOnlyAnExplicitRefreshReportsReadFailure() {
         open()
         replies["capabilities"] = { throw DshRemoteException("unauthorized", "expired") }

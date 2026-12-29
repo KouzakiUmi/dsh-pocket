@@ -245,7 +245,7 @@ data class AgentSessionCapabilities(
     val questions: Boolean = false,
     /** Null: the session takes no pictures. */
     val imageLimits: AgentImageLimits? = null,
-    /** Null when the backend cannot switch models. */
+    /** The current model may be unknown until the CLI finishes loading. */
     val model: String? = null,
     val models: List<AgentOption> = emptyList(),
     val mode: String? = null,
@@ -277,6 +277,8 @@ data class AgentSessionCapabilities(
     val commandsPending: Boolean = false,
     /** Read-only subscription query on this session's CLI process. */
     val accountQuota: Boolean = false,
+    /** A declared model control may temporarily have zero options. Null or absent means unsupported. */
+    val modelsDeclared: Boolean = models.isNotEmpty() || !model.isNullOrBlank(),
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {
@@ -292,6 +294,7 @@ data class AgentSessionCapabilities(
                 imageLimits = AgentImageLimits.fromJson(map["images"]),
                 model = models.agentString("current")?.takeIf { it.isNotEmpty() },
                 models = models.agentArray("options").map { AgentOption.fromJson(it) },
+                modelsDeclared = models["options"] is JsonArray || !models.agentString("current").isNullOrBlank(),
                 mode = modes.agentString("current") ?: map.agentString("mode"),
                 modes = modes.agentArray("options").map { AgentOption.fromJson(it) },
                 syntheticBypass = map.agentBoolean("syntheticBypass") ?: modes.agentBoolean("syntheticBypass") ?: false,

@@ -142,8 +142,9 @@ data class AgentControlActions(
     val onMode: (String, Boolean) -> Unit = { _, _ -> },
     /** Saves the current permission choice for future conversations only. */
     val onDefaultMode: (String, Boolean) -> Unit = { _, _ -> },
-    /** Open using the current snapshot. Explicit refresh is a separate action. */
+    /** Keep a loaded snapshot. A missing model list may need one more Host read. */
     val onOpen: () -> Unit = {},
+    val onOpenMode: () -> Unit = onOpen,
 )
 
 class AgentChannelActions(
@@ -666,7 +667,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         details = false
         permissionsFirst = permissions
         controls = true
-        actions.controls.onOpen()
+        if (permissions) actions.controls.onOpenMode() else actions.controls.onOpen()
     }
     val info = page.backends.singleOrNull { it.id == chat.backendId }
     var choosingChannel by remember(chat.activity.attachment) { mutableStateOf(false) }

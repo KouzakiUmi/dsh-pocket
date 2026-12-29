@@ -48,6 +48,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCard
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCards
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
@@ -64,6 +65,7 @@ object AgentControlTags {
     const val Dialog = "agent-controls-dialog"
     const val Modes = "agent-controls-permissions"
     const val Models = "agent-controls-models"
+    const val RetryModels = "agent-controls-retry-models"
     const val Refresh = "agent-controls-refresh"
     const val Efforts = "agent-controls-efforts"
     const val SetDefault = "agent-controls-mode-default"
@@ -96,7 +98,15 @@ internal fun agentModeHint(strings: L10n, backend: String, mode: String): String
 }
 
 internal val AgentChat.hasModelPicker: Boolean
-    get() = capabilities.models.isNotEmpty() || capabilities.efforts.isNotEmpty()
+    get() = capabilities.modelsDeclared || capabilities.models.isNotEmpty() || capabilities.efforts.isNotEmpty()
+
+// An ACP session may publish its configuration after opening. Preserve the local /model
+// command for an attached session without presenting a permanent chip for every ACP agent.
+val AgentChat.offersModelCommand: Boolean
+    get() = hasModelPicker || backendId.startsWith("acp:") && key != null
+
+internal val AgentChat.needsModelOptions: Boolean
+    get() = capabilities.models.isEmpty() && (capabilities.modelsDeclared || !hasModelPicker && offersModelCommand)
 
 internal val AgentChat.showsMode: Boolean
     get() = capabilities.modes.isNotEmpty() || !capabilities.mode.isNullOrBlank()
@@ -186,7 +196,7 @@ internal fun ControlsDialog(
     val capabilities = chat.capabilities
     val choice = chat.modeDefault
     val enabled = !chat.configuring && !chat.sending && !chat.stopping && choice?.saving != true
-    val hasModels = chat.hasModelPicker || onChannel != null
+    val hasModels = chat.offersModelCommand || onChannel != null
     var permissions by remember(chat.activity.attachment, permissionsFirst) { mutableStateOf(permissionsFirst) }
     val showMode = chat.showsMode && (!hasModels || permissions)
     var query by remember(chat.activity.attachment) { mutableStateOf("") }
@@ -211,7 +221,10 @@ internal fun ControlsDialog(
             if (hasModels && chat.showsMode) {
                 SecondaryTabRow(selectedTabIndex = if (showMode) 1 else 0, modifier = Modifier.weight(1f),
                     containerColor = Color.Transparent) {
-                    Tab(!showMode, { permissions = false }, Modifier.testTag(AgentControlTags.Models),
+                    Tab(!showMode, {
+                        if (showMode && chat.needsModelOptions) actions.onOpen()
+                        permissions = false
+                    }, Modifier.testTag(AgentControlTags.Models),
                         text = { Text(strings.agentControlModel, maxLines = 1, overflow = TextOverflow.Ellipsis) })
                     Tab(showMode, { permissions = true }, Modifier.testTag(AgentControlTags.Modes),
                         text = { Text(strings.agentControlMode, maxLines = 1, overflow = TextOverflow.Ellipsis) })
@@ -264,7 +277,11 @@ internal fun ControlsDialog(
                             }
                         }
                     }
-                    if (query.isNotBlank() && models.isEmpty()) item {
+                    if (chat.needsModelOptions && !chat.configuring) item {
+                        DshSettingsRow(strings.engineSubagentNoModels, Modifier.testTag(AgentControlTags.RetryModels),
+                            value = strings.commonRetry, enabled = enabled, showChevron = false,
+                            onClick = actions.onRefresh)
+                    } else if (query.isNotBlank() && models.isEmpty()) item {
                         Text(strings.engineProviderNoMatchingModels, Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

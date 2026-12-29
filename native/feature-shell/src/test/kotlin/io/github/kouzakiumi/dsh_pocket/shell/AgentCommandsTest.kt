@@ -83,6 +83,15 @@ class AgentCommandsTest {
         assertTrue(agentCommands(strings, measured, host).single { it.name == "context" }.app)
     }
 
+    @Test fun modelCommandSurvivesAnEmptyDeclaredCatalogButDoesNotWakeAnUnstartedAcpAgent() {
+        val empty = AgentSessionCapabilities(modelsDeclared = true)
+        val codex = AgentChat("codex", key = "codex/s1", capabilities = empty)
+        assertTrue(agentCommands(strings, codex, null).single { it.name == "model" }.app)
+        val acp = AgentChat("acp:test")
+        assertFalse(agentCommands(strings, acp, null).any { it.name == "model" })
+        assertTrue(agentCommands(strings, acp.copy(key = "acp:test/s1"), null).single { it.name == "model" }.app)
+    }
+
     @Test fun acpVendorRowsWinExceptModelAndMode() {
         val chat = AgentChat("acp:test", key = "acp:test/1", capabilities = caps)
         val backend = AgentBackendInfo("acp:test", "Test", true, true, oauth = "ok")
