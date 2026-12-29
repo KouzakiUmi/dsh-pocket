@@ -34,6 +34,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
@@ -98,7 +99,8 @@ internal fun ChatSendMenu.Present(dynamicToolbar: Boolean = currentChatMotion().
     Popup(remember(gap) { SendMenuPosition(gap) }, onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
         val colors = MaterialTheme.colorScheme
-        val chrome = DshThemeTokens.surfaces.chrome
+        val surfaces = DshThemeTokens.surfaces
+        val chrome = surfaces.chrome
         val direction = LocalLayoutDirection.current
         val open = remember { Animatable(0f) }
         LaunchedEffect(open) { open.animateTo(1f, tween(220)) }
@@ -110,8 +112,7 @@ internal fun ChatSendMenu.Present(dynamicToolbar: Boolean = currentChatMotion().
                     scaleY = .82f + .18f * open.value
                     alpha = open.value
                 }
-                .dshShadows(CircleShape, chrome).clip(CircleShape)
-                .background(chrome.fallbackFill).border(chrome.hairlineWidthDp.dp, chrome.hairline, CircleShape)
+                .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
                 .padding(5.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

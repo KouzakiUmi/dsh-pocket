@@ -195,7 +195,12 @@ internal class AgentActivityLog {
             "pending.changed" -> pending(event)
             "todo.write" -> todos = (event["items"] as? JsonArray).orEmpty().mapNotNull {
                 val row = it as? JsonObject ?: return@mapNotNull null
-                NativeProgressTodo(row.text("content").orEmpty(), row.text("status") ?: "pending")
+                val status = when (row.text("status")) {
+                    "completed", "done", "skipped" -> "completed"
+                    "in_progress" -> "in_progress"
+                    else -> "pending"
+                }
+                NativeProgressTodo(row.text("content").orEmpty(), status)
             }
             "goal.change" -> {
                 if (event.text("operation") == "clear") {

@@ -552,3 +552,90 @@ rl.on('line', line => {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* the agent may still hold its cwd on Windows */ }
   }
 });
+
+test('ACP agy update_steps and plan normalize done, skipped, and failed statuses into todo.write', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-host-agy-steps-'));
+  const agent = join(dir, 'fake-agy.mjs');
+  writeFileSync(agent, `
+import readline from 'node:readline'
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  if (!line.trim()) return
+  const m = JSON.parse(line)
+  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  if (m.method === 'session/new') return send({ id: m.id, result: { sessionId: 'agy-1' } })
+  if (m.method === 'session/prompt') {
+    send({ method: 'session/update', params: { sessionId: 'agy-1', update: {
+      sessionUpdate: 'tool_call', toolCallId: 'u1', name: 'update_steps', status: 'completed',
+      rawInput: { steps: [{ title: 'Audit UI', status: 'in_progress' }, { title: 'Fix bugs', status: 'pending' }] },
+    } } })
+    send({ method: 'session/update', params: { sessionId: 'agy-1', update: {
+      sessionUpdate: 'tool_call', toolCallId: 'u2', name: 'update_steps', status: 'completed',
+      rawInput: { steps: [
+        { title: 'Audit UI', status: 'done' },
+        { title: 'Optional check', status: 'skipped' },
+        { title: 'Retry item', status: 'failed' },
+        { title: 'Fix bugs', status: 'in_progress' },
+      ] },
+    } } })
+    send({ method: 'session/update', params: { sessionId: 'agy-1', update: {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Plan done', status: 'done' },
+        { content: 'Plan skipped', status: 'skipped' },
+        { content: 'Plan active', status: 'in_progress' },
+      ],
+    } } })
+    send({ method: 'session/update', params: { sessionId: 'agy-1', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'all updated' },
+    } } })
+    return send({ id: m.id, result: { stopReason: 'end_turn' } })
+  }
+})
+`);
+  const real = await import('../agent-host/lib/vendor/agent-backends/agent-backends.mjs');
+  const stub = id => ({ id, descriptor: { label: id }, detect: async () => ({ installed: false }), open: async () => { throw new Error('not here'); } });
+  const hub = new AgentHub({
+    dataRoot: dir,
+    load: async () => ({ ...real, claudeBackend: stub('claude'), codexBackend: stub('codex'), ACP_PRESETS: [{ key: 'agy', label: 'Antigravity', command: process.execPath, args: [agent] }] }),
+  });
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    const opened = await socket.request({ id: 1, op: 'open', backend: 'acp:agy', target: { kind: 'create', cwd: dir } });
+    assert.equal(opened.ok, true, JSON.stringify(opened.error));
+    const { key } = opened.result;
+    await socket.request({ id: 2, op: 'submit', key, input: { text: 'go', clientMessageId: 'c1' } });
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const events = socket.sent.filter(m => m.op === 'events').flatMap(m => m.events);
+      if (events.some(e => e.type === 'turn.end')) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const todos = socket.sent
+      .filter(m => m.op === 'events')
+      .flatMap(m => m.events)
+      .filter(e => e.type === 'todo.write')
+      .map(e => e.items);
+    assert.deepEqual(todos, [
+      [
+        { content: 'Audit UI', status: 'in_progress' },
+        { content: 'Fix bugs', status: 'pending' },
+      ],
+      [
+        { content: 'Plan done', status: 'completed' },
+        { content: 'Plan skipped', status: 'completed' },
+        { content: 'Plan active', status: 'in_progress' },
+      ],
+      [
+        { content: 'Audit UI', status: 'completed' },
+        { content: 'Optional check', status: 'completed' },
+        { content: 'Retry item', status: 'pending' },
+        { content: 'Fix bugs', status: 'in_progress' },
+      ],
+    ]);
+  } finally {
+    await hub.dispose();
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore cleanup race */ }
+  }
+});

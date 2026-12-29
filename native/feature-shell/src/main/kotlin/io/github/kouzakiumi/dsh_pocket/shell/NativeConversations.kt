@@ -649,7 +649,6 @@ private fun HostDestinations(
                     LocalChatModelSetup provides setup,
                     LocalChatModelCatalog provides catalogs,
                     LocalChatModelExtras provides extras,
-                    LocalDshSurfaces provides if (wallpaper) DshThemeTokens.surfaces.copy(hasWallpaper = true) else DshThemeTokens.surfaces,
                     LocalChatPreferences provides options.chat.copy(
                         wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                     ),
@@ -708,15 +707,18 @@ private fun HostDestinations(
             }
             val hidden = disabled
             if (terminal.showing) terminal.Screen(strings)
-            else if (hidden == null) Box(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding()) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+            else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 val packBackground = !wallpaper && hasThemeBackdrop()
                 if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
-                CompositionLocalProvider(
-                    LocalDshSurfaces provides if (wallpaper) DshThemeTokens.surfaces.copy(hasWallpaper = true) else DshThemeTokens.surfaces,
+                if (hidden == null) Box(
+                    Modifier.fillMaxSize()
+                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .safeDrawingPadding(),
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else CompositionLocalProvider(
                     LocalChatPreferences provides options.chat.copy(
                         wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                     ),
@@ -1013,10 +1015,22 @@ private fun HostDestinations(
                     if (fromTeam) back()
                     else if (!nav.popBackStack<ChatListRoute>(inclusive = false)) back()
                 }
-                io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
-                    carrier, nodes, frame, route.subagentAddress(), strings,
-                    current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
-                    drafts = model.childDrafts, back = ::leaveSubagent)
+                WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+                    val packBackground = !wallpaper && hasThemeBackdrop()
+                    if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
+                        ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
+                    }
+                    CompositionLocalProvider(
+                        LocalChatPreferences provides options.chat.copy(
+                            wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                        ),
+                    ) {
+                        io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
+                            carrier, nodes, frame, route.subagentAddress(), strings,
+                            current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
+                            drafts = model.childDrafts, back = ::leaveSubagent)
+                    }
+                }
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<ArtifactsRoute> { entry ->
@@ -1295,9 +1309,22 @@ private fun HostDestinations(
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
-            if (hidden == null) LinearProgressIndicator()
-            else CompositionLocalProvider(
-                LocalHiveHostPreferenceKey provides profile?.replaceFirst(':', '.'),
+            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+                val packBackground = !wallpaper && hasThemeBackdrop()
+                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
+                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
+                }
+                if (hidden == null) Box(
+                    Modifier.fillMaxSize()
+                        .let { if (wallpaper || packBackground) it else it.dshBackdrop() }
+                        .safeDrawingPadding(),
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else CompositionLocalProvider(
+                    LocalChatPreferences provides options.chat.copy(
+                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                    ),
+                    LocalHiveHostPreferenceKey provides profile?.replaceFirst(':', '.'),
                 LocalHiveWorkspacePicker provides { cwd, select, dismiss ->
                     val registry = model.workspace
                     val prefs = model.chatView?.state?.prefs ?: WorkspacePrefs()
@@ -1349,6 +1376,7 @@ private fun HostDestinations(
                         } else hivePrivate.leave()
                     },
                 )
+            }
             }
         }
         composable<LibraryRoute> { entry ->

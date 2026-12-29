@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
 import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import kotlinx.coroutines.Dispatchers
@@ -211,12 +214,15 @@ private fun HiveDockCard(
     title: String, extra: String?, member: HiveRoomSeat?, progress: Float?, toggle: (() -> Unit)?,
     alive: Boolean = false, content: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    val cardShape = style.cardShape()
     Box(modifier) {
         if (stack) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.95f).height(32.dp)
-            .background(colors.surfaceContainerHighest, MaterialTheme.shapes.large))
-        Surface(Modifier.fillMaxWidth().padding(top = if (stack) 6.dp else 0.dp),
-            shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh) {
+            .background(surfaces.card.effectiveFill(surfaces.blurEnabled).copy(alpha = 0.72f), cardShape))
+        Surface(Modifier.fillMaxWidth().padding(top = if (stack) 6.dp else 0.dp)
+            .dshGlassSurface(cardShape, surfaces.chrome, surfaces.blurEnabled),
+            shape = cardShape, color = androidx.compose.ui.graphics.Color.Transparent) {
             Column {
                 if (open && maxDetail > 0.dp) {
                     Box(Modifier.fillMaxWidth().heightIn(max = maxDetail)) { content() }

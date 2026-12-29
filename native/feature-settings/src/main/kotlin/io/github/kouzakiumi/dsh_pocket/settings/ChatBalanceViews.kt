@@ -103,8 +103,10 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
     if (!state.showBanner) return
     val title = if (balance.available) s.viewBalanceRemaining(balance.money()) else s.viewBalanceModelDisabled
     val detail = if (balance.available) s.viewBalanceBelow(state.thresholdText(state.threshold)) else s.viewBalanceRestore
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val surfaces = DshThemeTokens.surfaces
+    Surface(shape = CircleShape, color = androidx.compose.ui.graphics.Color.Transparent,
         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            .dshGlassSurface(CircleShape, surfaces.chrome, surfaces.blurEnabled)
             .testTag("balance-warning").semantics { liveRegion = LiveRegionMode.Polite }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 16.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically) {

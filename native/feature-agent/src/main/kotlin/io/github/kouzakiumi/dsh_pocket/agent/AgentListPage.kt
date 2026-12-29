@@ -1,7 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -77,14 +79,14 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
         if (state.listFailed) item("error") { AgentReadError(strings.featuresLoadFailed, strings, actions.onRefresh) }
         if (live.isNotEmpty()) {
             val limit = maxOf(SESSION_PREVIEW, live.count { it.status == "requires-action" })
-            stickyHeader("sessions") { index ->
+            val shownLive = if (allLive) live else live.take(limit)
+            item("sessions") {
                 GroupHeading(strings.chatChats, live.size.toString(), "agent-list-sessions",
                     foldLabel(strings, live.size - limit, allLive), allLive) {
-                    if (allLive && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
                     allLive = !allLive
                 }
             }
-            itemsIndexed(if (allLive) live else live.take(limit), key = { _, row -> "live:${row.key}" }) { i, row ->
+            itemsIndexed(shownLive, key = { _, row -> "live:${row.key}" }) { i, row ->
                 val backend = state.backends.firstOrNull { it.id == row.backendId }?.label ?: row.backendId
                 val moment = (row.lastActive ?: row.startedAt)?.let(clock::format)
                 val detail = listOfNotNull(backend, folder(row.cwd), moment).filter(String::isNotBlank).joinToString(" · ")
@@ -95,14 +97,16 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                     else -> strings.agentLiveIdle to colors.textTertiary
                 }
                 val visit = key(state.detection) { rememberCoroutineScope() }
-                SessionLine(titles[i], detail, AgentTags.live(row.key),
-                    onClick = { if (visit.isActive) actions.onAttach(row) },
-                    icon = { AgentMark(row.backendId, backend, 26) },
-                    trailing = {
-                        ChatStatusDot(row.status == "running", tint, Modifier.size(6.dp))
-                        Text(status, Modifier.widthIn(max = 96.dp), style = MaterialTheme.typography.labelMedium,
-                            color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    })
+                ListCardRow(first = i == 0, last = i == shownLive.lastIndex) {
+                    SessionLine(titles[i], detail, AgentTags.live(row.key),
+                        onClick = { if (visit.isActive) actions.onAttach(row) },
+                        icon = { AgentMark(row.backendId, backend, 26) },
+                        trailing = {
+                            ChatStatusDot(row.status == "running", tint, Modifier.size(6.dp))
+                            Text(status, Modifier.widthIn(max = 96.dp), style = MaterialTheme.typography.labelMedium,
+                                color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        })
+                }
             }
         }
         actions.hiveEntry?.let { entry -> item("hive-entry") { entry() } }
@@ -112,24 +116,25 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
         val (attention, ready) = available.partition { it.signInMissing || it.unchecked || it.stale || it.probeTimedOut }
         if (available.isNotEmpty()) {
             val limit = (BACKEND_PREVIEW - attention.size).coerceAtLeast(1)
-            stickyHeader("engines") { index ->
+            item("engines") {
                 GroupHeading(strings.agentBackendGroup, strings.agentsReady(ready.size.toLong()),
                     "agent-list-available", foldLabel(strings, ready.size - limit, allReady), allReady) {
-                    if (allReady && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
                     allReady = !allReady
                 }
             }
             val rows = (if (allReady) ready else ready.take(limit)) + attention
-            items(rows, key = { "backend:${it.id}" }) { backend ->
-                key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+            itemsIndexed(rows, key = { _, it -> "backend:${it.id}" }) { i, backend ->
+                ListCardRow(first = i == 0, last = i == rows.lastIndex) {
+                    key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+                }
             }
         } else if (fresh && missing.isEmpty() && !showProviders) {
             item("empty") { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
         }
         if (actions.onChannels != null || showProviders || (fresh && actions.onCustom != null)) {
-            stickyHeader("manage") { GroupHeading(strings.agentsManage, null, "agent-list-manage") }
+            item("manage") { GroupHeading(strings.agentsManage, null, "agent-list-manage") }
             item("manage-section") {
-                DshSettingsSection(Modifier.padding(top = 6.dp, bottom = 4.dp)) {
+                DshSettingsSection(Modifier.padding(bottom = 4.dp)) {
                     var hasRow = false
                     actions.onProviders?.let { open ->
                         DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
@@ -154,15 +159,16 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
             }
         }
         if (missing.isNotEmpty()) {
-            stickyHeader("absent") { index ->
+            item("absent") {
                 GroupHeading(strings.agentBackendNotInstalled, missing.size.toString(), "agent-list-missing",
                     if (showMissing) strings.commonCollapse else strings.commonDetails, showMissing) {
-                    if (showMissing && list.firstVisibleItemIndex > index) list.requestScrollToItem(index)
                     showMissing = !showMissing
                 }
             }
-            if (showMissing) items(missing, key = { "backend:${it.id}" }) { backend ->
-                key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+            if (showMissing) itemsIndexed(missing, key = { _, it -> "backend:${it.id}" }) { i, backend ->
+                ListCardRow(first = i == 0, last = i == missing.lastIndex) {
+                    key(state.detection, fresh) { BackendLine(backend, strings, actions, fresh) }
+                }
             }
         }
     }
@@ -175,21 +181,44 @@ private fun foldLabel(strings: L10n, hidden: Int, expanded: Boolean): String? = 
 }
 
 @Composable
+private fun ListCardRow(first: Boolean, last: Boolean, content: @Composable () -> Unit) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val r = style.groupRadius
+    val shape = DshShapeTokens.cornerShape(
+        topStart = if (first) r else 0f,
+        topEnd = if (first) r else 0f,
+        bottomEnd = if (last) r else 0f,
+        bottomStart = if (last) r else 0f,
+        style = style.shapes.cornerStyle,
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = if (last) 10.dp else 0.dp)
+            .clip(shape)
+            .background(surfaces.card.effectiveFill(surfaces.blurEnabled))
+            .border(BorderStroke(style.borderWidth, surfaces.card.hairline), shape),
+    ) {
+        if (!first) DshSettingsDivider()
+        content()
+    }
+}
+
+@Composable
 private fun GroupHeading(
     title: String, count: String?, tag: String, action: String? = null, expanded: Boolean = false,
     toggle: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val surfaces = DshThemeTokens.surfaces
-    Row(Modifier.fillMaxWidth().background(surfaces.chrome.effectiveFill(surfaces.blurEnabled)).testTag(tag).semantics { heading() }
+    Row(Modifier.fillMaxWidth().testTag(tag).semantics { heading() }
         .then(if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClick = toggle))
-        .heightIn(min = if (action == null) 36.dp else 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        .heightIn(min = if (action == null) 36.dp else 44.dp).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, Modifier.weight(3f, fill = false), style = MaterialTheme.typography.labelLarge,
             color = scheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (count != null) Text(count, Modifier.widthIn(max = 88.dp), style = MaterialTheme.typography.labelMedium,
             color = DshThemeTokens.colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        HorizontalDivider(Modifier.weight(1f), thickness = DshThemeTokens.style.borderWidth)
+        Spacer(Modifier.weight(1f))
         if (action != null) {
             Text(action, Modifier.widthIn(max = 130.dp), style = MaterialTheme.typography.labelMedium,
                 color = scheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -301,10 +330,14 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
     }
     if (filter != null) {
         val style = DshThemeTokens.style
+        val surfaces = DshThemeTokens.surfaces
         val scheme = MaterialTheme.colorScheme
         val shape = DshShapeTokens.cornerShape(style.scaleRadius(8f), style = style.shapes.cornerStyle)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .background(scheme.surfaceContainer, shape).selectableGroup()) {
+            .clip(shape)
+            .background(surfaces.card.effectiveFill(surfaces.blurEnabled))
+            .border(BorderStroke(style.borderWidth, surfaces.card.hairline), shape)
+            .selectableGroup()) {
             for (all in listOf(true, false)) {
                 val selected = all == history.allFolders
                 val tag = if (all) AgentTags.HistoryAll else AgentTags.HistoryWorkspace
@@ -356,16 +389,19 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
                         }
                     })
             }
-            LazyColumn(Modifier.fillMaxSize().testTag("agent-history-sessions"), state = list) {
+            LazyColumn(Modifier.fillMaxSize().testTag("agent-history-sessions"), state = list,
+                contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp)) {
                 if (matches.isEmpty()) item { Text(strings.commonNoResults, Modifier.padding(16.dp)) }
-                items(matches, key = { history.sessions[it].id }) { i ->
+                itemsIndexed(matches, key = { _, idx -> history.sessions[idx].id }) { pos, i ->
                     val session = history.sessions[i]
                     val detail = listOfNotNull(folder(session.cwd), session.updatedAt?.let(clock::format), session.model)
                         .filter(String::isNotBlank).joinToString(" · ")
-                    SessionLine(titles[i], detail, AgentTags.saved(session.id),
-                        onClick = { if (visit.isActive) actions.onResume(session, history.backendId) },
-                        icon = { ChatGlyph(0xe0b3, size = 24, color = MaterialTheme.colorScheme.primary) },
-                        trailing = { ChatGlyph(0xe006, size = 16, color = DshThemeTokens.colors.textTertiary) })
+                    ListCardRow(first = pos == 0, last = pos == matches.lastIndex) {
+                        SessionLine(titles[i], detail, AgentTags.saved(session.id),
+                            onClick = { if (visit.isActive) actions.onResume(session, history.backendId) },
+                            icon = { ChatGlyph(0xe0b3, size = 24, color = MaterialTheme.colorScheme.primary) },
+                            trailing = { ChatGlyph(0xe006, size = 16, color = DshThemeTokens.colors.textTertiary) })
+                    }
                 }
             }
         }

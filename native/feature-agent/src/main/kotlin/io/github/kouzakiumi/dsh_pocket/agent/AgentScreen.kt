@@ -364,24 +364,36 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         is AgentNotice.AlreadyAnswered ->
             if (notice.allowed) strings.agentAlreadyAllowed else strings.agentAlreadyRefused
     }
-    Row(
-        Modifier
+    val surfaces = DshThemeTokens.surfaces
+    val containerColor = MaterialTheme.colorScheme.errorContainer.let {
+        if (surfaces.hasWallpaper) it.copy(alpha = 0.85f) else it
+    }
+    Surface(
+        modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.errorContainer)
-            .padding(start = 16.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag(AgentTags.Notice),
-        verticalAlignment = Alignment.CenterVertically,
+        shape = DshThemeTokens.style.cardShape(),
+        color = containerColor,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
-        Text(
-            text,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-        )
-        if (onRetry != null) {
-            TextButton(onRetry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            if (onRetry != null) {
+                TextButton(onRetry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+            }
+            TextButton(onDismiss) { Text(strings.commonClose) }
         }
-        TextButton(onDismiss) { Text(strings.commonClose) }
     }
 }
 
@@ -1123,12 +1135,19 @@ private fun PermissionCard(
             request.description?.takeIf { it.isNotBlank() && it != reason && it != request.detail }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            val surfaces = DshThemeTokens.surfaces
             request.detail?.takeIf(String::isNotBlank)?.let { detail ->
+                val wellBg = when {
+                    surfaces.wallpaperGuarded -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
+                    surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+                    else -> colors.codeWellBg
+                }
+                val wellBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
-                    color = colors.codeWellBg,
-                    border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+                    color = wellBg,
+                    border = BorderStroke(style.borderWidth, wellBorder),
                 ) {
                     SelectionContainer(Modifier.heightIn(max = 148.dp).verticalScroll(rememberScrollState())) {
                         Text(detail, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

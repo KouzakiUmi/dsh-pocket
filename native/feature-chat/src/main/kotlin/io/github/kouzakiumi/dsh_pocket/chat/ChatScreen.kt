@@ -794,10 +794,13 @@ private fun ChatStatusBanner(
         }
     }
 
+    val surfaces = DshThemeTokens.surfaces
+    val resolvedContainerColor = if (surfaces.hasWallpaper) containerColor.copy(alpha = 0.85f) else containerColor
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(containerColor)
+            .background(resolvedContainerColor)
             .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
             .testTag(ChatScreenTags.StatusBanner),
         verticalAlignment = Alignment.CenterVertically,
@@ -957,16 +960,16 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
         strings.chatBackToBottom
     }
     val jump: () -> Unit = { scope.launch { state.scrollToBottom() } }
+    val surfaces = DshThemeTokens.surfaces
     Box(modifier.padding(end = DshSpace.gutter, bottom = DshSpace.md).fluidJumpEntrance()) {
         Surface(
             onClick = jump,
             modifier = Modifier.height(44.dp).then(if (pendingCount == 0) Modifier.width(44.dp) else Modifier)
+                .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
                 .testTag(ChatScreenTags.JumpToBottom)
                 .semantics { contentDescription = jumpLabel },
             shape = CircleShape,
-            color = chrome.fallbackFill,
-            border = BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline),
-            shadowElevation = 2.dp,
+            color = Color.Transparent,
         ) {
             if (pendingCount > 0) {
                 Row(Modifier.padding(horizontal = 16.dp).clearAndSetSemantics {},

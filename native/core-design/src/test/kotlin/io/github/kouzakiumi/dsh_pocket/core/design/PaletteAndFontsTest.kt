@@ -313,6 +313,32 @@ class PaletteAndFontsTest {
         }
     }
 
+    @Test
+    fun surfacesForWallpaperSoftenFillsAndTrackGuardedFlag() {
+        val accent = DshAccent.MIST
+        val darkBase = DshSurfaces.dark(accent)
+        val darkWallpaper = darkBase.forWallpaper(darkTheme = true, preserveCardFill = false, guarded = true)
+        assertTrue(darkWallpaper.hasWallpaper)
+        assertTrue(darkWallpaper.wallpaperGuarded)
+        assertEquals(0.06f, darkWallpaper.card.fill.alpha, 0.01f)
+        assertEquals(0.07f, darkWallpaper.card.fallbackFill.alpha, 0.01f)
+        assertEquals(0.10f, darkWallpaper.card.hairline.alpha, 0.01f)
+
+        val preserved = darkBase.forWallpaper(darkTheme = true, preserveCardFill = true, guarded = false)
+        assertTrue(preserved.hasWallpaper)
+        assertFalse(preserved.wallpaperGuarded)
+        assertEquals(darkBase.card, preserved.card)
+
+        val lightBase = DshSurfaces.light(accent)
+        val lightWallpaper = lightBase.forWallpaper(darkTheme = false, preserveCardFill = false, guarded = false)
+        assertTrue(lightWallpaper.hasWallpaper)
+        assertFalse(lightWallpaper.wallpaperGuarded)
+        assertEquals(0.36f, lightWallpaper.card.fill.alpha, 0.01f)
+        assertEquals(0.44f, lightWallpaper.card.fallbackFill.alpha, 0.01f)
+        assertEquals(0.34f, lightWallpaper.pill.fill.alpha, 0.01f)
+        assertEquals(0.42f, lightWallpaper.pill.fallbackFill.alpha, 0.01f)
+    }
+
     private fun argbOf(color: Color): Int {
         val a = (color.alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
         val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)

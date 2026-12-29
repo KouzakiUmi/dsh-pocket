@@ -289,11 +289,23 @@ private fun ApprovalRequestCardBody(
             }
 
             if (preview != null) {
+                val surfaces = DshThemeTokens.surfaces
+                val dark = DshThemeTokens.isDark
+                val wellFill = when {
+                    surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = 0.045f)
+                    surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+                    else -> colors.codeWellBg
+                }
+                val wellBorder = when {
+                    surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
+                    surfaces.hasWallpaper -> colors.codeWellBorder.copy(alpha = 0.55f)
+                    else -> colors.codeWellBorder
+                }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
-                    color = colors.codeWellBg,
-                    border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+                    color = wellFill,
+                    border = BorderStroke(style.borderWidth, wellBorder),
                     tonalElevation = 0.dp,
                 ) {
                     Text(

@@ -22,6 +22,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import java.net.URI
@@ -305,7 +306,7 @@ internal fun rememberPluginRuntime(
         key(panel) {
             val close = { runtime.openPanel = null }
             if (panel.sheet) {
-                ModalBottomSheet(onDismissRequest = close) {
+                DshBottomSheet(onDismissRequest = close) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(.86f).imePadding()) { NativeConversationPanel(panel, runtime) }
                 }
             } else Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {

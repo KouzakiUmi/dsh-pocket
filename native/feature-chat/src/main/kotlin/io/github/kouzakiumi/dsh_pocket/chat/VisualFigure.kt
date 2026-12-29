@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,8 +56,9 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
         }
         if (expands) Box(Modifier.align(Alignment.TopEnd).size(44.dp)
             .clickable(role = Role.Button) { opened = part to title }, contentAlignment = Alignment.TopEnd) {
+            val surfaces = DshThemeTokens.surfaces
             Surface(Modifier.size(26.dp), shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                color = surfaces.pill.effectiveFill(surfaces.blurEnabled)) {
                 Box(contentAlignment = Alignment.Center) { ChatGlyph(0xe0bf, s.viewFullOpen, size = 14) }
             }
         }

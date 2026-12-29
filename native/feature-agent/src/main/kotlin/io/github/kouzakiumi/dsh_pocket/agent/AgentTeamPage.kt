@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +49,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
 import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -153,7 +155,9 @@ private fun AgentTeamPageBody(
         }
     }
     BackHandler { if (active()) onBack() }
-    Column(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding().testTag("agent-team")) {
+    Box(Modifier.fillMaxSize().dshBackdrop().testTag("agent-team")) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (active()) onBack() }) { Icon(DshIcons.ArrowBack, strings.commonBack) }
             Text(strings.botsAgentTeam, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -216,6 +220,7 @@ private fun AgentTeamPageBody(
                 }
             }
         }
+        }
     }
 }
 
@@ -268,10 +273,13 @@ internal fun TeamMemberVisit(
             onBack = ::finish, current = { active() && !failed && board?.visited(address) != null }, drafts = drafts)
     } else {
         BackHandler(onBack = ::finish)
-        Column(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding()) {
-            AgentPanelBack(address.label ?: strings.stateSubagent, strings, ::finish)
-            if (failed) AgentReadError(strings.botsTeamReadFailed, strings) { if (active()) ticket++ }
-            else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxSize().dshBackdrop()) {
+            LocalDshBackdropOverlay.current?.invoke()
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                AgentPanelBack(address.label ?: strings.stateSubagent, strings, ::finish)
+                if (failed) AgentReadError(strings.botsTeamReadFailed, strings) { if (active()) ticket++ }
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
         }
     }
 }

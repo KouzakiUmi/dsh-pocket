@@ -221,41 +221,46 @@ private fun JobOutputPage(client: JobsClient, initial: BackgroundJob, s: L10n, b
             error = failure.jobError(s, "job/follow", s.featuresJobOutputReadFailed)
         }
     }
-    Scaffold(
-        snackbarHost = { SnackbarHost(messages) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(s.featuresJobOutput, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(job.summary(s), style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = back) { Icon(DshIcons.ArrowBack, s.commonBack) }
-                },
-                actions = {
-                    if (canStop) IconButton(
-                        onClick = { if (!stopping && client.canStop(job)) confirmation = job },
-                        enabled = !stopping,
-                        modifier = Modifier.testTag("job-stop").semantics { contentDescription = s.commonStop },
-                    ) {
-                        val tint = LocalContentColor.current
-                        Canvas(Modifier.size(16.dp)) { drawRect(tint) }
-                    }
-                },
-            )
-        },
-    ) { inset ->
-        Column(Modifier.fillMaxSize().padding(inset).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            error?.let { message ->
-                DshSettingsRow(s.commonRetry, subtitle = message, onClick = {
-                    error = null
-                    attempt++
-                })
+    Box(Modifier.fillMaxSize().dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            snackbarHost = { SnackbarHost(messages) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                    title = {
+                        Column {
+                            Text(s.featuresJobOutput, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(job.summary(s), style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = back) { Icon(DshIcons.ArrowBack, s.commonBack) }
+                    },
+                    actions = {
+                        if (canStop) IconButton(
+                            onClick = { if (!stopping && client.canStop(job)) confirmation = job },
+                            enabled = !stopping,
+                            modifier = Modifier.testTag("job-stop").semantics { contentDescription = s.commonStop },
+                        ) {
+                            val tint = LocalContentColor.current
+                            Canvas(Modifier.size(16.dp)) { drawRect(tint) }
+                        }
+                    },
+                )
+            },
+        ) { inset ->
+            Column(Modifier.fillMaxSize().padding(inset).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                error?.let { message ->
+                    DshSettingsRow(s.commonRetry, subtitle = message, onClick = {
+                        error = null
+                        attempt++
+                    })
+                }
+                JobTerminal(transcript, s, failed = error != null) { notice -> scope.launch { messages.showSnackbar(notice) } }
             }
-            JobTerminal(transcript, s, failed = error != null) { notice -> scope.launch { messages.showSnackbar(notice) } }
         }
     }
 

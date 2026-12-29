@@ -46,6 +46,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshSurfaces
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onStart
@@ -68,12 +69,24 @@ fun WallpaperBackdrop(
             .catch { media = null }.collect { refresh() }
     }
     Box(Modifier.fillMaxSize()) {
-        media?.let { item ->
+        val activeMedia = media
+        activeMedia?.let { item ->
             WallpaperSurface(item, reducedMotion || launchVisible, lightweight, onFailure = {
                 if (media === item) media = if (item.video && item.play) item.copy(play = false) else null
             })
         }
-        content(media != null)
+        val baseSurfaces = DshThemeTokens.surfaces
+        val dark = DshThemeTokens.isDark
+        val pack = DshThemeTokens.style.pack
+        val preserveCardFill = pack?.let { if (dark) it.palette.dark.cardFill else it.palette.light.cardFill } != null
+        val effectiveSurfaces = if (activeMedia != null) {
+            baseSurfaces.forWallpaper(darkTheme = dark, preserveCardFill = preserveCardFill, guarded = activeMedia.guard)
+        } else {
+            baseSurfaces
+        }
+        CompositionLocalProvider(LocalDshSurfaces provides effectiveSurfaces) {
+            content(activeMedia != null)
+        }
     }
 }
 

@@ -88,11 +88,13 @@ internal fun ProgressDeck(
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     val available = (config.screenHeightDp.dp - keyboard).coerceAtLeast(0.dp)
     val limit = (available * 0.5f).coerceAtLeast(56.dp)
+    val surfaces = DshThemeTokens.surfaces
+    val fill = surface.effectiveFill(surfaces.blurEnabled)
     Box(Modifier.fillMaxWidth().animateContentSize().then(action)) {
         for (index in peeks downTo 1) {
             Box(Modifier.align(Alignment.TopCenter).padding(top = (6 * (peeks - index)).dp)
                 .fillMaxWidth(1f - 0.05f * index).height(36.dp)
-                .background(surface.fallbackFill.copy(alpha = 1f - 0.18f * index), pill)
+                .background(fill.copy(alpha = (fill.alpha * (1f - 0.18f * index)).coerceAtLeast(0.05f)), pill)
                 .border(0.5.dp, surface.hairline, pill))
         }
         val sizing = if (stacked) Modifier else Modifier.heightIn(max = limit).verticalScroll(rememberScrollState())
@@ -100,8 +102,7 @@ internal fun ProgressDeck(
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((index, card) in shown.withIndex()) key(card) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f).clip(pill).background(surface.fallbackFill)
-                        .border(surface.hairlineWidthDp.dp, surface.hairline, pill)) {
+                    Column(Modifier.weight(1f).dshGlassSurface(pill, surface, surfaces.blurEnabled)) {
                         when (card) {
                             DockCard.Timeline -> TimelinePill(s, progress, stacked)
                             DockCard.Todos -> if (todos != null) {
@@ -119,8 +120,7 @@ internal fun ProgressDeck(
                     }
                     if (!stacked && cards.size > 1 && index == 0) {
                         Spacer(Modifier.width(8.dp))
-                        Box(Modifier.size(36.dp).clip(pill).background(surface.fallbackFill)
-                            .border(0.5.dp, surface.hairline, pill)
+                        Box(Modifier.size(36.dp).dshGlassSurface(pill, surface, surfaces.blurEnabled)
                             .clickable(role = Role.Button) { fold(true) }
                             .semantics { contentDescription = s.chatDockFold },
                             contentAlignment = Alignment.Center) {
@@ -183,12 +183,14 @@ fun SessionChecklist(strings: L10n, rows: List<NativeProgressTodo>, running: Boo
     if (rows.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), shape = pill,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column { TodoPill(strings, DockTodos(rows, running, strings), stacked = false, open = open) {
+    val surfaces = DshThemeTokens.surfaces
+    val chrome = surfaces.chrome
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+        .dshGlassSurface(pill, chrome, surfaces.blurEnabled)) {
+        TodoPill(strings, DockTodos(rows, running, strings), stacked = false, open = open) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             open = !open
-        } }
+        }
     }
 }
 

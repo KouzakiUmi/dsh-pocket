@@ -648,31 +648,36 @@ private fun BotContent(
         SettingsFrame(if (screen == BotScreen.Record) s.botsNamedRecord(title) else title, s, back, "ds-bot", body)
         return
     }
-    Column(Modifier.fillMaxSize().testTag("ds-bot").background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { ChatGlyph(0xe000, s.commonBack) }
-            val activity = team.botStatus(target, s, feed?.speaking, feed?.running == true)
-            val colors = DshThemeTokens.colors
-            val color = when {
-                activity.warning -> colors.warning
-                activity.busy -> MaterialTheme.colorScheme.primary
-                else -> colors.success
-            }
-            Row(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow).testTag("bot-details")
-                .clickable(role = Role.Button, onClickLabel = s.botsViewDetails, onClick = details)
-                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (target.room) RoomFace(client, row, team, 36) else BotFace(client, row, 36)
-                Column(Modifier.weight(1f, fill = false).padding(start = 8.dp)) {
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ChatStatusDot(activity.busy, color, Modifier.size(6.dp))
-                        Text(activity.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (activity.warning) color else colors.textTertiary, style = MaterialTheme.typography.labelSmall)
+    val surfaces = DshThemeTokens.surfaces
+    Box(Modifier.fillMaxSize().testTag("ds-bot").dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(back) { ChatGlyph(0xe000, s.commonBack) }
+                val activity = team.botStatus(target, s, feed?.speaking, feed?.running == true)
+                val colors = DshThemeTokens.colors
+                val color = when {
+                    activity.warning -> colors.warning
+                    activity.busy -> MaterialTheme.colorScheme.primary
+                    else -> colors.success
+                }
+                Row(Modifier.weight(1f, fill = false).heightIn(min = 44.dp)
+                    .dshGlassSurface(CircleShape, surfaces.chrome, surfaces.blurEnabled)
+                    .testTag("bot-details")
+                    .clickable(role = Role.Button, onClickLabel = s.botsViewDetails, onClick = details)
+                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (target.room) RoomFace(client, row, team, 36) else BotFace(client, row, 36)
+                    Column(Modifier.weight(1f, fill = false).padding(start = 8.dp)) {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            ChatStatusDot(activity.busy, color, Modifier.size(6.dp))
+                            Text(activity.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = if (activity.warning) color else colors.textTertiary, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
+            body()
         }
-        body()
     }
 }

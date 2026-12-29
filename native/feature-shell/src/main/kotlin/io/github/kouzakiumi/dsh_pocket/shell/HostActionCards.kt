@@ -1,11 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -167,7 +169,14 @@ internal fun HostActionCard(
     val card = cards.proposal(id) ?: return
     val busy = id in cards.busy
     val response = cards.responses[id]?.status
-    Card(Modifier.fillMaxWidth().testTag("host-card-$id")) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    Surface(
+        Modifier.fillMaxWidth().testTag("host-card-$id"),
+        shape = style.cardShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+    ) {
         Column(Modifier.padding(12.dp)) {
             Text(when (card.phase) {
                 null -> s.hostCardProposed

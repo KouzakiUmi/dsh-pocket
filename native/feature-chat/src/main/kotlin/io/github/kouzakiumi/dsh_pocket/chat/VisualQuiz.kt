@@ -51,12 +51,13 @@ internal fun ReplyQuiz(part: ReplyPart.Options, s: L10n) {
                 wrong -> s.viewUiQuizWrong
                 else -> null
             }
+            val surfaces = DshThemeTokens.surfaces
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dsh-ui-quiz-$index")
                     .alpha(if (checked && color == null) .55f else 1f)
                     .clip(shape)
-                    .background(color?.copy(alpha = .14f) ?: colors.surfaceContainer)
-                    .border(1.dp, color?.copy(alpha = .42f) ?: Color.Transparent, shape)
+                    .background(color?.copy(alpha = .14f) ?: surfaces.card.effectiveFill(surfaces.blurEnabled))
+                    .border(1.dp, color?.copy(alpha = .42f) ?: surfaces.card.hairline, shape)
                     .semantics { if (description != null) stateDescription = description }
                     .toggleable(picked, enabled = !checked, role = if (part.multi) Role.Checkbox else Role.RadioButton) {
                         mask = if (part.multi) mask xor bit else bit

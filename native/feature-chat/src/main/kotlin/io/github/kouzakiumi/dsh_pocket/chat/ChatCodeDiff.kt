@@ -31,7 +31,7 @@ internal fun codeDiffLine(line: String) = when {
 internal fun ChatCodeDiff(code: String, wrap: Boolean, style: TextStyle) {
     val colors = DshThemeTokens.colors
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val paper = LocalChatPreferences.current.wallpaper
+    val paper = LocalChatPreferences.current.wallpaper || DshThemeTokens.surfaces.hasWallpaper
     val rows = remember(code) {
         var start = 0
         code.trimEnd('\n').lineSequence().map { line ->

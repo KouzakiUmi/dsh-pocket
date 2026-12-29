@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentsTab
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -203,8 +204,7 @@ internal fun ConversationDetails(
     when (presentation) {
         DetailPresentation.Page -> Dialog(onDismissRequest = up,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { content() }
-        DetailPresentation.Sheet -> ModalBottomSheet(onDismissRequest = back,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) { content() }
+        DetailPresentation.Sheet -> DshBottomSheet(onDismissRequest = back, skipPartiallyExpanded = false) { content() }
         DetailPresentation.Panel -> {
             BackHandler(onBack = back)
             Box(Modifier.width(width).fillMaxHeight()) { content() }

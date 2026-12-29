@@ -446,6 +446,9 @@ private fun MediaBatchGrid(card: ChatMediaResult, s: L10n, preview: @Composable 
     val requested = if (card.video) 1 else card.request.amount ?: 1
     val count = maxOf(requested, card.files.size).coerceIn(1, 4)
     val colors = DshThemeTokens.colors
+    val surfaces = DshThemeTokens.surfaces
+    val placeholderBg = if (surfaces.hasWallpaper) colors.codeWellHeader.copy(alpha = 0.72f) else colors.codeWellHeader
+    val placeholderBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = if (constraints.hasBoundedWidth) maxWidth.value else config.screenWidthDp.toFloat()
         val cells = remember(count, aspect, width, height) { mediaGridCells(count, aspect, width, height) }
@@ -453,7 +456,7 @@ private fun MediaBatchGrid(card: ChatMediaResult, s: L10n, preview: @Composable 
         val gridHeight = cells.maxOf { it.bottom }
         val bounds = Modifier.size(gridWidth.dp, gridHeight.dp)
         if (card.files.isEmpty()) {
-            Box(bounds.clip(RoundedCornerShape(20.dp)).background(colors.codeWellHeader),
+            Box(bounds.clip(RoundedCornerShape(20.dp)).background(placeholderBg),
                 contentAlignment = Alignment.Center) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -473,10 +476,10 @@ private fun MediaBatchGrid(card: ChatMediaResult, s: L10n, preview: @Composable 
                         val shape = RoundedCornerShape(radius(left && top), radius(right && top),
                             radius(right && bottom), radius(left && bottom))
                         val frame = Modifier.absoluteOffset(rect.left.dp, rect.top.dp).size(rect.width.dp, rect.height.dp)
-                            .clip(shape).background(colors.codeWellHeader)
+                            .clip(shape).background(placeholderBg)
                         val path = paths.getOrNull(i)
                         if (path != null) key(path) { preview(path, frame) }
-                        else if (card.files.size <= 4) Box(frame.border(.5.dp, colors.codeWellBorder, shape),
+                        else if (card.files.size <= 4) Box(frame.border(.5.dp, placeholderBorder, shape),
                             contentAlignment = Alignment.Center) {
                             Text(s.mediaNotGenerated, color = colors.textTertiary, style = MaterialTheme.typography.labelMedium)
                         }

@@ -41,11 +41,11 @@ internal fun SettingsFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
-        Modifier.fillMaxSize().testTag(tag).background(MaterialTheme.colorScheme.surface)
-            .safeDrawingPadding().imePadding(),
+        Modifier.fillMaxSize().testTag(tag).dshBackdrop(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(Modifier.widthIn(max = DshSpace.readingWidth).fillMaxSize()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = DshSpace.readingWidth).fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

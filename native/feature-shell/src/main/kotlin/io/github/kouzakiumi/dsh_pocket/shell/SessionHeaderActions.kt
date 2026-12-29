@@ -25,6 +25,7 @@ import io.github.kouzakiumi.dsh_pocket.agent.headerAgents
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.hive.HiveHostView
@@ -37,11 +38,13 @@ import kotlinx.coroutines.withContext
 private fun HeaderKey(
     icon: Int, tag: String, label: String, count: Int, dot: Color?, hold: (() -> Unit)? = null, open: () -> Unit,
 ) {
-    val chrome = DshThemeTokens.surfaces.chrome
-    Surface(Modifier.height(44.dp).widthIn(min = 44.dp).clip(CircleShape)
+    val surfaces = DshThemeTokens.surfaces
+    val chrome = DshThemeTokens.style.headerGlass(MaterialTheme.colorScheme, surfaces) ?: surfaces.chrome
+    Surface(Modifier.height(44.dp).widthIn(min = 44.dp)
+        .dshGlassSurface(CircleShape, chrome, surfaces.blurEnabled)
         .combinedClickable(role = Role.Button, onClick = open, onLongClick = hold)
         .testTag(tag).semantics { contentDescription = label },
-        shape = CircleShape, color = chrome.fallbackFill, border = BorderStroke(1.dp, chrome.hairline)) {
+        shape = CircleShape, color = Color.Transparent) {
         Box(contentAlignment = Alignment.Center) {
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {

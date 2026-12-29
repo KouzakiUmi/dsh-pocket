@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** Prefer a room waiting for a decision, even if another room received a more recent message. */
@@ -42,10 +44,14 @@ fun HiveEntryCard(view: HiveHostView, strings: L10n, open: () -> Unit) {
     if (overview.members.isEmpty()) return
     val (status, mine) = overview.entryRoom(strings) ?: (strings.hiveSubtitle to false)
     val colors = MaterialTheme.colorScheme
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
     val tint = rememberHiveCanvasTint()
     Surface(onClick = open, modifier = Modifier.fillMaxWidth()
         .padding(start = 16.dp, end = 16.dp, bottom = 14.dp).testTag("hive-entry-card"),
-        color = colors.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        shape = style.groupShape(),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ChatGlyph(0xe09c, size = 24, color = tint.honey)

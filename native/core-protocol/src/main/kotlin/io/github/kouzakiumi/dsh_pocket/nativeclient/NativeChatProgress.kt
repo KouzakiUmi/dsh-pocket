@@ -156,7 +156,12 @@ internal class NativeProgressFold(private val base: SessionProjections) {
     private fun todos(rows: JSONArray?): List<NativeProgressTodo> = buildList {
         if (rows != null) for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i)
-            add(NativeProgressTodo(jStr(row, "content").orEmpty(), jStr(row, "status") ?: "pending"))
+            val status = when (jStr(row, "status")) {
+                "completed", "done", "skipped" -> "completed"
+                "in_progress" -> "in_progress"
+                else -> "pending"
+            }
+            add(NativeProgressTodo(jStr(row, "content").orEmpty(), status))
         }
     }
 }

@@ -299,12 +299,12 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
     val themed = style.pack != null
     val useReadingFont = !own && style.components.useReadingFontForReply
     val bubbleColor = when {
-        !themed -> if (own) colors.primaryContainer else colors.surfaceContainer
+        !themed && !surfaces.hasWallpaper -> if (own) colors.primaryContainer else colors.surfaceContainer
         own -> surfaces.userBubble
         else -> style.assistantBubble ?: surfaces.card.effectiveFill(surfaces.blurEnabled)
     }
     val bubbleContentColor = when {
-        !themed -> contentColorFor(bubbleColor)
+        !themed && !surfaces.hasWallpaper -> contentColorFor(bubbleColor)
         own -> surfaces.onUserBubble
         else -> style.onAssistantBubble ?: colors.onSurface
     }
@@ -315,7 +315,8 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
         else -> style.cardShape()
     }
     val bubbleBorder = when {
-        !themed -> null
+        !themed && !surfaces.hasWallpaper -> null
+        !themed -> if (own) null else BorderStroke(style.borderWidth, surfaces.card.hairline)
         own && style.components.userBubbleStyle == ThemeUserBubbleStyle.outlined ->
             BorderStroke(style.borderWidth.coerceIn(0.8.dp, 2.dp), style.userBubbleBorder ?: colors.outlineVariant)
         own -> null

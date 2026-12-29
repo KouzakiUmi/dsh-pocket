@@ -64,7 +64,17 @@ internal fun AgentPlanReviewCard(
             TextButton({ expanded = !expanded }, Modifier.testTag("agent-plan-toggle"), shape = button) {
                 Text(if (expanded) s.agentPlanReviewCollapse else s.agentPlanReviewExpand)
             }
-            Surface(Modifier.fillMaxWidth(), color = DshThemeTokens.colors.codeWellBg, shape = style.cardShape()) {
+            val surfaces = DshThemeTokens.surfaces
+            val colors = DshThemeTokens.colors
+            Surface(
+                Modifier.fillMaxWidth(),
+                color = if (surfaces.hasWallpaper) colors.codeWellBg.copy(alpha = 0.72f) else colors.codeWellBg,
+                border = BorderStroke(
+                    style.borderWidth,
+                    if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder,
+                ),
+                shape = style.cardShape(),
+            ) {
                 if (expanded) ChatMarkdown(text, Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())
                     .padding(10.dp).testTag("agent-plan-detail"),
                     labels = ChatMarkdownLabels.fromL10n(s, s.chatWrapLines, s.chatUnwrapLines))

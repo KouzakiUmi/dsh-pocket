@@ -35,7 +35,8 @@ internal fun ChatTableTint.fills(header: Color, ink: Color, dark: Boolean, wallp
 
 @Composable
 fun ChatTableTint.tableFills(): TableTintFills = fills(DshThemeTokens.colors.codeWellHeader,
-    MaterialTheme.colorScheme.onSurface, DshThemeTokens.isDark, LocalChatPreferences.current.wallpaper)
+    MaterialTheme.colorScheme.onSurface, DshThemeTokens.isDark,
+    LocalChatPreferences.current.wallpaper || DshThemeTokens.surfaces.hasWallpaper)
 
 @Immutable
 data class ChatMotion(
@@ -91,7 +92,7 @@ internal fun ChatTextScale(content: @Composable () -> Unit) {
 
 @Composable
 fun Modifier.chatBackdrop(): Modifier {
-    if (LocalChatPreferences.current.wallpaper) return this
+    if (LocalChatPreferences.current.wallpaper || DshThemeTokens.surfaces.hasWallpaper) return this
     return dshBackdrop()
 }
 

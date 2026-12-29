@@ -270,6 +270,7 @@ internal fun ChatMarkdownDisplayMath(
     val nodes = remember(tex) { ChatMarkdownMath.parseDisplay(tex) }
     val description = if (formulaLabelPrefix.isNotBlank()) "$formulaLabelPrefix: $readable" else readable
 
+    val surfaces = DshThemeTokens.surfaces
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -277,8 +278,11 @@ internal fun ChatMarkdownDisplayMath(
                 contentDescription = description
             },
         shape = style.cardShape(),
-        color = colors.codeWellBg,
-        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+        color = if (surfaces.hasWallpaper) colors.codeWellBg.copy(alpha = 0.72f) else colors.codeWellBg,
+        border = BorderStroke(
+            style.borderWidth,
+            if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder,
+        ),
         tonalElevation = 0.dp,
     ) {
         SelectionContainer {

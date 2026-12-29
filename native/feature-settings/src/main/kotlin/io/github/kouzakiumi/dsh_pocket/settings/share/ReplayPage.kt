@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
+import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.delay
 
@@ -58,7 +62,11 @@ internal fun ReplayPage(
         if (!full && visible > 0) list.scrollToItem(visible - 1)
         if (full) list.scrollToItem(0)
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 12.dp)) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    Box(Modifier.fillMaxSize().dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text(commonBack) }
             Column(Modifier.weight(1f)) {
@@ -76,7 +84,9 @@ internal fun ReplayPage(
             }) { Text(viewReplayFull) }
         }
         if (replay.conversation && timing.duration > 0) {
-            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(shape = MaterialTheme.shapes.extraLarge,
+                color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+                border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
                         waiting = false
@@ -121,6 +131,7 @@ internal fun ReplayPage(
                 Text(viewReplayContinue)
             }
         }
+        }
     }
 }
 
@@ -153,8 +164,11 @@ private fun ReplayRow(row: ReplayEntry, s: L10n, beat: ReplayBeat, position: Dou
     var expanded by remember(row) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (row.type == "user") Alignment.End else Alignment.Start) {
         if (row.type == "tool") {
-            Surface(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer) {
+            val surfaces = DshThemeTokens.surfaces
+            val style = DshThemeTokens.style
+            Surface(onClick = { expanded = !expanded }, shape = style.cardShape(),
+                color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+                border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Text(listOfNotNull(row.verb ?: row.name, row.summary).joinToString(" · "),
                         style = MaterialTheme.typography.labelLarge, maxLines = if (expanded) 20 else 2)
@@ -187,7 +201,9 @@ private fun ReplayRow(row: ReplayEntry, s: L10n, beat: ReplayBeat, position: Dou
             if (text.isNotEmpty()) {
                 when {
                     row.type == "user" -> Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large,
+                        color = DshThemeTokens.surfaces.userBubble,
+                        contentColor = DshThemeTokens.surfaces.onUserBubble,
+                        shape = DshThemeTokens.style.bubbleShape(),
                         modifier = Modifier.widthIn(max = 320.dp),
                     ) { SelectionContainer { Text(text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) } }
                     row.type == "reply" && complete && '!' !in text ->

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.graphics.Typeface
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
@@ -19,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.slashCompletion
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.agent.AgentCommandKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBundledFontLoader
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.FontResolver
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -87,8 +89,11 @@ internal fun PaletteView(
             if (i != null) rows.getOrNull(i)?.second?.let { current(it, action == "drill") }
         }
     }
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("composer-candidates"),
-        shape = RoundedCornerShape(22.dp), color = colors.surfaceContainerHigh, tonalElevation = 2.dp) {
+        shape = style.groupShape(), color = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.sheet.hairline)) {
         AndroidView(factory = { context ->
             NativeComposerPalette(context, { method, data -> dispatch(method, data) }, { height = it.toFloat().dp })
         }, modifier = Modifier.fillMaxWidth().height(height), onRelease = { it.dispose() }, update = { palette ->

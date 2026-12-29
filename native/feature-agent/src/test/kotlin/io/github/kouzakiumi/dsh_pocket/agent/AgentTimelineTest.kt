@@ -682,4 +682,25 @@ class AgentTimelineTest {
         apply("""{"type":"session.reset"}""")
         assertTrue(timeline.snapshot().relays.isEmpty())
     }
+
+    @Test fun todoWriteNormalizesDoneAndSkippedStatusesToCompleted() {
+        apply(
+            """{"type":"turn.start","turn":1}""",
+            """{"type":"todo.write","items":[
+                {"content":"Step 1","status":"done"},
+                {"content":"Step 2","status":"skipped"},
+                {"content":"Step 3","status":"in_progress"},
+                {"content":"Step 4","status":"failed"}
+            ]}""",
+        )
+        assertEquals(
+            listOf(
+                "Step 1" to "completed",
+                "Step 2" to "completed",
+                "Step 3" to "in_progress",
+                "Step 4" to "pending",
+            ),
+            timeline.snapshot().todos.map { it.content to it.status },
+        )
+    }
 }

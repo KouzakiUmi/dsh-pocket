@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -9,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 
@@ -62,8 +64,16 @@ internal fun HiveRoomCard(
     val agents = snapshot.roomMembers(id, view)
     val (status, mine) = view.status(s, now, agents)
     val colors = MaterialTheme.colorScheme
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
     val limit = if (wide) 4 else 3
-    Card(onClick = { open(id) }, modifier = modifier.heightIn(min = if (wide) 0.dp else 178.dp).testTag(HiveRoomTags.roomItem(id))) {
+    Surface(
+        onClick = { open(id) },
+        modifier = modifier.heightIn(min = if (wide) 0.dp else 178.dp).testTag(HiveRoomTags.roomItem(id)),
+        shape = style.cardShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+    ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp).heightIn(min = if (wide) 0.dp else 156.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

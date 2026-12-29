@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.*
@@ -36,6 +38,12 @@ fun VisualContainer(
 ) {
     if (labels.isEmpty()) return
     val colors = MaterialTheme.colorScheme
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    val cardColors = CardDefaults.outlinedCardColors(
+        containerColor = surfaces.card.effectiveFill(surfaces.blurEnabled),
+    )
+    val cardBorder = BorderStroke(style.borderWidth, surfaces.card.hairline)
     val type = MaterialTheme.typography
     val memory = rememberSaveableStateHolder()
     @Composable fun page(index: Int) {
@@ -47,7 +55,10 @@ fun VisualContainer(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (row in labels.indices.chunked(count)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (i in row) OutlinedCard(Modifier.weight(1f)) { Box(Modifier.padding(10.dp)) { page(i) } }
+                        for (i in row) OutlinedCard(
+                            Modifier.weight(1f), shape = style.cardShape(),
+                            colors = cardColors, border = cardBorder,
+                        ) { Box(Modifier.padding(10.dp)) { page(i) } }
                         repeat(count - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
@@ -82,7 +93,10 @@ fun VisualContainer(
                 }
             }
         }
-        "collapsible", "accordion" -> OutlinedCard(Modifier.fillMaxWidth()) {
+        "collapsible", "accordion" -> OutlinedCard(
+            Modifier.fillMaxWidth(), shape = style.cardShape(),
+            colors = cardColors, border = cardBorder,
+        ) {
             labels.forEachIndexed { i, label ->
                 if (i > 0) HorizontalDivider()
                 var open by rememberSaveable(kind, i) { mutableStateOf(i == 0 && expanded) }

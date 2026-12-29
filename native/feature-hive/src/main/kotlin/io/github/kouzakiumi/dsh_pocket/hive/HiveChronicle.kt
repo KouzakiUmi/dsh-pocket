@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -74,8 +75,11 @@ internal fun HiveDigest(room: String, view: HiveRoomView, host: HiveHostView, s:
         }
     }
     if (done.isEmpty() && held.isEmpty() && yours.isEmpty()) return
-    Surface(Modifier.fillMaxWidth().testTag("hive-room-digest"), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    Surface(Modifier.fillMaxWidth().testTag("hive-room-digest"), shape = style.cardShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(s.roomDigestProgress, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)

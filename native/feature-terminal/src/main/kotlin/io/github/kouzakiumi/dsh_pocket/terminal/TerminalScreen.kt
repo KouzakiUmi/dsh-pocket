@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
+import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -97,12 +99,13 @@ fun TerminalScreen(
     var menu by remember { mutableStateOf<TerminalTab?>(null) }
     var editing by remember { mutableStateOf<TerminalTab?>(null) }
     var input by remember(state.generation, state.selected) { mutableStateOf<TabInput?>(null) }
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .safeDrawingPadding(),
-    ) {
+    Box(modifier.fillMaxSize().dshBackdrop()) {
+        LocalDshBackdropOverlay.current?.invoke()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
+        ) {
         Header(state, strings, actions, onMore = { menu = state.current }, onClose = { closing = state.current })
         if (state.tabs.isNotEmpty()) {
             LazyRow(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
@@ -144,6 +147,7 @@ fun TerminalScreen(
                     TerminalWorkspace(state, tab, strings, actions, input) { input = null }
                 }
             }
+        }
         }
     }
     menu?.let { target ->

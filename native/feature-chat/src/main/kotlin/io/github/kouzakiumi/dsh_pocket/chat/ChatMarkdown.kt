@@ -527,9 +527,17 @@ private fun buildInlineAnnotatedString(
 ): AnnotatedString {
     val colors = DshThemeTokens.colors
     val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val dark = DshThemeTokens.isDark
     val scheme = MaterialTheme.colorScheme
     val linkColor = style.link ?: scheme.primary
-    val inlineCodeBg = style.inlineCodeBg ?: colors.codeWellBg
+    val wallpaperInlineCode = surfaces.wallpaperGuarded && style.inlineCodeBg == null && style.inlineCodeFg == null
+    val inlineCodeBg = when {
+        wallpaperInlineCode -> if (dark) Color.White.copy(alpha = 0.07f) else scheme.onSurface.copy(alpha = 0.065f)
+        style.inlineCodeBg != null -> style.inlineCodeBg
+        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+        else -> colors.codeWellBg
+    }
     val inlineCodeFg = style.inlineCodeFg ?: colors.codeWellFg
     val currentOnLink by rememberUpdatedState(onLink)
     val codeStyle = style.codeTextStyle(
@@ -688,15 +696,17 @@ internal fun MarkdownCodeBlock(
         ThemeAssistantStyle.quote,
         ThemeAssistantStyle.glass,
     )
+    val wellBg = if (surfaces.hasWallpaper) colors.codeWellBg.copy(alpha = 0.72f) else colors.codeWellBg
+    val wellHeader = if (surfaces.hasWallpaper) colors.codeWellHeader.copy(alpha = 0.72f) else colors.codeWellHeader
     val wellBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
     val boxFill = when (codeStyle) {
-        ThemeCodeBlockStyle.well -> colors.codeWellBg
-        ThemeCodeBlockStyle.outlined -> if (framed) colors.codeWellBg else scheme.surface.copy(alpha = 0.72f)
-        ThemeCodeBlockStyle.card -> surfaces.card.fallbackFill
+        ThemeCodeBlockStyle.well -> wellBg
+        ThemeCodeBlockStyle.outlined -> if (framed) wellBg else scheme.surface.copy(alpha = 0.72f)
+        ThemeCodeBlockStyle.card -> surfaces.card.effectiveFill(surfaces.blurEnabled)
     }
     val headerFill = when {
         style.components.codeHeaderStyle == ThemeCodeHeaderStyle.plain -> Color.Transparent
-        codeStyle == ThemeCodeBlockStyle.well -> colors.codeWellHeader
+        codeStyle == ThemeCodeBlockStyle.well -> wellHeader
         codeStyle == ThemeCodeBlockStyle.outlined -> colors.codeWellHeader.copy(alpha = 0.45f)
         else -> colors.codeWellHeader.copy(alpha = if (surfaces.hasWallpaper) 0.50f else 0.70f)
     }
@@ -1026,6 +1036,7 @@ private fun MarkdownImageBlock(
         MarkdownWorkspaceImage(source, alt, strings, onImage, onHold)
         return
     }
+    val surfaces = DshThemeTokens.surfaces
     val link = safe && !url.startsWith("data:", ignoreCase = true)
     if (!safe || link) {
         Surface(
@@ -1034,8 +1045,8 @@ private fun MarkdownImageBlock(
                 else Modifier.testTag("markdown_image_blocked"),
             ),
             shape = style.cardShape(),
-            color = colors.codeWellBg,
-            border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+            color = if (surfaces.hasWallpaper) colors.codeWellBg.copy(alpha = 0.72f) else colors.codeWellBg,
+            border = BorderStroke(style.borderWidth, if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder),
             tonalElevation = 0.dp,
         ) {
             Text(

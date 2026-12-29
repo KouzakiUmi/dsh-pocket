@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
@@ -8,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPluginToolCard
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import kotlinx.serialization.json.*
 import org.json.JSONArray
@@ -87,8 +89,11 @@ fun pluginToolCard(raw: Any, strings: L10n): ChatPluginToolCard? {
     return ChatPluginToolCard(title) {
         val jobs = rememberCoroutineScope()
         val drafts = remember(tree, strings, jobs) { PluginDrafts(JsonNull, strings, jobs) { _, _ -> } }
+        val surfaces = DshThemeTokens.surfaces
+        val style = DshThemeTokens.style
         Surface(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("chat-plugin-tool-card"),
-            color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+            color = surfaces.card.effectiveFill(surfaces.blurEnabled), shape = style.cardShape(),
+            border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
             // Preserve each Text's semantics so the reader can traverse the actual card, not just its title.
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (title != null && tree.type != "emptyState") Text(title, style = MaterialTheme.typography.titleMedium)

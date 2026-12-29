@@ -63,10 +63,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -248,9 +250,11 @@ fun HiveRoomScreen(
         }
     }
 
-    val colors = MaterialTheme.colorScheme
-    HiveRoomFrame(state, roomView, strings, callbacks,
-        modifier.fillMaxSize().background(colors.background).imePadding().testTag(HiveRoomTags.Root)) { showDetails ->
+    val surfaces = DshThemeTokens.surfaces
+    Box(modifier.fillMaxSize().chatBackdrop()) {
+        if (!surfaces.hasWallpaper) LocalDshBackdropOverlay.current?.invoke()
+        HiveRoomFrame(state, roomView, strings, callbacks,
+            Modifier.fillMaxSize().imePadding().testTag(HiveRoomTags.Root)) { showDetails ->
         HiveRoomTopBar(
             title = roomView?.title?.takeIf { it.isNotBlank() } ?: strings.hiveTitle,
             home = effectiveRoomId == null,
@@ -458,6 +462,7 @@ private fun HiveRoomComposer(
                 }
             }
         }
+        }
     }
 }
 
@@ -475,7 +480,7 @@ private fun HiveRoomTopBar(
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
-    val headerGlass = style.headerGlass(colors) ?: surfaces.chrome
+    val headerGlass = style.headerGlass(colors, surfaces) ?: surfaces.chrome
     Column(
         modifier = Modifier
             .fillMaxWidth()

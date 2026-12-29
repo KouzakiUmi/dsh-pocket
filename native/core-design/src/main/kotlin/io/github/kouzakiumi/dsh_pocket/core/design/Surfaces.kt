@@ -62,6 +62,43 @@ data class DshSurfaces(
         GlassTier.pill -> pill
     }
 
+    /** Softened card/pill materials over custom wallpapers (mirrors Flutter surfaces.dart). */
+    fun forWallpaper(
+        darkTheme: Boolean,
+        preserveCardFill: Boolean = false,
+        guarded: Boolean = true,
+    ): DshSurfaces {
+        if (preserveCardFill) return copy(hasWallpaper = true, wallpaperGuarded = guarded)
+        if (darkTheme) {
+            return copy(
+                hasWallpaper = true,
+                wallpaperGuarded = guarded,
+                card = card.copy(
+                    fill = Color.White.copy(alpha = 0.06f),
+                    fallbackFill = Color.White.copy(alpha = 0.07f),
+                    hairline = Color.White.copy(alpha = 0.10f),
+                ),
+            )
+        }
+        val ink = NeutralTones.forAccent(accent).shadowInk
+        return copy(
+            hasWallpaper = true,
+            wallpaperGuarded = guarded,
+            card = card.copy(
+                fill = Color.White.copy(alpha = 0.36f),
+                fallbackFill = Color.White.copy(alpha = 0.44f),
+                hairline = ink.copy(alpha = 0.09f),
+                rim = Color.White.copy(alpha = 0.55f),
+            ),
+            pill = pill.copy(
+                fill = Color.White.copy(alpha = 0.34f),
+                fallbackFill = Color.White.copy(alpha = 0.42f),
+                hairline = ink.copy(alpha = 0.09f),
+                rim = Color.White.copy(alpha = 0.55f),
+            ),
+        )
+    }
+
     companion object {
         fun light(
             accent: DshAccent = DshAccent.MIST,

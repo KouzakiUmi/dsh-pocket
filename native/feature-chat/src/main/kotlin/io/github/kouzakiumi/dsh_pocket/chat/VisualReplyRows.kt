@@ -37,10 +37,12 @@ internal fun ReplyCompare(part: ReplyPart.Group, s: L10n) {
         val gap = Arrangement.spacedBy(8.dp)
         Column(Modifier.fillMaxWidth(), verticalArrangement = gap) {
             for (items in cards.chunked(columns)) {
+                val surfaces = DshThemeTokens.surfaces
                 Box(Modifier.fillMaxWidth()) {
                     Row(Modifier.matchParentSize(), horizontalArrangement = gap) {
                         for (item in items) {
-                            val tint = if (item.badge != null) colors.primary.copy(alpha = .08f) else colors.surfaceContainer
+                            val tint = if (item.badge != null) colors.primary.copy(alpha = .08f)
+                                else surfaces.card.effectiveFill(surfaces.blurEnabled)
                             Spacer(Modifier.fillMaxHeight().weight(1f).background(tint, MaterialTheme.shapes.medium))
                         }
                     }

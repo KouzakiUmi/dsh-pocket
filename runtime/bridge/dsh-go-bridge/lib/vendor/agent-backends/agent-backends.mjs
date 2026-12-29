@@ -26365,8 +26365,9 @@ function agyTodoItems(input) {
   const items = [];
   for (const value of steps) {
     const step = record3(value);
-    const status = step?.status;
-    if (typeof step?.title !== "string" || status !== "pending" && status !== "in_progress" && status !== "completed") return void 0;
+    const raw = step?.status;
+    const status = raw === "done" || raw === "completed" || raw === "skipped" ? "completed" : raw === "in_progress" ? "in_progress" : raw === "pending" || raw === "failed" ? "pending" : void 0;
+    if (typeof step?.title !== "string" || status === void 0) return void 0;
     items.push({ content: step.title, status });
   }
   return items;
@@ -26495,7 +26496,7 @@ var AcpTranslator = class {
       case "plan": {
         const entries = update.entries;
         if (!Array.isArray(entries) || !entries.every((entry) => typeof entry?.content === "string" && typeof entry.status === "string")) return [];
-        return [{ type: "todo.write", items: entries.map((entry) => ({ content: entry.content, status: entry.status === "completed" || entry.status === "in_progress" ? entry.status : "pending" })) }];
+        return [{ type: "todo.write", items: entries.map((entry) => ({ content: entry.content, status: entry.status === "completed" || entry.status === "done" || entry.status === "skipped" ? "completed" : entry.status === "in_progress" ? "in_progress" : "pending" })) }];
       }
       case "available_commands_update": {
         const commands = update.availableCommands;

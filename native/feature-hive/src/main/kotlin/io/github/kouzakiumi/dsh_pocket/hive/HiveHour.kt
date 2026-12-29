@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
@@ -89,8 +91,11 @@ internal fun HiveHourStrip(live: HiveOverview, hour: HiveHour, s: L10n) {
     val haptic = LocalHapticFeedback.current
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer) {
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = style.groupShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column(Modifier.padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 4.dp)) {
             Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.hiveLastHour, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -395,8 +396,11 @@ private fun InlineArtifactCard(
 ) {
     var expanded by rememberSaveable(group.endSeq) { mutableStateOf(false) }
     val count = group.files.size.toLong()
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
     Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("chat-artifacts-" + group.endSeq),
-        color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled), shape = style.cardShape(),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

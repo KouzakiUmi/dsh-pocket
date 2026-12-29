@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** Share the room dock's two-deed memory. A slot moving to another session starts a fresh trace. */
@@ -24,10 +26,14 @@ internal fun HiveActive(
     active: List<HiveOverviewMember>, snapshot: HiveOverview, hour: HiveHour, s: L10n, pick: (String?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val surfaces = DshThemeTokens.surfaces
+    val style = DshThemeTokens.style
     val live = hour.head == null
     val local = LocalHiveMapActions.current?.local == true
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = colors.surfaceContainer,
-        shape = MaterialTheme.shapes.large) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        shape = style.groupShape(),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline)) {
         Column {
             for ((index, member) in active.withIndex()) key(member.node, member.session?.key ?: member.id, live) {
                 val task = member.task
