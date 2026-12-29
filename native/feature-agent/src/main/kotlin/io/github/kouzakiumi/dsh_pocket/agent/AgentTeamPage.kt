@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,9 +44,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
+import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -150,7 +153,7 @@ private fun AgentTeamPageBody(
         }
     }
     BackHandler { if (active()) onBack() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team")) {
+    Column(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding().testTag("agent-team")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (active()) onBack() }) { Icon(DshIcons.ArrowBack, strings.commonBack) }
             Text(strings.botsAgentTeam, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -265,7 +268,7 @@ internal fun TeamMemberVisit(
             onBack = ::finish, current = { active() && !failed && board?.visited(address) != null }, drafts = drafts)
     } else {
         BackHandler(onBack = ::finish)
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding()) {
             AgentPanelBack(address.label ?: strings.stateSubagent, strings, ::finish)
             if (failed) AgentReadError(strings.botsTeamReadFailed, strings) { if (active()) ticket++ }
             else LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -300,7 +303,7 @@ internal fun ChildConversation(
         }
     }
     BackHandler { if (current()) onBack() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team-conversation")) {
+    Column(Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding().testTag("agent-team-conversation")) {
         ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name, subtitle = strings.chatReadOnlySubagent,
             sessionReady = rows != null), strings, onNavigateBack = { if (current()) onBack() }, headerActions = {
                 TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }

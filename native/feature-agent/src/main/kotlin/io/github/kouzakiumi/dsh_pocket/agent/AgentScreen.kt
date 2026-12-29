@@ -25,10 +25,11 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -112,6 +113,9 @@ import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideLink
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
@@ -292,7 +296,9 @@ private fun Header(
                 ChatGlyph(0xe003, drawerLabel)
             }
         } else {
-            TextButton(onBack, Modifier.testTag(AgentTags.Back)) { Text(back) }
+            IconButton(onClick = onBack, modifier = Modifier.testTag(AgentTags.Back)) {
+                Icon(DshIcons.ArrowBack, back)
+            }
         }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(
@@ -650,17 +656,25 @@ private fun BoxWithConstraintsScope.ChatPage(
     var picking by remember(takesImages, takesFiles) { mutableStateOf(false) }
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = takesFiles, onDismiss = { picking = false },
         tools = {
-            if (chat.hasUsageInfo) TextButton(onClick = {
-                picking = false
-                actions.activity.open(chat, AgentPanel.Usage)
-            }, modifier = Modifier.fillMaxWidth().testTag("agent-attachment-usage")) {
+            if (chat.hasUsageInfo) {
                 val usage = chat.timeline.usage
                 val progress = agentContextFraction(usage.used, usage.max)
-                Text(when {
+                val usageLabel = when {
                     progress != null -> strings.activityUsageContext + " · " + agentPercent(progress)
                     chat.hasContextInfo -> strings.activityUsageContext
                     else -> strings.activityUsage
-                })
+                }
+                DshSettingsSection(title = strings.nearbyThisChat) {
+                    DshSettingsRow(
+                        title = usageLabel,
+                        modifier = Modifier.testTag("agent-attachment-usage"),
+                        leading = { ChatGlyph(0xe0bd) },
+                        onClick = {
+                            picking = false
+                            actions.activity.open(chat, AgentPanel.Usage)
+                        },
+                    )
+                }
             }
         },
         current = { actions.ownsComposer(chat) && picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
@@ -899,9 +913,18 @@ private fun BoxWithConstraintsScope.ChatPage(
                 if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
                 Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
                 if (attachFailed) {
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(strings.agentImagesTooLarge, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton({ attachFailed = false }) { Text(strings.commonClose) }
+                    Surface(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        shape = DshThemeTokens.style.cardShape(),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings.agentImagesTooLarge, Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton({ attachFailed = false }) { Text(strings.commonClose) }
+                        }
                     }
                 }
                 ChatComposerActions(leading = {
@@ -912,8 +935,8 @@ private fun BoxWithConstraintsScope.ChatPage(
                         }
                     }
                 }) {
-                    if (!details && (!typingLandscape || chat.activity.panel != null)) {
-                        AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
+                    if (!details && !typingLandscape) {
+                        AgentActivityBar(chat, strings, actions.activity)
                     }
                 }
                 (if (commandMissing) strings.stateCommandMissing else commandError)?.let { Text(it, color = MaterialTheme.colorScheme.error,
@@ -983,6 +1006,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         },
     )
     val transfer: (() -> Unit)? = if (actions.onHandoff == null) null else ({ handoff = AgentWorkId() })
+    AgentActivityHost(chat, strings, actions.activity, actions.loadImage)
     AgentConversationPanel(slide, chat, backend, strings, actions, ::openControls, transfer, pane)
     if (details) {
         // A lane or usage action opens the activity surface hosted by the composer.
@@ -1167,6 +1191,8 @@ private fun PermissionCard(
                 if (confirm) AlertDialog(
                     onDismissRequest = { confirm = false },
                     shape = style.groupShape(),
+                    containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+                    tonalElevation = 0.dp,
                     title = { Text(strings.riskAllowForChatTitle) },
                     text = {
                         Column {
@@ -1175,12 +1201,20 @@ private fun PermissionCard(
                         }
                     },
                     confirmButton = {
-                        TextButton({
-                            if (ready && confirm && actions.ownsRequest(request.ticket)) {
-                                confirm = false
-                                allow(chat, request, true)
-                            }
-                        }, Modifier.testTag("risk-confirm")) { Text(strings.riskAllowForChatAction) }
+                        Button(
+                            onClick = {
+                                if (ready && confirm && actions.ownsRequest(request.ticket)) {
+                                    confirm = false
+                                    allow(chat, request, true)
+                                }
+                            },
+                            modifier = Modifier.testTag("risk-confirm"),
+                            shape = DshShapeTokens.radiusMd,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.danger,
+                                contentColor = colors.onDanger,
+                            ),
+                        ) { Text(strings.riskAllowForChatAction) }
                     },
                     dismissButton = {
                         TextButton({ confirm = false }) { Text(strings.commonCancel) }
@@ -1198,16 +1232,37 @@ private fun QuestionCard(
     enabled: Boolean,
     answer: (List<AgentQuestionAnswer>?) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(List(request.questions.size) { emptyList<String>() }) }
-    var custom by remember { mutableStateOf(List(request.questions.size) { "" }) }
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    var selected by remember(request.requestId) { mutableStateOf(List(request.questions.size) { emptyList<String>() }) }
+    var custom by remember(request.requestId) { mutableStateOf(List(request.questions.size) { "" }) }
     val complete = request.questions.indices.all { selected[it].isNotEmpty() || custom[it].isNotBlank() }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = DshThemeTokens.style.cardShape()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val heading = if (request.questions.size > 1) {
+        strings.chatQuestionsTitle(request.questions.size.toLong())
+    } else {
+        strings.chatOneQuestion
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = style.cardShape(),
+        color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+        border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChatGlyph(0xe04e, size = 20, color = MaterialTheme.colorScheme.primary)
+                Text(heading, style = MaterialTheme.typography.titleMedium)
+            }
             request.questions.forEachIndexed { index, item ->
-                item.header?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                item.header?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(item.question, style = MaterialTheme.typography.titleSmall)
-                item.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                item.detail?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 for (option in item.options) {
                     val chosen = option.label in selected[index]
                     Row(
@@ -1235,14 +1290,17 @@ private fun QuestionCard(
                         }
                         Column(Modifier.padding(start = 8.dp)) {
                             Text(option.label)
-                            option.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            option.description?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
                 if (request.allowsFreeText || item.options.isEmpty()) {
                     OutlinedTextField(
                         value = custom[index],
-                        shape = MaterialTheme.shapes.small,
+                        shape = DshShapeTokens.radiusMd,
                         onValueChange = { text ->
                             custom = custom.mapIndexed { i, old -> if (i == index) text else old }
                         },
@@ -1252,7 +1310,15 @@ private fun QuestionCard(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    { answer(null) },
+                    Modifier.weight(1f),
+                    enabled = enabled,
+                    shape = style.cardShape(),
+                ) {
+                    Text(strings.commonCancel)
+                }
                 Button(
                     {
                         answer(
@@ -1261,12 +1327,10 @@ private fun QuestionCard(
                             },
                         )
                     },
+                    Modifier.weight(1f),
                     enabled = enabled && complete,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = style.cardShape(),
                 ) { Text(strings.chatSubmit) }
-                TextButton({ answer(null) }, enabled = enabled) {
-                    Text(strings.commonCancel)
-                }
             }
         }
     }

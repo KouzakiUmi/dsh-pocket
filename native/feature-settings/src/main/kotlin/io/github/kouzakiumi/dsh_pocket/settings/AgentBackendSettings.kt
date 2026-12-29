@@ -153,17 +153,22 @@ internal fun AgentBackendSettings(
         }
     }
     if (remove && idle && backend.canUninstall) {
-        AlertDialog(onDismissRequest = { remove = false },
-            title = { Text(s.agentUninstallTitle) }, text = { Text(s.agentUninstallBody) },
-            confirmButton = { TextButton({
+        DshConfirmDialog(
+            title = s.agentUninstallTitle,
+            message = s.agentUninstallBody,
+            confirmLabel = s.commonConfirm,
+            dismissLabel = s.commonCancel,
+            destructive = true,
+            confirmModifier = Modifier.testTag("agent-uninstall-confirm"),
+            dismissModifier = Modifier.testTag("agent-uninstall-cancel"),
+            onConfirm = {
                 if (remove) {
                     remove = false
                     maintain(AgentMaintenance.Uninstall, confirmed = true)
                 }
-            }, Modifier.testTag("agent-uninstall-confirm")) { Text(s.commonConfirm) } },
-            dismissButton = { TextButton({ remove = false }, Modifier.testTag("agent-uninstall-cancel")) {
-                Text(s.commonCancel)
-            } })
+            },
+            onDismiss = { remove = false },
+        )
     }
     if (manual && command != null && idle) ManualInstallSheet(s, command, { active() && owns() && manual }) { manual = false }
     val status = when {
@@ -187,8 +192,14 @@ internal fun AgentBackendSettings(
         onNavigateBack = back, backContentDescription = s.commonBack) {
         item { DshSettingsSection {
             DshSettingsRow(status, subtitle = if (backend.acp) s.agentBackendAcp else null)
-            if (result != null) DshSettingsRow(result, Modifier.testTag("agent-maintenance-result"))
-            state.notice?.let { DshSettingsRow(noticeText(s, it), onClick = controller::dismissNotice) }
+            if (result != null) {
+                DshSettingsDivider()
+                DshSettingsRow(result, Modifier.testTag("agent-maintenance-result"))
+            }
+            state.notice?.let {
+                DshSettingsDivider()
+                DshSettingsRow(noticeText(s, it), onClick = controller::dismissNotice)
+            }
             if (verified && onUse != null) {
                 DshSettingsDivider()
                 DshSettingsRow(s.agentsUse, Modifier.testTag("agent-settings-use"),

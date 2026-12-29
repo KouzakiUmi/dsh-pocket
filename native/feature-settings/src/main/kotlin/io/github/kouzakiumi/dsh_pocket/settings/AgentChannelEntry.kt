@@ -19,21 +19,27 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
+private fun L10n.listSeparator() = if (locale == L10nLocale.Zh || locale == L10nLocale.Ja) "、" else ", "
+
 /** Both Agent lists use the same host socket and directory format as the channel manager. */
 @Composable
-fun AgentChannelEntry(channel: AgentChannel, strings: L10n, open: () -> Unit, detection: Int = 0) {
+fun AgentChannelEntry(
+    channel: AgentChannel, strings: L10n, open: () -> Unit, detection: Int = 0,
+    inSection: Boolean = true, leading: (@Composable () -> Unit)? = null,
+) {
     val directory = rememberAgentChannels(channel, detection)
     val subtitle = when (directory) {
-        is AgentChannels.Ready -> directory.data.rows.joinToString("、") { it.name }
+        is AgentChannels.Ready -> directory.data.rows.joinToString(strings.listSeparator()) { it.name }
             .ifEmpty { strings.modelChannelsSubtitle }
         AgentChannels.Failed -> strings.modelChannelsLoadFailed
         AgentChannels.Unsupported -> strings.modelChannelsUnsupported
         AgentChannels.Loading -> strings.modelChannelsSubtitle
     }
-    DshSettingsSection {
+    val row: @Composable () -> Unit = {
         DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
-            subtitle = subtitle, onClick = open)
+            subtitle = subtitle, leading = leading, onClick = open)
     }
+    if (inSection) DshSettingsSection { row() } else row()
 }
 
 internal sealed interface AgentChannels {
@@ -103,7 +109,7 @@ internal fun ChannelDirectory.hasAgentRoute(backend: String): Boolean {
 internal fun ChannelDirectory.agentRouteLabel(backend: String, s: L10n): String? {
     val target = targets[backend] ?: return null
     val used = rows.filter { target.uses(backend, it) }
-    if (target.many) return used.joinToString("、") { it.name }.ifEmpty { s.agentProvidersCustomHint }
+    if (target.many) return used.joinToString(s.listSeparator()) { it.name }.ifEmpty { s.agentProvidersCustomHint }
     val row = used.singleOrNull() ?: return if (target.active == null && used.isEmpty()) s.channelOfficial else null
     val transport = if (row.transport == "gateway") s.channelTransportGateway else s.channelTransportDirect
     return "${row.name} · $transport"

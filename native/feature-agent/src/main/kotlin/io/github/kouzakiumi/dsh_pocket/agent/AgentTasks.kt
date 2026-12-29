@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -125,6 +126,7 @@ private fun StopTask(chat: AgentChat, task: AgentTask, strings: L10n, actions: A
 
 @Composable
 internal fun AgentOutput(chat: AgentChat, task: AgentTask, strings: L10n, actions: AgentActivityController) {
+    BackHandler { actions.open(chat, AgentPanel.Tasks) }
     AgentPanelBack(task.name, strings, { actions.open(chat, AgentPanel.Tasks) }) {
         StopTask(chat, task, strings, actions)
     }

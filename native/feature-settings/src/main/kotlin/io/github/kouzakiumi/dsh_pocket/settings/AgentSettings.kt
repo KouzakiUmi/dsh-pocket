@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
@@ -42,6 +43,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSwitchRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDsh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDshSubtitle
@@ -503,21 +505,16 @@ internal fun AgentSettingsScreen(
     }
 
     state.confirmEnd?.let { targets ->
-        AlertDialog(
-            onDismissRequest = actions.onCancelEnd,
-            title = {
-                Text(
-                    if (targets.size == 1) strings.agentLiveEndTitle
-                    else strings.agentLiveEndAllTitle(targets.size.toLong()),
-                )
-            },
-            text = { Text(strings.agentLiveEndBody) },
-            confirmButton = {
-                Button(onClick = actions.onConfirmEnd, modifier = Modifier.testTag(AgentSettingsTags.EndConfirm)) {
-                    Text(strings.agentLiveEnd)
-                }
-            },
-            dismissButton = { TextButton(onClick = actions.onCancelEnd) { Text(strings.commonCancel) } },
+        DshConfirmDialog(
+            title = if (targets.size == 1) strings.agentLiveEndTitle
+            else strings.agentLiveEndAllTitle(targets.size.toLong()),
+            message = strings.agentLiveEndBody,
+            confirmLabel = strings.agentLiveEnd,
+            dismissLabel = strings.commonCancel,
+            onConfirm = actions.onConfirmEnd,
+            onDismiss = actions.onCancelEnd,
+            destructive = true,
+            confirmModifier = Modifier.testTag(AgentSettingsTags.EndConfirm),
         )
     }
 }
@@ -546,8 +543,9 @@ private fun BackendRow(state: AgentSettingsState, backend: AgentBackendInfo, str
             enabled = !state.refreshing && state.loadError == null && state.toggling == null,
             onClick = { actions.onDetails.invoke(backend) },
             trailing = if (!state.canToggle(backend)) null else ({
-                Switch(!disabled, { actions.onEnabled(backend.id, it) }, enabled = state.toggling == null,
-                    modifier = Modifier.testTag("agent-settings-switch-" + backend.id))
+                DshSwitch(!disabled, { actions.onEnabled(backend.id, it) },
+                    modifier = Modifier.testTag("agent-settings-switch-" + backend.id),
+                    enabled = state.toggling == null)
             }))
     } else if (state.canToggle(backend)) {
         DshSettingsSwitchRow(

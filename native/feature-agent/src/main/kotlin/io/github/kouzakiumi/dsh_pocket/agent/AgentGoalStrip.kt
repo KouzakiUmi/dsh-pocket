@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.sessionSpanLabel
 import io.github.kouzakiumi.dsh_pocket.chat.sessionTokenLabel
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
@@ -27,12 +28,16 @@ internal fun AgentGoalEditor(goal: AgentGoal?, s: L10n, dismiss: () -> Unit, sav
     }
     AlertDialog(onDismissRequest = dismiss, title = { Text(s.chatEditGoal) },
         shape = DshThemeTokens.style.groupShape(),
+        containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+        tonalElevation = 0.dp,
         text = {
             OutlinedTextField(objective, { objective = it }, Modifier.fillMaxWidth().testTag("agent-goal-text"),
-                shape = MaterialTheme.shapes.medium, minLines = 3, maxLines = 8, placeholder = { Text(s.chatGoalHint) })
+                shape = DshShapeTokens.radiusMd, minLines = 3, maxLines = 8, placeholder = { Text(s.chatGoalHint) })
         },
         confirmButton = {
-            TextButton({ save(objective.trim()) }, enabled = objective.isNotBlank()) { Text(s.commonSave) }
+            Button({ save(objective.trim()) }, enabled = objective.isNotBlank(), shape = DshShapeTokens.radiusMd) {
+                Text(s.commonSave)
+            }
         },
         dismissButton = { TextButton(dismiss) { Text(s.commonCancel) } })
 }
@@ -75,7 +80,7 @@ internal fun AgentGoalStrip(
                 if (state != null) Text(state, color = color, style = MaterialTheme.typography.labelMedium)
                 else if (budget != null && used != null) LinearProgressIndicator(
                     progress = { (used.toFloat() / budget).coerceIn(0f, 1f) }, modifier = Modifier.width(48.dp))
-                ChatGlyph(if (open) 0xe007 else 0xe008, size = 16, color = colors.textTertiary)
+                ChatGlyph(if (open) 0xe008 else 0xe007, size = 16, color = colors.textTertiary)
             }
             if (open) Column(Modifier.fillMaxWidth().heightIn(max = height).verticalScroll(rememberScrollState())
                 .padding(start = 36.dp, end = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

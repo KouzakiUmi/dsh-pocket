@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActions
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -59,10 +62,19 @@ internal fun AgentActivityBar(
     chat: AgentChat,
     strings: L10n,
     actions: AgentActivityController,
-    loadImage: AgentImageReader?,
 ) {
     if (chat.connection != AgentConnection.Connected) return
     ActivityActions(chat, strings) { actions.open(chat, it) }
+}
+
+@Composable
+internal fun AgentActivityHost(
+    chat: AgentChat,
+    strings: L10n,
+    actions: AgentActivityController,
+    loadImage: AgentImageReader?,
+) {
+    if (chat.connection != AgentConnection.Connected) return
     val panel = chat.activity.panel ?: return
     key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions, loadImage) }
 }
@@ -97,7 +109,7 @@ private fun ActivityActions(chat: AgentChat, strings: L10n, onOpen: (AgentPanel)
         val label = if (running > 0) strings.agentControlTasksRunning(running.toLong()) else strings.agentControlTasks
         ChatComposerAction(label, 0xe0a7, Modifier.testTag(AgentActivityTags.Tasks)) { onOpen(AgentPanel.Tasks) }
     }
-    if (log.lanes.isNotEmpty() || caps.subagents || caps.subagentHistory) {
+    if (log.lanes.isNotEmpty() || log.relays.isNotEmpty() || caps.subagents || caps.subagentHistory) {
         val label = if (log.lanes.isEmpty()) strings.agentCmdAgents else strings.botsSubagentCount(log.lanes.size.toLong())
         ChatComposerAction(label, 0xe0a3, Modifier.testTag(AgentActivityTags.Lanes)) { onOpen(AgentPanel.Lanes) }
     }
@@ -186,13 +198,15 @@ private fun ActivitySheet(
 @Composable
 internal fun AgentPanelBack(title: String, strings: L10n, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onBack, Modifier.testTag(AgentActivityTags.Back)) { Text(strings.commonBack) }
+        IconButton(onBack, Modifier.testTag(AgentActivityTags.Back)) {
+            Icon(DshIcons.ArrowBack, strings.commonBack)
+        }
         Text(
             title,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

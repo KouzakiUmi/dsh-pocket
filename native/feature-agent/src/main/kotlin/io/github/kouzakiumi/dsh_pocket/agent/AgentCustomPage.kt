@@ -84,23 +84,33 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
         onNavigateBack = ::exit, backContentDescription = s.commonBack) {
         item { Text(s.agentCustomIntro, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium) }
         when {
-            !connected -> item { Text(s.voiceScribeHostChanged, Modifier.padding(16.dp)) }
+            !connected -> item { Text(s.engineSettingsHostChanged, Modifier.padding(16.dp)) }
             shown == null && failure == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else -> item {
                 DshSettingsSection {
+                    var hasRow = false
                     failure?.takeUnless { adding }?.let {
                         DshSettingsRow(s.commonRetry, subtitle = it, enabled = !busy, onClick = {
                             if (!busy && live()) revision++
                         })
+                        hasRow = true
                     }
                     if (shown != null) {
-                        if (shown.entries.isEmpty()) DshSettingsRow(s.agentCustomEmpty)
+                        if (shown.entries.isEmpty()) {
+                            if (hasRow) DshSettingsDivider()
+                            DshSettingsRow(s.agentCustomEmpty)
+                            hasRow = true
+                        }
                         for (agent in shown.entries) {
+                            if (hasRow) DshSettingsDivider()
                             DshSettingsRow(agent.label, Modifier.testTag("agent-custom-row-" + agent.id),
+                                subtitle = agentCommand(listOf(agent.command) + agent.args),
                                 leading = { AgentMark(agent.id, agent.label) }, enabled = !busy,
                                 onClick = { if (valid() && shown.owns(agent)) menu = agent })
+                            hasRow = true
                         }
                         if (busy && !adding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (hasRow) DshSettingsDivider()
                         DshSettingsRow(s.agentCustomAdd, Modifier.testTag("agent-custom-add"),
                             leading = { ChatGlyph(0xe030) }, enabled = !busy,
                             onClick = { if (valid()) { failure = null; adding = true } })
@@ -132,17 +142,21 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
             }
         }
         deleting?.let { row ->
-            AlertDialog(onDismissRequest = { deleting = null },
-                shape = DshThemeTokens.style.groupShape(),
-                title = { Text(s.agentCustomRemoveTitle(row.label)) },
-                text = { Text(s.agentCustomRemoveBody) },
-                dismissButton = { TextButton({ deleting = null }) { Text(s.commonCancel) } },
-                confirmButton = { TextButton({
+            DshConfirmDialog(
+                title = s.agentCustomRemoveTitle(row.label),
+                message = s.agentCustomRemoveBody,
+                confirmLabel = s.commonDelete,
+                dismissLabel = s.commonCancel,
+                destructive = true,
+                confirmModifier = Modifier.testTag("agent-custom-confirm"),
+                onConfirm = {
                     if (deleting === row && valid() && shown.owns(row)) {
                         deleting = null
                         write(true) { api.remove(shown, row) }
                     }
-                }, Modifier.testTag("agent-custom-confirm")) { Text(s.commonDelete) } })
+                },
+                onDismiss = { deleting = null },
+            )
         }
     }
 }

@@ -277,16 +277,18 @@ private fun AgentSignInContent(
     val route = if (channelLabel != null && onChannels != null && backend.id != "acp:pi") {
         key(refresh) { channelLabel(channel, backend.id) }
     } else null
-    if (switch && view != null) AlertDialog(
-        onDismissRequest = { switch = false }, title = { Text(s.agentSignInSwitchTitle) },
-        text = { Text(s.agentSignInSwitchBody(backend.label)) },
-        confirmButton = { TextButton({
+    if (switch && view != null) DshConfirmDialog(
+        title = s.agentSignInSwitchTitle,
+        message = s.agentSignInSwitchBody(backend.label),
+        confirmLabel = s.agentSignInSwitchConfirm,
+        dismissLabel = s.commonCancel,
+        onConfirm = {
             if (switch) {
                 switch = false
                 start(view, force = true, provider = choice)
             }
-        }) { Text(s.agentSignInSwitchConfirm) } },
-        dismissButton = { TextButton({ switch = false }) { Text(s.commonCancel) } },
+        },
+        onDismiss = { switch = false },
     )
     val title = if (authenticated || !backend.offerSignIn) "${backend.label} · ${s.agentControlAccount}"
         else s.agentLoginTitle(backend.label)

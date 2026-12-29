@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldState
@@ -1399,5 +1401,40 @@ class AgentScreenTest {
         }
         compose.onNodeWithTag("home-sidebar").assertIsDisplayed()
         compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+    }
+
+    @Test fun embeddedAgentSystemBackReturnsToHostInsteadOfOpeningListPage() {
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
+                    "sessions" -> """{"sessions":[]}"""
+                    "open" -> awaitCancellation()
+                    else -> """{}"""
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        val drawer = AgentDrawerBinding("claude", "/project")
+        lateinit var back: OnBackPressedDispatcher
+        var left = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                AgentRoute(
+                    carrier, strings, onBack = { left++ }, current = { true },
+                    initialBackend = "claude", newChatCwd = { "/project" }, agentDrawer = drawer,
+                )
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("chat-welcome").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { back.onBackPressed() }
+        compose.runOnIdle { assertEquals(1, left) }
+        compose.onNodeWithTag("agent-list").assertDoesNotExist()
     }
 }

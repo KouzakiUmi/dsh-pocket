@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +45,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSearch
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCard
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelCards
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -329,7 +329,7 @@ internal fun ControlsDialog(
                     TextButton(onSettings, Modifier.fillMaxWidth().testTag("agent-model-settings"), enabled = enabled,
                         shape = DshThemeTokens.style.pillShape(36f)) {
                         Text(strings.agentSettingsTitle)
-                        ChatGlyph(0xe008, size = 14)
+                        ChatGlyph(0xe006, size = 14)
                     }
                 }
             }
@@ -337,28 +337,20 @@ internal fun ControlsDialog(
     }
 
     val pending = risky ?: return
-    AlertDialog(
-        onDismissRequest = { risky = null },
-        shape = DshThemeTokens.style.groupShape(),
-        containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
-        tonalElevation = 0.dp,
-        title = { Text(strings.hubSettingsFullAccessTitle) },
-        text = { Text(strings.hubSettingsFullAccessBody) },
-        confirmButton = {
-            TextButton(
-                {
-                    if (risky === pending) {
-                        risky = null
-                        pending.confirmed(pending.mode, true)
-                    }
-                },
-                enabled = enabled,
-                shape = DshThemeTokens.style.pillShape(40f),
-            ) { Text(strings.riskFullAccessAction) }
+    DshConfirmDialog(
+        title = strings.hubSettingsFullAccessTitle,
+        message = strings.hubSettingsFullAccessBody,
+        confirmLabel = strings.riskFullAccessAction,
+        dismissLabel = strings.commonCancel,
+        destructive = true,
+        confirmEnabled = enabled,
+        onConfirm = {
+            if (risky === pending) {
+                risky = null
+                pending.confirmed(pending.mode, true)
+            }
         },
-        dismissButton = {
-            TextButton({ risky = null }, shape = DshThemeTokens.style.pillShape(40f)) { Text(strings.commonCancel) }
-        },
+        onDismiss = { risky = null },
     )
 }
 
@@ -366,9 +358,9 @@ internal fun ControlsDialog(
 internal fun AgentFoldRow(title: String, summary: String, expanded: Boolean, tag: String, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(DshThemeTokens.style.cardShape())
-        .testTag(tag).clickable(role = Role.Button, onClick = toggle).padding(horizontal = 10.dp),
+        .testTag(tag).clickable(role = Role.Button, onClick = toggle).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
         Text(summary, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         ChatGlyph(if (expanded) 0xe008 else 0xe007, size = 16, color = colors.onSurfaceVariant)

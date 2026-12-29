@@ -66,9 +66,11 @@ internal fun AgentDetails(
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             Surface(Modifier.fillMaxSize().testTag(AgentTags.Details), color = surface, content = content)
         }
-        DetailPresentation.Sheet -> ModalBottomSheet(onDismissRequest = close,
-            modifier = Modifier.testTag(AgentTags.Details), containerColor = surface,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) { content() }
+        DetailPresentation.Sheet -> DshBottomSheet(
+            onDismissRequest = close,
+            modifier = Modifier.testTag(AgentTags.Details),
+            showDragHandle = true,
+        ) { content() }
         DetailPresentation.Panel -> {
             BackHandler(onBack = close)
             Surface(panelModifier.fillMaxHeight().testTag(AgentTags.Details), color = surface) {
@@ -185,7 +187,9 @@ private fun AgentPanelContent(
                         }
                     }
                 }
-                AgentPane.Lanes -> AgentLanes(chat, strings, actions.activity)
+                AgentPane.Lanes -> AgentLanes(chat, strings, actions.activity) { lane ->
+                    leavePanel { actions.activity.open(chat, AgentPanel.Lane(lane.ref)) }
+                }
                 AgentPane.Changes -> AgentChangesTab(tools, strings, log.turns)
                 AgentPane.Usage -> AgentUsagePanel(chat, strings, actions.activity, openDetails = {
                     leavePanel { actions.activity.open(chat, AgentPanel.Usage) }

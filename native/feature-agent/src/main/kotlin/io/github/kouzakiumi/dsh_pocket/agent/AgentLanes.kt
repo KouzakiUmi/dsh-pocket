@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,7 +66,10 @@ private fun relayStateLabel(strings: L10n, state: String): String? = when (state
 }
 
 @Composable
-internal fun AgentLanes(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
+internal fun AgentLanes(
+    chat: AgentChat, strings: L10n, actions: AgentActivityController,
+    onOpenLane: ((AgentLane) -> Unit)? = null,
+) {
     val tree = remember(chat.timeline.lanes) { agentLaneTree(chat.timeline.lanes) }
     val relays = remember(chat.timeline.relays) { chat.timeline.relays.asReversed() }
     val laneNames = remember(chat.timeline.lanes) {
@@ -77,7 +81,9 @@ internal fun AgentLanes(chat: AgentChat, strings: L10n, actions: AgentActivityCo
             DshSheetGroup(Modifier.padding(start = (indent * 10).dp)) {
                 Column(
                     Modifier.fillMaxWidth().testTag(AgentActivityTags.lane(lane.callId))
-                        .clickable(role = Role.Button) { actions.open(chat, AgentPanel.Lane(lane.ref)) }
+                        .clickable(role = Role.Button) {
+                            if (onOpenLane != null) onOpenLane(lane) else actions.open(chat, AgentPanel.Lane(lane.ref))
+                        }
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -220,6 +226,7 @@ internal fun AgentLanePanel(
         loading = true
         request++
     }
+    BackHandler { actions.open(chat, AgentPanel.Lanes) }
     AgentPanelBack(lane.name, strings, { actions.open(chat, AgentPanel.Lanes) }) {
         if (chat.capabilities.subagents && lane.live && lane.agentId != null) {
             val stopping = chat.activity.stopping(lane.ref)

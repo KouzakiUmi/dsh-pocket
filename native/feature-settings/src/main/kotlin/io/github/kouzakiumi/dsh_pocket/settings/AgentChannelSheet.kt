@@ -95,19 +95,21 @@ internal fun AgentChannelChoices(
         title = target?.let { s.channelSheetTitleOf(it.label) } ?: s.channelSheetTitle,
         closeContentDescription = s.commonClose,
     ) {
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(DshSpace.md)) {
             val message = error
-            if (busy || snapshot == null && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message != null) DshSettingsRow(s.commonRetry, subtitle = message, onClick = {
-                if (!busy && active()) revision++
-            })
-            if (snapshot != null && target == null) Text(s.modelChannelsUnsupported)
+            if (busy || snapshot == null && message == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter))
+            if (message != null) DshSheetGroup {
+                DshSettingsRow(s.commonRetry, subtitle = message, onClick = {
+                    if (!busy && active()) revision++
+                })
+            }
+            if (snapshot != null && target == null) Text(s.modelChannelsUnsupported, Modifier.padding(horizontal = DshSheetGutter))
             if (snapshot != null && target != null) {
                 val choices = snapshot.forBackend(backend)
                 val assigned = choices.singleOrNull { target.uses(backend, it) }
                 val official = !target.many && assigned == null && target.active == null
-                DshSettingsSection(title = s.channelOfficialGroup) {
+                DshSheetGroup(title = s.channelOfficialGroup) {
                     val status = when (target.oauth) {
                         "ok" -> s.channelOauthSignedIn
                         "missing" -> s.channelOauthMissing
@@ -123,8 +125,9 @@ internal fun AgentChannelChoices(
                             else -> null
                         })
                 }
-                if (choices.isNotEmpty()) DshSettingsSection(title = s.channelCustomGroup) {
-                    choices.forEach { row ->
+                if (choices.isNotEmpty()) DshSheetGroup(title = s.channelCustomGroup) {
+                    choices.forEachIndexed { index, row ->
+                        if (index > 0) DshSettingsDivider()
                         val used = target.uses(backend, row)
                         val transport = if (row.transport == "gateway") s.channelTransportGateway else s.channelTransportDirect
                         DshSettingsRow(row.name, Modifier.testTag("channel-choice-${row.id}").semantics {
@@ -133,14 +136,15 @@ internal fun AgentChannelChoices(
                             subtitle = listOf(transport, row.note).filter { it.isNotBlank() }.joinToString(" · "),
                             enabled = !busy && (!used || target.many),
                             trailing = {
-                                if (target.many) Switch(used, null)
+                                if (target.many) DshSwitch(used, null, mergeWithRowSemantics = true)
                                 else RadioButton(used, null)
                             }, onClick = { choose(row) })
                     }
                 }
             }
             TextButton({ if (!busy && active()) onManage() },
-                Modifier.fillMaxWidth().testTag("channel-sheet-manage"), enabled = !busy) { Text(s.channelManage) }
+                Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).testTag("channel-sheet-manage"),
+                enabled = !busy) { Text(s.channelManage) }
         }
     }
     val choice = pending
@@ -187,12 +191,15 @@ internal fun AgentChannelChoices(
         ) else if (choice.sessions.isNotEmpty()) AlertDialog(
             title = { Text(s.channelRestartTitle) },
             text = { Text(s.channelRestartBody(target.label, name)) },
+            shape = DshThemeTokens.style.groupShape(),
+            containerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+            tonalElevation = 0.dp,
             onDismissRequest = { pending = null },
             dismissButton = { TextButton({ apply(false) }) { Text(s.channelRestartLater) } },
             confirmButton = {
                 Button({
                     if (choice.sessions.any { it.status == "running" }) working = true else apply(true)
-                }) { Text(s.channelRestartNow) }
+                }, shape = DshShapeTokens.radiusMd) { Text(s.channelRestartNow) }
             },
         ) else DshConfirmDialog(
             title = "${target.label} · $name",

@@ -25,11 +25,12 @@ internal fun AgentProviderPicker(
     val common = commonServices.mapNotNull(byId::get)
     val more = byId.values.filterNot { it.id in commonServices }
     if (connected.isNotEmpty()) DshSettingsSection(title = s.agentProvidersConnected) {
-        connected.forEach { row ->
+        connected.forEachIndexed { index, row ->
+            if (index > 0) DshSettingsDivider()
             val how = when {
                 row.via == "oauth" -> s.agentProvidersViaAccount
                 !row.source.isNullOrBlank() && row.source != "stored" -> s.agentProvidersFromHost(row.source)
-                row.via == "api_key" -> "API Key"
+                row.via == "api_key" -> s.agentAccountViaKey
                 else -> s.agentProvidersViaHost
             }
             DshSettingsRow(row.name, Modifier.testTag("agent-connected-${row.id}"), subtitle = how, enabled = enabled,
@@ -37,27 +38,45 @@ internal fun AgentProviderPicker(
         }
     }
     if (accounts.isNotEmpty()) DshSettingsSection(title = s.agentProvidersAccounts, footer = s.agentProvidersPlan) {
-        accounts.forEach { row -> ProviderChoice(row, "oauth", enabled, connect) }
+        accounts.forEachIndexed { index, row ->
+            if (index > 0) DshSettingsDivider()
+            ProviderChoice(row, "oauth", enabled, connect)
+        }
     }
     DshSettingsSection(title = s.agentProvidersKeys, footer = s.agentProvidersNote) {
-        common.forEach { row -> ProviderChoice(row, "api_key", enabled, connect) }
-        if (more.isNotEmpty()) {
-            DshSettingsRow(s.agentProvidersAll(more.size.toLong()), onClick = { all = !all })
-            if (all) more.forEach { row -> ProviderChoice(row, "api_key", enabled, connect) }
+        var hasRow = false
+        common.forEach { row ->
+            if (hasRow) DshSettingsDivider()
+            ProviderChoice(row, "api_key", enabled, connect)
+            hasRow = true
         }
+        if (more.isNotEmpty()) {
+            if (hasRow) DshSettingsDivider()
+            DshSettingsRow(s.agentProvidersAll(more.size.toLong()), onClick = { all = !all })
+            hasRow = true
+            if (all) more.forEach { row ->
+                DshSettingsDivider()
+                ProviderChoice(row, "api_key", enabled, connect)
+            }
+        }
+        if (hasRow) DshSettingsDivider()
         DshSettingsRow(s.agentProvidersCustom, subtitle = s.agentProvidersCustomHint, enabled = enabled, onClick = endpoints)
     }
     val row = remove
-    if (row != null) AlertDialog(onDismissRequest = { remove = null },
-        title = { Text(s.agentProvidersDisconnectTitle(row.name)) },
-        text = { Text(s.agentProvidersDisconnectBody) },
-        dismissButton = { TextButton({ remove = null }) { Text(s.commonCancel) } },
-        confirmButton = { TextButton({
+    if (row != null) DshConfirmDialog(
+        title = s.agentProvidersDisconnectTitle(row.name),
+        message = s.agentProvidersDisconnectBody,
+        confirmLabel = s.commonConfirm,
+        dismissLabel = s.commonCancel,
+        destructive = true,
+        onConfirm = {
             if (enabled && remove === row) {
                 remove = null
                 disconnect(row)
             }
-        }) { Text(s.commonConfirm) } })
+        },
+        onDismiss = { remove = null },
+    )
 }
 
 @Composable

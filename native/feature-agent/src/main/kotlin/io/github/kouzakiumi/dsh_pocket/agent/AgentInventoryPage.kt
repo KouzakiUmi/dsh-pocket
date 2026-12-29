@@ -186,15 +186,22 @@ internal fun AgentInventoryPage(
                     fun settingsActive() = visit.isActive && active() && part == InventoryPart.Settings &&
                         !keys && actions.ownsComposer(chat)
                     DshSettingsSection(title = s.agentSettingsTitle) {
-                        if (backend?.offerSignIn == true && routes?.signIn != null) DshSettingsRow(s.agentSettingsSignIn,
-                            Modifier.testTag("agent-inventory-login"),
-                            subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
-                            leading = { ChatGlyph(0xe0b9) }, onClick = { if (settingsActive()) routes.signIn.invoke() })
+                        var hasRow = false
+                        if (backend?.offerSignIn == true && routes?.signIn != null) {
+                            DshSettingsRow(s.agentSettingsSignIn,
+                                Modifier.testTag("agent-inventory-login"),
+                                subtitle = if (backend.signInMissing) s.agentSignInMissing else null,
+                                leading = { ChatGlyph(0xe0b9) }, onClick = { if (settingsActive()) routes.signIn.invoke() })
+                            hasRow = true
+                        }
                         if (route != null && routes?.channels != null) {
+                            if (hasRow) DshSettingsDivider()
                             DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
                                 subtitle = route, leading = { ChatGlyph(0xe0b4) },
                                 onClick = { if (settingsActive()) routes.channels.invoke() })
+                            hasRow = true
                         } else if (routes != null && backend != null && backend.id in agentKeyBackends && keyPage != null) {
+                            if (hasRow) DshSettingsDivider()
                             val pi = backend.id == "acp:pi"
                             DshSettingsRow(if (pi) s.agentProvidersCustom else s.agentSettingsApi,
                                 Modifier.testTag("agent-settings-keys"), leading = { ChatGlyph(0xe0b4) },
@@ -204,12 +211,19 @@ internal fun AgentInventoryPage(
                                     "claude" -> s.agentApiKeyClaudeHint
                                     else -> s.agentApiKeyCodexHint
                                 }, onClick = { if (settingsActive()) keys = true })
+                            hasRow = true
                         }
-                        if (routes?.settings != null) DshSettingsRow(s.agentSettingsTitle,
-                            Modifier.testTag("agent-inventory-settings"), subtitle = s.agentSettingsEntryHint,
-                            leading = { ChatGlyph(0xe03c) }, onClick = { if (settingsActive()) routes.settings.invoke() })
+                        if (routes?.settings != null) {
+                            if (hasRow) DshSettingsDivider()
+                            DshSettingsRow(s.agentSettingsTitle,
+                                Modifier.testTag("agent-inventory-settings"), subtitle = s.agentSettingsEntryHint,
+                                leading = { ChatGlyph(0xe03c) }, onClick = { if (settingsActive()) routes.settings.invoke() })
+                            hasRow = true
+                        }
+                        if (hasRow) DshSettingsDivider()
                         DshSettingsRow(s.commonVersion, value = backend?.version ?: "—")
                         if (backend?.id?.startsWith("acp:custom-") == true && actions.onCustom != null) {
+                            DshSettingsDivider()
                             DshSettingsRow(s.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
                                 subtitle = s.agentCustomEntryHint, onClick = { if (settingsActive()) actions.onCustom.invoke() })
                         }
@@ -224,11 +238,13 @@ internal fun AgentInventoryPage(
                         DshSettingsRow(s.agentInventoryMcp, subtitle = s.agentInventoryMcpClientOnly.takeIf { acp },
                             value = count(inventory.servers.size), leading = { ChatGlyph(0xe0a1) },
                             onClick = { if (active()) part = InventoryPart.Mcp })
+                        DshSettingsDivider()
                         DshSettingsRow(s.agentInventorySkills, Modifier.testTag("agent-inventory-skills"),
                             subtitle = s.agentInventoryCliManaged.takeIf { acp && inventory.skills.isEmpty() && inventory.subagents.isEmpty() },
                             leading = { ChatGlyph(0xe0a2) },
                             value = count(inventory.skills.size + inventory.subagents.size),
                             onClick = { if (active()) part = InventoryPart.Skills })
+                        DshSettingsDivider()
                         DshSettingsRow(s.agentInventoryInstructions, subtitle = s.agentInventoryCliManaged.takeIf { acp && inventory.files.isEmpty() },
                             value = count(inventory.files.count { it.exists }), leading = { ChatGlyph(0xe04c) },
                             onClick = { if (active()) part = InventoryPart.Instructions })
@@ -238,6 +254,7 @@ internal fun AgentInventoryPage(
                     DshSettingsSection(footer = note) {
                         if (inventory.servers.isEmpty()) DshSettingsRow(if (acp) s.agentInventoryMcpClientOnly else s.agentInventoryNoMcp)
                         inventory.servers.forEachIndexed { index, row ->
+                            if (index > 0) DshSettingsDivider()
                             val writable = inventory.canManage(chat, row, true) || inventory.canManage(chat, row, false)
                             DshSettingsRow(row.name, Modifier.testTag("agent-mcp-$index"),
                                 subtitle = row.detail(s, acp), leading = { ChatGlyph(0xe0a1) },
@@ -255,12 +272,14 @@ internal fun AgentInventoryPage(
                             OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth()
                                 .padding(horizontal = DshSettingsMetrics.inset).testTag("agent-inventory-search"),
                                 singleLine = true, shape = DshThemeTokens.style.cardShape(),
-                                placeholder = { Text(s.botsGlyphSearch) },
+                                placeholder = { Text(s.catalogSearch) },
                                 trailingIcon = if (search.isEmpty()) null else ({
                                     IconButton({ search = "" }) { Icon(DshIcons.Close, s.commonClear) }
                                 }))
                         }
-                        if (skills.isEmpty() && agents.isEmpty()) item { DshSettingsRow(s.commonNoResults) }
+                        if (skills.isEmpty() && agents.isEmpty()) item {
+                            DshSettingsSection(Modifier.padding(top = 12.dp)) { DshSettingsRow(s.commonNoResults) }
+                        }
                         fun resources(id: String, name: String, glyph: Int, rows: List<AgentResource>) {
                             val key = if (query.isEmpty()) id else "$id-search"
                             val open = !(folded[key] ?: (query.isEmpty() && rows.size > 8))
@@ -277,6 +296,7 @@ internal fun AgentInventoryPage(
                     DshSettingsSection(footer = note) {
                         if (inventory.files.isEmpty()) DshSettingsRow(if (acp) s.agentInventoryCliManaged else s.agentInventoryNoInstructions)
                         inventory.files.forEachIndexed { index, row ->
+                            if (index > 0) DshSettingsDivider()
                             DshSettingsRow(row.name, Modifier.testTag("agent-instruction-$index"),
                                 subtitle = row.detail(s), leading = { ChatGlyph(0xe04c) },
                                 enabled = canEdit && inventory.canEdit(chat, row), onClick = {

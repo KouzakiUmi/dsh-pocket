@@ -128,24 +128,29 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
         }
         if (actions.onChannels != null || showProviders || (fresh && actions.onCustom != null)) {
             stickyHeader("manage") { GroupHeading(strings.agentsManage, null, "agent-list-manage") }
-            actions.onProviders?.let { open ->
-                item("dsh") {
-                    DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
-                        subtitle = strings.agentBackendDshSubtitle, leading = { AgentMark("dsh", strings.agentBackendDsh, 26) },
-                        onClick = open)
+            item("manage-section") {
+                DshSettingsSection(Modifier.padding(top = 6.dp, bottom = 4.dp)) {
+                    var hasRow = false
+                    actions.onProviders?.let { open ->
+                        DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
+                            subtitle = strings.agentBackendDshSubtitle, leading = { AgentMark("dsh", strings.agentBackendDsh, 26) },
+                            onClick = open)
+                        hasRow = true
+                    }
+                    actions.onChannels?.let { open ->
+                        if (hasRow) DshSettingsDivider()
+                        val entry = actions.channelEntry
+                        if (entry != null) entry(open)
+                        else DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
+                            leading = { ChatGlyph(0xe0a4) }, onClick = open)
+                        hasRow = true
+                    }
+                    if (fresh && actions.onCustom != null) {
+                        if (hasRow) DshSettingsDivider()
+                        DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
+                            leading = { ChatGlyph(0xe0c4) }, onClick = actions.onCustom)
+                    }
                 }
-            }
-            actions.onChannels?.let { open ->
-                item("channels") {
-                    val entry = actions.channelEntry
-                    if (entry != null) entry(open)
-                    else DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("agents-channels"),
-                        leading = { ChatGlyph(0xe0a4) }, onClick = open)
-                }
-            }
-            if (fresh && actions.onCustom != null) item("custom") {
-                DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
-                    leading = { ChatGlyph(0xe0c4) }, onClick = actions.onCustom)
             }
         }
         if (missing.isNotEmpty()) {
@@ -175,7 +180,8 @@ private fun GroupHeading(
     toggle: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().background(scheme.surface).testTag(tag).semantics { heading() }
+    val surfaces = DshThemeTokens.surfaces
+    Row(Modifier.fillMaxWidth().background(surfaces.chrome.effectiveFill(surfaces.blurEnabled)).testTag(tag).semantics { heading() }
         .then(if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClick = toggle))
         .heightIn(min = if (action == null) 36.dp else 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

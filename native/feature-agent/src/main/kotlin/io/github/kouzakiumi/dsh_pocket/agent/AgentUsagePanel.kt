@@ -155,7 +155,11 @@ internal fun AgentUsagePanel(
 
 @Composable
 private fun UsageMeter(fraction: Double, label: String) {
-    val color = if (fraction >= 0.8) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.primary
+    val color = when {
+        fraction > 0.85 -> DshThemeTokens.colors.danger
+        fraction >= 0.6 -> DshThemeTokens.colors.warning
+        else -> MaterialTheme.colorScheme.primary
+    }
     Text("${agentPercent(fraction)} · $label", style = MaterialTheme.typography.bodyMedium)
     LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth(), color = color)
 }

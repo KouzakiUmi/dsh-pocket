@@ -2,7 +2,6 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,12 +17,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
@@ -188,9 +192,11 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                 snapshot.targets.forEach { (id, target) ->
                     if ((backend == null || backend == id) && (id in row.fits || target.uses(id, row))) {
                         val active = target.active?.let { selectedId -> snapshot.rows.find { it.id == selectedId } }
+                        val used = target.uses(id, row)
                         DshSettingsDivider()
                         DshSettingsRow(
                             target.label,
+                            modifier = Modifier.semantics { toggleableState = ToggleableState(used) },
                             subtitle = when {
                                 target.many -> strings.modelChannelsManyHint
                                 active != null -> strings.modelChannelsRunsOn(active.name)
@@ -199,7 +205,8 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                                 else -> strings.channelOauthUnknown
                             },
                             enabled = !busy,
-                            trailing = { Switch(checked = target.uses(id, row), onCheckedChange = null) },
+                            role = Role.Switch,
+                            trailing = { DshSwitch(checked = used, onCheckedChange = null, mergeWithRowSemantics = true) },
                             onClick = { assignment = row to id },
                         )
                     }

@@ -90,7 +90,9 @@ class AgentCustomPageTest {
         rule.runOnIdle { theme = ThemePack.TERMINAL_NOIR }
         rule.onNodeWithTag("agent-custom-word-4").assertTextEquals("two words")
         rule.onNodeWithTag("agent-custom-save").performClick()
-        rule.onNodeWithTag("agent-custom-row-$id").performClick()
+        rule.onNodeWithTag("agent-custom-row-$id")
+            .assertTextContains("traecli acp serve", substring = true)
+            .performClick()
         rule.onNodeWithTag("agent-custom-delete").performClick()
         rule.onNodeWithText(s.commonCancel).performClick()
         rule.runOnIdle { assertEquals(0, host.requests.count { it.first == "custom-agent-remove" }) }

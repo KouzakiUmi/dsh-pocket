@@ -83,7 +83,7 @@ private fun ChildFollowScreen(
         onBack()
     }
     BackHandler(onBack = ::leave)
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("agent-team-conversation")) {
+    Column(Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding().imePadding().testTag("agent-team-conversation")) {
         val view = page.takeIf { owner() }
         val ready = connection == ChildConnection.Ready
         ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name,

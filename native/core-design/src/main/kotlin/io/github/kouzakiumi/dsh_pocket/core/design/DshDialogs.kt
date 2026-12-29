@@ -80,6 +80,9 @@ fun DshConfirmDialog(
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
     icon: (@Composable () -> Unit)? = null,
+    confirmModifier: Modifier = Modifier,
+    dismissModifier: Modifier = Modifier,
+    confirmEnabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
@@ -104,6 +107,8 @@ fun DshConfirmDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                modifier = confirmModifier,
+                enabled = confirmEnabled,
                 shape = DshShapeTokens.radiusMd,
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(
@@ -118,7 +123,7 @@ fun DshConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = dismissModifier) {
                 Text(text = dismissLabel)
             }
         },

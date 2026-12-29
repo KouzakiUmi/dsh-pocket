@@ -98,10 +98,12 @@ import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
@@ -706,7 +708,19 @@ private fun HostDestinations(
             }
             val hidden = disabled
             if (terminal.showing) terminal.Screen(strings)
-            else if (hidden == null) LinearProgressIndicator() else {
+            else if (hidden == null) Box(Modifier.fillMaxSize().dshBackdrop().safeDrawingPadding()) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+                val packBackground = !wallpaper && hasThemeBackdrop()
+                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
+                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
+                }
+                CompositionLocalProvider(
+                    LocalDshSurfaces provides if (wallpaper) DshThemeTokens.surfaces.copy(hasWallpaper = true) else DshThemeTokens.surfaces,
+                    LocalChatPreferences provides options.chat.copy(
+                        wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                    ),
+                ) {
                 val member = remember(entry) { model.memberChat(carrier) }
                 val overHive = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<RoomsRoute>() == true }
                 val privateVisit = remember(entry) { hivePrivate.visitId.takeIf { overHive } }
@@ -716,9 +730,24 @@ private fun HostDestinations(
                 }
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
+                val hostLabel = when (model.hostKind) {
+                    "computer" -> strings.remotePairComputer
+                    "relay" -> strings.remotePathRelay
+                    "ssh" -> "SSH"
+                    else -> strings.commonThisPhone
+                }
+                val quickDestinations = if (overHive) emptyList() else quick.items.filter { item ->
+                    when (item) {
+                        QuickPanelDestination.Features -> !model.agentOnly && !useWeb
+                        QuickPanelDestination.Plugins -> !model.agentOnly && model.pluginEntryGrant != null
+                        QuickPanelDestination.Web, QuickPanelDestination.Engine -> !model.agentOnly
+                        else -> true
+                    }
+                }
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                     modeDefaults = agentDefaults.takeUnless { overHive },
+                    hostLabel = hostLabel,
                     initialRoomSession = member?.takeIf { overHive }?.let {
                         io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
                             it.key.substringAfter('/'), it.title.orEmpty(), it.cwd)
@@ -765,7 +794,9 @@ private fun HostDestinations(
                     onLoginTerminal = terminal.loginAction,
                     onChannels = { if (current()) nav.navigate(ChannelSettingsPage) },
                     channelEntry = { channel, open ->
-                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelEntry(channel, strings, open)
+                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelEntry(
+                            channel, strings, open, inSection = false, leading = { ChatGlyph(0xe0a4) },
+                        )
                     },
                     onProviders = if (model.agentOnly || model.safeMode) null else ({
                         if (current()) nav.navigate(ProviderSettingsPage)
@@ -776,7 +807,7 @@ private fun HostDestinations(
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
                     },
                     quickPanelEnabled = quick.canOpen(true),
-                    quickLinks = if (overHive) emptyList() else quick.items.map { item ->
+                    quickLinks = quickDestinations.map { item ->
                         AgentQuickLink(item.id, item.label(strings), item.icon) {
                             if (current()) when (item) {
                                 QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)
@@ -810,6 +841,7 @@ private fun HostDestinations(
                     shareReply = agentExtras.shareReply,
                     replyReader = agentExtras.replyReader)
                 terminal.Notice(strings)
+                }
             }
         }
         composable<PluginSettingsPage> { entry ->
@@ -975,14 +1007,16 @@ private fun HostDestinations(
             if (selected != null && selected.id == route.rootId && model.owns(carrier)) {
                 val frame by selected.session.state.collectAsStateWithLifecycle()
                 val nodes = io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, model.hostSessions)
-                fun popToRoot() {
+                val fromTeam = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<TeamRoute>() == true }
+                fun leaveSubagent() {
                     if (nav.currentBackStackEntry !== entry) return
-                    if (!nav.popBackStack<ChatListRoute>(inclusive = false)) back()
+                    if (fromTeam) back()
+                    else if (!nav.popBackStack<ChatListRoute>(inclusive = false)) back()
                 }
                 io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
                     carrier, nodes, frame, route.subagentAddress(), strings,
                     current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
-                    drafts = model.childDrafts, back = ::popToRoot)
+                    drafts = model.childDrafts, back = ::leaveSubagent)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<ArtifactsRoute> { entry ->
@@ -1369,17 +1403,35 @@ private fun AgentOnlyHome(
     }
     DshSettingsScaffold(title = strings.computerSectionTitle, modifier = Modifier.testTag("agent-only")) {
         item {
+            DshSettingsSection(footer = strings.computerNoDshTitle) {
+                DshSettingsRow(strings.desktopAgents, Modifier.testTag("open-agents"),
+                    leading = { ChatGlyph(0xe0a3) }, onClick = { openDestination(AgentRoutePage) })
+                DshSettingsDivider()
+                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"),
+                    leading = { ChatGlyph(0xe09c) }, onClick = { openDestination(RoomsRoute()) })
+            }
+        }
+        item {
+            DshSettingsSection(title = strings.agentsManage) {
+                DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("open-channels"),
+                    leading = { ChatGlyph(0xe0a4) }, onClick = { openDestination(ChannelSettingsPage) })
+                DshSettingsDivider()
+                DshSettingsRow(strings.agentSettingsTitle, Modifier.testTag("open-agent-settings"),
+                    leading = { ChatGlyph(0xe03c) }, onClick = { openDestination(AgentSettingsPage) })
+            }
+        }
+        item {
             DshSettingsSection {
-                DshSettingsRow(strings.computerNoDshTitle)
-                DshSettingsRow(strings.desktopAgents, Modifier.testTag("open-agents"), onClick = { openDestination(AgentRoutePage) })
-                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"), onClick = { openDestination(RoomsRoute()) })
-                DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("open-channels"), onClick = { openDestination(ChannelSettingsPage) })
-                DshSettingsRow(strings.agentSettingsTitle, Modifier.testTag("open-agent-settings"), onClick = { openDestination(AgentSettingsPage) })
-                DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"), onClick = { openDestination(RemoteHostsPage) })
-                DshSettingsRow(strings.commonSettings, onClick = onSettings)
-                DshSettingsRow(strings.commonClose, Modifier.testTag("disconnect"), onClick = {
-                    if (model.carrier === carrier) model.disconnect()
-                })
+                DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"),
+                    leading = { ChatGlyph(0xe07b) }, onClick = { openDestination(RemoteHostsPage) })
+                DshSettingsDivider()
+                DshSettingsRow(strings.commonSettings,
+                    leading = { ChatGlyph(0xe03c) }, onClick = onSettings)
+                DshSettingsDivider()
+                DshSettingsRow(strings.commonClose, Modifier.testTag("disconnect"),
+                    danger = true, onClick = {
+                        if (model.carrier === carrier) model.disconnect()
+                    })
             }
         }
     }
@@ -2503,7 +2555,9 @@ private fun EmbeddedAgentSurface(
     val extras = remember(model, dshCarrier, strings) { shellAgentCallbacks(model, dshCarrier, strings) }
     val hidden = disabled
     if (hidden == null) {
-        LinearProgressIndicator()
+        Box(Modifier.fillMaxSize().chatBackdrop().safeDrawingPadding()) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         return
     }
     val terminal = rememberAgentTerminal(model, dshCarrier, current)
@@ -2511,6 +2565,8 @@ private fun EmbeddedAgentSurface(
         terminal.Screen(strings)
         return
     }
+    val busySteer = if (!model.agentOnly && !model.safeMode && dshCarrier.allowsEndpoint("settings/describe"))
+        io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(dshCarrier, strings, current) else false
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
@@ -2525,11 +2581,32 @@ private fun EmbeddedAgentSurface(
             },
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
             agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
+            busySteer = busySteer,
+            hiveEntry = {
+                val watch = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
+                if (watch != null) {
+                    val snapshot by watch.view.collectAsStateWithLifecycle()
+                    io.github.kouzakiumi.dsh_pocket.hive.HiveEntryCard(snapshot, strings) {
+                        if (current()) openRoute(RoomsRoute())
+                    }
+                }
+            },
+            hive = { key ->
+                HiveHeaderButton(model, null, strings, agent = true, agentKey = key) { room ->
+                    if (current()) openRoute(RoomsRoute(room))
+                }
+            },
             checklist = { rows, running -> io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running) },
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
             current = current, local = model.managedLocal,
             onLoginTerminal = terminal.loginAction,
+            onChannels = { if (current()) openRoute(ChannelSettingsPage) },
+            channelEntry = { channel, open ->
+                io.github.kouzakiumi.dsh_pocket.settings.AgentChannelEntry(
+                    channel, strings, open, inSection = false, leading = { ChatGlyph(0xe0a4) },
+                )
+            },
             onBackendChannels = { if (current()) openRoute(AgentChannelsPage(it)) },
             channelPicker = hostChannelPicker(agentHost, strings, current),
             onBackendSettings = { row -> if (current()) openRoute(SelectedBackend(row, details = true)) },

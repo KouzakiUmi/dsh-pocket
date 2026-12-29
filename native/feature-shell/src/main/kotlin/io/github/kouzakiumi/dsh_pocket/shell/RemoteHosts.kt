@@ -479,7 +479,7 @@ internal fun ChatEngineSheet(
 ) {
     DshBottomSheet(dismiss, Modifier.testTag("chat-engine-sheet"), title = s.agentsPick,
         closeContentDescription = s.commonClose) {
-        DshSettingsSection(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+        DshSettingsSection(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             LiveAgentPicker(s, model, carrier, agent, { open(it) }, { open(AgentSettingsPage) })
         }
     }
@@ -503,8 +503,8 @@ private fun HostChooser(
     val maxHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .8f
     DshBottomSheet(back, Modifier.testTag("host-switcher"), title = s.remoteSwitchHost,
         closeContentDescription = s.commonClose) {
-        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DshSettingsSection {
                 DshSettingsRow(s.hiveTitle, Modifier.testTag("switcher-hive"), subtitle = overview?.entryStatus(s) ?: s.hiveSubtitle,
                     leading = { ChatGlyph(0xe09c) },

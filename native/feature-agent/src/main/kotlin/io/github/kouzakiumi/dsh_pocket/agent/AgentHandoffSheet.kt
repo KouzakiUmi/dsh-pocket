@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,8 +35,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHandoff
@@ -113,18 +118,23 @@ internal fun AgentHandoffSheet(
                 page.listFailed -> AgentReadError(strings.agentHandoffFailed, strings, actions.onRefresh)
                 targets.isEmpty() -> Text(strings.agentHandoffNone, Modifier.padding(DshSheetGutter))
                 else -> LazyColumn {
-                    item { Text(strings.agentHandoffIntro, Modifier.padding(DshSheetGutter)) }
-                    items(targets) { backend ->
-                        DshSettingsRow(
-                            backend.label, Modifier.testTag(AgentHandoffTags.target(backend.id)),
-                            leading = { AgentMark(backend.id, backend.label) },
-                            subtitle = if (backend.signInMissing) strings.agentBackendNeedsLogin else backend.version,
-                            onClick = {
-                                if (selection == null && eligible(backend.id)) {
-                                    selection = HandoffSelection(backend.id, backend.label)
-                                }
-                            },
-                        )
+                    item { Text(strings.agentHandoffIntro, Modifier.padding(horizontal = DshSheetGutter, vertical = 8.dp)) }
+                    item {
+                        DshSheetGroup {
+                            targets.forEachIndexed { index, backend ->
+                                if (index > 0) DshSettingsDivider()
+                                DshSettingsRow(
+                                    backend.label, Modifier.testTag(AgentHandoffTags.target(backend.id)),
+                                    leading = { AgentMark(backend.id, backend.label) },
+                                    subtitle = if (backend.signInMissing) strings.agentBackendNeedsLogin else backend.version,
+                                    onClick = {
+                                        if (selection == null && eligible(backend.id)) {
+                                            selection = HandoffSelection(backend.id, backend.label)
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -135,6 +145,9 @@ internal fun AgentHandoffSheet(
             var starting by remember { mutableStateOf(false) }
             fun active() = selection === target && eligible(target.id)
             val enabled = active()
+            BackHandler(enabled = !starting) {
+                if (!starting && selection === target) selection = null
+            }
             LaunchedEffect(attempt, enabled) {
                 if (!active() || text != null) return@LaunchedEffect
                 val facts = try {
@@ -159,11 +172,17 @@ internal fun AgentHandoffSheet(
                     preview == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     else -> {
                         Text(strings.agentHandoffPreview, style = MaterialTheme.typography.bodyMedium)
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                        Surface(
+                            shape = DshThemeTokens.style.cardShape(),
+                            color = DshThemeTokens.colors.codeWellBg,
+                            border = BorderStroke(DshThemeTokens.style.borderWidth, DshThemeTokens.colors.codeWellBorder),
+                        ) {
                             SelectionContainer {
-                                Text(preview, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()
-                                    .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.42f)
-                                    .verticalScroll(rememberScrollState()).padding(14.dp))
+                                Text(preview, style = MaterialTheme.typography.bodySmall,
+                                    color = DshThemeTokens.colors.codeWellFg,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.42f)
+                                        .verticalScroll(rememberScrollState()).padding(14.dp))
                             }
                         }
                     }

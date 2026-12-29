@@ -979,6 +979,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (folderId != null && source.view.folders.layout.folders.none { it.id == folderId }) return
         source.view.pendingFolder = folderId
         source.view.state.cancelRestore()
+        source.view.engine.select(null)
         requestedSession = null
         if (expected == null) return
         source.firstSend?.cancel()
@@ -1379,8 +1380,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(id: String) {
-        if (directoryHost == null) return
+        val source = directoryHost ?: return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
+        source.view.engine.select(null)
         if (selection?.id != id) {
             host?.firstSend?.cancel()
             select(id)
