@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelSelectionResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
@@ -32,6 +33,46 @@ class ChatModelCatalogTest {
             writes++
             beforeWrite()
             return ModelSelectionResult(ModelSelection(provider, model, reasoningEffort))
+        }
+    }
+
+    @Test(timeout = 10_000) fun emptyAndPartialRetriesJoinOneReadWithoutWritingOrDroppingSearch() = runBlocking {
+        val empty = rows("Empty").copy(groups = emptyList(), routableProviders = emptyList())
+        val partial = rows("Available").copy(failures = listOf(ModelProviderFailure("slow", "Slow", "timeout")))
+        val all = rows("All")
+        val reply = CompletableDeferred<ModelCatalog>()
+        var reads = 0
+        val catalogs = ChatModelCatalog(this) {
+            when (++reads) {
+                1 -> empty
+                2 -> partial
+                else -> reply.await()
+            }
+        }
+        val session = Session("one")
+        val sheet = ChatModelSheetController(session, this, catalogs)
+        try {
+            sheet.load()
+            sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == empty }
+            assertEquals(0, session.reads)
+            sheet.load()
+            sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == partial }
+            assertEquals(1, session.reads)
+            sheet.updateQuery("one")
+            sheet.load()
+            yield()
+            sheet.load()
+            sheet.select(choice) { fail() }
+            yield()
+            assertEquals(3, reads)
+            assertEquals(partial, catalogs.state.value.catalog)
+            reply.complete(all)
+            sheet.state.first { (it.phase as? ChatModelPhase.Ready)?.catalog == all }
+            assertEquals("one", sheet.state.value.query)
+            assertEquals(0, session.writes)
+            assertEquals(all, catalogs.state.value.catalog)
+        } finally {
+            sheet.cancel()
         }
     }
 

@@ -111,6 +111,67 @@ class ChatModelSheetTest {
         ),
     )
 
+    @Test fun provisionalHighlightDoesNotPreventAnExplicitSelectionAndProjectionRetryDoesNotWrite() {
+        var status by mutableStateOf(ChatModelPhase.Projection.Pending)
+        val writes = mutableListOf<ModelSelection>()
+        var retries = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatModelSheetContent(
+                    state = ChatModelSheetState(phase = ChatModelPhase.Ready(catalog.copy(failures = emptyList()), null, status)),
+                    strings = en, onQueryChange = {}, onRetryLoad = { error("catalog already loaded") },
+                    onRetryProjection = { retries++ }, onSelect = { writes += it }, onRetrySelect = {},
+                    onDismissActionError = {}, onReselect = { error("not yet confirmed") },
+                )
+            }
+        }
+        val card = rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash"))
+        card.assertIsSelected()
+        rule.runOnIdle { assertEquals(0, writes.size) }
+        card.performClick()
+        rule.runOnIdle { status = ChatModelPhase.Projection.Failed }
+        card.assertIsNotSelected()
+        rule.onNodeWithTag(ChatModelSheetTags.Refresh).performClick()
+        rule.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(listOf(catalog.defaultSelection), writes)
+        }
+    }
+
+    @Test fun refreshIsAvailableForEmptyOrPartialCatalogsAndNeverEchoesServerDetails() {
+        var shown by mutableStateOf(catalog.copy(groups = emptyList(), failures = emptyList()))
+        var loading by mutableStateOf(false)
+        var requests = 0
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                ChatModelSheetContent(
+                    state = ChatModelSheetState(phase = ChatModelPhase.Ready(shown, null)),
+                    strings = en, onQueryChange = {}, onRetryLoad = { requests++; loading = true },
+                    onSelect = { error("unexpected write") }, onRetrySelect = {}, onDismissActionError = {},
+                    readOnly = loading, refreshing = loading,
+                )
+            }
+        }
+        val refresh = rule.onNodeWithTag(ChatModelSheetTags.Refresh)
+        val card = rule.onNodeWithTag(ChatModelSheetTags.modelRow("deepseek-official", "deepseek-flash"))
+        refresh.assertIsDisplayed().performClick()
+        refresh.assertIsNotEnabled()
+        rule.runOnIdle { shown = catalog.copy(groups = emptyList()); loading = false }
+        rule.onNodeWithText("Pi AI", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Missing key", substring = true).assertDoesNotExist()
+        refresh.performClick()
+        rule.runOnIdle { shown = catalog; loading = false }
+        card.assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithText("Missing key", substring = true).assertDoesNotExist()
+        refresh.performClick()
+        card.assertIsNotEnabled()
+        refresh.assertIsNotEnabled()
+        rule.runOnIdle { shown = catalog.copy(failures = emptyList()); loading = false }
+        refresh.assertDoesNotExist()
+        card.assertIsEnabled()
+        rule.runOnIdle { assertEquals(3, requests) }
+    }
+
     @Test fun emptyCatalogUsesSetupOnlyForAnExplicitlyMissingKeyAndNeverForAFailedProvider() {
         val opened = mutableListOf<ProviderEntry>()
         var reads = 0

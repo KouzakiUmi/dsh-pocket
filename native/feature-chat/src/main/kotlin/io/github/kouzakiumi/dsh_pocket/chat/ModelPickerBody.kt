@@ -49,6 +49,7 @@ val LocalChatModelOptions = staticCompositionLocalOf<ChatModelOptions?> { null }
 internal fun ModelPickerBody(
     groups: List<ProviderGroup>,
     current: ModelSelection?,
+    canReselect: Boolean,
     selecting: ModelSelection?,
     query: String,
     strings: L10n,
@@ -80,7 +81,7 @@ internal fun ModelPickerBody(
     val pickCard by rememberUpdatedState<(ModelInfo) -> Unit> { model ->
         if (enabled && visible.any { it.model === model }) {
             interruptClose()
-            if (isSameModel(current, model)) onReselect()
+            if (canReselect && isSameModel(current, model)) onReselect()
             else onSelect(ModelSelection(model.provider, model.id, defaultEffortForModel(model, current)))
         }
     }

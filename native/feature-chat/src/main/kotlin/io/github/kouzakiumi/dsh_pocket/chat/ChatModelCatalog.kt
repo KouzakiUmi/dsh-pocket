@@ -29,6 +29,11 @@ class ChatModelCatalog(
         if (job == null) refresh()
     }
 
+    /** A second tap joins the in-flight read. Reconnect and settings events still supersede it. */
+    internal fun retry() {
+        if (!result.value.loading) refresh()
+    }
+
     fun accepts(snapshot: Snapshot) = !retired && snapshot === result.value &&
         !snapshot.loading && snapshot.catalog != null && current()
 

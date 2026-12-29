@@ -43,6 +43,7 @@ object ChatModelSheetTags {
     const val Loading = "chat-model-loading"
     const val LoadError = "chat-model-load-error"
     const val Retry = "chat-model-retry"
+    const val Refresh = "chat-model-refresh"
     const val Empty = "chat-model-empty"
     const val ActionError = "chat-model-action-error"
     const val ActionRetry = "chat-model-action-retry"
@@ -115,12 +116,13 @@ fun ChatModelSheet(
     onDismiss: () -> Unit,
     onSelected: (ModelSelection) -> Unit,
     modifier: Modifier = Modifier,
+    initialSelection: ModelSelection? = null,
 ) {
     val scope = rememberCoroutineScope()
     val catalogs = LocalChatModelCatalog.current
     val snapshot = catalogs?.state?.collectAsState()?.value
     val controller = remember(actions, scope, catalogs) {
-        ChatModelSheetController(actions.modelGateway(), scope, catalogs)
+        ChatModelSheetController(actions.modelGateway(), scope, catalogs, initialSelection)
     }
     val state by controller.state.collectAsState()
     val currentOnSelected by rememberUpdatedState(onSelected)
@@ -149,7 +151,9 @@ fun ChatModelSheet(
             strings = strings,
             onQueryChange = controller::updateQuery,
             onRetryLoad = controller::load,
+            onRetryProjection = controller::retryProjection,
             readOnly = snapshot?.loading == true,
+            refreshing = snapshot?.loading == true,
             sessionId = actions.sessionId,
             onReselect = dismissal::close,
             interruptClose = dismissal::interrupt,
@@ -214,8 +218,9 @@ fun NewChatModelSheet(
     ) {
         ChatModelSheetContent(
             if (submitted) state.copy(actionError = saveError) else state,
-            strings, { query = it }, catalogs::refresh,
+            strings, { query = it }, catalogs::retry,
             readOnly = readOnly || shown.loading,
+            refreshing = shown.loading,
             useCatalogDefault = autoDismiss,
             onSelect = {
                 if (!readOnly && catalogs.accepts(shown)) {
@@ -264,7 +269,7 @@ private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: Lis
         if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         else if (access == null) {
             Text(strings.viewModelNone, style = MaterialTheme.typography.titleMedium)
-            if (failures.isEmpty()) Text(strings.viewModelKeyHint) else failures.forEach { ProviderFailureRow(it) }
+            if (failures.isEmpty()) Text(strings.viewModelKeyHint)
             Button({ setup.open(ProviderEntry.List) }, Modifier.testTag("chat-model-manage")) {
                 Text(strings.viewModelManageProviders)
             }
@@ -297,6 +302,8 @@ internal fun ChatModelSheetContent(
     interruptClose: () -> Unit = {},
     readOnly: Boolean = false,
     useCatalogDefault: Boolean = true,
+    refreshing: Boolean = false,
+    onRetryProjection: () -> Unit = onRetryLoad,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -386,19 +393,51 @@ internal fun ChatModelSheetContent(
             is ChatModelPhase.Ready -> {
                 val groups = remember(phase.catalog.groups) { pickerGroups(phase.catalog.groups) }
                 val setup = LocalChatModelSetup.current
+                if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                val projectionFailed = phase.projection == ChatModelPhase.Projection.Failed
+                val providerFailed = phase.catalog.failures.isNotEmpty()
+                if (providerFailed || projectionFailed) {
+                    // The host error may contain a private endpoint or an upstream response.
+                    val names = phase.catalog.failures.joinToString(limit = 2, truncated = "…") {
+                        it.name.ifBlank { it.provider }
+                    }
+                    ModelBanner(
+                        message = listOfNotNull(
+                            "${strings.engineProviderReadFailed} · $names".takeIf { providerFailed },
+                            strings.sessionModelUnknown.takeIf { projectionFailed },
+                        ).joinToString("\n"),
+                        containerColor = dshColors.warningContainer,
+                        contentColor = dshColors.onWarningContainer,
+                        iconTint = dshColors.warning,
+                        actionLabel = strings.pluginsRefresh,
+                        actionTag = ChatModelSheetTags.Refresh,
+                        actionEnabled = !busy,
+                        onAction = if (providerFailed) onRetryLoad else onRetryProjection,
+                        modifier = Modifier.padding(horizontal = DshSheetGutter, vertical = DshSpace.xs)
+                            .then(if (groups.isEmpty()) Modifier.testTag(ChatModelSheetTags.ProviderFailure) else Modifier),
+                    )
+                }
                 if (groups.isEmpty()) {
+                    if (phase.catalog.failures.isEmpty()) {
+                        TextButton(onRetryLoad, Modifier.align(Alignment.CenterHorizontally)
+                            .testTag(ChatModelSheetTags.Refresh), enabled = !busy) {
+                            Text(strings.pluginsRefresh)
+                        }
+                    }
+                    if (refreshing) return@Column
                     if (setup != null) EmptyModelPicker(setup, strings, phase.catalog.failures)
                     else Column(Modifier.fillMaxWidth().padding(DshSheetGutter).testTag(ChatModelSheetTags.Empty),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(strings.viewModelNone)
-                        phase.catalog.failures.forEach { ProviderFailureRow(it) }
                     }
                     return@Column
                 }
                 ModelPickerBody(
                     groups = groups,
                     // A Bot with no model must still be able to save the host default explicitly.
-                    current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf { useCatalogDefault },
+                    current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf { useCatalogDefault && !projectionFailed },
+                    // A provisional highlight must not make tapping the actual target a no-op.
+                    canReselect = phase.currentSelection != null || phase.projection == ChatModelPhase.Projection.Read,
                     selecting = state.selecting,
                     query = state.query,
                     strings = strings,
@@ -413,24 +452,6 @@ internal fun ChatModelSheetContent(
             }
         }
     }
-}
-
-@Composable
-private fun ProviderFailureRow(failure: ModelProviderFailure) {
-    val dshColors = DshThemeTokens.colors
-    ModelBanner(
-        message = buildString {
-            append(failure.name.ifBlank { failure.provider })
-            if (failure.message.isNotBlank()) {
-                append(" · ")
-                append(failure.message)
-            }
-        },
-        containerColor = dshColors.warningContainer,
-        contentColor = dshColors.onWarningContainer,
-        iconTint = dshColors.warning,
-        modifier = Modifier.testTag(ChatModelSheetTags.ProviderFailure),
-    )
 }
 
 @Composable
