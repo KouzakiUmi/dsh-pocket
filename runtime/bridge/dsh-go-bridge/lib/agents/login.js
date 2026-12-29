@@ -716,6 +716,8 @@ export class AgentLogin {
       }
       job.checking = this.#logout(job, command);
       const result = await job.checking;
+      // The old account is gone even if the replacement login is cancelled.
+      if (result.code === 0) this.#onComplete?.(backend);
       if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
       if (job.cancelled) { job.state = 'cancelled'; return view(job); }
       if (result.code !== 0) {
@@ -943,9 +945,9 @@ export class AgentLogin {
     if (!provider) throw new AgentError('bad-request', 'provider is required');
     if (action === 'logout') {
       const line = await this.#piRun(entry, ['logout', provider]);
+      if (line.done) this.#onComplete?.('acp:pi');
       this.#piList = await this.#piListing(entry);
       if (!line.done) throw new AgentError('auth-command-failed', cleanAgentDiagnostic(String(line.error ?? 'pi did not sign out')));
-      this.#onComplete?.('acp:pi');
       return piView(this.#piList);
     }
     if (unfinished(this.#jobs.get('acp:pi'))) throw new AgentError('auth-busy', 'acp:pi is already signing in');
@@ -1054,8 +1056,8 @@ export class AgentLogin {
         }
         delete job.secrets;
         if (job.state === 'done') {
-          this.#piList = await this.#piListing(entry);
           this.#onComplete?.('acp:pi');
+          this.#piList = await this.#piListing(entry);
         }
         resolve();
       });

@@ -628,6 +628,35 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       [['logout', null], ['login', '--device-auth']]);
   });
 
+  test(`${name}: replacement login retires catalog reads at logout and again on successful sign-in`, async t => {
+    const previous = Promise.withResolvers(), waiting = Promise.withResolvers();
+    const pending = [previous, waiting];
+    const load = async () => ({
+      claudeBackend: { id: 'claude' }, ACP_PRESETS: [],
+      codexBackend: { id: 'codex', catalog: { list: () => pending.shift()?.promise ?? Promise.resolve([]) } },
+    });
+    const { root, login: hub, auth, finish } = fixture(t, { impl, load });
+    writeFileSync(join(root, 'signed-in'), 'existing account');
+    try {
+      const old = hub.sessions('codex');
+      await until(() => pending.length, n => n === 1);
+      const { loginId } = await auth({ backend: 'codex', action: 'login', force: true });
+      await until(() => auth({ backend: 'codex', action: 'status', loginId }), value => value.state === 'waiting');
+      previous.resolve([{ id: 'previous' }]);
+      await assert.rejects(old, { code: 'catalog-stale' });
+      const during = hub.sessions('codex');
+      await until(() => pending.length, n => n === 0);
+      finish();
+      await until(() => auth({ backend: 'codex', action: 'status', loginId }), value => value.state === 'completed');
+      waiting.resolve([{ id: 'signed-out' }]);
+      await assert.rejects(during, { code: 'catalog-stale' });
+      assert.deepEqual(await hub.sessions('codex'), []);
+    } finally {
+      previous.resolve([]);
+      waiting.resolve([]);
+    }
+  });
+
   test(`${name}: a forced login checks for an available command before changing credentials`, async t => {
     const { root, auth, calls } = fixture(t, { impl });
     writeFileSync(join(root, 'signed-in'), 'existing account');

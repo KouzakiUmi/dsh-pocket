@@ -191,7 +191,7 @@ export function serve(connection, hub) {
     async close(message) {
       const key = str(message.key, 1024) ?? '';
       attaching.delete(key);
-      attached.delete(key);
+      // The terminal releases this attachment. A refused close keeps it live.
       await hub.close(key);
       return {};
     },
