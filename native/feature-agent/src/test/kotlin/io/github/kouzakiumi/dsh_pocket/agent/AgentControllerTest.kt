@@ -1152,6 +1152,43 @@ class AgentControllerTest {
         assertEquals(0, ops("mode"))
     }
 
+    @Test fun aWithdrawnRefusedOrOverruledPairNeverAppliesItsEffortToTheWrongModel() {
+        val id = "acp:devin"
+        val caps = """{"models":{"current":"base","options":[{"id":"base"},{"id":"pair"}]},
+            "effort":{"current":"low","levels":[{"id":"high"}]}}"""
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"pair","effort":"high"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val missing = AgentNotice.ConfigUnconfirmed(id, AgentSetting.MODEL)
+        open(id)
+        assertEquals(missing, controller.state.value.notice)
+        assertEquals(0, ops("model"))
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        replies["model"] = { """{"kind":"refused"}""" }
+        controller.startNew(id)
+        assertEquals(AgentNotice.ModelRefused, controller.state.value.notice)
+        replies["model"] = { """{"kind":"switched"}""" }
+        replies["capabilities"] = { caps }
+        controller.startNew(id)
+        assertEquals("base", chat.capabilities.model)
+        assertEquals(missing, controller.state.value.notice)
+        assertEquals(0, ops("effort"))
+        replies["capabilities"] = { caps.replaceFirst("base", "pair").replace("low", "high") }
+        controller.startNew(id)
+        assertEquals("pair", chat.capabilities.model)
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun agyUsesOnlyRoleEffortsForOrchestratorEvenWithAnOldStandalonePreference() {
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"gemini-pro-orchestrator","effort":"low"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val caps = """{"models":{"current":"gemini-pro-orchestrator"},"effort":{"levels":[{"id":"low"}]}}"""
+        replies["open"] = { attachment("acp:agy").replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        controller.startNew("acp:agy")
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("effort"))
+    }
+
     @Test fun changingTheTargetDuringAReadCannotSaveOrOpenOnThePreviousHost() {
         var current = true
         var retireOnRead = false
