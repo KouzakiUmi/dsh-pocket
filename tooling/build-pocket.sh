@@ -67,7 +67,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
     # The archive paths are environment variables, not declared Gradle inputs.
     # Rerun only this test task and reject JUnit assumptions for required cases.
     bash native/gradlew -p app/android :app:testArm64DebugUnitTest --rerun \
-      --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
+      --tests '*RuntimeInstallerRecoveryTest' --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProfilePatchMigrationTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DirectLaunchTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeLaunchRouteTest' \

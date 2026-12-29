@@ -517,7 +517,7 @@ jobs:
             --tests '*LaunchStartTest' --tests '*LauncherIconsTest' --tests '*InitialProbeGateTest' --tests '*SafePolicyTest' \
             --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
             --tests '*InstallAlertTest' --tests '*Issue75HeapOomTest' \
-            --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
+            --tests '*RuntimeInstallerRecoveryTest' --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
             --tests '*LegacyDownloadsTest' --tests '*WebFilePolicyTest' --tests '*SelectedFileBudgetTest' \
             --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
             --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' --tests '*VoiceCallServiceStateTest' --tests '*SpeechCaptionReaderTest' \
