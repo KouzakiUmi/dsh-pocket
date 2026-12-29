@@ -282,4 +282,52 @@ class PluginControlsComposeTest {
         compose.onNodeWithText("Refresh").assertDoesNotExist()
         compose.onNodeWithText("Step Plan").assertHasNoClickAction()
     }
+
+    @Test fun dynamicBoundStackChildrenSwitchBetweenDetailMetricsAndChannelList() {
+        val view = Json.parseToJsonElement("""{"type":"stack","children":{"$":"data.body"}}""").jsonObject
+        val detail = Json.parseToJsonElement("""{
+            "body":[
+                {"type":"metric","label":"Step Plan","value":"50.1%","tone":"good","caption":"Token-Pro"},
+                {"type":"text","text":"Updated 21:38","tone":"muted"},
+                {"type":"keyValue","items":[{"label":"Remaining","value":"4,011,944,147"}]},
+                {"type":"actions","items":[
+                    {"label":"All Channels","icon":"list","action":"all"},
+                    {"label":"Reload","icon":"refresh","action":"reload"},
+                    {"label":"Copy","icon":"copy","action":"copy"}
+                ]}
+            ]
+        }""")
+        val channels = Json.parseToJsonElement("""{
+            "body":[
+                {"type":"list","items":[
+                    {"title":"Raccoon","trailing":"59,103","tone":"info","action":{"id":"pick","args":{"id":"raccoon"}}},
+                    {"title":"Step Plan","subtitle":"Token-Pro","trailing":"80.9%","tone":"good","action":{"id":"pick","args":{"id":"step"}}}
+                ]}
+            ]
+        }""")
+        val tree = pluginTree(view, strings)
+        val sent = mutableListOf<PluginControlAction>()
+        lateinit var drafts: PluginDrafts
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            drafts = remember { PluginDrafts(detail, strings, jobs) { action, _ -> sent.add(action) } }
+            DshTheme(darkTheme = true) { PluginControl(tree, drafts) }
+        }
+        compose.onNodeWithText("Step Plan").assertIsDisplayed()
+        compose.onNodeWithText("50.1%").assertIsDisplayed()
+        compose.onNodeWithText("4,011,944,147").assertIsDisplayed()
+        compose.onNodeWithText("All Channels").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Reload").assertIsDisplayed()
+        compose.onNodeWithText("Copy").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("all", sent.single().id)
+            drafts.receive(channels)
+        }
+        compose.onNodeWithText("Raccoon").assertIsDisplayed().performClick()
+        compose.onNodeWithText("59,103").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("pick", sent.last().id)
+            assertEquals("raccoon", sent.last().args.field("id"))
+        }
+    }
 }

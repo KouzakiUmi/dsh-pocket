@@ -84,54 +84,101 @@ internal fun JsonElement?.controlAction(data: JsonElement): PluginControlAction?
 internal typealias ControlNode = VisualControl
 internal fun inputDate(raw: String?) = visualInputDate(raw)
 
-internal fun pluginTree(view: JsonObject, s: L10n, toolCard: Boolean = false): ControlNode {
-    val v2 = view["v"].presetNumber() == 2L
-    val bindings = mutableSetOf<String>()
-    var budget = if (toolCard) 40 else 120
-    val maxDepth = if (toolCard) 6 else 8
-    var inputs = 0
-    fun node(raw: JsonObject, path: String, depth: Int, form: Boolean, section: Boolean = false): ControlNode {
-        check(depth <= maxDepth && --budget >= 0)
-        val type = if (section) "#section" else raw.field("type").orEmpty()
-        val item = ControlNode(path, type, raw)
-        fun invalid(why: String) = item.copy(error = why)
-        if (!section && type == "#section" || v2 && raw.field("role") in reservedRoles) return invalid(s.plugViewStyleReserved)
-        if (!v2 && (type in pluginInputTypes || type in controlContainers || type == "avatar" || type == "gallery"))
-            return invalid(s.plugInputUnavailable)
-        if (type in pluginInputTypes) {
-            if (++inputs > 32 || raw.field("label") == null && raw["label"] !is JsonObject) return invalid(s.plugInputInvalidValue)
-            if (raw.flag("obscureText") || raw.flag("password") || raw.field("inputType") == "password" ||
-                raw.field("keyboardType") == "password") return invalid(s.plugInputNoPassword)
-            val bind = item.bind
-            if ("bind" in raw && (bind == null || !writablePath(bind))) return invalid(s.plugInputBadBinding)
-            if (bind != null && bindings.any { it == bind || it.startsWith("$bind.") || bind.startsWith("$it.") })
-                return invalid(s.plugInputDuplicateBinding)
-            if ("pattern" in raw && raw.field("pattern") !in visualPatternNames) return invalid(s.plugInputNamedPattern)
-            val first = inputDate(raw.field("minDate"))
-            val last = inputDate(raw.field("maxDate"))
-            if ("minDate" in raw && first == null || "maxDate" in raw && last == null ||
-                first != null && last != null && first > last) return invalid(s.plugInputDate)
-            if (item.number && (item.max <= item.min || item.step < 1e-9)) return invalid(s.plugInputInvalidValue)
-            if (type == "slider") {
-                val count = (item.max - item.min) / item.step
-                if (count !in 1.0..1000.0 || abs(count - round(count)) > 1e-7) return invalid(s.plugInputInvalidValue)
-            }
-            if (bind != null) bindings.add(bind)
+internal fun pluginTree(view: JsonObject, s: L10n, toolCard: Boolean = false): ControlNode =
+    buildPluginNode(view, "view", 1, v2 = view["v"].presetNumber() == 2L, form = false, section = false, s = s,
+        toolCard = toolCard, bindings = mutableSetOf(), state = PluginTreeState(if (toolCard) 40 else 120))
+
+private class PluginTreeState(var budget: Int, var inputs: Int = 0)
+
+internal fun pluginDynamicChildren(parent: ControlNode, drafts: PluginDrafts): List<ControlNode> {
+    val raw = parent.raw
+    val sections = parent.type in setOf("tabs", "timeline", "accordion", "carousel")
+    val key = if (sections) "items" else "children"
+    val field = raw[key] ?: return parent.children
+    val bound = field is JsonObject || (field is JsonArray && field.any { it is JsonObject && it.size == 1 && "$" in it })
+    if (!bound) return parent.children
+    val resolved = when (val value = drafts.resolve(field)) {
+        is JsonArray -> value.mapNotNull { entry ->
+            (drafts.resolve(entry) as? JsonObject)?.takeUnless { it["type"] is JsonObject }
         }
-        if (type == "form") {
-            if (form) return invalid(s.plugInputNestedForm)
-            if (raw["submit"] == null) return invalid(s.plugInputSubmitMissing)
-        }
-        val sections = type in setOf("tabs", "timeline", "accordion", "carousel")
-        val children = when {
-            sections -> raw.rows("items").take(if (type == "timeline") 24 else 8)
-            type in controlContainers || type in setOf("stack", "row", "#section") -> raw.rows("children").take(32)
-            else -> emptyList()
-        }
-        if (toolCard) check(children.size <= 16)
-        return item.copy(children = children.mapIndexed { index, child ->
-            node(child, "$path.$index", if (sections) depth else depth + 1, form || type == "form", sections)
-        })
+        else -> emptyList()
     }
-    return node(view, "view", 1, false)
+    val limit = if (sections) (if (parent.type == "timeline") 24 else 8) else 32
+    val depth = parent.path.count { it == '.' } + 1
+    if (depth >= 8) return emptyList()
+    val state = PluginTreeState(budget = 64)
+    val bindings = mutableSetOf<String>()
+    return resolved.take(limit).mapIndexedNotNull { index, child ->
+        runCatching {
+            buildPluginNode(
+                child,
+                "${parent.path}.$index",
+                if (sections) depth else depth + 1,
+                v2 = raw["v"].presetNumber() == 2L || child["v"].presetNumber() == 2L,
+                form = parent.type == "form",
+                section = sections,
+                s = drafts.strings,
+                toolCard = false,
+                bindings = bindings,
+                state = state,
+            )
+        }.getOrNull()
+    }
+}
+
+private fun buildPluginNode(
+    raw: JsonObject,
+    path: String,
+    depth: Int,
+    v2: Boolean,
+    form: Boolean,
+    section: Boolean,
+    s: L10n,
+    toolCard: Boolean,
+    bindings: MutableSet<String>,
+    state: PluginTreeState,
+): ControlNode {
+    val maxDepth = if (toolCard) 6 else 8
+    check(depth <= maxDepth && --state.budget >= 0)
+    val type = if (section) "#section" else raw.field("type").orEmpty()
+    val item = ControlNode(path, type, raw)
+    fun invalid(why: String) = item.copy(error = why)
+    if (!section && type == "#section" || v2 && raw.field("role") in reservedRoles) return invalid(s.plugViewStyleReserved)
+    if (!v2 && (type in pluginInputTypes || type in controlContainers || type == "avatar" || type == "gallery"))
+        return invalid(s.plugInputUnavailable)
+    if (type in pluginInputTypes) {
+        if (++state.inputs > 32 || raw.field("label") == null && raw["label"] !is JsonObject) return invalid(s.plugInputInvalidValue)
+        if (raw.flag("obscureText") || raw.flag("password") || raw.field("inputType") == "password" ||
+            raw.field("keyboardType") == "password") return invalid(s.plugInputNoPassword)
+        val bind = item.bind
+        if ("bind" in raw && (bind == null || !writablePath(bind))) return invalid(s.plugInputBadBinding)
+        if (bind != null && bindings.any { it == bind || it.startsWith("$bind.") || bind.startsWith("$it.") })
+            return invalid(s.plugInputDuplicateBinding)
+        if ("pattern" in raw && raw.field("pattern") !in visualPatternNames) return invalid(s.plugInputNamedPattern)
+        val first = inputDate(raw.field("minDate"))
+        val last = inputDate(raw.field("maxDate"))
+        if ("minDate" in raw && first == null || "maxDate" in raw && last == null ||
+            first != null && last != null && first > last) return invalid(s.plugInputDate)
+        if (item.number && (item.max <= item.min || item.step < 1e-9)) return invalid(s.plugInputInvalidValue)
+        if (type == "slider") {
+            val count = (item.max - item.min) / item.step
+            if (count !in 1.0..1000.0 || abs(count - round(count)) > 1e-7) return invalid(s.plugInputInvalidValue)
+        }
+        if (bind != null) bindings.add(bind)
+    }
+    if (type == "form") {
+        if (form) return invalid(s.plugInputNestedForm)
+        if (raw["submit"] == null) return invalid(s.plugInputSubmitMissing)
+    }
+    val sections = type in setOf("tabs", "timeline", "accordion", "carousel")
+    val children = when {
+        sections -> raw.rows("items").take(if (type == "timeline") 24 else 8)
+        type in controlContainers || type in setOf("stack", "row", "#section") -> raw.rows("children").take(32)
+        else -> emptyList()
+    }
+    if (toolCard) check(children.size <= 16)
+    return item.copy(children = children.mapIndexed { index, child ->
+        buildPluginNode(child, "$path.$index", if (sections) depth else depth + 1, v2, form || type == "form", sections,
+            s, toolCard, bindings, state)
+    })
 }

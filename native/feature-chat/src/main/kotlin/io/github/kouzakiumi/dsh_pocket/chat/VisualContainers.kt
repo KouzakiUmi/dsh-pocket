@@ -141,15 +141,21 @@ fun VisualControlDisplay(kind: String, raw: JsonObject, s: L10n) {
                 is JsonArray -> items.toList()
                 else -> emptyList()
             }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (entry in rows.take(24)) {
                     val pair = entry as? JsonArray
                     val obj = entry as? JsonObject
                     val title = (pair?.getOrNull(0) ?: obj?.firstValue("label", "name")).panelText(80) ?: continue
                     val value = (pair?.getOrNull(1) ?: obj?.get("value")).panelText(200)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(title, Modifier.weight(1f), color = muted)
-                        Text(value ?: "—", color = tone(obj?.get("tone").panelText()))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(title, Modifier.weight(1f), style = type.bodyMedium, color = muted)
+                        Text(
+                            value ?: "—",
+                            Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = tone(obj?.get("tone").panelText()),
+                        )
                     }
                 }
                 if (rows.size > 24) Text(s.viewUiHiddenItems((rows.size - 24).toLong()), style = type.labelSmall)

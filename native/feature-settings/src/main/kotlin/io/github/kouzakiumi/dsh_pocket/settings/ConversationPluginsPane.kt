@@ -365,7 +365,8 @@ private fun PaneChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (panel == null) PluginIcon(16) else PluginAvatar(panel.pkg, panel.source, panel.icon, 20)
+            val glyph = panel?.icon?.let(::pluginGlyph)
+            if (glyph != null) ChatGlyph(glyph, size = 16, color = LocalContentColor.current) else PluginIcon(16)
             Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
@@ -463,13 +464,32 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
         }
         val container = if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         Column(container.padding(top = 4.dp, bottom = 16.dp)) {
-            DshSettingsSection(title = panel.source, modifier = Modifier.testTag(panel.key)) {
+            DshSettingsSection(modifier = Modifier.testTag(panel.key)) {
                 val content = model
                 val failure = state.failure
+                val tertiary = DshThemeTokens.colors.textTertiary
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).heightIn(min = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        val glyph = pluginGlyph(panel.icon)
+                        if (glyph != null) ChatGlyph(glyph, size = 16, color = tertiary)
+                        else CompositionLocalProvider(LocalContentColor provides tertiary) { PluginIcon(16) }
+                    }
+                    Text(
+                        panel.source,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (failure != null) PluginReadFailure(
                     if (failure == "offline") s.plugslotsPanelOffline else s.pluginIssue(failure), s, ::refresh)
                 else if (offline) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)
-                else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
                     val target = pluginScope(scope.session.takeIf { panel.sessionScoped })
@@ -506,7 +526,7 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                                 onEnd = { reason -> state.fail(read, reason) })
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
                         for (code in content.first.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
                         PluginControl(content.second, drafts)
                         val channel = panel.micro

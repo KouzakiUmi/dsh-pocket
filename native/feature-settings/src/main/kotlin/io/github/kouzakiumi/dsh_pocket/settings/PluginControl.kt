@@ -1,15 +1,25 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -32,12 +42,31 @@ private fun pluginToneColor(raw: String?): androidx.compose.ui.graphics.Color? {
     }
 }
 
+private fun isHiddenPluginNode(node: ControlNode, drafts: PluginDrafts): Boolean {
+    if (node.error != null) return false
+    return when (node.type) {
+        "actions" -> drafts.readOnly || (drafts.resolve(node.raw["items"]) as? JsonArray).orEmpty().isEmpty()
+        "confirm" -> drafts.readOnly
+        "stack", "row", "#section" -> {
+            val kids = pluginDynamicChildren(node, drafts)
+            kids.isEmpty() || kids.all { isHiddenPluginNode(it, drafts) }
+        }
+        "keyValue" -> when (val items = drafts.resolve(node.raw["items"])) {
+            is JsonArray -> items.isEmpty()
+            is JsonObject -> items.isEmpty()
+            else -> true
+        }
+        "list" -> (drafts.resolve(node.raw["items"]) as? JsonArray).orEmpty().isEmpty()
+        "text" -> drafts.resolve(node.raw["text"]).panelText(2000) == ""
+        else -> false
+    }
+}
+
+private val metricNumberUnit = Regex("""^(\s*[^\d\s]{0,2}\s*[-+−]?\d[\d,]*(?:\.\d+)?)(.+)$""")
+
 @Composable
 private fun Children(children: List<ControlNode>, drafts: PluginDrafts, gap: Int = 12) {
-    val visible = children.filterNot { child ->
-        child.error == null && child.type == "actions" &&
-            (drafts.readOnly || (drafts.resolve(child.raw["items"]) as? JsonArray).orEmpty().isEmpty())
-    }
+    val visible = children.filterNot { isHiddenPluginNode(it, drafts) }
     if (visible.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap.dp)) {
         visible.forEach { child -> key(child.path) { PluginControl(child, drafts) } }
@@ -49,7 +78,6 @@ private fun PluginError(message: String) {
     Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
     val problem = node.error
@@ -60,7 +88,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
     val raw = node.raw
     val s = drafts.strings
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val children = node.children
+    val children = pluginDynamicChildren(node, drafts)
     fun text(key: String, max: Int = 200) = drafts.resolve(raw[key]).panelText(max)
     fun label(section: ControlNode) = drafts.resolve(section.raw["label"]).panelText(200).orEmpty()
     fun array(key: String) = (drafts.resolve(raw[key]) as? JsonArray).orEmpty()
@@ -100,15 +128,81 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 else PluginControl(sections[index], drafts)
             }
         }
-        "text" -> Text(text("text", 2000) ?: "—", color = if (raw.field("tone") in setOf("muted", "secondary"))
-            muted else LocalContentColor.current)
+        "text" -> {
+            val body = text("text", 2000)
+            val tone = pluginToneColor(drafts.resolve(raw["tone"]).panelText(24))
+            if (body == null || body.isNotEmpty()) {
+                Text(
+                    body ?: "—",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tone ?: LocalContentColor.current,
+                )
+            }
+        }
         "metric" -> Column {
-            Text(text("label").orEmpty(), color = muted, style = MaterialTheme.typography.labelMedium)
-            val value = drafts.resolve(raw["value"])
-            val display = when (value.presetFlag()) { true -> s.viewUiYes; false -> s.viewUiNo; null -> value.panelText(200) ?: "—" }
             val accent = pluginToneColor(drafts.resolve(raw["tone"]).panelText(24))
-            Text(display, style = MaterialTheme.typography.titleLarge, color = accent ?: LocalContentColor.current)
-            text("caption")?.let { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
+            val labelText = text("label").orEmpty()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (accent != null) {
+                    Box(Modifier.size(6.dp).background(accent, CircleShape))
+                }
+                Text(
+                    labelText,
+                    color = muted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            val value = drafts.resolve(raw["value"])
+            val display = when (value.presetFlag()) {
+                true -> s.viewUiYes
+                false -> s.viewUiNo
+                null -> value.panelText(200) ?: "—"
+            }
+            val valueColor = accent ?: LocalContentColor.current
+            val headline = MaterialTheme.typography.headlineMedium.copy(
+                color = valueColor,
+                fontFeatureSettings = "tnum",
+            )
+            val unitStyle = MaterialTheme.typography.titleSmall.copy(
+                color = accent ?: muted,
+                fontWeight = FontWeight.Normal,
+            )
+            val split = metricNumberUnit.matchEntire(display)
+            if (split != null) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(
+                            fontSize = headline.fontSize,
+                            fontWeight = headline.fontWeight,
+                            color = valueColor,
+                            fontFeatureSettings = "tnum",
+                        )) { append(split.groupValues[1]) }
+                        withStyle(SpanStyle(
+                            fontSize = unitStyle.fontSize,
+                            fontWeight = FontWeight.Normal,
+                            color = unitStyle.color,
+                        )) { append(split.groupValues[2]) }
+                    },
+                    style = headline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(display, style = headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            text("caption")?.takeIf { it.isNotBlank() }?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    it,
+                    color = DshThemeTokens.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         "keyValue", "progress", "tag", "badge", "divider", "spacer", "codeBlock" -> {
             val data = drafts.data
@@ -126,30 +220,81 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 rows, s,
             )
         }
-        "list" -> Column(Modifier.fillMaxWidth()) {
-            array("items").filterIsInstance<JsonObject>().take(50).forEachIndexed { index, entry ->
-                val path = node.path + "." + index
-                val title = drafts.resolve(entry["title"]).panelText(200)
-                val tappable = !drafts.readOnly && entry["action"] != null
-                val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && drafts.busy[path] != true) {
-                    drafts.tap(path, entry["action"])
-                } else Modifier
-                val tone = pluginToneColor(drafts.resolve(entry["tone"]).panelText(24))
-                if (title != null) Row(Modifier.fillMaxWidth().then(click).padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(title)
-                        drafts.resolve(entry["subtitle"]).panelText(200)?.let {
-                            Text(it, color = muted, style = MaterialTheme.typography.bodySmall)
+        "list" -> {
+            val entries = array("items").filterIsInstance<JsonObject>().take(50)
+            if (entries.isEmpty()) return
+            val well = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+            val tertiary = DshThemeTokens.colors.textTertiary
+            val withIcons = entries.any { drafts.resolve(it["icon"]).panelText(32) != null }
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = well) {
+                Column(Modifier.fillMaxWidth()) {
+                    entries.forEachIndexed { index, entry ->
+                        val path = node.path + "." + index
+                        val title = drafts.resolve(entry["title"]).panelText(200) ?: return@forEachIndexed
+                        val subtitle = drafts.resolve(entry["subtitle"]).panelText(200)?.takeIf { it.isNotEmpty() }
+                        val trailing = drafts.resolve(entry["trailing"]).panelText(40)?.takeIf { it.isNotEmpty() }
+                        val iconName = drafts.resolve(entry["icon"]).panelText(32)
+                        val action = drafts.resolve(entry["action"])?.takeUnless { it == JsonNull }
+                        val tappable = !drafts.readOnly && action != null
+                        val waiting = drafts.busy[path] == true
+                        val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && !waiting) {
+                            drafts.tap(path, action)
+                        } else Modifier
+                        val tone = pluginToneColor(drafts.resolve(entry["tone"]).panelText(24))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .then(click)
+                                .heightIn(min = if (subtitle != null) 64.dp else 52.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (withIcons) {
+                                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                                    val glyph = pluginGlyph(iconName)
+                                    if (glyph != null) ChatGlyph(glyph, size = 18, color = tone ?: muted)
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (subtitle != null) {
+                                    Text(
+                                        subtitle,
+                                        Modifier.padding(top = 2.dp),
+                                        color = tertiary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                drafts.errors[path]?.let { PluginError(it) }
+                            }
+                            if (trailing != null) {
+                                Text(
+                                    trailing,
+                                    Modifier.widthIn(max = 140.dp),
+                                    color = tone ?: muted,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (tappable) {
+                                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                                    if (waiting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    else Icon(DshIcons.ChevronRight, contentDescription = null,
+                                        modifier = Modifier.size(16.dp), tint = tertiary)
+                                }
+                            }
                         }
-                        drafts.errors[path]?.let { PluginError(it) }
                     }
-                    drafts.resolve(entry["trailing"]).panelText(40)?.let {
-                        Text(it, color = tone ?: muted, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (tappable) Icon(DshIcons.ChevronRight, contentDescription = null,
-                        modifier = Modifier.size(16.dp), tint = muted)
                 }
             }
         }
@@ -158,25 +303,69 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 listOfNotNull(drafts.resolve(raw["action"]) as? JsonObject)
             } else array("items").filterIsInstance<JsonObject>().take(4)
             if (node.type == "actions" && (drafts.readOnly || items.isEmpty())) return
-            Column {
+            Column(Modifier.fillMaxWidth()) {
                 if (node.type == "emptyState") {
                     Text(text("title", 40).orEmpty(), style = MaterialTheme.typography.titleMedium)
-                    text("message", 120)?.let { Text(it, color = muted) }
+                    text("message", 120)?.let {
+                        Text(it, Modifier.padding(top = 4.dp), color = muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (!drafts.readOnly && items.isNotEmpty()) Spacer(Modifier.height(12.dp))
                 }
-                if (!drafts.readOnly && items.isNotEmpty()) FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items.forEachIndexed { index, item ->
+                if (!drafts.readOnly && items.isNotEmpty()) {
+                    @Composable fun renderAction(index: Int, item: JsonObject, modifier: Modifier) {
                         val path = node.path + "." + index
                         val title = drafts.resolve(item["label"]).panelText(80).orEmpty()
-                        val action = item["action"]
-                        val click = { drafts.tap(path, action) }
-                        val enabled = drafts.enabled && drafts.busy[path] != true && action != null && title.isNotBlank()
+                        val action = drafts.resolve(item["action"])?.takeUnless { it == JsonNull }
+                        val busy = drafts.busy[path] == true
+                        val enabled = drafts.enabled && !busy && action != null && title.isNotBlank()
                         val primary = drafts.resolve(item["style"]).panelText(20) == "primary"
-                        if (primary) Button(onClick = click, enabled = enabled) { Text(title) }
-                        else OutlinedButton(onClick = click, enabled = enabled) { Text(title) }
-                        drafts.errors[path]?.let { PluginError(it) }
+                        val icon = pluginGlyph(drafts.resolve(item["icon"]).panelText(32))
+                        val colors = MaterialTheme.colorScheme
+                        val container = if (primary) colors.primary else colors.onSurface.copy(alpha = 0.08f)
+                        val content = if (primary) colors.onPrimary else colors.onSurface
+                        Column(modifier) {
+                            Button(
+                                onClick = { drafts.tap(path, action) },
+                                enabled = enabled,
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                shape = CircleShape,
+                                elevation = null,
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = container,
+                                    contentColor = content,
+                                    disabledContainerColor = if (primary) colors.primary.copy(alpha = 0.4f) else container,
+                                    disabledContentColor = DshThemeTokens.colors.textTertiary,
+                                ),
+                            ) {
+                                if (busy) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = content)
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (icon != null) ChatGlyph(icon, size = 18, color = LocalContentColor.current)
+                                        Text(
+                                            title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            drafts.errors[path]?.let { PluginError(it) }
+                        }
+                    }
+                    if (items.size <= 2) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items.forEachIndexed { index, item -> renderAction(index, item, Modifier.weight(1f)) }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items.forEachIndexed { index, item -> renderAction(index, item, Modifier.fillMaxWidth()) }
+                        }
                     }
                 }
             }
