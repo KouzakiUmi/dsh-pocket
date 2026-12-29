@@ -1,0 +1,69 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentChatDefaultsStoreTest {
+    @Test fun savePickAndLearnPreserveUnknownKeysAndAllowClearing(): Unit = runBlocking {
+        val prefs = mutableMapOf("agent_defaults.ssh.box.acp:agy" to """{"customKey":"keep","mode":"plan"}""")
+        val store = AgentChatDefaultsStore(
+            hostKey = "ssh.box",
+            readPref = { prefs[it] },
+            writePref = { k, v -> prefs[k] = v; true },
+            io = Dispatchers.Unconfined,
+        )
+        assertEquals("plan", store.load("acp:agy").mode)
+        assertTrue(store.savePick("acp:agy", model = "gemini-4-neon", effort = "high"))
+        val after = store.load("acp:agy")
+        assertEquals("gemini-4-neon", after.model)
+        assertEquals("high", after.effort)
+        assertEquals("plan", after.mode)
+        assertTrue(prefs.getValue("agent_defaults.ssh.box.acp:agy").contains("\"customKey\":\"keep\""))
+
+        val caps = AgentSessionCapabilities(
+            models = listOf(AgentOption("gemini-4-neon", "Gemini Neon")),
+            modes = listOf(AgentOption("plan", "Plan")),
+            efforts = listOf(AgentOption("high", "High")),
+        )
+        assertTrue(store.learn("acp:agy", caps))
+        val learned = store.load("acp:agy")
+        assertTrue(learned.learned)
+        assertEquals("gemini-4-neon", learned.model)
+        assertEquals(listOf("gemini-4-neon"), learned.models.map { it.id })
+
+        assertTrue(store.savePick("acp:agy", model = null))
+        assertNull(store.load("acp:agy").model)
+        assertEquals("high", store.load("acp:agy").effort)
+    }
+
+    @Test fun orchestratorChoicesFilterExpandAndRetainCustomCurrentValue() {
+        val catalog = AgyModelCatalog(listOf(
+            AgyModelEntry("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+            AgyModelEntry("gemini-4-neon", "Gemini Neon", listOf("low", "high")),
+            AgyModelEntry("gemini-helium", "Gemini Helium", listOf("medium")),
+            AgyModelEntry("claude-opus-5-5", "Claude Opus", listOf("high")),
+            AgyModelEntry("claude-sonnet-5-5", "Claude Sonnet", listOf("low")),
+        ))
+        val planners = agyOrchestratorChoices(catalog, "planner", "custom-planner")
+        assertEquals(
+            listOf("custom-planner", "gemini-4-neon-low", "gemini-4-neon-high", "claude-opus-5-5-high"),
+            planners.map { it.id },
+        )
+        assertFalse(planners.any { it.id.contains("orchestrator") })
+
+        val executors = agyOrchestratorChoices(catalog, "executor", "")
+        assertEquals(
+            listOf("gemini-4-neon-low", "gemini-4-neon-high", "gemini-helium-medium", "claude-sonnet-5-5-low"),
+            executors.map { it.id },
+        )
+    }
+}

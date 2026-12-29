@@ -102,5 +102,13 @@
   "agentManualSetupHint": "Solo si no está instalado",
   "agentAuthUnverified": "Comprueba tu estado de sesión en la terminal",
   "agentProviderPickerHint": "Pulsa Enter en la terminal, elige un proveedor y sigue las indicaciones de inicio de sesión.",
-  "agentInteractiveAuthHint": "Pulsa Enter en la terminal y sigue las indicaciones de inicio de sesión. Si se abre un chat, escribe /auth allí para elegir un método de acceso."
+  "agentInteractiveAuthHint": "Pulsa Enter en la terminal y sigue las indicaciones de inicio de sesión. Si se abre un chat, escribe /auth allí para elegir un método de acceso.",
+  "agentAgyOrchestratorGroup": "Modelos de Orchestrator",
+  "agentAgyOrchestratorHint": "Elige los modelos de planificación y ejecución para Orchestrator; Predeterminado deja la elección a Antigravity.",
+  "agentAgyPlannerModel": "Modelo planificador (Planner)",
+  "agentAgyExecutorModel": "Modelo ejecutor (Executor)",
+  "agentAgyUseG1Credits": "Usar créditos G1",
+  "agentAgyUseG1CreditsHint": "Permitir que Antigravity CLI use créditos de Google One AI.",
+  "agentAgySettingsLoadFailed": "No se pudieron leer los ajustes de Antigravity",
+  "agentAgySettingsSaveFailed": "No se pudieron guardar los ajustes de Antigravity"
 }

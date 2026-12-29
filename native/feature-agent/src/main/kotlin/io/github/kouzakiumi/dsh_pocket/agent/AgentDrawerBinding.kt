@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
@@ -20,7 +21,11 @@ import java.time.Instant
 
 /** Owned by one shell login, engine visit and selected workspace. The embedded route
  * lends its existing channel to the drawer. No extra live attachment or roster poll. */
-class AgentDrawerBinding(internal val backendId: String, private val workspace: String?) {
+class AgentDrawerBinding(
+    internal val backendId: String,
+    private val workspace: String?,
+    private val snapshots: AgentSessionSnapshotStore? = null,
+) {
     private var published by mutableStateOf<ChatAgentDrawerSource?>(null)
 
     // Evaluate current() only in effects and actions. Reading the route's latest callback
@@ -34,11 +39,14 @@ class AgentDrawerBinding(internal val backendId: String, private val workspace: 
     ) {
         val active by rememberUpdatedState(current)
         val chat = state.chat
-        val detection = state.detection
         val backend = state.backends.singleOrNull { it.id == backendId }
-        val unavailable = state.listFailed || backend == null || !backend.installed || backend.unchecked ||
-            (backend.signInMissing && chat == null)
-        val owner = remember(this, controller, channel, detection, unavailable) { Any() }
+        val detecting = state.loading && state.detection == 0 && backend == null
+        val unavailable = !detecting && (
+            (state.listFailed && backend == null) ||
+                (backend != null && (!backend.installed || backend.unchecked || (backend.signInMissing && chat == null)))
+            )
+        // Keep the same owner across background detection bumps so AgentDrawerCache is never wiped.
+        val owner = remember(this, controller, channel) { Any() }
         val visit = chat?.id
         val running = chat?.timeline?.running == true
         val pending = when {
@@ -53,27 +61,31 @@ class AgentDrawerBinding(internal val backendId: String, private val workspace: 
         }
         // Publishing the whole chat or a fresh callback on every frame would invalidate the
         // enclosing shell and, in turn, compose this route again. Only project drawer fields.
-        val entry = remember(owner, visit, summary, running, pending, strings.locale) {
+        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable) {
             fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
-                latest.detection == detection && (latest.chat == null || latest.chat.backendId == backendId) &&
+                (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
             }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == summary?.id }
             ChatAgentDrawerSource(
                 owner, backendId, workspace, strings, active = ::owns, sameVisit = ::sameVisit,
                 load = {
-                    check(owns() && !unavailable)
+                    check(owns() && !detecting && !unavailable)
                     AgentOperations(channel).sessions(backendId, cwd = workspace, lang = strings.locale.tag)
                 },
                 onResume = { row ->
-                    if (owns() && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id)
+                    if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id)
                         controller.resume(row, backendId)
                 },
-                onNew = { if (owns() && !unavailable && sameVisit()) controller.startNew(backendId) },
+                onNew = { if (owns() && !detecting && !unavailable && sameVisit()) controller.startNew(backendId) },
                 current = summary, running = running, pending = pending,
                 retryDetection = if (!unavailable) null else ({
                     if (owns() && !controller.state.value.loading) controller.refresh()
                 }),
+                snapshot = snapshots?.peek(backendId, workspace),
+                readSnapshot = snapshots?.let { store -> { store.load(backendId, workspace) } },
+                saveSnapshot = snapshots?.let { store -> { rows -> store.save(backendId, workspace, rows) } },
+                detecting = detecting,
             )
         }
         SideEffect { published = entry }

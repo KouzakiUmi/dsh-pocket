@@ -158,16 +158,25 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val replyPrompts = ComposerReplyPrompts()
         val recoveries = ComposerPromptLedger<RecoveryTarget>()
         var detected by mutableStateOf<List<AgentBackendInfo>?>(null)
-        private fun newAgentDirectory() = AgentBackendDirectory(viewModelScope, current = {
-            host === this && current() && !connecting && status != ChatHomeStatus.SignInRequired &&
-                connection.agentCarrier.allowsEndpoint("agentBackends/call")
-        }) { language, refresh ->
-            val channel = AgentSocketChannel(connection.agentCarrier)
-            try {
-                AgentOperations(channel).list(language, refresh)
-            } finally {
-                channel.close()
-            }
+        private var agentChannel: AgentSocketChannel? = null
+        private fun sharedAgentChannel(): AgentSocketChannel =
+            agentChannel ?: AgentSocketChannel(connection.agentCarrier).also { agentChannel = it }
+        fun closeAgentChannel() {
+            val old = agentChannel ?: return
+            agentChannel = null
+            CoroutineScope(Dispatchers.Default).launch { runCatching { old.close() } }
+        }
+        private fun newAgentDirectory() = AgentBackendDirectory(
+            viewModelScope,
+            current = {
+                host === this && current() && !connecting && status != ChatHomeStatus.SignInRequired &&
+                    connection.agentCarrier.allowsEndpoint("agentBackends/call")
+            },
+            readLive = { language ->
+                AgentOperations(sharedAgentChannel()).list(language, only = emptyList()).live
+            },
+        ) { language, refresh ->
+            AgentOperations(sharedAgentChannel()).list(language, refresh)
         }
         var agentDirectory by mutableStateOf(newAgentDirectory())
             private set
@@ -175,6 +184,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             private set
         fun renewAgentDirectory() {
             agentDirectory.retire()
+            closeAgentChannel()
             // A workspace grant or login credential change can keep this Host and backend IDs.
             agentCommands = AgentCommandInventory()
             agentDirectory = newAgentDirectory()
@@ -741,6 +751,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         shortcutStrings = null
         host?.childDrafts?.close()
         host?.agentDirectory?.retire()
+        host?.closeAgentChannel()
         host?.pluginEntries?.retire()
         host?.agentDrafts?.close()
         host?.gist?.clear()
@@ -886,6 +897,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (selection != null) return
         status = ChatHomeStatus.SignInRequired
         host?.agentDirectory?.retire()
+        host?.closeAgentChannel()
         host?.pluginEntries?.retire()
         host?.catalog?.retire()
         host?.voiceModel?.close()

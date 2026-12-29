@@ -340,18 +340,22 @@ function chosenProtocolOf(channel, backendId) {
   return PROTOCOLS.find(p => channel.endpoints[p] !== undefined);
 }
 
-/** Read-only summary of the active channel for `hub.list()`, without opening the credential store. */
-export function activeChannelSummary(file, dirOf, backendId) {
-  let store;
+/** Parse `model-channels.json` once for a batch of read-only summaries. */
+export function readChannelSummaryStore(file) {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    store = {
+    return {
       channels: Array.isArray(parsed?.channels) ? parsed.channels : [],
       bindings: isObject(parsed?.bindings) ? parsed.bindings : {},
     };
   } catch {
-    store = { channels: [], bindings: {} };
+    return { channels: [], bindings: {} };
   }
+}
+
+/** Read-only summary of the active channel for `hub.list()`, without opening the credential store. */
+export function activeChannelSummary(file, dirOf, backendId, parsedStore) {
+  const store = parsedStore ?? readChannelSummaryStore(file);
   let channel;
   let fallback;
   if (isNativeBacked(backendId)) {

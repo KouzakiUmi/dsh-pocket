@@ -102,5 +102,13 @@
   "agentManualSetupHint": "Только если агент не установлен",
   "agentAuthUnverified": "Проверьте вход в терминале",
   "agentProviderPickerHint": "Нажмите Enter в терминале, выберите провайдера и следуйте инструкциям для входа.",
-  "agentInteractiveAuthHint": "Нажмите Enter в терминале и следуйте инструкциям. Если откроется чат, введите /auth для выбора способа входа."
+  "agentInteractiveAuthHint": "Нажмите Enter в терминале и следуйте инструкциям. Если откроется чат, введите /auth для выбора способа входа.",
+  "agentAgyOrchestratorGroup": "Модели Orchestrator",
+  "agentAgyOrchestratorHint": "Выберите модели планирования и выполнения для режима Orchestrator. «По умолчанию» оставляет выбор Antigravity.",
+  "agentAgyPlannerModel": "Модель планирования (Planner)",
+  "agentAgyExecutorModel": "Модель выполнения (Executor)",
+  "agentAgyUseG1Credits": "Использовать кредиты G1",
+  "agentAgyUseG1CreditsHint": "Разрешить Antigravity CLI использовать кредиты Google One AI.",
+  "agentAgySettingsLoadFailed": "Не удалось прочитать настройки Antigravity",
+  "agentAgySettingsSaveFailed": "Не удалось сохранить настройки Antigravity"
 }

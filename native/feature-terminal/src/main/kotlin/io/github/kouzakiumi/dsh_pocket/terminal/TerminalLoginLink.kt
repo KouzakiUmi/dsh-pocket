@@ -44,6 +44,9 @@ private val loginPaths = buildMap<String, List<String>> {
     allow("vercel.com", "/oauth", "/login", "/confirm")
     allow("auth.deepseek.com platform.deepseek.com", "/oauth", "/authorize", "/login")
     allow("view.awsapps.com", "/start")
+    allow("app.kiro.dev", "/signin")
+    allow("app.perchai.app", "/api/perch-terminal/cli-auth/start")
+    allow("app.devin.ai", "/auth/cli/continue")
 }
 
 internal fun parseTerminalLogin(raw: String): URI? {
@@ -51,14 +54,16 @@ internal fun parseTerminalLogin(raw: String): URI? {
     val uri = runCatching { URI(raw) }.getOrNull() ?: return null
     val host = uri.host?.lowercase() ?: return null
     if (uri.rawAuthority.lowercase() != host) return null // no user info, ports or escapes
-    val allowed = loginPaths[host] ?: return null
     val path = uri.rawPath.lowercase()
     if ('%' in path || path.split('/').any { it == "." || it == ".." }) return null
+    val allowed = loginPaths[host]
+    if (allowed != null && allowed.any { path == it || path.startsWith("$it/") }) return uri
+    if (awsSsoDeviceHost.matches(host) && (path == "/device" || path == "/start" || path.startsWith("/start/"))) return uri
     // Microsoft also prefixes /oauth2 with a tenant, e.g. /common/oauth2/v2.0/authorize.
-    if (allowed.any { path == it || path.startsWith("$it/") }) return uri
     return uri.takeIf { host == "login.microsoftonline.com" && microsoftTenantPath.matches(path) }
 }
 
+private val awsSsoDeviceHost = Regex("device\\.sso\\.[a-z0-9-]+\\.amazonaws\\.com")
 private val microsoftTenantPath = Regex("/[a-z0-9.-]+/oauth2(?:/.*)?")
 private val candidate = Regex("""(?<![A-Za-z0-9+./:=@_-])https://[^\s<>"'`]+""")
 private val shortToken = Regex("[a-z0-9_-]{1,32}")

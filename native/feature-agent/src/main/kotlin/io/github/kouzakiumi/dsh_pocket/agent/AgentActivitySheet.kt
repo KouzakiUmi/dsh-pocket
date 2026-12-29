@@ -236,22 +236,34 @@ internal fun <T : Any> AgentRead(
 ) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember(attempt) { mutableStateOf(true) }
-    var value by remember(attempt) { mutableStateOf<T?>(null) }
+    var value by remember { mutableStateOf<T?>(null) }
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(attempt) {
+        loading = true
+        failed = false
         try {
-            value = load()
+            val loaded = load()
+            if (loaded != null) value = loaded
+            else {
+                failed = true
+                if (value == null) value = null
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            value = null
+            failed = true
         }
         loading = false
     }
     val result = value
     when {
-        loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        result == null && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
         result == null -> AgentReadError(message, strings) { attempt++ }
-        else -> content(result) { attempt++ }
+        else -> Column {
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed && !loading) AgentReadError(message, strings) { attempt++ }
+            content(result) { attempt++ }
+        }
     }
 }
 

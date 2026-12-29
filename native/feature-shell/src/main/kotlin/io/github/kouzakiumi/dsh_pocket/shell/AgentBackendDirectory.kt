@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ internal class AgentBackendDirectory(
     private val scope: CoroutineScope,
     private val current: () -> Boolean,
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val readLive: (suspend (String) -> List<AgentLiveSession>)? = null,
     private val read: suspend (String, Boolean) -> AgentBackendsSnapshot,
 ) {
     private var retired = false
@@ -77,6 +79,14 @@ internal class AgentBackendDirectory(
                 request.cancel()
             }
         }
+    }
+
+    /** Fast live-session-only read (`only: []`), never triggering CLI detection. */
+    suspend fun live(lang: String): List<AgentLiveSession> {
+        currentCoroutineContext().ensureActive()
+        if (!active()) throw DshClosedException()
+        val fast = readLive ?: return list(lang).live
+        return readWhenReady({ active() }) { fast(lang) }
     }
 
     fun retire() {

@@ -355,6 +355,24 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun readLiveUsesEmptyOnlyFilterAndAgyConfigSavesAndReadsBack() {
+        host.live = mutableMapOf("claude/1" to "idle")
+        val controller = controller()
+        controller.requestEnd(setOf("claude/1"))
+        val liveCheck = host.calls.last { it.first == "list" }.second
+        assertEquals("[]", liveCheck["only"].toString())
+
+        controller.loadAgyConfig()
+        assertEquals("", controller.state.value.agySettings?.planner)
+        assertEquals(listOf("gemini-4-neon"), controller.state.value.agyCatalog?.models?.map { it.id })
+
+        controller.saveAgySettings(planner = "gemini-4-neon-high", useG1Credits = true)
+        assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
+        assertEquals(true, controller.state.value.agySettings?.useG1Credits)
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test
     fun liveStatusAndFolderNames() {
         val strings = L10n.of(L10nLocale.Zh)
         val now = Instant.parse("2026-01-01T00:05:00Z")
@@ -383,6 +401,9 @@ private class FakeAgentHost : AgentChannel {
     var managed = false
     var unknown = false
     var removeError: Exception? = null
+    var agyPlanner = ""
+    var agyExecutor = ""
+    var agyCredits = false
 
     fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
 
@@ -399,6 +420,27 @@ private class FakeAgentHost : AgentChannel {
                 reply
             }
             "settings" -> settings(args)
+            "agy-models" -> buildJsonObject {
+                putJsonArray("models") {
+                    addJsonObject {
+                        put("id", "gemini-4-neon")
+                        put("label", "Gemini Neon")
+                        putJsonArray("efforts") { add("low"); add("high") }
+                    }
+                }
+            }
+            "agy-settings" -> {
+                args["planner"]?.let { agyPlanner = it.jsonPrimitive.content }
+                args["executor"]?.let { agyExecutor = it.jsonPrimitive.content }
+                args["useG1Credits"]?.let { agyCredits = it.jsonPrimitive.content.toBoolean() }
+                buildJsonObject {
+                    put("orchestrator", buildJsonObject {
+                        put("planner", agyPlanner)
+                        put("executor", agyExecutor)
+                    })
+                    put("useG1Credits", agyCredits)
+                }
+            }
             "uninstall" -> {
                 removeError?.let { throw it }
                 buildJsonObject { }

@@ -58,19 +58,19 @@ data class AgentBackendInfo(
     /** Existing credentials still allow management but do not prompt the user to sign in again. */
     val offerSignIn: Boolean
         get() = supportsAccountManagement && apiKey == null && activeChannel == null && !localCliReady &&
-            if (id == "acp:agy") signInMissing else oauth != "ok" && auth != "ok"
+            if (id == "acp:agy" || id == "acp:kiro") signInMissing else oauth != "ok" && auth != "ok"
 
     val signInMissing: Boolean
         get() {
             if (apiKey != null || activeChannel != null || localCliReady) return false
-            // AGY's own probe supersedes generic ACP detection, even when inconclusive.
-            if (id == "acp:agy" && oauth != null) return oauth == "missing"
+            // AGY and Kiro probes supersede generic ACP detection, even when inconclusive.
+            if ((id == "acp:agy" || id == "acp:kiro") && oauth != null) return oauth == "missing"
             return auth == "missing" && !(id in OAUTH && oauth == "ok")
         }
 
     companion object {
-        private val LOCAL_CLI = setOf("acp:qwen", "acp:pi", "acp:opencode", "acp:perch", "acp:devin")
-        private val OAUTH = LOCAL_CLI + "acp:agy" + "acp:kiro"
+        private val LOCAL_CLI = setOf("acp:qwen", "acp:pi", "acp:opencode", "acp:perch", "acp:devin", "acp:kiro")
+        private val OAUTH = LOCAL_CLI + "acp:agy"
 
         fun fromJson(json: JsonElement?): AgentBackendInfo {
             val map = json.agentObjectOrEmpty()
@@ -446,6 +446,45 @@ data class AgentSubagentPage(
                 hasOlder = map.agentBoolean("hasOlder") ?: false,
                 skippedFromStart = map.agentInt("skippedFromStart") ?: 0,
                 sourceCursor = map.agentString("sourceCursor"),
+            )
+        }
+    }
+}
+
+/** One model family from `agy models`, with its effort suffixes stripped. */
+data class AgyModelEntry(val id: String, val label: String, val efforts: List<String> = emptyList()) {
+    companion object {
+        fun fromJson(json: JsonElement?): AgyModelEntry? {
+            val map = json.agentObject() ?: return null
+            val id = map.agentString("id")?.takeIf { it.isNotBlank() } ?: return null
+            val label = map.agentString("label")?.takeIf { it.isNotBlank() } ?: id
+            return AgyModelEntry(id, label, map.agentStrings("efforts"))
+        }
+    }
+}
+
+data class AgyModelCatalog(val models: List<AgyModelEntry> = emptyList()) {
+    companion object {
+        fun fromJson(json: JsonElement?): AgyModelCatalog = AgyModelCatalog(
+            json.agentObjectOrEmpty().agentArray("models").mapNotNull(AgyModelEntry::fromJson),
+        )
+    }
+}
+
+/** User-level AGY CLI settings (`~/.gemini/antigravity-cli/settings.json`). */
+data class AgySettings(
+    val planner: String = "",
+    val executor: String = "",
+    val useG1Credits: Boolean = false,
+) {
+    companion object {
+        fun fromJson(json: JsonElement?): AgySettings {
+            val map = json.agentObjectOrEmpty()
+            val orchestrator = map["orchestrator"].agentObjectOrEmpty()
+            return AgySettings(
+                planner = orchestrator.agentString("planner").orEmpty(),
+                executor = orchestrator.agentString("executor").orEmpty(),
+                useG1Credits = map.agentBoolean("useG1Credits") == true,
             )
         }
     }

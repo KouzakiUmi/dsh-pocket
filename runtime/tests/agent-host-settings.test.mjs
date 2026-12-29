@@ -1,6 +1,6 @@
 // Host settings are persisted before taking effect and read before admission.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -290,5 +290,42 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       mkdirSync(f.root);
     }
     assert.equal(value(await f.call({ maxLive: 1 })).maxLive, 1);
+  });
+
+  test(`${name}: agy-settings reads defaults, preserves unknown keys, clears fields and rejects invalid or symlinked files`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'agy-settings-test-'));
+    const file = join(root, 'settings.json');
+    const hub = new AgentHub({ dataRoot: join(root, 'data'), agySettingsFile: file, load: async () => ({
+      claudeBackend: { id: 'claude' }, codexBackend: { id: 'codex' }, ACP_PRESETS: [],
+    }) });
+    t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+    const call = msg => runAgentCommand(createAgentCommands(hub), { op: 'agy-settings', ...msg });
+
+    assert.deepEqual(value(await call({})), { orchestrator: { planner: '', executor: '' }, useG1Credits: false });
+    writeFileSync(file, JSON.stringify({ theme: 'dark', mcpServers: { demo: {} }, orchestrator: { extra: 1 } }));
+    assert.deepEqual(value(await call({ planner: 'gemini-4-neon-high', executor: 'gemini-helium-medium', useG1Credits: true })), {
+      orchestrator: { planner: 'gemini-4-neon-high', executor: 'gemini-helium-medium' }, useG1Credits: true,
+    });
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(saved.theme, 'dark');
+    assert.deepEqual(saved.mcpServers, { demo: {} });
+    assert.equal(saved.orchestrator.extra, 1);
+
+    assert.deepEqual(value(await call({ planner: '' })), {
+      orchestrator: { planner: '', executor: 'gemini-helium-medium' }, useG1Credits: true,
+    });
+    assert.equal((await call({ planner: 'bad model id!' })).error?.code, 'bad-request');
+    assert.equal((await call({ useG1Credits: 'yes' })).error?.code, 'bad-request');
+
+    rmSync(file);
+    const target = join(root, 'real.json');
+    writeFileSync(target, '{}');
+    symlinkSync(target, file);
+    assert.equal((await call({ useG1Credits: false })).error?.code, 'bad-request');
+
+    rmSync(file);
+    writeFileSync(file, '{broken');
+    assert.equal((await call({})).error?.code, 'settings-unreadable');
+    assert.equal(readFileSync(file, 'utf8'), '{broken');
   });
 }

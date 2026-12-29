@@ -102,5 +102,13 @@
   "agentManualSetupHint": "설치되어 있지 않은 경우에만",
   "agentAuthUnverified": "터미널에서 로그인 상태를 확인하세요",
   "agentProviderPickerHint": "터미널에서 Enter를 누르고 제공자를 선택한 뒤 로그인 안내를 따르세요.",
-  "agentInteractiveAuthHint": "터미널에서 Enter를 누르고 로그인 안내를 따르세요. 대화가 열리면 /auth를 입력해 로그인 방식을 선택하세요."
+  "agentInteractiveAuthHint": "터미널에서 Enter를 누르고 로그인 안내를 따르세요. 대화가 열리면 /auth를 입력해 로그인 방식을 선택하세요.",
+  "agentAgyOrchestratorGroup": "Orchestrator 모델",
+  "agentAgyOrchestratorHint": "Orchestrator 실행 시 사용할 계획 및 실행 모델을 선택합니다. 기본값은 Antigravity 설정을 따릅니다.",
+  "agentAgyPlannerModel": "계획 모델 (Planner)",
+  "agentAgyExecutorModel": "실행 모델 (Executor)",
+  "agentAgyUseG1Credits": "G1 크레딧 사용",
+  "agentAgyUseG1CreditsHint": "Antigravity CLI가 Google One AI 크레딧을 사용하도록 허용합니다.",
+  "agentAgySettingsLoadFailed": "Antigravity 설정을 읽을 수 없습니다",
+  "agentAgySettingsSaveFailed": "Antigravity 설정을 저장할 수 없습니다"
 }

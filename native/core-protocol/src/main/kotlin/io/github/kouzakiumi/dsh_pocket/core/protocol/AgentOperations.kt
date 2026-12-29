@@ -36,11 +36,16 @@ data class AgentModeChange(val mode: String, val synthetic: Boolean)
  * operation once and never retries.
  */
 class AgentOperations(private val channel: AgentChannel) {
-    suspend fun list(lang: String = "zh", refresh: Boolean = false): AgentBackendsSnapshot =
+    suspend fun list(
+        lang: String = "zh",
+        refresh: Boolean = false,
+        only: List<String>? = null,
+    ): AgentBackendsSnapshot =
         AgentBackendsSnapshot.fromJson(
             send("list") {
                 put("lang", lang)
                 put("refresh", refresh)
+                if (only != null) putJsonArray("only") { only.forEach { add(it) } }
             },
         )
 
@@ -115,6 +120,23 @@ class AgentOperations(private val channel: AgentChannel) {
             if (idleMinutes != null) put("idleMinutes", idleMinutes)
             if (maxLive != null) put("maxLive", maxLive)
             if (codexExtendedContext != null) put("codexExtendedContext", codexExtendedContext)
+        },
+    )
+
+    /** Available Antigravity model families and efforts from `agy models`. */
+    suspend fun agyModels(): AgyModelCatalog =
+        AgyModelCatalog.fromJson(send("agy-models", 15.seconds) {})
+
+    /** User-level AGY CLI settings; non-null fields are updated before reading back. */
+    suspend fun agySettings(
+        planner: String? = null,
+        executor: String? = null,
+        useG1Credits: Boolean? = null,
+    ): AgySettings = AgySettings.fromJson(
+        send("agy-settings", 15.seconds) {
+            if (planner != null) put("planner", planner)
+            if (executor != null) put("executor", executor)
+            if (useG1Credits != null) put("useG1Credits", useG1Credits)
         },
     )
 

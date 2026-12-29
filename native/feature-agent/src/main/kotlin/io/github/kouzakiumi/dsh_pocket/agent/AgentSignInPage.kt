@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -122,7 +123,8 @@ private fun AgentSignInContent(
                     refresh++
                 }
                 "cancelled" -> Unit
-                else -> error = if (result.data.text("error") == "auth-expired") s.agentLoginExpired else s.agentLoginFailed
+                else -> error = if (result.state == "timed-out" || result.data.text("error") == "auth-expired")
+                    s.agentLoginExpired else s.agentLoginFailed
             }
         }
     }
@@ -145,6 +147,7 @@ private fun AgentSignInContent(
                 if (!client.active() || attempt !== owner) return@launch
                 when ((failure as? DshRemoteException)?.code) {
                     "agent-backends/auth-already-signed-in" -> if (backend.id != "acp:pi") signedInNow() else refresh++
+                    "agent-backends/auth-busy" -> refresh++
                     "agent-backends/auth-interactive-required" -> terminalOnly = true
                     else -> error = s.agentLoginFailed
                 }
@@ -207,7 +210,9 @@ private fun AgentSignInContent(
             }
         }
         try {
-            status = client.status()
+            val loaded = client.status()
+            status = loaded
+            if (loaded.running && client.adopt(loaded)) apply(loaded)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -411,6 +416,11 @@ private fun AgentSignInContent(
                     DshSettingsRow(s.agentLoginOpenPage, onClick = {
                         if (job === waiting && client.active()) runCatching { uris.openUri(page) }
                     })
+                    if (backend.id == "acp:kiro") {
+                        DshSettingsRow(s.commonCopy, subtitle = page, onClick = {
+                            if (job === waiting && client.active()) clipboard.setText(AnnotatedString(page))
+                        })
+                    }
                 }
                 val prompt = waiting.prompt
                 val promptType = prompt?.text("type")
@@ -420,11 +430,12 @@ private fun AgentSignInContent(
                         DshSettingsRow(label, enabled = !busy, onClick = { submit(waiting, id) })
                     }
                 } else if (waiting.paste || prompt != null) {
+                    val plainCallback = backend.id == "acp:kiro" && waiting.paste
                     OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .testTag("agent-login-code"), enabled = !busy, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        placeholder = { Text(s.agentAuthInputHint) })
+                        visualTransformation = if (plainCallback) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = if (plainCallback) KeyboardType.Uri else KeyboardType.Password),
+                        placeholder = { Text(if (plainCallback) "http://localhost:…/oauth/callback?code=…" else s.agentAuthInputHint) })
                     DshSettingsRow(s.agentAuthSubmit, enabled = !busy && code.isNotBlank(), onClick = { submit(waiting) })
                 }
                 DshSettingsRow(s.commonCancel, Modifier.testTag("agent-login-cancel"),

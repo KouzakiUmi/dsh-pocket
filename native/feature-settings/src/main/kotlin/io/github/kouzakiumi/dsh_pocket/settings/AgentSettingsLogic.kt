@@ -1,11 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaultsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHostSettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgySettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlin.coroutines.CoroutineContext
@@ -36,6 +39,9 @@ import kotlinx.serialization.json.putJsonArray
  */
 class AgentAvailability(private val prefs: PrefsStore, hostKind: String, hostId: String) {
     internal val key = "agent_disabled.$hostKind.$hostId"
+    internal val defaultsStore: AgentChatDefaultsStore by lazy {
+        AgentChatDefaultsStore(prefs, "$hostKind.$hostId")
+    }
 
     /** Null when the saved list cannot be read, so it is never overwritten blindly. */
     fun disabledBackends(): Set<String> = read().orEmpty() - setOf("dsh", "acp:dsh")
@@ -94,6 +100,13 @@ internal data class AgentSettingsState(
     val authentication: AgentAuthVisit? = null,
     val maintenance: AgentMaintenance? = null,
     val outcome: AgentMaintenanceResult? = null,
+    val agySettings: AgySettings? = null,
+    val agySettingsLoading: Boolean = false,
+    val agySettingsFailed: Boolean = false,
+    val agySettingsSaving: Boolean = false,
+    val agyCatalog: AgyModelCatalog? = null,
+    val agyCatalogLoading: Boolean = false,
+    val agyCatalogFailed: Boolean = false,
 )
 
 internal enum class AgentMaintenance { Install, Repair, Update, Uninstall }
@@ -144,6 +157,18 @@ internal class AgentSettingsController(
     private var listGeneration = 0
     private var liveVersion = 0
     private var limitsGeneration = 0
+    private var agySettingsGeneration = 0
+    private var agyCatalogGeneration = 0
+
+    internal val defaultsStore: AgentChatDefaultsStore? get() = availability?.defaultsStore
+
+    /** Seeds known backends for instant display while the live probe runs in background. */
+    fun seedBackends(rows: List<AgentBackendInfo>) {
+        if (rows.isEmpty()) return
+        mutableState.update {
+            if (it.backends.isEmpty() && it.detection == 0) it.copy(backends = rows) else it
+        }
+    }
 
     /** [refresh] asks the Host to detect its agents again instead of using its cache. */
     fun load(refresh: Boolean = false) {
@@ -156,7 +181,7 @@ internal class AgentSettingsController(
     /** The host picker requests one live detection. Never choose from a cache, retry or later visit. */
     suspend fun detectInitialChoice(id: String): AgentBackendInfo? {
         if (listGeneration != 0 || state.value.detail != id) return null
-        loadBackends(refresh = true, checkAvailability = true)
+        loadBackends(refresh = true, checkAvailability = true, only = listOf(id))
         loadLimits()
         val detected = state.first { !it.refreshing }
         val item = detected.backends.singleOrNull { it.id == id } ?: return null
@@ -233,7 +258,7 @@ internal class AgentSettingsController(
         }
     }
 
-    private fun loadBackends(refresh: Boolean, checkAvailability: Boolean = false) {
+    private fun loadBackends(refresh: Boolean, checkAvailability: Boolean = false, only: List<String>? = null) {
         val generation = ++listGeneration
         val liveAt = liveVersion
         mutableState.update {
@@ -244,7 +269,7 @@ internal class AgentSettingsController(
         }
         scope.launch {
             try {
-                val snapshot = operations.list(lang, refresh)
+                val snapshot = operations.list(lang, refresh, only = only)
                 val disabled = if (checkAvailability && availability != null) withContext(io) { availability.read() } else null
                 if (generation != listGeneration) return@launch
                 mutableState.update {
@@ -415,10 +440,95 @@ internal class AgentSettingsController(
     }
 
     private suspend fun readLive(): List<AgentLiveSession> {
-        val live = operations.list(lang).live.alive()
+        val live = operations.list(lang, only = emptyList()).live.alive()
         liveVersion++
         mutableState.update { it.copy(live = live) }
         return live
+    }
+
+    /** Loads AGY CLI settings and available model catalog without blocking the detail screen. */
+    fun loadAgyConfig(reloadCatalog: Boolean = false) {
+        if (mutableState.value.agySettingsSaving) return
+        val settingsGen = ++agySettingsGeneration
+        mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false) }
+        scope.launch {
+            try {
+                val loaded = operations.agySettings()
+                if (settingsGen == agySettingsGeneration) {
+                    mutableState.update { it.copy(agySettings = loaded, agySettingsLoading = false, agySettingsFailed = false) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: DshRemoteException) {
+                if (settingsGen == agySettingsGeneration) {
+                    val unsupported = error.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported")
+                    mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = !unsupported) }
+                }
+            } catch (_: Exception) {
+                if (settingsGen == agySettingsGeneration) {
+                    mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = true) }
+                }
+            }
+        }
+        if (reloadCatalog || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
+            val catalogGen = ++agyCatalogGeneration
+            mutableState.update { it.copy(agyCatalogLoading = true, agyCatalogFailed = false) }
+            scope.launch {
+                try {
+                    val catalog = operations.agyModels()
+                    if (catalogGen == agyCatalogGeneration) {
+                        mutableState.update { it.copy(agyCatalog = catalog, agyCatalogLoading = false, agyCatalogFailed = false) }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (catalogGen == agyCatalogGeneration) {
+                        mutableState.update { it.copy(agyCatalogLoading = false, agyCatalogFailed = true) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Writes AGY Orchestrator / G1 credit settings once, then reads back the host state. */
+    fun saveAgySettings(
+        planner: String? = null,
+        executor: String? = null,
+        useG1Credits: Boolean? = null,
+    ) {
+        val current = mutableState.value
+        if (current.agySettingsSaving) return
+        if (planner == null && executor == null && useG1Credits == null) return
+        agySettingsGeneration++
+        mutableState.update { it.copy(agySettingsSaving = true, agySettingsFailed = false, notice = null) }
+        scope.launch {
+            var failure = ""
+            var updated: AgySettings? = null
+            try {
+                updated = operations.agySettings(planner = planner, executor = executor, useG1Credits = useG1Credits)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: DshException) {
+                failure = error.message.orEmpty()
+            }
+            val read = if (updated != null) updated else try {
+                operations.agySettings()
+            } catch (_: Exception) {
+                null
+            }
+            mutableState.update {
+                it.copy(
+                    agySettingsSaving = false,
+                    agySettings = read ?: it.agySettings,
+                    agySettingsFailed = read == null,
+                    notice = when {
+                        read == null -> AgentNotice.Unconfirmed
+                        updated != null -> null
+                        else -> AgentNotice.LimitFailed(failure)
+                    },
+                )
+            }
+        }
     }
 
     private fun List<AgentLiveSession>.alive() = filter { it.status != "disposed" }

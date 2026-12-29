@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.fitAgentImages
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -215,6 +216,7 @@ class AgentController(
     // A workspace or credential renewal can leave both controller and attachment intact.
     private var commandGrant = 0L
     private var retiredCommandChat: Int? = null
+    internal var sessionSnapshots: AgentSessionSnapshotStore? = null
     internal var modeDefaults: AgentModeDefaults? = null
         set(value) {
             if (field === value) return
@@ -282,6 +284,12 @@ class AgentController(
 
     fun refresh() = loadList(null)
 
+    /** Seeds known backend rows for instant initial render without advancing [detection]. */
+    internal fun seedBackends(rows: List<AgentBackendInfo>) {
+        if (rows.isEmpty()) return
+        mutable.update { if (it.backends.isEmpty() && it.detection == 0) it.copy(backends = rows) else it }
+    }
+
     /** Only an explicit switch with "restart now" may end live processes. Never use close-all, and
      * never resume a conversation until the matching Host close push put this visit to sleep. */
     internal fun restartForChannel(
@@ -304,7 +312,7 @@ class AgentController(
                 val ordered = confirmed.sortedBy { it.key == shown.key }
                 for (expected in ordered) {
                     if (!active()) return@launch
-                    val now = operations.list(lang).live.singleOrNull { it.key == expected.key }
+                    val now = operations.list(lang, only = emptyList()).live.singleOrNull { it.key == expected.key }
                     if (!active()) return@launch
                     check(now != null && matches(expected, now) && now.startedAt == expected.startedAt &&
                         (expected.startedAt != null || !expected.instanceId.isNullOrBlank()) &&
@@ -314,7 +322,7 @@ class AgentController(
                     operations.close(now.key)
                 }
                 if (!active()) return@launch
-                val after = operations.list(lang).live
+                val after = operations.list(lang, only = emptyList()).live
                 check(after.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
                 if (confirmed.any { it.key == shown.key }) {
                     val asleep = withTimeoutOrNull(10_000) {
@@ -349,10 +357,16 @@ class AgentController(
         scope.launch {
             try {
                 // A one-shot transfer consumes its original lookup, including a failure.
+                val selectiveOnly = when {
+                    initialSessionKey != null && target?.room == null -> emptyList()
+                    target?.live != null -> emptyList()
+                    target != null && target.room == null -> listOf(target.backend)
+                    else -> null
+                }
                 val snapshot = if (initialSessionKey != null || target?.room != null) {
-                    operations.list(lang, refresh = refresh)
+                    operations.list(lang, refresh = refresh, only = selectiveOnly)
                 } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
-                    operations.list(lang, refresh = refresh)
+                    operations.list(lang, refresh = refresh, only = selectiveOnly)
                 }
                 if (!isActive || read != listRead) return@launch
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
@@ -444,21 +458,56 @@ class AgentController(
     private fun readHistory(query: AgentHistory) {
         val read = ++historyRead
         val cwd = query.workspace.takeUnless { query.allFolders }
-        mutable.update { it.copy(history = query) }
+        val store = sessionSnapshots
+        val memRows = store?.peek(query.backendId, cwd)?.let { cached ->
+            if (cwd == null) cached else cached.filter {
+                it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
+            }
+        }
+        val initial = if (memRows != null) query.copy(loading = true, sessions = memRows) else query
+        mutable.update { it.copy(history = initial) }
+        if (memRows == null && store != null) {
+            scope.launch {
+                val diskRows = store.load(query.backendId, cwd)?.let { cached ->
+                    if (cwd == null) cached else cached.filter {
+                        it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
+                    }
+                } ?: return@launch
+                if (read == historyRead) {
+                    mutable.update { state ->
+                        val current = state.history
+                        if (current != null && current.loading && current.sessions.isEmpty() && current.backendId == query.backendId) {
+                            state.copy(history = current.copy(sessions = diskRows))
+                        } else state
+                    }
+                }
+            }
+        }
         scope.launch {
             val history = try {
                 val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang)
-                query.copy(loading = false, sessions = if (cwd == null) rows else rows.filter {
+                val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
-                })
+                }
+                store?.save(query.backendId, cwd, filtered)
+                query.copy(loading = false, sessions = filtered)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 val unsupported = (error as? DshRemoteException)?.code == "agent-backends/unsupported"
-                query.copy(loading = false, failed = !unsupported, unsupported = unsupported)
+                val kept = mutable.value.history?.takeIf {
+                    !unsupported && it.backendId == query.backendId && it.workspace == query.workspace && it.allFolders == query.allFolders
+                }?.sessions.orEmpty()
+                query.copy(loading = false, sessions = kept, failed = !unsupported, unsupported = unsupported)
             }
             if (read == historyRead) {
-                mutable.update { if (it.history == query) it.copy(history = history) else it }
+                mutable.update { state ->
+                    val current = state.history
+                    if (current != null && current.backendId == query.backendId &&
+                        current.workspace == query.workspace && current.allFolders == query.allFolders) {
+                        state.copy(history = history)
+                    } else state
+                }
             }
         }
     }
@@ -667,7 +716,7 @@ class AgentController(
                     val requested = selectedTurn ?: return@launch
                     updateChat(owner) { it.copy(stopping = true) }
                     try {
-                        val target = turn ?: operations.list(lang).live.singleOrNull { it.key == key }?.turn
+                        val target = turn ?: operations.list(lang, only = emptyList()).live.singleOrNull { it.key == key }?.turn
                         if (!attached()) return@launch
                         if (target == null || chat.instanceId != null && target.instanceId != chat.instanceId) {
                             notice(AgentNotice.SessionChanged)
@@ -757,7 +806,7 @@ class AgentController(
             try {
                 if (!current()) return@launch
                 // A list reply can arrive after progress, a new turn, or even a new process at the same key.
-                val resolved = target ?: operations.list(lang).live.singleOrNull { it.key == key }?.turn
+                val resolved = target ?: operations.list(lang, only = emptyList()).live.singleOrNull { it.key == key }?.turn
                 if (!current()) return@launch
                 if ((resolved == null && warning != null) ||
                     (resolved != null && chat.instanceId != null && resolved.instanceId != chat.instanceId)) {
@@ -1131,7 +1180,8 @@ class AgentController(
         if (previous != null && previous != chat.key) detach(previous)
         scope.launch {
             try {
-                val mode = defaults?.load(chat.backendId)?.mode
+                val savedDefaults = defaults?.loadChatDefaults(chat.backendId)
+                val mode = savedDefaults?.mode
                 if (!isActive || owner != generation) return@launch
                 if ((defaults != null && defaults !== modeDefaults) || entry?.current?.invoke() == false) {
                     buffered = null
@@ -1150,11 +1200,11 @@ class AgentController(
                     else -> {
                         adopt(owner, attachment, grant)
                         val created = attachment.session
-                        if (mode != null && defaults === modeDefaults && owner == generation &&
+                        if (savedDefaults != null && defaults === modeDefaults && owner == generation &&
                             created.backendId == chat.backendId && created.sessionId.isNotBlank() &&
                             created.key == created.backendId + "/" + created.sessionId && created.status != "disposed" &&
                             entry?.current?.invoke() != false) {
-                            applyNewChatMode(mode, created, entry)
+                            applyNewChatDefaults(savedDefaults, created, entry)
                         }
                         if (entry?.created != null && owner == generation && entry.current() &&
                             created.backendId == entry.backend && created.sessionId.isNotBlank() &&
@@ -1188,20 +1238,84 @@ class AgentController(
         }
     }
 
-    /** Some older Hosts ignore mode at open. Apply it once to the new attachment before the first send. */
-    private fun applyNewChatMode(mode: String, created: AgentLiveSession, entry: AgentEntryTarget?) {
-        val shown = mutable.value.chat ?: return
-        if (shown.key != created.key || shown.instanceId != created.instanceId ||
-            shown.connection != AgentConnection.Connected || shown.capabilities.mode == mode) return
-        if (!isBypassMode(mode) && shown.capabilities.modes.none { it.id == mode }) {
-            notice(AgentNotice.ConfigUnconfirmed(shown.backendId, AgentSetting.MODE))
-            return
-        }
+    /** Some older Hosts ignore mode at open; apply saved mode, model and effort once before the first send. */
+    private suspend fun applyNewChatDefaults(
+        saved: io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults,
+        created: AgentLiveSession,
+        entry: AgentEntryTarget?,
+    ) {
+        val owner = generation
         val defaults = modeDefaults
-        configure(AgentSetting.MODE, beforeRequest = {
-            defaults === modeDefaults && entry?.current?.invoke() != false && it.capabilities == shown.capabilities &&
-                it.key == shown.key && it.instanceId == shown.instanceId
-        }) { key, target -> changeMode(key, target.backendId, mode) }
+        fun stillOwns(): Boolean {
+            val shown = mutable.value.chat ?: return false
+            return owner == generation && defaults === modeDefaults && entry?.current?.invoke() != false &&
+                shown.key == created.key && shown.instanceId == created.instanceId &&
+                shown.connection == AgentConnection.Connected
+        }
+        val mode = saved.mode
+        if (mode != null && stillOwns()) {
+            val shown = mutable.value.chat!!
+            if (shown.capabilities.mode != mode) {
+                if (!isBypassMode(mode) && shown.capabilities.modes.none { it.id == mode }) {
+                    notice(AgentNotice.ConfigUnconfirmed(shown.backendId, AgentSetting.MODE))
+                } else {
+                    try {
+                        val (change, problem) = changeMode(created.key, created.backendId, mode)
+                        if (stillOwns()) {
+                            updateChat(owner) { it.copy(capabilities = change(it.capabilities)) }
+                            if (problem != null) notice(problem)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODE))
+                    }
+                }
+            }
+        }
+        val model = saved.model
+        if (model != null && stillOwns()) {
+            val shown = mutable.value.chat!!
+            if (shown.capabilities.model != model && shown.capabilities.models.any { it.id == model }) {
+                try {
+                    if (operations.setModel(created.key, model)) {
+                        if (stillOwns()) {
+                            if (created.backendId == "codex" || created.backendId.startsWith("acp:")) {
+                                val fresh = operations.capabilities(created.key)
+                                if (stillOwns()) updateChat(owner) { it.copy(capabilities = fresh) }
+                            } else {
+                                updateChat(owner) { it.copy(capabilities = it.capabilities.copy(model = model)) }
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
+                }
+            }
+        }
+        val effort = saved.effort
+        if (effort != null && stillOwns()) {
+            val shown = mutable.value.chat!!
+            if (shown.capabilities.effort != effort && shown.capabilities.efforts.any { it.id == effort }) {
+                try {
+                    operations.setEffort(created.key, effort)
+                    if (stillOwns()) {
+                        if (created.backendId.startsWith("acp:")) {
+                            val fresh = operations.capabilities(created.key)
+                            if (stillOwns()) updateChat(owner) { it.copy(capabilities = fresh) }
+                        } else {
+                            updateChat(owner) { it.copy(capabilities = it.capabilities.copy(effort = effort)) }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
+                }
+            }
+        }
     }
 
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
@@ -1257,6 +1371,11 @@ class AgentController(
             )
         }
         syncCommands(owner)
+        modeDefaults?.takeIf { it.supports(session.backendId) }?.let { store ->
+            val caps = attachment.capabilities
+            val id = session.backendId
+            scope.launch { store.learn(id, caps) }
+        }
         // Codex can miss both built-ins and skills if the first skills/list fails.
         // A single read can recover them even when no skills/changed event follows.
         val pendingCodex = session.backendId == "codex" && attachment.capabilities.commandsPending

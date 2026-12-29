@@ -137,9 +137,34 @@ class AgentOperationsTest {
         fun info(text: String) = AgentBackendInfo.fromJson(json(text))
         assertFalse(info("""{"id":"claude","auth":"missing","apiKey":{"id":"k"}}""").signInMissing)
         assertTrue(info("""{"id":"acp:agy","auth":"unknown","oauth":"missing"}""").signInMissing)
+        assertTrue(info("""{"id":"acp:kiro","auth":"unknown","oauth":"missing"}""").signInMissing)
+        assertTrue(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"missing"}""").offerSignIn)
+        assertFalse(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"missing","cliConfigured":true}""").signInMissing)
+        assertFalse(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"missing","cliConfigured":true}""").offerSignIn)
+        assertTrue(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"missing","cliConfigured":true}""").localCliReady)
+        assertFalse(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"unknown"}""").signInMissing)
+        assertFalse(info("""{"id":"acp:kiro","installed":true,"auth":"unknown","oauth":"unknown"}""").offerSignIn)
         assertFalse(info("""{"id":"acp:qwen","auth":"missing","cliConfigured":true}""").signInMissing)
         assertFalse(info("""{"id":"acp:kiro","auth":"missing","oauth":"ok"}""").signInMissing)
         assertThrows(DshProtocolException::class.java) { info("""{"label":"x"}""") }
+    }
+
+    @Test fun listOnlyFilterAndAgySettingsWirePayloads(): Unit = runBlocking {
+        reply = { """{"backends":[],"live":[]}""" }
+        operations.list(lang = "en", only = emptyList())
+        operations.list(lang = "zh", only = listOf("acp:agy"))
+        reply = { """{"models":[{"id":"gemini-4-neon","label":"Gemini Neon","efforts":["low","high"]}]}""" }
+        val catalog = operations.agyModels()
+        assertEquals(listOf("low", "high"), catalog.models.single().efforts)
+        reply = { """{"orchestrator":{"planner":"gemini-4-neon-high","executor":"gemini-helium-low"},"useG1Credits":true}""" }
+        val settings = operations.agySettings(planner = "gemini-4-neon-high", useG1Credits = true)
+        assertEquals(AgySettings("gemini-4-neon-high", "gemini-helium-low", true), settings)
+        assertSent(
+            "list" to """{"lang":"en","refresh":false,"only":[]}""",
+            "list" to """{"lang":"zh","refresh":false,"only":["acp:agy"]}""",
+            "agy-models" to "{}",
+            "agy-settings" to """{"planner":"gemini-4-neon-high","useG1Credits":true}""",
+        )
     }
 
     @Test fun managingAnExistingAccountDoesNotPromptForAnotherLogin() {

@@ -53,10 +53,11 @@ import { PeerServer } from './peer-server.js';
 import { PeerAvailability, PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
-import { activeChannelSummary, listChannelModels, ModelChannels, targetIdsOf } from './channels.js';
+import { activeChannelSummary, listChannelModels, ModelChannels, readChannelSummaryStore, targetIdsOf } from './channels.js';
 import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes, SYNTHETIC_BYPASS_OPTION } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
+import { AgySettings } from './agy-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { newId } from '../hive/feed.js';
@@ -230,6 +231,7 @@ export class AgentHub {
   #tokens;
   #custom;
   #settings;
+  #agySettings;
   #codexExtendedContext = false;
   #sessionModes;
   #detected = new Map();
@@ -298,7 +300,7 @@ export class AgentHub {
    * `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub.
    * `peers`: its sessions may talk to each other, and to those of these further drivers (peers.js).
    */
-  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, gatewayFactory, mcpServers, peers } = {}) {
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, gatewayFactory, mcpServers, peers, agySettingsFile } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     // Phone launchers run inside the OS app sandbox, even when parent Node has a non-root UID
@@ -312,6 +314,7 @@ export class AgentHub {
     this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive, codexExtendedContext: false });
+    this.#agySettings = new AgySettings(agySettingsFile);
     this.#sessionModes = new SessionModes(dataRoot);
     this.#load = load ?? loadBundledBackends;
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
@@ -479,6 +482,8 @@ export class AgentHub {
       throw new AgentError('bad-request', 'only must be an array of backend ids');
     }
     const { module, backends } = await this.#backends();
+    const channelsFile = join(this.#dataRoot, 'model-channels.json');
+    const channelStore = readChannelSummaryStore(channelsFile);
     const rows = await Promise.all([...backends.values()].map(async backend => {
       const host = this.#host(backend.id, cwd, locale);
       const lang = host.locale();
@@ -497,7 +502,7 @@ export class AgentHub {
       }
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
-      const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
+      const activeChannel = activeChannelSummary(channelsFile, id => this.#dataDir(id), backend.id, channelStore);
       const agy = backend.id === 'acp:agy';
       const kiro = backend.id === 'acp:kiro';
       if (kiro && detection?.installed === false) this.#clearKiroOauth();
@@ -507,9 +512,10 @@ export class AgentHub {
         await this.#readAgyOauth(refresh).catch(() => {});
       }
       if (kiro && selected && detection?.installed) {
-        // The first catalog read must notice a terminal login too. Explicit
-        // refresh gets a longer deadline; neither path waits without a bound.
-        await this.#readKiroOauth(refresh, refresh ? 5000 : 2000).catch(() => {});
+        // The first catalog read must notice a terminal login too. On phone
+        // proot `kiro-cli whoami` commonly takes >2s; keep bounded deadlines.
+        const timeoutMs = refresh ? (this.#phone ? 10_000 : 6000) : (this.#phone ? 6000 : 4000);
+        await this.#readKiroOauth(refresh, timeoutMs).catch(() => {});
       }
       const oauthInfo = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
@@ -528,9 +534,9 @@ export class AgentHub {
         ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...(detection ?? { unknown: true }),
         ...(agy && detection?.installed && !apiKey && !activeChannel && oauth !== 'unknown' ? { auth: oauth } : {}),
-        // Claude's in-session login needs a browser callback on the host and pi's a terminal,
-        // which the App cannot give: it signs them in on the host (login.js).
-        ...(backend.id === 'claude' || backend.id === 'acp:pi' ? { loginInSession: false } : {}),
+        // Claude, pi, and Kiro ACP do not support in-session login from the App;
+        // sign them in on the host instead (login.js).
+        ...(backend.id === 'claude' || backend.id === 'acp:pi' || backend.id === 'acp:kiro' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
         ...(!this.#installing.has(backend.id) && this.#managedRemoval(backend.id, module).length
           ? { canUninstall: true } : {}),
@@ -785,6 +791,14 @@ export class AgentHub {
       cwd: homedir(), env, timeout: 12000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024, windowsHide: true,
     }).catch(() => { throw new AgentError('catalog-unavailable', 'could not read agy models'); });
     return agyCatalog(stdout);
+  }
+
+  /** User-level AGY CLI settings (`orchestrator.planner`, `orchestrator.executor`, `useG1Credits`). */
+  async agySettings(patch = {}) {
+    if (patch.planner !== undefined || patch.executor !== undefined || patch.useG1Credits !== undefined) {
+      return this.#agySettings.update(patch);
+    }
+    return this.#agySettings.read();
   }
 
   /** Model channels (channels.js) and the agents they can go to, as detection last saw them; nothing is started. */
@@ -1053,6 +1067,15 @@ export class AgentHub {
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     const scope = cwd || null;
     let scopes = this.#catalogs.get(backendId);
+    // Wait for an in-flight detection before concluding the ACP backend has no catalog.
+    if (backend.catalog === undefined && !cached) {
+      const pending = [];
+      for (const [key, promise] of this.#detectPending.entries()) {
+        if (key.startsWith(`${backendId}\0`)) pending.push(promise);
+      }
+      if (pending.length > 0) await Promise.allSettled(pending);
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    }
     // Detection can temporarily clear the catalog without invalidating its successful rows.
     if (backend.catalog === undefined) return cached ? (scopes?.get(scope)?.rows ?? []) : [];
     if (!scopes) this.#catalogs.set(backendId, scopes = new Map());
@@ -1855,6 +1878,7 @@ export class AgentHub {
   }
 
   #clearKiroOauth() {
+    this.#kiroOauthInFlight?.controller?.abort();
     this.#kiroOauthStatus = undefined;
     this.#kiroOauthDetail = undefined;
     this.#kiroOauthCheckedAt = 0;
@@ -1873,19 +1897,28 @@ export class AgentHub {
       this.#clearKiroOauth();
       return { status: 'unknown' };
     }
-    const promise = probeKiroOauth(file, { timeoutMs, signal: this.#statusStop.signal });
-    const request = { promise, refresh };
+    if (inFlight) inFlight.controller?.abort();
+    const controller = new AbortController();
+    const onStop = () => controller.abort();
+    if (this.#statusStop.signal.aborted) controller.abort();
+    else this.#statusStop.signal.addEventListener('abort', onStop, { once: true });
+    const promise = probeKiroOauth(file, { timeoutMs, signal: controller.signal });
+    const request = { promise, refresh, controller };
     this.#kiroOauthInFlight = request;
+    let outcome = 'unknown';
     try {
       const result = await promise;
+      outcome = result.status === 'ok' || result.status === 'missing' ? result.status : 'unknown';
       if (this.#kiroOauthInFlight === request) {
-        this.#kiroOauthStatus = result.status === 'ok' || result.status === 'missing' ? result.status : undefined;
+        this.#kiroOauthStatus = outcome === 'unknown' ? undefined : outcome;
         this.#kiroOauthDetail = result.detail;
       }
       return result;
     } finally {
+      this.#statusStop.signal.removeEventListener('abort', onStop);
       if (this.#kiroOauthInFlight === request) {
-        this.#kiroOauthCheckedAt = Date.now();
+        // Short backoff on inconclusive probes so cold-start timeouts don't poison 30s of reads.
+        this.#kiroOauthCheckedAt = outcome === 'unknown' ? Date.now() - DETECT_TTL_MS + 5000 : Date.now();
         this.#kiroOauthInFlight = undefined;
       }
     }
@@ -1897,8 +1930,10 @@ export class AgentHub {
     if (backend === 'acp:kiro') {
       if (action === 'status' && loginId === undefined) {
         if (this.#login.active('acp:kiro')) return this.#login.auth(backend, action, loginId, force, code, provider, type);
-        const result = await this.#readKiroOauth(true, 5000);
-        return this.#login.kiroStatusView(result.status);
+        const command = this.#specs.get('acp:kiro')?.command || 'kiro-cli';
+        const installed = commandPathOnPath(command, withLocalBin()) !== undefined;
+        const result = await this.#readKiroOauth(true, this.#phone ? 10_000 : 6000);
+        return this.#login.kiroStatusView(result.status, installed);
       }
       if (action === 'login') this.#clearKiroOauth();
     }

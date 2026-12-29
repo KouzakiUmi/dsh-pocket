@@ -573,7 +573,7 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     const kiroAuthView = await hub.authBackend('acp:kiro', 'status');
     assert.equal(kiroAuthView.backend, 'acp:kiro');
     assert.equal(kiroAuthView.method, 'device-code');
-    assert.equal(kiroAuthView.command, 'kiro-cli login --use-device-flow');
+    assert.equal(kiroAuthView.command, 'kiro-cli login --use-device-flow --license free');
     assert.equal(kiroAuthView.login, true);
     assert.equal(kiroAuthView.auth, 'ok');
     assert.ok(Array.isArray(kiroAuthView.providers) && kiroAuthView.providers.some(p => p.id === 'device'));
@@ -585,6 +585,20 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     setMode('proxy-shaped');
     rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
     assert.equal(rowOf(rows).oauth, 'ok');
+
+    // SocialGoogle / SocialGithub / ExternalIdP under fail-closed proxy emit provider with null email.
+    assert.deepEqual(kiro.kiroOauthFromJson('{"accountType":"SocialGoogle","provider":"Google","email":null}'),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson('{"accountType":"SocialGithub","provider":"GitHub","email":null}'),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson('{"accountType":"ExternalIdP","provider":"Okta","email":""}'),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson('notice: config migrated\n{"accountType":"SocialGoogle","provider":"Google","email":null}'),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson('{"accountType":"SocialGoogle"}'), { status: 'unknown' });
+    assert.deepEqual(kiro.kiroOauthFromJson('{"accountType":"Social"}'), { status: 'unknown' });
+    assert.deepEqual(kiro.kiroOauthFromText('note\nLogged in with Google\nRegion: us-east-1\n'),
+      { status: 'ok', detail: 'cli-whoami' });
 
     // A second Hub starts with no shared cache and observes the changed login.
     setMode('signed-out');

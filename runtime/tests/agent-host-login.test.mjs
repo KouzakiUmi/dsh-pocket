@@ -165,6 +165,10 @@ if (args[0] === 'logout') {
   fs.rmSync(signedIn, { force: true }); process.exit(0);
 }
 if (args[0] === 'login' && args.includes('--use-device-flow')) {
+  if (!args.includes('--license') || args[args.indexOf('--license') + 1] !== 'free') {
+    process.stderr.write('error: Failed to choose\\n');
+    process.exit(1);
+  }
   fs.writeFileSync(path.join(root, 'kiro-device-started'), '');
   ready('kiro-ready');
   const url = process.env.FAKE_KIRO_URL || ${JSON.stringify(KIRO_DEVICE_URL)};
@@ -858,12 +862,13 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
 
     // Invalid callback is rejected while keeping the job alive.
     await assert.rejects(auth({ backend: 'acp:kiro', action: 'submit', loginId: waiting.loginId, code: 'not-a-url' }), { code: 'bad-request' });
-    // Valid callback forwards the full query string to loopback and completes.
+    await assert.rejects(auth({ backend: 'acp:kiro', action: 'submit', loginId: waiting.loginId, code: `http://evil.example/oauth/callback?code=x` }), { code: 'bad-request' });
+    // Valid callback (even without scheme or wrapped in angle brackets) forwards the full query string to loopback.
     const done = await auth({
       backend: 'acp:kiro',
       action: 'submit',
       loginId: waiting.loginId,
-      code: `http://localhost:${port}/oauth/callback?code=kiro-ok-123&state=s1&login_option=google`,
+      code: `<localhost:${port}/oauth/callback?code=kiro-ok-123&state=s1&login_option=google>`,
     });
     assert.equal(done.state, 'completed');
     assert.equal(readFileSync(join(root, 'kiro-callback-query'), 'utf8'), '?code=kiro-ok-123&state=s1&login_option=google');

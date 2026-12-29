@@ -60,17 +60,18 @@ internal suspend fun readAgentChannels(channel: AgentChannel, current: () -> Boo
     AgentChannels.Failed
 }
 
-/** Re-read when navigating back from edits. A transport failure does not mean the host lacks channels. */
+/** Re-read when navigating back from edits. Keep previous labels visible during refresh. */
 @Composable
 private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
     val owner = LocalLifecycleOwner.current
-    var value by remember(channel, detection) { mutableStateOf<AgentChannels>(AgentChannels.Loading) }
+    var value by remember(channel) { mutableStateOf<AgentChannels>(AgentChannels.Loading) }
     LaunchedEffect(channel, detection, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            value = AgentChannels.Loading
             val result = readAgentChannels(channel) { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
             ensureActive()
-            value = result
+            if (result is AgentChannels.Ready || result is AgentChannels.Unsupported || value !is AgentChannels.Ready) {
+                value = result
+            }
         }
     }
     return value

@@ -57,6 +57,10 @@ data class ChatAgentDrawerSource(
     val retryDetection: (() -> Unit)? = null,
     val sameVisit: () -> Boolean = { true },
     val pending: String? = null,
+    val snapshot: List<AgentSessionSummary>? = null,
+    val readSnapshot: (suspend () -> List<AgentSessionSummary>?)? = null,
+    val saveSnapshot: (suspend (List<AgentSessionSummary>) -> Unit)? = null,
+    val detecting: Boolean = false,
 )
 
 internal data class AgentDrawerRow(
@@ -138,7 +142,7 @@ internal class AgentDrawerCache {
     }
 
     suspend fun read(source: ChatAgentDrawerSource) {
-        if (!active || !source.active() || source.retryDetection != null) return
+        if (!active || !source.active() || source.detecting || source.retryDetection != null) return
         if (lastSuccess?.let { System.nanoTime() - it < 10_000_000_000L } == true) return
         val started = turns
         loading = true
@@ -149,6 +153,7 @@ internal class AgentDrawerCache {
             if (!active || !source.active()) return
             page = AgentDrawerPage(rows)
             if (started == turns) lastSuccess = System.nanoTime()
+            source.saveSnapshot?.invoke(rows)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -196,10 +201,22 @@ internal class AgentDrawerList(
 
 @Composable
 internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean): AgentDrawerList {
-    val cache = remember { AgentDrawerCache() }
+    val cache = remember {
+        AgentDrawerCache().also { seeded ->
+            source.snapshot?.let { seeded.page = AgentDrawerPage(it) }
+        }
+    }
     val shown by rememberUpdatedState(visible)
     DisposableEffect(cache) { onDispose { cache.active = false } }
-    LaunchedEffect(visible, cache.request) {
+    LaunchedEffect(source.owner, source.backendId, source.workspace) {
+        if (cache.page == null && source.readSnapshot != null) {
+            val stored = source.readSnapshot.invoke()
+            if (stored != null && cache.active && source.active() && cache.page == null) {
+                cache.page = AgentDrawerPage(stored)
+            }
+        }
+    }
+    LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null) {
         if (visible) cache.read(source)
     }
     LaunchedEffect(source.running) {
@@ -227,8 +244,9 @@ internal fun AgentSessionList(
     val cache = list?.cache
     val rows = list?.rows.orEmpty()
     val source = list?.source
-    val failure = if (source?.retryDetection != null) source.strings.agentBackendHistoryFailed else cache?.error
-    PullToRefreshBox(isRefreshing = cache?.loading == true && cache.page != null,
+    val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
+    val refreshing = (cache?.loading == true || source?.detecting == true) && cache?.page != null
+    PullToRefreshBox(isRefreshing = refreshing,
         onRefresh = { list?.retry() }, modifier = modifier) {
         LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = cache?.scroll ?: remember { LazyListState() },
             contentPadding = PaddingValues(bottom = 16.dp)) {

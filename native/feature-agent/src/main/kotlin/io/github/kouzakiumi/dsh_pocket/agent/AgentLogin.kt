@@ -23,7 +23,7 @@ internal class AgentProvider(val id: String, val name: String, data: JsonObject)
 
 internal fun knownAccountAuth(backend: AgentBackendInfo): String? {
     if (backend.id in setOf("acp:qwen", "acp:kiro", "acp:perch", "acp:devin", "acp:opencode") && backend.oauth == "ok") return "ok"
-    if (backend.id == "acp:agy" && backend.oauth != null) return backend.oauth
+    if ((backend.id == "acp:agy" || backend.id == "acp:kiro") && backend.oauth != null) return backend.oauth
     return backend.auth
 }
 
@@ -33,10 +33,12 @@ internal fun agentKnownAccountAuth(
     keyActive: Boolean = false,
     justSignedIn: Boolean = false,
 ): String? {
-    if (backend.id == "acp:agy") {
-        if (backend.oauth == "ok" || checked == "ok") return "ok"
+    if (backend.id == "acp:agy" || backend.id == "acp:kiro") {
+        if (backend.id == "acp:kiro" && backend.cliConfigured && backend.oauth != "ok" && checked != "ok") return checked
         if (justSignedIn) return "unknown"
-        if (checked != null || backend.oauth != null) return checked ?: backend.oauth
+        if (checked != null) return checked
+        if (backend.oauth == "ok") return "ok"
+        if (backend.oauth != null) return backend.oauth
     }
     if (checked == "ok" || checked == "missing") return checked
     return if (keyActive) null else knownAccountAuth(backend)
@@ -106,7 +108,7 @@ internal fun loginCommand(id: String, local: Boolean): String? = when (id) {
     "claude" -> "claude login"
     "acp:opencode" -> "opencode auth login"
     "acp:qwen" -> if (local) "qwen --auth-type qwen-subscription" else "qwen"
-    "acp:kiro" -> if (local) "kiro-cli login" else "kiro-cli login --use-device-flow"
+    "acp:kiro" -> if (local) "kiro-cli login" else "kiro-cli login --use-device-flow --license free"
     "acp:devin" -> if (local) "devin auth login" else "devin auth login --force-manual-token-flow"
     "acp:perch" -> "perch login"
     else -> null
@@ -147,6 +149,14 @@ internal class AgentLoginClient(
     suspend fun status(): AgentLogin {
         check(active() && ticket == null && opening == null)
         return auth("status").also { check(active()); listed = it }
+    }
+
+    /** Re-attaches to an active Host login job reported by [status]. */
+    fun adopt(job: AgentLogin): Boolean {
+        if (!active() || ticket != null || opening != null || !job.running) return false
+        val id = job.id ?: return false
+        ticket = id
+        return true
     }
 
     suspend fun disconnect(provider: AgentProvider): AgentLogin {

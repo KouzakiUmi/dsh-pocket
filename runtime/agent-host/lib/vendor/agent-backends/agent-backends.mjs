@@ -28225,11 +28225,15 @@ function createAcpBackend(spec, hostId) {
     },
     async detect(host) {
       const current = ++selection;
-      context = void 0;
-      detected = void 0;
       const env = { ...process.env, ...spec.env };
       const resolved = await which(spec.command, host.cwd, env);
-      if (resolved === void 0) return { installed: false, ...spec.hint ? { hint: spec.hint } : {} };
+      if (resolved === void 0) {
+        if (current === selection) {
+          context = void 0;
+          detected = void 0;
+        }
+        return { installed: false, ...spec.hint ? { hint: spec.hint } : {} };
+      }
       const version = spec.versionArgs === void 0 ? void 0 : await readVersion(resolved, spec.versionArgs, host.cwd, env);
       const launch = { command: resolved, args: spec.args, cwd: host.cwd, ...spec.env ? { env: spec.env } : {} };
       if (current === selection) {

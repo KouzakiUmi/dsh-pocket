@@ -1,7 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaultsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentCommand
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,13 @@ class AgentModeDefaults internal constructor(
         }
     }
 
+    private fun store() = AgentChatDefaultsStore(hostKey, read, write, io, serial)
+
+    internal suspend fun loadChatDefaults(backend: String): AgentChatDefaults = store().load(backend)
+
+    internal suspend fun learn(backend: String, capabilities: AgentSessionCapabilities): Boolean =
+        store().learn(backend, capabilities)
+
     internal suspend fun save(backend: String, mode: String, previous: String?, current: () -> Boolean): Boolean =
         serial.withLock {
             if (!supports(backend) || mode.isBlank() || mode.length > 512 || mode == previous || !current()) {
@@ -122,6 +132,6 @@ class AgentModeDefaults internal constructor(
 
     private companion object {
         // A new route can open another conversation before the previous preference commit returns.
-        val serial = Mutex()
+        val serial = AgentChatDefaultsStore.sharedLock
     }
 }

@@ -58,7 +58,7 @@ private fun sessionClock(strings: L10n) = remember(strings) {
 internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
     val list = rememberLazyListState()
     val clock = sessionClock(strings)
-    val fresh = !state.loading && !state.listFailed
+    val fresh = state.backends.isNotEmpty() && state.detection > 0
     val showProviders = actions.onProviders != null
     val backends = remember(state.detection, state.backends, showProviders) {
         val counts = state.backends.groupingBy { it.id }.eachCount()
@@ -355,13 +355,17 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
             }
         }
     }
-    when {
-        history.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        history.failed || ambiguous -> AgentReadError(strings.agentBackendHistoryFailed, strings) {
-            if (visit.isActive) {
-                if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
-            }
+    val hasRows = history.sessions.isNotEmpty() && !ambiguous
+    val retry = {
+        if (visit.isActive) {
+            if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
         }
+    }
+    if (history.loading && hasRows) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if ((history.failed || ambiguous) && hasRows) AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
+    when {
+        history.loading && !hasRows -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        (history.failed || ambiguous) && !hasRows -> AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
         history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
         else -> key(history.backendId, history.workspace, history.allFolders) {
             val clock = sessionClock(strings)

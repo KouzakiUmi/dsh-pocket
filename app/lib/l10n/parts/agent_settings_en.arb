@@ -165,5 +165,13 @@
   "agentLimitsIdleMinutes": "{minutes, plural, one{1 minute} other{{minutes} minutes}}",
   "agentLimitsMax": "Running together, at most",
   "agentLimitsNote": "Only a session that is idle and not open anywhere is ended; one that is working or waiting for you is not.",
-  "agentLimitsFailed": "Couldn't change it: {detail}"
+  "agentLimitsFailed": "Couldn't change it: {detail}",
+  "agentAgyOrchestratorGroup": "Orchestrator models",
+  "agentAgyOrchestratorHint": "Choose the planner and executor models used when running Orchestrator; Default leaves it to Antigravity.",
+  "agentAgyPlannerModel": "Planner model",
+  "agentAgyExecutorModel": "Executor model",
+  "agentAgyUseG1Credits": "Use G1 credits",
+  "agentAgyUseG1CreditsHint": "Allow Antigravity CLI to use Google One AI credits.",
+  "agentAgySettingsLoadFailed": "Couldn't read Antigravity settings",
+  "agentAgySettingsSaveFailed": "Couldn't save Antigravity settings"
 }

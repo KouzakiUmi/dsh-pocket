@@ -211,6 +211,8 @@ fun AgentRoute(
     takeLoginChoice: (String) -> Boolean = { false },
     agentDrawer: AgentDrawerBinding? = null,
     modeDefaults: AgentModeDefaults? = null,
+    sessionSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore? = null,
+    initialBackends: List<AgentBackendInfo>? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -225,6 +227,10 @@ fun AgentRoute(
         DisposableEffect(controller, modeDefaults) {
             controller.modeDefaults = modeDefaults
             onDispose { if (controller.modeDefaults === modeDefaults) controller.modeDefaults = null }
+        }
+        DisposableEffect(controller, sessionSnapshots) {
+            controller.sessionSnapshots = sessionSnapshots
+            onDispose { if (controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
         }
         DisposableEffect(controller) {
             controller.newChatCwd = { directory() }
@@ -284,6 +290,7 @@ fun AgentRoute(
             onPauseOrDispose {}
         }
         LaunchedEffect(controller) {
+            if (!initialBackends.isNullOrEmpty()) controller.seedBackends(initialBackends)
             val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
                 AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
             } else initialBackend?.let { id ->
@@ -345,7 +352,8 @@ fun AgentRoute(
             fun rosterCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
                 model.channel(controller) === rosterChannel
             if (agentDrawer != null && rosterChannel != null && agentDrawer.backendId == initialBackend &&
-                agentDrawer.backendId !in hidden && !overHive && (detection != 0 || state.listFailed) &&
+                agentDrawer.backendId !in hidden && !overHive &&
+                (detection != 0 || state.listFailed || state.loading || state.backends.isNotEmpty()) &&
                 (chat == null || chat.backendId == agentDrawer.backendId)) {
                 agentDrawer.Bind(controller, rosterChannel, state, strings) {
                     rosterCurrent() && agentDrawer.backendId !in hidden

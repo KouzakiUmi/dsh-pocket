@@ -25,8 +25,9 @@ const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code li
 const MAX_OUTPUT = 64 * 1024;
 const STOP_GRACE_MS = 1000;
 const GROUPED = process.platform !== 'win32';
-const KIRO_DEVICE_COMMAND = 'kiro-cli login --use-device-flow';
+const KIRO_DEVICE_COMMAND = 'kiro-cli login --use-device-flow --license free';
 const KIRO_PORTAL_COMMAND = 'kiro-cli login --license free';
+const KIRO_PORTAL_START_TIMEOUT_MS = 30_000;
 const PERCH_COMMAND = 'perch login';
 const DEVIN_COMMAND = 'devin auth login --force-manual-token-flow';
 const FAIL_CLOSED_PROXY_ENV = {
@@ -467,7 +468,9 @@ function devinChallenge(output) {
   return { url, input: 'code' };
 }
 
-function parseKiroCallbackInput(code) {
+function parseKiroCallbackInput(raw) {
+  const cleaned = raw.trim().replace(/^<|>$/g, '').replace(/^["']|["']$/g, '');
+  const code = /^(?:localhost|127\.0\.0\.1):\d+\//.test(cleaned) ? `http://${cleaned}` : cleaned;
   if (!code.startsWith('http://') || !URL.canParse(code)) return undefined;
   const url = new URL(code);
   if (url.username || url.password) return undefined;
@@ -524,7 +527,7 @@ const FLOWS = {
   codex: { args: ['login', '--device-auth'], stdin: 'ignore', challenge: deviceChallenge },
   claude: { args: ['auth', 'login'], stdin: 'pipe', challenge: linkChallenge(SIGN_IN_HOSTS.claude) },
   'acp:agy': { args: ['login', '--no-browser'], stdin: 'pipe', challenge: linkChallenge(SIGN_IN_HOSTS['acp:agy']) },
-  'acp:kiro': { args: ['login', '--use-device-flow'], stdin: 'ignore', challenge: kiroDeviceChallenge },
+  'acp:kiro': { args: ['login', '--use-device-flow', '--license', 'free'], stdin: 'ignore', challenge: kiroDeviceChallenge },
 };
 
 /** What the CLI reads back: the code (for agy also the whole callback URL), one printable line. */
@@ -623,8 +626,8 @@ export class AgentLogin {
   }
 
   /** Status view for Kiro sharing Hub's cached whoami probe without launching a CLI when absent. */
-  kiroStatusView(auth) {
-    if (this.installed('acp:kiro')) return { ...viewOf('acp:kiro'), auth };
+  kiroStatusView(auth, installed) {
+    if (installed ?? this.installed('acp:kiro')) return { ...viewOf('acp:kiro'), auth };
     return { backend: 'acp:kiro', method: 'device-code', command: KIRO_DEVICE_COMMAND, login: false, auth: 'unknown' };
   }
 
@@ -724,7 +727,19 @@ export class AgentLogin {
     }
     if (backend === 'acp:kiro' && chosenProvider === 'portal') {
       this.#startKiroPortal(job, command);
-      await Promise.race([job.prompted, job.done]);
+      let startupTimer;
+      const timedOut = new Promise(resolve => {
+        startupTimer = setTimeout(() => resolve('timeout'), KIRO_PORTAL_START_TIMEOUT_MS);
+        startupTimer.unref?.();
+      });
+      const outcome = await Promise.race([job.prompted, job.done, timedOut]);
+      clearTimeout(startupTimer);
+      if (outcome === 'timeout' && job.state === 'starting') {
+        job.state = 'failed';
+        job.error = 'auth-start-timeout';
+        job.stop?.();
+        await job.done;
+      }
       return view(job);
     }
     this.#start(job, command);

@@ -202,6 +202,7 @@ fun AgentSettings(
     onAllChannels: (() -> Unit)? = null,
     onProviders: (() -> Unit)? = null,
     hiveEntry: (@Composable () -> Unit)? = null,
+    initialBackends: List<AgentBackendInfo>? = null,
 ) {
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
@@ -213,6 +214,7 @@ fun AgentSettings(
     val select by rememberUpdatedState(onUse)
     val canOpenLogin by rememberUpdatedState(authentication != null)
     LaunchedEffect(controller) {
+        if (!initialBackends.isNullOrEmpty()) controller.seedBackends(initialBackends)
         val first = model.firstEntry(controller)
         if (controller.state.value.phase == AgentSettingsPhase.Loading) controller.select(initialBackend)
         if (controller.state.value.authentication != null) return@LaunchedEffect
@@ -658,8 +660,8 @@ internal fun agentSignIn(strings: L10n, backend: AgentBackendInfo): String? {
         return listOfNotNull("API Key", (backend.apiKey as? JsonObject)?.text("name")).joinToString(" · ")
     }
     if (backend.localCliReady && backend.oauth != "ok" && backend.auth != "ok") return strings.agentCliConfigured
-    // AGY's own probe supersedes generic ACP detection.
-    val auth = if (backend.id == "acp:agy" && backend.oauth != null) backend.oauth else backend.auth
+    // AGY and Kiro probes supersede generic ACP detection.
+    val auth = if ((backend.id == "acp:agy" || backend.id == "acp:kiro") && backend.oauth != null) backend.oauth else backend.auth
     return when {
         backend.oauth == "ok" || auth == "ok" -> strings.agentSignInAccount
         auth == "missing" -> strings.agentSignInMissing

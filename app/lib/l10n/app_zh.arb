@@ -2403,6 +2403,14 @@
       }
     }
   },
+  "agentAgyOrchestratorGroup": "Orchestrator 编排模型",
+  "agentAgyOrchestratorHint": "使用 Orchestrator 模型时，分别指定负责规划与执行的子模型；留空则使用 Antigravity 默认值。",
+  "agentAgyPlannerModel": "规划模型 (Planner)",
+  "agentAgyExecutorModel": "执行模型 (Executor)",
+  "agentAgyUseG1Credits": "使用 G1 额度",
+  "agentAgyUseG1CreditsHint": "允许 Antigravity CLI 使用 Google One AI 额度。",
+  "agentAgySettingsLoadFailed": "无法读取 Antigravity 配置",
+  "agentAgySettingsSaveFailed": "保存 Antigravity 配置失败",
   "agentSlashGroupApp": "App",
   "agentSlashModelHint": "换模型和思考深度",
   "agentSlashDetailsLabel": "详情",

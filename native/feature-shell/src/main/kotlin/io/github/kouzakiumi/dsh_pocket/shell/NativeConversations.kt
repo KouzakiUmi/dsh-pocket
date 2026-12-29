@@ -746,9 +746,16 @@ private fun HostDestinations(
                         else -> true
                     }
                 }
+                val standaloneSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
+                    model.chatView?.hostId?.let {
+                        AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
+                    }
+                }
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                     modeDefaults = agentDefaults.takeUnless { overHive },
+                    sessionSnapshots = standaloneSnapshots.takeUnless { overHive },
+                    initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
                     hostLabel = hostLabel,
                     initialRoomSession = member?.takeIf { overHive }?.let {
                         io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
@@ -1226,6 +1233,7 @@ private fun HostDestinations(
             if (terminal.showing) terminal.Screen(strings) else AgentSettings(agentHost, strings, back,
                 availability = availability, current = ::current, initialBackend = visit?.backend,
                 initialChoose = visit?.choose == true,
+                initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
                 onUse = { use(it, false) }, onLoginChoice = { use(it, true) },
                 onLive = { open(it.backendId, it) }, onChannels = ::channels,
                 onAllChannels = { if (current() && !terminal.showing) nav.navigate(ChannelSettingsPage) },
@@ -1783,8 +1791,13 @@ private fun ChatListContent(
         val agentOwner = embeddedStore.owner(view.engine, agentSocket)
         val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
         val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
-            remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd) {
-                AgentDrawerBinding(id, selectedCwd)
+            val snapshotStore = remember(model.loginIdentity, model.chatView?.hostId) {
+                model.chatView?.hostId?.let {
+                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
+                }
+            }
+            remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd, snapshotStore) {
+                AgentDrawerBinding(id, selectedCwd, snapshotStore)
             }
         }
         fun selectEngine(id: String?) {
@@ -1815,17 +1828,22 @@ private fun ChatListContent(
                 return@LaunchedEffect
             }
             model.refreshKnownAgents(carrier)
+            var initialLoaded = directory.snapshot(strings.locale.tag) != null
             while (model.agentDirectory === directory && model.owns(carrier) && model.agentCarrier === agentSocket &&
                 agentSocket.allowsEndpoint("agentBackends/call")) {
                 try {
-                    val snapshot = directory.list(strings.locale.tag)
-                    model.rememberAgents(carrier, agentSocket, snapshot.backends)
-                    liveAgentSessions = snapshot.live
+                    if (!initialLoaded) {
+                        val snapshot = directory.list(strings.locale.tag)
+                        model.rememberAgents(carrier, agentSocket, snapshot.backends)
+                        liveAgentSessions = snapshot.live
+                        initialLoaded = true
+                    } else {
+                        liveAgentSessions = directory.live(strings.locale.tag)
+                    }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    // A failed bounded read must not become an endless retry loop.
-                    liveAgentSessions = emptyList()
+                    // Keep the last visible live indicators across transient errors; avoid spinning.
                     return@LaunchedEffect
                 }
                 kotlinx.coroutines.delay(4_000L)
@@ -1893,7 +1911,10 @@ private fun ChatListContent(
             engineTones = engineTones,
             engineChannelChip = run {
                 val id = engineChoice
-                val chosen = id?.let { key -> model.knownAgents.singleOrNull { it.id == key } }
+                val chosen = id?.let { key ->
+                    directory?.snapshot(strings.locale.tag)?.backends?.singleOrNull { it.id == key }
+                        ?: model.knownAgents.singleOrNull { it.id == key }
+                }
                 if (id != null && agentSocket != null && engineDrawerShown &&
                     chosen != null && chosen.hasSharedChannels
                 ) {
@@ -2609,6 +2630,12 @@ private fun EmbeddedAgentSurface(
                     AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.agentCommandInventory)
                 }
             },
+            sessionSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
+                model.chatView?.hostId?.let {
+                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
+                }
+            },
+            initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
             takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
             agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
             busySteer = busySteer,

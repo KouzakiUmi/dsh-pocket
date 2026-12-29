@@ -70,6 +70,10 @@ class AgentLoginTest {
 
         val kiroOauth = AgentBackendInfo(id = "acp:kiro", label = "Kiro", acp = true, installed = true, oauth = "ok")
         assertEquals("ok", agentKnownAccountAuth(kiroOauth))
+        assertEquals("unknown", agentKnownAccountAuth(kiroOauth, checked = "unknown"))
+        assertEquals("missing", agentKnownAccountAuth(kiroOauth.copy(oauth = "missing")))
+        assertNull(agentKnownAccountAuth(kiroOauth.copy(oauth = "missing", cliConfigured = true)))
+        assertEquals("ok", agentKnownAccountAuth(kiroOauth.copy(oauth = "missing", cliConfigured = true), checked = "ok"))
         val qwenOauth = AgentBackendInfo(id = "acp:qwen", label = "Qwen", acp = true, installed = true, oauth = "ok")
         assertEquals("ok", agentKnownAccountAuth(qwenOauth))
     }

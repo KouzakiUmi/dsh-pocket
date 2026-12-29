@@ -6,20 +6,27 @@ import { stripVTControlCharacters } from 'node:util';
 const MAX_OUTPUT_BYTES = 16 * 1024;
 const GROUPED = process.platform !== 'win32';
 const ACCOUNT_TYPES = new Set([
-  'builderid', 'awsbuilderid', 'iamidentitycenter', 'social', 'google', 'github',
+  'builderid', 'awsbuilderid', 'iamidentitycenter', 'social', 'socialgoogle', 'socialgithub',
+  'google', 'github', 'externalidp',
 ]);
 const IDENTITY_FIELDS = ['email', 'userId', 'userName', 'username', 'profileArn'];
 // Under the fail-closed proxy env Kiro 3.x can null email/startUrl while still
-// reporting its cached accountType and region; bare accountType alone is not enough.
-const EVIDENCE_FIELDS = [...IDENTITY_FIELDS, 'region', 'startUrl'];
+// reporting its cached accountType and region (or provider for social logins);
+// bare accountType alone is not enough.
+const EVIDENCE_FIELDS = [...IDENTITY_FIELDS, 'region', 'startUrl', 'provider'];
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 
-/** Decode the first JSON object, ignoring Kiro's later plain-text Profile block. */
+/** Decode the first JSON object, ignoring leading notices and Kiro's later Profile block. */
 function firstJsonObject(text) {
   const source = stripVTControlCharacters(text).replace(/^\uFEFF/, '').trimStart();
-  if (!source.startsWith('{')) return undefined;
+  let start = source.startsWith('{') ? 0 : -1;
+  if (start === -1) {
+    const match = /\n[ \t]*\{/.exec(source);
+    if (!match) return undefined;
+    start = match.index + match[0].length - 1;
+  }
   let depth = 0, quoted = false, escaped = false;
-  for (let index = 0; index < source.length; index += 1) {
+  for (let index = start; index < source.length; index += 1) {
     const char = source[index];
     if (quoted) {
       if (escaped) escaped = false;
@@ -28,7 +35,7 @@ function firstJsonObject(text) {
     } else if (char === '"') quoted = true;
     else if (char === '{') depth += 1;
     else if (char === '}' && --depth === 0) {
-      try { return JSON.parse(source.slice(0, index + 1)); }
+      try { return JSON.parse(source.slice(start, index + 1)); }
       catch { return undefined; }
     }
   }
@@ -51,14 +58,21 @@ export function kiroOauthFromJson(output) {
   return { status: 'ok', detail: 'cli-whoami' };
 }
 
-/** Older CLIs lack --format; their plain output is accepted only with an identity line. */
+/** Older CLIs lack --format; their plain output is accepted only with an identity/provider line. */
 export function kiroOauthFromText(output) {
-  const lines = stripVTControlCharacters(output).replace(/^\uFEFF/, '').trim().split(/\r?\n/);
-  const first = lines[0]?.trim() ?? '';
-  if (/^Not logged in(?:[.!]?)$/i.test(first)) return { status: 'missing' };
-  if (/^Authenticated with API key\b/i.test(first)) return { status: 'missing', detail: 'api-key' };
-  if (/^Logged in with \S/i.test(first) && /^(?:Email|Profile):\s+\S/im.test(lines.slice(1).join('\n').trim())) {
-    return { status: 'ok', detail: 'cli-whoami' };
+  const lines = stripVTControlCharacters(output).replace(/^\uFEFF/, '')
+    .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^Not logged in(?:[.!]?)$/i.test(line)) return { status: 'missing' };
+    if (/^Authenticated with API key\b/i.test(line)) return { status: 'missing', detail: 'api-key' };
+    if (/^Logged in with \S/i.test(line)) {
+      const rest = lines.slice(i + 1).join('\n');
+      if (/^(?:Email|Profile|Region|Provider|Account type):\s+\S/im.test(rest)) {
+        return { status: 'ok', detail: 'cli-whoami' };
+      }
+      return { status: 'unknown' };
+    }
   }
   return { status: 'unknown' };
 }
@@ -139,6 +153,10 @@ export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000
     // Logged out is reported with exit 1; never trust an identity on failure.
     return json.code === 0 || (json.code === 1 && parsed.status === 'missing' && !parsed.detail)
       ? parsed : { status: 'unknown' };
+  }
+  if (json.code === 1) {
+    const stderrResult = kiroOauthFromText(json.stderr);
+    if (stderrResult.status === 'missing' && !stderrResult.detail) return stderrResult;
   }
   const remaining = deadline - Date.now();
   if (remaining <= 0 || !unsupportedJsonFormat(json.stdout, json.stderr)) return { status: 'unknown' };

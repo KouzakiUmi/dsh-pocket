@@ -204,6 +204,22 @@ export function createAgentCommands(hub, {
     async 'agy-models'() {
       return hub.agyModels();
     },
+    async 'agy-settings'(message) {
+      const { planner, executor, useG1Credits, orchestrator } = message;
+      let nextPlanner = planner;
+      let nextExecutor = executor;
+      if (orchestrator !== undefined) {
+        if (!orchestrator || typeof orchestrator !== 'object' || Array.isArray(orchestrator)) {
+          throw bad('orchestrator must be an object');
+        }
+        if (nextPlanner === undefined && orchestrator.planner !== undefined) nextPlanner = orchestrator.planner;
+        if (nextExecutor === undefined && orchestrator.executor !== undefined) nextExecutor = orchestrator.executor;
+      }
+      if (nextPlanner !== undefined && typeof nextPlanner !== 'string') throw bad('planner must be a string');
+      if (nextExecutor !== undefined && typeof nextExecutor !== 'string') throw bad('executor must be a string');
+      if (useG1Credits !== undefined && typeof useG1Credits !== 'boolean') throw bad('useG1Credits must be a boolean');
+      return hub.agySettings({ planner: nextPlanner, executor: nextExecutor, useG1Credits });
+    },
     // `channelId`, not `id`: `id` is the channel request's own.
     async channels() {
       return hub.channels();
