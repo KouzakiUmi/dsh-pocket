@@ -17,6 +17,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,6 +41,10 @@ internal data class PluginHostCatalog(
     // Include installed bundles without a visible settings page. A panel count would under-report these.
     val installed: Int? = null,
 ) {
+    /** Only a new host report can validate a Web seat. An unchanged boot needs manual retry. */
+    fun afterProbe(boot: String?): PluginHostCatalog =
+        if (boot != null && boot == plugins.probeBoot) copy(failed = true) else this
+
     fun rows(features: Boolean, seats: PluginSeats, s: L10n, web: Boolean): List<PluginHostRow> {
         val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
         val locale = s.locale.tag
@@ -138,7 +144,9 @@ class PluginHostDirectory {
         scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long, catalog: PluginHostCatalog,
     ) {
         if (revision != pluginSurfaceRevision.longValue) return
-        if (catalog.failed) {
+        // An unreported Web boot is provisional. Never let it outlive this entry in
+        // the list, even when the user left before the offscreen probe completed.
+        if (catalog.failed || catalog.plugins.probeBoot != null) {
             forget(scope, web, features, revision)
         } else entries[features] = Entry(scope, web, revision, catalog)
     }
@@ -147,7 +155,7 @@ class PluginHostDirectory {
 @Composable
 private fun pluginHostCatalog(
     host: PresetHost, scope: PaneScope, web: PluginWebHost?, features: Boolean, retry: Int,
-    directory: PluginHostDirectory?, reuse: Boolean,
+    directory: PluginHostDirectory?, reuse: Boolean, probed: String? = null,
 ): PluginHostCatalog? {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
@@ -159,13 +167,14 @@ private fun pluginHostCatalog(
         suspend fun publish(catalog: PluginHostCatalog) {
             host.verify()
             if (revision != pluginSurfaceRevision.longValue) return
-            directory?.publish(scope, web, features, revision, catalog)
-            value = catalog
+            val result = catalog.afterProbe(probed)
+            directory?.publish(scope, web, features, revision, result)
+            value = result
         }
         try {
             host.verify()
             val api = CarrierPluginSettingsGateway(host.carrier, host::live)
-            val installed = if (api.capabilities().canListBundles) api.listBundles() else emptyList()
+            val installed = if (api.capabilities().canListBundles) readWhenReady(host::live, api::listBundles) else emptyList()
             val bundles = installed.filter { it.canOpenInPane() }
             if (bundles.isEmpty()) {
                 publish(PluginHostCatalog(installed = installed.size))
@@ -173,10 +182,11 @@ private fun pluginHostCatalog(
             }
             var failed = false
             val configs = if (features) emptyList() else try {
-                api.listPluginConfig().orEmpty()
+                readWhenReady(host::live, api::listPluginConfig).orEmpty()
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (failure is DshHttpException && failure.requiresSignIn) throw failure
                 failed = true
                 emptyList()
             }
@@ -229,18 +239,21 @@ fun PluginHostTiles(
     var reserved by remember(scope, features) { mutableStateOf(0.dp) }
     key(scope, web, features, directory) {
         val host = rememberPaneHost(carrier, current)
+        val revision = pluginSurfaceRevision.longValue
         var retry by remember { mutableIntStateOf(0) }
-        val catalog = pluginHostCatalog(host, scope, web, features, retry, directory, reuse = true)
+        var probed by remember(revision) { mutableStateOf<String?>(null) }
+        val catalog = pluginHostCatalog(host, scope, web, features, retry, directory, reuse = true, probed = probed)
         val views = PluginWebHost.views
         val render = web != null && views != null
         val rows = remember(catalog, seats, render) { catalog?.rows(features, seats, strings, render).orEmpty() }
         // Native declarations above are independent of WebView and of the browser's occupancy report.
-        val boot = catalog?.plugins?.probeBoot
-        if (boot != null && web != null && views != null && boot !in web.probedBoots) key(boot) {
-            val revision = pluginSurfaceRevision.longValue
+        val boot = catalog?.takeUnless { it.failed }?.plugins?.probeBoot
+        // The island sends "ready" even without a bridge. Recheck the signed directory
+        // after either outcome, once per visit. An unchanged pending boot offers Retry.
+        if (boot != null && web != null && views != null && probed != boot) key(boot, revision) {
             fun finish() {
-                if (host.live() && revision == pluginSurfaceRevision.longValue && web.probedBoots.add(boot)) {
-                    directory?.forget(scope, web, features, revision)
+                if (host.live() && revision == pluginSurfaceRevision.longValue && probed != boot) {
+                    probed = boot
                     retry++
                 }
             }
@@ -253,12 +266,16 @@ fun PluginHostTiles(
                 }
             }
         }
-        val revision = pluginSurfaceRevision.longValue
         val geometry = if (catalog == null) Modifier.heightIn(min = reserved) else Modifier.onSizeChanged {
             reserved = with(density) { it.height.toDp() }
         }
         Column(geometry) {
-            PluginHostRows(strings, catalog, rows, management, retry = { if (host.live()) retry++ }) { id ->
+            PluginHostRows(strings, catalog, rows, management, retry = {
+                if (host.live() && revision == pluginSurfaceRevision.longValue) {
+                    probed = null
+                    retry++
+                }
+            }) { id ->
                 if (host.live() && revision == pluginSurfaceRevision.longValue)
                     onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, id))
             }
@@ -340,7 +357,7 @@ fun PluginHostPageContent(
             else -> DshSettingsScaffold(strings.catalogPlugins, onNavigateBack = onBack,
                 backContentDescription = strings.commonBack) {
                 item {
-                    if (catalog.failed) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
+                    if (catalog.failed || catalog.plugins.probeBoot != null) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
                         onClick = { if (host.live()) retry++ })
                     else DshSettingsRow(strings.catalogSeatGone)
                 }

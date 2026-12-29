@@ -1,0 +1,127 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+
+class PluginSettingsStartupTest {
+    private class Host(val reply: (String, Int) -> DshRpcResult) : DshCarrier {
+        override val kind = "test"
+        val calls = mutableListOf<String>()
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            calls += endpoint
+            return reply(endpoint, calls.count { it == endpoint })
+        }
+    }
+
+    private val bundles = "pluginManager/listBundles"
+    private val plugins = "pluginManager/listPlugins"
+    private val installed = DshRpcResult.Ok(Json.parseToJsonElement("""[{"name":"tools","installed":true}]"""))
+
+    @Test(timeout = 10_000)
+    fun aColdHostRetriesEachLookupButNeverTheToggle(): Unit = runBlocking {
+        val toggle = "pluginManager/setBundleEnabled"
+        val host = Host { endpoint, attempt ->
+            when (endpoint) {
+                bundles -> if (attempt == 1) DshRpcResult.Error(DshRemoteException("gateway/not-ready", "cold")) else installed
+                plugins -> if (attempt == 1) throw DshHttpException(503, "busy")
+                    else DshRpcResult.Ok(Json.parseToJsonElement("""[{"entryId":"search","moduleName":"search"}]"""))
+                toggle -> throw DshTransportException("lost response")
+                else -> error("unexpected endpoint")
+            }
+        }
+        val controller = PluginSettingsController(CarrierPluginSettingsGateway(host), this)
+        controller.load()
+        with(controller.state.first { !it.loading }) {
+            assertNull(error)
+            assertFalse(entriesFailed)
+            assertEquals("tools", bundles.single().name)
+            assertEquals("search", plugins.single().entryId)
+        }
+        controller.toggleBundle("tools", true)
+        assertEquals(PluginNoticeKind.ToggleFailed, controller.state.first { it.busyKeys.isEmpty() }.noticeKind)
+        assertEquals(listOf(bundles, bundles, plugins, plugins, toggle), host.calls)
+    }
+
+    @Test(timeout = 10_000)
+    fun aRetiredGrantStopsThePendingReadAndCannotReopenIt(): Unit = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var live = true
+        val host = Host { _, _ ->
+            started.complete(Unit)
+            throw DshHttpException(503, "cold")
+        }
+        val controller = PluginSettingsController(CarrierPluginSettingsGateway(host) { live }, this)
+        controller.load()
+        started.await()
+        live = false
+        coroutineContext.job.children.toList().forEach { it.join() }
+        controller.load()
+        assertEquals(listOf(bundles), host.calls)
+        assertNull(controller.state.value.error)
+        assertTrue(controller.state.value.bundles.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun refusalDoesNotRetryOrExposeStaleBundlesAsAPartialResult(): Unit = runBlocking {
+        for (status in listOf(401, 403)) {
+            val host = Host { endpoint, attempt ->
+                if (endpoint == bundles) installed
+                else if (attempt == 1) DshRpcResult.Ok(Json.parseToJsonElement("[]"))
+                else throw DshHttpException(status, "denied")
+            }
+            val controller = PluginSettingsController(CarrierPluginSettingsGateway(host), this)
+            controller.load()
+            assertEquals("tools", controller.state.first { !it.loading }.bundles.single().name)
+            controller.load()
+            with(controller.state.first { !it.loading }) {
+                assertEquals("denied", error)
+                assertTrue(bundles.isEmpty())
+                assertFalse(entriesFailed)
+            }
+            assertEquals(listOf(bundles, plugins, bundles, plugins), host.calls)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun configEditorStartupWaitsForTheGetOnlyAndHonorsTheHttpStatus(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            fun response(status: Int, body: String) = MockResponse().setResponseCode(status)
+                .setHeader("Content-Type", "application/json").setBody(body)
+            val cold = """{"v":1,"error":{"code":"host-unavailable"}}"""
+            server.enqueue(response(503, cold))
+            server.enqueue(response(200, """{"v":1,"entryId":"search","revision":"1","schema":{}}"""))
+            server.enqueue(response(403, cold))
+            server.enqueue(response(503, cold))
+            val carrier = HttpWsCarrier(server.url("/").toString(), "dsh-auth-test=fixture")
+            try {
+                val gateway = CarrierPluginSettingsGateway(carrier)
+                val controller = PluginSettingsController(gateway, this, initialConfig = "search")
+                controller.openConfig("search")
+                assertEquals("1", controller.state.first { !it.configLoading }.configDetail?.revision)
+                controller.openConfig("search")
+                assertEquals(PluginNoticeKind.ConfigFailed, controller.state.first { !it.configLoading }.noticeKind)
+                assertNull(controller.state.value.configDetail)
+                assertEquals(3, server.requestCount)
+                val result = runCatching {
+                    gateway.writePluginConfig("search", "1", listOf(PluginConfigOp.Unset(listOf("enabled"))))
+                }
+                assertEquals("plugin-config/host-unavailable", (result.exceptionOrNull() as DshRemoteException).code)
+                assertEquals(4, server.requestCount)
+                assertEquals(listOf("GET", "GET", "GET", "POST"), List(4) { server.takeRequest().method })
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+}

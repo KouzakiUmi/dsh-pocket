@@ -61,6 +61,29 @@ class WebHomeTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun aColdForwardedBrowserRetriesOnlyTheReadWithTheOriginalWebLogin(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            var logins = 0
+            val host = PluginWebHost(server.port, "dsh-auth-native=remote", 4100) {
+                logins++
+                "dsh-auth-web=browser"
+            }
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+            val page = host.prepareBrowser(false, { true }) { "opener" to null }
+            assertEquals(1, logins)
+            assertEquals(2, server.requestCount)
+            repeat(2) {
+                val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("GET", request.method)
+                assertEquals("dsh-auth-web=browser", request.getHeader("Cookie"))
+                assertEquals(page.browserCookie, request.getHeader("Cookie"))
+            }
+        }
+    }
+
     @Test fun localBrowserStillRequiresBothGuardChecksBeforeReadingTheDocument(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()

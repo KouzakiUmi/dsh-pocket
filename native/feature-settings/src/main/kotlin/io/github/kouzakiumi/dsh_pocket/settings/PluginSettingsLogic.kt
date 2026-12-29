@@ -1,10 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -482,6 +486,7 @@ data class PluginHostCapabilities(
 }
 
 internal interface PluginSettingsGateway {
+    fun isCurrent(): Boolean = true
     fun capabilities(): PluginHostCapabilities
     suspend fun listBundles(): List<PluginBundle>
     suspend fun listPlugins(): List<PluginEntry>
@@ -504,6 +509,8 @@ internal class CarrierPluginSettingsGateway(
     private val carrier: DshCarrier,
     private val current: () -> Boolean = { true },
 ) : PluginSettingsGateway {
+    override fun isCurrent() = current()
+
     override fun capabilities(): PluginHostCapabilities = PluginHostCapabilities(
         canListBundles = carrier.allowsEndpoint(EP_LIST_BUNDLES),
         canListPlugins = carrier.allowsEndpoint(EP_LIST_PLUGINS),
@@ -524,7 +531,8 @@ internal class CarrierPluginSettingsGateway(
 
     override suspend fun listPlugins(): List<PluginEntry> {
         val result = call(EP_LIST_PLUGINS, JsonObject(emptyMap()))
-        return (result as? JsonArray)?.map(PluginEntry::fromJson) ?: emptyList()
+        return (result as? JsonArray)?.map(PluginEntry::fromJson)
+            ?: throw DshProtocolException("Invalid plugin list")
     }
 
     override suspend fun setBundleEnabled(name: String, enabled: Boolean): PluginOperationResult {
@@ -723,7 +731,7 @@ internal class PluginSettingsController(
 
     fun load() {
         val caps = gateway.capabilities()
-        if (cancelled) return
+        if (cancelled || !gateway.isCurrent()) return
         if (!caps.canManagePlugins) {
             _state.update {
                 it.copy(capabilities = caps, loading = false, error = null)
@@ -736,34 +744,35 @@ internal class PluginSettingsController(
             it.copy(capabilities = caps, loading = true, error = null, entriesFailed = false)
         }
         loadJob = scope.launch {
+            fun active() = !cancelled && gen == generation && gateway.isCurrent()
             try {
-                val bundles = if (caps.canListBundles) gateway.listBundles() else emptyList()
-                if (cancelled || gen != generation) return@launch
-                // Loader entries are a separate RPC. A failure here must not discard a
-                // verified bundle list or suppress the independent configuration summaries.
+                // Login can finish before the loader and config editor register. Retry each
+                // lookup independently, never the surrounding operation or a write.
+                val bundles = if (caps.canListBundles) readWhenReady(::active, gateway::listBundles) else emptyList()
                 var entriesFailed = false
-                val plugins = if (!caps.canListPlugins) emptyList() else try {
-                    gateway.listPlugins()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (failure: Exception) {
-                    if (bundles.isEmpty()) throw failure
+                fun partial(failure: Exception, hasData: Boolean) {
+                    if (!hasData || failure is CancellationException || failure is DshClosedException ||
+                        failure is DshCarrierRefusedException || failure is DshHttpException && failure.requiresSignIn
+                    ) throw failure
                     entriesFailed = true
+                }
+                val plugins = if (!caps.canListPlugins) emptyList() else try {
+                    readWhenReady(::active, gateway::listPlugins)
+                } catch (failure: Exception) {
+                    partial(failure, bundles.isNotEmpty())
                     emptyList()
                 }
-                if (cancelled || gen != generation) return@launch
                 val configs = if (caps.canConfigure) {
                     try {
-                        gateway.listPluginConfig()?.associateBy { it.entryId } ?: emptyMap()
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
+                        readWhenReady(::active, gateway::listPluginConfig)?.associateBy { it.entryId } ?: emptyMap()
+                    } catch (failure: Exception) {
+                        partial(failure, bundles.isNotEmpty() || plugins.isNotEmpty())
                         emptyMap()
                     }
                 } else {
                     emptyMap()
                 }
-                if (cancelled || gen != generation) return@launch
+                if (!active()) return@launch
                 _state.update {
                     it.copy(
                         bundles = bundles,
@@ -776,10 +785,14 @@ internal class PluginSettingsController(
                 }
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
+            } catch (error: Exception) {
+                if (!active()) return@launch
+                val denied = error is DshCarrierRefusedException || error is DshHttpException && error.requiresSignIn
                 _state.update {
                     it.copy(
+                        bundles = if (denied) emptyList() else it.bundles,
+                        plugins = if (denied) emptyList() else it.plugins,
+                        configSummaries = if (denied) emptyMap() else it.configSummaries,
                         loading = false,
                         error = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
                     )
@@ -805,7 +818,7 @@ internal class PluginSettingsController(
     }
 
     fun openConfig(entryId: String) {
-        if (cancelled || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
+        if (cancelled || !gateway.isCurrent() || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
         configJob?.cancel()
         // Inventory refreshes do not supersede an explicitly opened entry.
         val gen = ++configGeneration
@@ -820,18 +833,17 @@ internal class PluginSettingsController(
             )
         }
         configJob = scope.launch {
+            fun active() = !cancelled && gen == configGeneration && gateway.isCurrent()
             try {
-                val detail = gateway.readPluginConfig(entryId)
-                currentCoroutineContext().ensureActive()
-                if (cancelled || gen != configGeneration) return@launch
+                val detail = readWhenReady(::active) { gateway.readPluginConfig(entryId) }
                 check(detail.entryId == entryId)
                 _state.update {
                     it.copy(configDetail = detail, configLoading = false, configDraft = emptyMap())
                 }
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: Throwable) {
-                if (cancelled || gen != configGeneration) return@launch
+            } catch (error: Exception) {
+                if (!active()) return@launch
                 _state.update {
                     it.copy(
                         configLoading = false,

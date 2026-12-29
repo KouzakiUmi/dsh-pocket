@@ -680,6 +680,12 @@ internal class HttpUnary(
                     val error = map?.get("error") as? JsonObject ?: map
                     val code = (error?.get("code") as? JsonPrimitive)?.takeIf { c -> c.isString }?.content
                     if (entryId == null && it.code == 404 && code == null) return@use DshRpcResult.Ok(null)
+                    // The bridge returns a structured 503 while configEditor or pluginManager is
+                    // starting. Preserve the HTTP status for readWhenReady and for login refusals.
+                    // Writes keep their existing business error and readback semantics.
+                    if (update == null && (httpRequiresSignIn(it.code) || it.code == 503 && code == "host-unavailable")) {
+                        throw DshHttpException(it.code, "Plugin configuration unavailable")
+                    }
                     if (code != null && code.matches(Regex("[a-z][a-z0-9-]{0,79}"))) {
                         throw DshRemoteException("plugin-config/$code", "Host refused plugin configuration")
                     }
