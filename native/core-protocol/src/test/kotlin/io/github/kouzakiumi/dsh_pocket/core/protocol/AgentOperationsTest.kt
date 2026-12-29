@@ -150,6 +150,8 @@ class AgentOperationsTest {
     }
 
     @Test fun listOnlyFilterAndAgySettingsWirePayloads(): Unit = runBlocking {
+        assertThrows(DshProtocolException::class.java) { AgySettings.fromJson(null) }
+        assertThrows(DshProtocolException::class.java) { AgySettings.fromJson(JsonObject(emptyMap())) }
         reply = { """{"backends":[],"live":[]}""" }
         operations.list(lang = "en", only = emptyList())
         operations.list(lang = "zh", only = listOf("acp:agy"))

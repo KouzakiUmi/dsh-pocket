@@ -480,11 +480,14 @@ data class AgySettings(
     companion object {
         fun fromJson(json: JsonElement?): AgySettings {
             val map = json.agentObjectOrEmpty()
-            val orchestrator = map["orchestrator"].agentObjectOrEmpty()
+            val orchestrator = map["orchestrator"].agentObject()
+                ?: throw DshProtocolException("Missing AGY role settings")
+            fun role(name: String) = orchestrator.agentString(name)
+                ?: throw DshProtocolException("Missing AGY $name setting")
             return AgySettings(
-                planner = orchestrator.agentString("planner").orEmpty(),
-                executor = orchestrator.agentString("executor").orEmpty(),
-                useG1Credits = map.agentBoolean("useG1Credits") == true,
+                planner = role("planner"),
+                executor = role("executor"),
+                useG1Credits = map.agentBoolean("useG1Credits") ?: throw DshProtocolException("Missing AGY credits setting"),
             )
         }
     }

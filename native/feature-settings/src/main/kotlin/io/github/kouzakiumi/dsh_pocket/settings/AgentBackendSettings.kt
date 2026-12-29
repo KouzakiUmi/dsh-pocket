@@ -162,16 +162,32 @@ internal fun AgentBackendSettings(
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
     val scope = rememberCoroutineScope()
-    var defaults by remember(defaultsStore, id) { mutableStateOf(AgentChatDefaults()) }
-    var defaultsPicker by remember(controller, id) { mutableStateOf<String?>(null) }
-    var agyPicker by remember(controller, id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(defaultsStore, id, verified) {
+    var defaults by remember(defaultsStore, id, state.detection) { mutableStateOf(AgentChatDefaults()) }
+    var defaultsPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
+    var defaultsSaving by remember(controller, id, state.detection) { mutableStateOf(false) }
+    var defaultsFailed by remember(controller, id, state.detection) { mutableStateOf(false) }
+    var agyPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
+    LaunchedEffect(defaultsStore, id, verified, state.detection) {
         if (verified && defaultsStore != null && defaultsStore.supports(id)) {
             defaults = defaultsStore.load(id)
         }
     }
-    LaunchedEffect(controller, id, verified) {
-        if (verified && id == "acp:agy") controller.loadAgyConfig()
+    LaunchedEffect(controller, id, verified, state.detection) {
+        if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0) {
+            controller.loadAgyConfig(reloadCatalog = true)
+        }
+    }
+    val modelOptions = remember(defaults, backend, state.agyCatalog) { modelPreferences(backend, defaults, state.agyCatalog) }
+    val pairOptions = modelOptions.filter { it.isPair(id) }
+    val modeOptions = defaults.modes.ifEmpty { agentKnownModes(id, s) }
+    val agyPair = id == "acp:agy" && (defaults.model?.contains("orchestrator", true) == true ||
+        pairOptions.any { it.id == defaults.model })
+    val effortOptions = when {
+        agyPair -> emptyList()
+        id == "acp:agy" -> state.agyCatalog?.models?.firstOrNull { it.id == defaults.model }?.efforts
+            ?.map { AgentOption(it, it.replaceFirstChar { ch -> ch.titlecase() }) }
+            .orEmpty().ifEmpty { defaults.efforts }
+        else -> defaults.efforts
     }
     val command = manualAgentInstall(id)
     fun maintain(action: AgentMaintenance, confirmed: Boolean = false) {
@@ -199,17 +215,9 @@ internal fun AgentBackendSettings(
     }
     if (manual && command != null && idle) ManualInstallSheet(s, command, { active() && owns() && manual }) { manual = false }
     defaultsPicker?.let { kind ->
-        val agyModels = if (id == "acp:agy") state.agyCatalog?.models.orEmpty().map { AgentOption(it.id, it.label) } else emptyList()
-        val modelOptions = defaults.models.ifEmpty { agyModels }
-        val modeOptions = defaults.modes.ifEmpty { agentKnownModes(id, s) }
-        val effortOptions = if (id == "acp:agy") {
-            val selectedModel = defaults.model
-            state.agyCatalog?.models?.firstOrNull { it.id == selectedModel }?.efforts
-                ?.map { AgentOption(it, it.replaceFirstChar { ch -> ch.titlecase() }) }
-                .orEmpty().ifEmpty { defaults.efforts }
-        } else defaults.efforts
         val (title, options, selected) = when (kind) {
             "model" -> Triple(s.agentControlModel, modelOptions, defaults.model)
+            "pair" -> Triple(if (id == "acp:agy") s.agentAgyOrchestratorGroup else "Devin Fusion", pairOptions, defaults.model)
             "effort" -> Triple(s.viewModelEffort, effortOptions, defaults.effort)
             else -> Triple(s.agentControlMode, modeOptions, defaults.mode)
         }
@@ -221,13 +229,25 @@ internal fun AgentBackendSettings(
             onPick = { picked ->
                 defaultsPicker = null
                 val store = defaultsStore ?: return@OptionPickerSheet
+                if (defaultsSaving || !owns() || (picked != null && options.none { it.id == picked })) return@OptionPickerSheet
+                defaultsSaving = true
+                defaultsFailed = false
                 scope.launch {
                     val ok = when (kind) {
-                        "model" -> store.savePick(id, model = picked, current = active)
-                        "effort" -> store.savePick(id, effort = picked, current = active)
-                        else -> store.savePick(id, mode = picked, current = active)
+                        "model", "pair" -> if (pairOptions.any { it.id == picked }) {
+                            store.savePick(id, model = picked, effort = null, current = ::owns)
+                        } else store.savePick(id, model = picked, current = ::owns)
+                        "effort" -> store.savePick(id, effort = picked, current = ::owns)
+                        else -> store.savePick(id, mode = picked, current = ::owns)
                     }
-                    if (ok && active()) defaults = store.load(id)
+                    val read = if (ok && owns()) store.load(id) else null
+                    if (read != null && owns()) defaults = read
+                    defaultsFailed = read == null || read.unreadable || when (kind) {
+                        "model", "pair" -> read.model != picked
+                        "effort" -> read.effort != picked
+                        else -> read.mode != picked
+                    }
+                    defaultsSaving = false
                 }
             },
             onDismiss = { defaultsPicker = null },
@@ -236,19 +256,22 @@ internal fun AgentBackendSettings(
     agyPicker?.let { role ->
         val currentValue = if (role == "planner") state.agySettings?.planner.orEmpty() else state.agySettings?.executor.orEmpty()
         val options = remember(state.agyCatalog, role, currentValue) {
-            agyOrchestratorChoices(state.agyCatalog, role, currentValue)
+            agyOrchestratorChoices(state.agyCatalog, role)
         }
         OptionPickerSheet(
             title = if (role == "planner") s.agentAgyPlannerModel else s.agentAgyExecutorModel,
             defaultLabel = s.agentSettingsDefaultChoice(backend.label),
             options = options,
-            selectedId = currentValue.takeIf { it.isNotBlank() },
+            selectedId = agyRoleSelection(options, currentValue)?.id ?: currentValue.takeIf { it.isNotBlank() },
             loading = state.agyCatalogLoading,
             loadFailed = state.agyCatalogFailed,
             refreshLabel = s.commonRetry,
-            onRefresh = { controller.loadAgyConfig(reloadCatalog = true) },
+            onRefresh = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
             onPick = { picked ->
                 agyPicker = null
+                if (!owns() || state.agySettings == null || state.agyCatalog !== controller.state.value.agyCatalog ||
+                    !state.agyCatalog.offersOrchestrator() || picked != null && options.none { it.id == picked }
+                ) return@OptionPickerSheet
                 val next = picked.orEmpty()
                 if (role == "planner") controller.saveAgySettings(planner = next)
                 else controller.saveAgySettings(executor = next)
@@ -353,23 +376,16 @@ internal fun AgentBackendSettings(
             }
         } }
         if (verified && defaultsStore != null && defaultsStore.supports(id)) {
-            val agyModels = if (id == "acp:agy") state.agyCatalog?.models.orEmpty().map { AgentOption(it.id, it.label) } else emptyList()
-            val modelOptions = defaults.models.ifEmpty { agyModels }
-            val modeOptions = defaults.modes.ifEmpty { agentKnownModes(id, s) }
-            val effortOptions = if (id == "acp:agy") {
-                val selectedModel = defaults.model
-                state.agyCatalog?.models?.firstOrNull { it.id == selectedModel }?.efforts
-                    ?.map { AgentOption(it, it.replaceFirstChar { ch -> ch.titlecase() }) }
-                    .orEmpty().ifEmpty { defaults.efforts }
-            } else defaults.efforts
             val showModel = modelOptions.isNotEmpty() || defaults.model != null
-            val showEffort = effortOptions.isNotEmpty() || defaults.effort != null
+            val showEffort = !agyPair && (effortOptions.isNotEmpty() || defaults.effort != null)
             val showMode = modeOptions.isNotEmpty() || defaults.mode != null
             item {
                 DshSettingsSection(
                     title = s.agentSettingsDefaults,
                     footer = if (showModel || showEffort || showMode) s.agentSettingsDefaultsHint(backend.label) else null,
                 ) {
+                    if (defaultsSaving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (defaultsFailed || defaults.unreadable) DshSettingsRow(s.commonSaveFailedRetry)
                     if (!showModel && !showEffort && !showMode) {
                         DshSettingsRow(s.agentSettingsDefaultsUnknown, subtitle = s.agentSettingsDefaultsLater)
                     } else {
@@ -377,60 +393,36 @@ internal fun AgentBackendSettings(
                         if (showModel) {
                             val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault
                             DshSettingsRow(s.agentControlModel, Modifier.testTag("agent-default-model"),
-                                value = label, onClick = { defaultsPicker = "model" })
+                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "model" })
                             first = false
                         }
                         if (showEffort) {
                             if (!first) DshSettingsDivider()
                             val label = effortOptions.firstOrNull { it.id == defaults.effort }?.label ?: defaults.effort ?: s.commonDefault
                             DshSettingsRow(s.viewModelEffort, Modifier.testTag("agent-default-effort"),
-                                value = label, onClick = { defaultsPicker = "effort" })
+                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "effort" })
                             first = false
                         }
                         if (showMode) {
                             if (!first) DshSettingsDivider()
                             val label = modeOptions.firstOrNull { it.id == defaults.mode }?.label ?: defaults.mode ?: s.commonDefault
                             DshSettingsRow(s.agentControlMode, Modifier.testTag("agent-default-mode"),
-                                value = label, onClick = { defaultsPicker = "mode" })
+                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "mode" })
                         }
                     }
                 }
             }
         }
-        if (verified && id == "acp:agy" &&
-            (state.agySettings != null || state.agySettingsLoading || state.agySettingsFailed)
-        ) {
-            val agy = state.agySettings
-            val plannerValue = agy?.planner.orEmpty()
-            val executorValue = agy?.executor.orEmpty()
-            val plannerLabel = agyOrchestratorChoices(state.agyCatalog, "planner", plannerValue)
-                .firstOrNull { it.id == plannerValue }?.label ?: plannerValue.ifBlank { s.commonDefault }
-            val executorLabel = agyOrchestratorChoices(state.agyCatalog, "executor", executorValue)
-                .firstOrNull { it.id == executorValue }?.label ?: executorValue.ifBlank { s.commonDefault }
-            item {
-                DshSettingsSection(title = s.agentAgyOrchestratorGroup, footer = s.agentAgyOrchestratorHint) {
-                    if (state.agySettingsLoading && agy == null) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                    if (state.agySettingsFailed && agy == null) {
-                        DshSettingsRow(s.agentAgySettingsLoadFailed, value = s.commonRetry,
-                            onClick = { controller.loadAgyConfig(reloadCatalog = true) })
-                    } else {
-                        DshSettingsRow(s.agentAgyPlannerModel, Modifier.testTag("agy-orchestrator-planner"),
-                            value = plannerLabel, enabled = !state.agySettingsSaving,
-                            onClick = { agyPicker = "planner" })
-                        DshSettingsDivider()
-                        DshSettingsRow(s.agentAgyExecutorModel, Modifier.testTag("agy-orchestrator-executor"),
-                            value = executorLabel, enabled = !state.agySettingsSaving,
-                            onClick = { agyPicker = "executor" })
-                        DshSettingsDivider()
-                        DshSettingsSwitchRow(s.agentAgyUseG1Credits, agy?.useG1Credits == true, { enabled ->
-                            controller.saveAgySettings(useG1Credits = enabled)
-                        }, Modifier.testTag("agy-use-g1-credits"), subtitle = s.agentAgyUseG1CreditsHint,
-                            enabled = !state.agySettingsSaving)
-                    }
-                }
-            }
+        if (verified && (id == "acp:agy" || id == "acp:devin")) item {
+            AgentPairingSettings(
+                s, backend, state, pairOptions, defaults.model,
+                enabled = idle && !defaultsSaving,
+                canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable,
+                onDefault = { if (owns()) defaultsPicker = "pair" },
+                onRole = { if (owns()) agyPicker = it },
+                onCredits = { if (owns()) controller.saveAgySettings(useG1Credits = it) },
+                onReload = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
+            )
         }
         if (verified && id == "codex") state.limits?.codexExtendedContext?.let { extended ->
             item { DshSettingsSection(footer = s.agentCodexExtendedContextHint) {
@@ -484,7 +476,7 @@ private fun OptionPickerSheet(
                     Text(defaultLabel, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            items(options, key = { it.id }) { option ->
+            items(options.distinctBy { it.id }, key = { "option-${it.id}" }) { option ->
                 Row(
                     Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onPick(option.id) }
                         .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),

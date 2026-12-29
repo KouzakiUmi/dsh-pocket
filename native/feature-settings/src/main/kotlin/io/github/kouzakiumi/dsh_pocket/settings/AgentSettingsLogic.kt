@@ -103,6 +103,7 @@ internal data class AgentSettingsState(
     val agySettings: AgySettings? = null,
     val agySettingsLoading: Boolean = false,
     val agySettingsFailed: Boolean = false,
+    val agySettingsUnsupported: Boolean = false,
     val agySettingsSaving: Boolean = false,
     val agyCatalog: AgyModelCatalog? = null,
     val agyCatalogLoading: Boolean = false,
@@ -450,7 +451,8 @@ internal class AgentSettingsController(
     fun loadAgyConfig(reloadCatalog: Boolean = false) {
         if (mutableState.value.agySettingsSaving) return
         val settingsGen = ++agySettingsGeneration
-        mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false) }
+        mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false,
+            agySettings = null, agySettingsUnsupported = false) }
         scope.launch {
             try {
                 val loaded = operations.agySettings()
@@ -462,7 +464,8 @@ internal class AgentSettingsController(
             } catch (error: DshRemoteException) {
                 if (settingsGen == agySettingsGeneration) {
                     val unsupported = error.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported")
-                    mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = !unsupported) }
+                    mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = !unsupported,
+                        agySettingsUnsupported = unsupported) }
                 }
             } catch (_: Exception) {
                 if (settingsGen == agySettingsGeneration) {
@@ -472,12 +475,13 @@ internal class AgentSettingsController(
         }
         if (reloadCatalog || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
             val catalogGen = ++agyCatalogGeneration
-            mutableState.update { it.copy(agyCatalogLoading = true, agyCatalogFailed = false) }
+            mutableState.update { it.copy(agyCatalog = null, agyCatalogLoading = true, agyCatalogFailed = false) }
             scope.launch {
                 try {
                     val catalog = operations.agyModels()
                     if (catalogGen == agyCatalogGeneration) {
-                        mutableState.update { it.copy(agyCatalog = catalog, agyCatalogLoading = false, agyCatalogFailed = false) }
+                        mutableState.update { it.copy(agyCatalog = catalog, agyCatalogLoading = false,
+                            agyCatalogFailed = catalog.models.isEmpty()) }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -497,34 +501,40 @@ internal class AgentSettingsController(
         useG1Credits: Boolean? = null,
     ) {
         val current = mutableState.value
-        if (current.agySettingsSaving) return
+        if (current.agySettingsSaving || current.agySettingsLoading || current.agySettings == null) return
         if (planner == null && executor == null && useG1Credits == null) return
         agySettingsGeneration++
         mutableState.update { it.copy(agySettingsSaving = true, agySettingsFailed = false, notice = null) }
         scope.launch {
-            var failure = ""
-            var updated: AgySettings? = null
-            try {
-                updated = operations.agySettings(planner = planner, executor = executor, useG1Credits = useG1Credits)
+            val accepted = try {
+                operations.agySettings(planner = planner, executor = executor, useG1Credits = useG1Credits)
+                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: DshException) {
-                failure = error.message.orEmpty()
+            } catch (_: Exception) {
+                false
             }
-            val read = if (updated != null) updated else try {
+            // A patch acknowledgement can echo the request. Only a separate
+            // read confirms what is now stored in the CLI's settings file.
+            val read = try {
                 operations.agySettings()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
             mutableState.update {
                 it.copy(
                     agySettingsSaving = false,
-                    agySettings = read ?: it.agySettings,
+                    agySettings = read,
                     agySettingsFailed = read == null,
                     notice = when {
                         read == null -> AgentNotice.Unconfirmed
-                        updated != null -> null
-                        else -> AgentNotice.LimitFailed(failure)
+                        !accepted -> AgentNotice.SaveFailed
+                        planner != null && read.planner != planner -> AgentNotice.Unconfirmed
+                        executor != null && read.executor != executor -> AgentNotice.Unconfirmed
+                        useG1Credits != null && read.useG1Credits != useG1Credits -> AgentNotice.Unconfirmed
+                        else -> null
                     },
                 )
             }

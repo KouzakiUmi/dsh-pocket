@@ -1,5 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelEntry
+
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsChange
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
@@ -371,6 +376,40 @@ class AgentSettingsLogicTest {
         assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
         assertEquals(true, controller.state.value.agySettings?.useG1Credits)
         assertNull(controller.state.value.notice)
+        assertTrue(host.calls.last { it.first == "agy-settings" }.second.isEmpty())
+        host.ignoreWrites = true
+        controller.saveAgySettings(planner = "gemini-4-neon-low")
+        assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
+        assertEquals(AgentNotice.Unconfirmed, controller.state.value.notice)
+        host.oldAgy = true
+        controller.loadAgyConfig(reloadCatalog = true)
+        assertNull(controller.state.value.agySettings)
+        assertNull(controller.state.value.agyCatalog)
+        assertTrue(controller.state.value.agySettingsUnsupported)
+        val count = host.calls.size
+        controller.saveAgySettings(useG1Credits = false)
+        assertEquals(count, host.calls.size)
+    }
+
+    @Test fun pairingUsesOnlyActualAcpIdsAndDoesNotOfferOldOrMissingAccountFusion() {
+        val devin = AgentBackendInfo("acp:devin", "Devin", true, true, version = "devin 3000.10.20")
+        val ordinary = AgentOption("diffusion", "Diffusion")
+        val pair = AgentOption("opaque-choice", "Fusion · Lead + Sidekick")
+        val defaults = AgentChatDefaults(models = listOf(ordinary, pair, pair))
+        assertEquals(listOf(pair), modelPreferences(devin, defaults, null).filter { it.isPair(devin.id) })
+        for (unavailable in listOf(devin.copy(version = "3000.10.19"), devin.copy(auth = "missing"))) {
+            assertEquals(listOf(ordinary), modelPreferences(unavailable, defaults, null))
+        }
+        val agy = devin.copy(id = "acp:agy")
+        val catalog = AgyModelCatalog(listOf(AgyModelEntry("gemini-pro-orchestrator", "Orchestrator")))
+        assertTrue(modelPreferences(agy, AgentChatDefaults(), catalog).isEmpty())
+        val orch = AgentOption("gemini-pro-orchestrator", "Orchestrator")
+        val learned = AgentChatDefaults(models = listOf(orch))
+        assertEquals(listOf(orch), modelPreferences(agy, learned, catalog))
+        assertTrue(modelPreferences(agy, learned, AgyModelCatalog()).isEmpty())
+        val planner = AgentOption("gemini-4-neon-high", "Gemini Neon (High)")
+        assertEquals(planner, agyRoleSelection(listOf(planner), "Gemini Neon (High)"))
+        assertEquals(planner, agyRoleSelection(listOf(planner), "GEMINI-4-NEON-HIGH"))
     }
 
     @Test
@@ -405,6 +444,7 @@ private class FakeAgentHost : AgentChannel {
     var agyPlanner = ""
     var agyExecutor = ""
     var agyCredits = false
+    var oldAgy = false
 
     fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
 
@@ -412,6 +452,7 @@ private class FakeAgentHost : AgentChannel {
 
     override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement? {
         calls += op to args
+        if (oldAgy && op.startsWith("agy-")) throw DshRemoteException("agent-backends/unknown-op", "old")
         return when (op) {
             "list" -> {
                 listError?.let { throw it }
@@ -431,7 +472,7 @@ private class FakeAgentHost : AgentChannel {
                 }
             }
             "agy-settings" -> {
-                args["planner"]?.let { agyPlanner = it.jsonPrimitive.content }
+                if (!ignoreWrites) args["planner"]?.let { agyPlanner = it.jsonPrimitive.content }
                 args["executor"]?.let { agyExecutor = it.jsonPrimitive.content }
                 args["useG1Credits"]?.let { agyCredits = it.jsonPrimitive.content.toBoolean() }
                 buildJsonObject {

@@ -63,6 +63,35 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun agyRolePickerMapsTheCliLabelAndConfirmsOnlyTheSelectedRole() {
+        host.backend = "acp:agy"
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, strings, onBack = {}, initialBackend = host.backend) }
+        }
+        awaitRow("agy-orchestrator-planner", "Gemini Neon (High)")
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("agy-orchestrator-planner").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithTag("agy-orchestrator-planner").performClick()
+        rule.onNodeWithText("Gemini Helium (Low)").assertDoesNotExist()
+        rule.onNodeWithText("Gemini Neon (Low)").performClick()
+        awaitRow("agy-orchestrator-planner", "Gemini Neon (Low)")
+        val writes = host.ops("agy-settings").filter { "planner" in it }
+        assertEquals("gemini-4-neon-low", writes.single()["planner"]?.jsonPrimitive?.content)
+        assertTrue("executor" !in writes.single() && "useG1Credits" !in writes.single())
+        assertTrue(host.ops("submit").isEmpty())
+    }
+
+    @Test
+    fun devinShowsTerminalGuidanceWithoutSendingFusionAsChatInput() {
+        host.backend = "acp:devin"
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, strings, onBack = {}, initialBackend = host.backend) }
+        }
+        awaitRow("agent-pair-cli", "CLI · /fusion")
+        assertTrue(host.ops("agy-settings").isEmpty())
+        assertTrue(host.ops("submit").isEmpty() && host.ops("open").isEmpty())
+    }
+
+    @Test
     fun allChannelsOpensTheManagerAndBackendShowsOnlyItsVerifiedAssignmentAfterReturn() {
         var manager by mutableStateOf(false)
         var backend by mutableStateOf<String?>(null)
@@ -510,6 +539,8 @@ class AgentSettingsTest {
 
 private class FakeAgentCarrier : DshCarrier {
     override val kind = "fake"
+    @Volatile var backend = "claude"
+    @Volatile var planner = "Gemini Neon (High)"
     var allowed = true
     var managed = false
     var missing = false
@@ -557,6 +588,27 @@ private class FakeAgentCarrier : DshCarrier {
                         }
                     } else if (op == "channel-use") {
                         assigned = request.getValue("on").jsonPrimitive.content == "true"
+                    } else if (op == "agy-models") {
+                        putJsonArray("models") {
+                            addJsonObject { put("id", "gemini-pro-orchestrator"); put("label", "Orchestrator") }
+                            addJsonObject {
+                                put("id", "gemini-4-neon")
+                                put("label", "Gemini Neon")
+                                putJsonArray("efforts") { add("low"); add("high") }
+                            }
+                            addJsonObject {
+                                put("id", "gemini-helium")
+                                put("label", "Gemini Helium")
+                                putJsonArray("efforts") { add("low") }
+                            }
+                        }
+                    } else if (op == "agy-settings") {
+                        request["planner"]?.let { planner = it.jsonPrimitive.content }
+                        putJsonObject("orchestrator") {
+                            put("planner", planner)
+                            put("executor", "")
+                        }
+                        put("useG1Credits", false)
                     } else if (op == "settings") {
                         put("idleMinutes", 10)
                         put("maxLive", maxLive)
@@ -566,7 +618,8 @@ private class FakeAgentCarrier : DshCarrier {
                     } else if (op == "list") {
                         putJsonArray("backends") {
                             addJsonObject {
-                                put("id", "claude")
+                                put("id", backend)
+                                if (backend.startsWith("acp:")) put("acp", true)
                                 put("label", "Claude")
                                 put("installed", installed)
                                 if (missing) put("auth", "missing")

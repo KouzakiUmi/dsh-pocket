@@ -59,6 +59,10 @@ class AgentChatDefaultsStoreTest {
             planners.map { it.id },
         )
         assertFalse(planners.any { it.id.contains("orchestrator") })
+        assertEquals(3, agyOrchestratorChoices(catalog, "planner", "Gemini Neon (High)").size)
+        val onlyExecutor = AgyModelCatalog(listOf(AgyModelEntry("gemini-helium", "Helium", listOf("high"))))
+        assertTrue(agyOrchestratorChoices(onlyExecutor, "planner").isEmpty())
+        assertTrue(agyOrchestratorChoices(catalog, "unknown").isEmpty())
 
         val executors = agyOrchestratorChoices(catalog, "executor", "")
         assertEquals(
