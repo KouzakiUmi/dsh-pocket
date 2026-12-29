@@ -27,6 +27,13 @@ function targetOf(raw) {
   return { kind: 'resume', sessionId, ...(cwd ? { cwd } : {}) };
 }
 
+function codexForkTarget(message) {
+  const target = targetOf(message.target);
+  if (message.backend !== 'codex' || target.kind !== 'resume' || !target.sessionId.trim() ||
+      (message.target.cwd !== undefined && !target.cwd?.trim())) throw bad('expected an existing Codex session');
+  return target;
+}
+
 function decisionOf(raw) {
   if (!raw || !DECISIONS.has(raw.kind)) throw bad('decision.kind must be allow-once, allow-always or reject');
   if (raw.kind === 'reject') return { kind: 'reject', ...(str(raw.message) ? { message: raw.message } : {}) };
@@ -327,6 +334,14 @@ export function createAgentCommands(hub, {
       return message.feed === true ? hub.view(key) : attach(key);
     },
     // A distinct operation fails closed on Hosts that would ignore new open fields.
+    async 'codex-fork-offer'(message) {
+      return hub.codexForkOffer(codexForkTarget(message));
+    },
+    async 'codex-fork'(message) {
+      const token = str(message.token, 36);
+      if (!token || token.length !== 36) throw bad('confirmation is required');
+      return hub.forkCodex(codexForkTarget(message), token, message.lang);
+    },
     async 'resume-retired'(message) {
       const backendId = str(message.backend, 128), instanceId = str(message.instanceId, 128);
       const target = targetOf(message.target);

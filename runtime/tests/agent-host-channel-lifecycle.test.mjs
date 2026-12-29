@@ -159,6 +159,86 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     ['hub.js', 'routes.js', 'watch.js', 'commands.js'].map(file => import(new URL(path + file, import.meta.url))),
   );
   const implementation = { Hub, channel, watchAgent, createAgentCommands };
+  test(name + ' Codex provider change keeps the original read-only until one confirmed fork', async t => {
+    const { socket, backend, sessions } = fixture(t, implementation);
+    const target = { kind: 'resume', sessionId: 'original', cwd: '/w' };
+    const request = { backend: 'codex', target };
+    const offer = { ...request, op: 'codex-fork-offer' };
+    const originalOpen = backend.open;
+    let calls = 0;
+    backend.open = async () => {
+      throw Object.assign(new Error('private response content'), {
+        code: 'codex-provider-mismatch', providerLabel: 'Home proxy',
+        expectedProvider: 'internal-provider', providerFingerprint: 'b'.repeat(64),
+      });
+    };
+    backend.forkForCurrentProvider = async (source, host, expected, fingerprint) => {
+      calls++;
+      assert.deepEqual(source, target);
+      assert.equal(host.cwd, '/w');
+      assert.equal(expected, 'internal-provider');
+      assert.equal(fingerprint, 'b'.repeat(64));
+      return {sessionId: 'fresh', cwd: '/w', history: 'private response content'};
+    };
+    assert.equal((await socket.request({...offer, id: 1})).error.code, 'codex-fork-expired');
+    const refused = await socket.request({...request, op: 'open', feed: true, id: 2});
+    assert.equal(refused.error.code, 'codex-provider-mismatch');
+    const first = (await socket.request({...offer, id: 3})).result;
+    const confirmed = (await socket.request({...offer, id: 4})).result;
+    assert.equal(confirmed.token.length, 36);
+    assert.deepEqual(confirmed, {providerLabel: 'Home proxy', token: confirmed.token});
+    assert.notEqual(confirmed.token, first.token);
+    const copy = { ...request, op: 'codex-fork', token: confirmed.token };
+    for (const replacement of [{backend:'claude'}, {target:{...target, cwd:'/other'}}, {token:first.token},
+      {target:{...target, sessionId:'wrong'}}, {target:{kind:'create', cwd:'/w'}}, {token:''}]) {
+      assert.equal((await socket.request({...copy, ...replacement, id: 5})).ok, false);
+    }
+    assert.equal(calls, 0);
+    const [result, duplicate] = await Promise.all([6,7].map(id => socket.request({...copy,id})));
+    assert.deepEqual(result.result, {sessionId:'fresh',cwd:'/w'});
+    assert.equal(duplicate.error.code, 'codex-fork-expired');
+    assert.equal(calls, 1);
+    assert.equal(sessions.length, 0, 'no automatic session creation, attachment, or send');
+    assert.doesNotMatch(JSON.stringify(socket.sent), /private response content|internal-provider/);
+    backend.open = originalOpen;
+    const opened = await socket.request({...request, id:8, op:'open', feed:true, target:{...target,sessionId:'fresh'}});
+    assert.equal(opened.result.sessionId, 'fresh');
+  });
+
+  test(name + ' a credential write, invalid result or lost reply cannot replay a Codex copy', async t => {
+    const { hub, backend, socket } = fixture(t, implementation);
+    const request = { backend:'codex', target:{kind:'resume', sessionId:'old'} };
+    const offer = async () => {
+      await socket.request({...request, op:'open', id:1});
+      const view = (await socket.request({...request, op:'codex-fork-offer', id:2})).result;
+      assert.equal(view.providerLabel, 'Codex');
+      return {...request, op:'codex-fork', token:view.token, id:3};
+    };
+    backend.open = async () => {
+      throw Object.assign(new Error('private failure'), {
+        code:'codex-provider-mismatch', expectedProvider:'private', providerLabel:'https://private.example/key',
+        providerFingerprint:'a'.repeat(64),
+      });
+    };
+    let calls = 0;
+    backend.forkForCurrentProvider = async () => {
+      if (++calls === 1) return {sessionId:'old',cwd:'/w'};
+      throw new Error('private failure');
+    };
+    const stale = await offer();
+    // Even a write that fails part way through must invalidate this authorization.
+    await hub.useApiKey('codex', 'no-such-key').catch(() => {});
+    assert.equal((await socket.request(stale)).error.code, 'codex-fork-expired');
+    assert.equal(calls, 0);
+    for (const attempt of [1,2]) {
+      const copy = await offer();
+      assert.equal((await socket.request(copy)).error.code, 'codex-fork-failed');
+      assert.equal((await socket.request(copy)).error.code, 'codex-fork-expired');
+      assert.equal(calls, attempt);
+    }
+    assert.doesNotMatch(JSON.stringify(socket.sent), /private/);
+  });
+
   test(name + ' guarded recovery only resumes the last retired instance in its original folder', async t => {
     const { hub, socket, sessions } = fixture(t, implementation);
     const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });

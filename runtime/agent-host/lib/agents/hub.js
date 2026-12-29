@@ -241,6 +241,7 @@ export class AgentHub {
   #detectSeq = new Map();
   #querying = new Set();
   #catalogs = new Map();
+  #codexCopies = new Map();
   #rebindCatalog = new WeakSet();
   #catalogReaders = new Map();
   #live = new Map();
@@ -590,6 +591,7 @@ export class AgentHub {
     }
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
+    if (id === 'codex') this.#codexCopies.clear();
   }
 
   #accountChanged(id) {
@@ -670,7 +672,14 @@ export class AgentHub {
     return this.#changeApiKeys(backendId, (module, dir) => removeApiKey(module, backendId, dir, id, this.#debug));
   }
 
-  async #changeApiKeys(backendId, change) {
+  #changeApiKeys(backendId, change) {
+    // Keep writes out of a confirmed fork, but let them invalidate a pending
+    // session open immediately, even while the old CLI is loading history.
+    if (backendId !== 'codex') return this.#writeApiKeys(backendId, change);
+    return this.#queueChannel(() => this.#writeApiKeys(backendId, change));
+  }
+
+  async #writeApiKeys(backendId, change) {
     const { module, backends } = await this.#backends();
     // A later write can fail after the token or active route already changed.
     try { return change(module, this.#dataDir(backendId)); }
@@ -872,7 +881,11 @@ export class AgentHub {
     // Observe a complete live set and finish any requested retirement before
     // a later resume can reattach. Enter #channelOp *inside* this barrier:
     // the preceding open may itself need the channel queue to sync its gateway.
-    const step = this.#opening.then(() => this.#useChannel(id, backendId, on, options));
+    return this.#withOpening(() => this.#useChannel(id, backendId, on, options));
+  }
+
+  #withOpening(run) {
+    const step = this.#opening.then(run);
     this.#opening = step.then(() => {}, () => {});
     return step;
   }
@@ -986,10 +999,14 @@ export class AgentHub {
   }
 
   #channelOp(run) {
-    const op = this.#channelOps.then(async () => {
+    return this.#queueChannel(async () => {
       const { module, backends } = await this.#backends();
       return run(this.#getChannels(module), backends);
     });
+  }
+
+  #queueChannel(run) {
+    const op = this.#channelOps.then(run);
     this.#channelOps = op.catch(() => {});
     return op;
   }
@@ -1274,6 +1291,70 @@ export class AgentHub {
   }
 
   /** Open a session (or find the live one) and return its key; attach to receive its events. */
+  // A failed resume authorizes only a read-only offer. Nothing is persisted, no
+  // credentials leave the backend, and a second prompt voids the first token.
+  #rememberCodexMismatch(target, error, owner) {
+    const { expectedProvider, providerFingerprint, providerLabel } = error;
+    if (!owner.current() || this.#disposed ||
+        typeof expectedProvider !== 'string' || !expectedProvider.trim() || expectedProvider.length > 256 ||
+        typeof providerFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(providerFingerprint)) return;
+    const label = typeof providerLabel === 'string' && providerLabel.trim().length > 0 &&
+      providerLabel.length <= 80 && !/[\p{C}\/\\:@?#=]/u.test(providerLabel) ? providerLabel.trim() : 'Codex';
+    if (this.#codexCopies.size >= 32) this.#codexCopies.delete(this.#codexCopies.keys().next().value);
+    this.#codexCopies.set(target.sessionId, {
+      cwd: target.cwd, owner, expectedProvider, providerFingerprint, label, until: performance.now() + 600_000,
+    });
+  }
+
+  #codexCopy(target) {
+    const record = this.#codexCopies.get(target.sessionId);
+    if (this.#disposed || !record?.owner.current() || record.cwd !== target.cwd ||
+        performance.now() >= record.until || this.#live.has('codex/' + target.sessionId)) {
+      throw new AgentError('codex-fork-expired', 'Reopen the original chat to verify the current channel.');
+    }
+    return record;
+  }
+
+  codexForkOffer(target) {
+    const record = this.#codexCopy(target);
+    record.token = randomUUID();
+    return { token: record.token, providerLabel: record.label };
+  }
+
+  forkCodex(target, token, locale) {
+    // Same lock order as open and channel selection. No implicit target creation
+    // on older adapters, failed verification, duplicate requests or lost replies.
+    return this.#withOpening(async () => {
+      const { backends } = await this.#backends();
+      return this.#queueChannel(async () => {
+        const record = this.#codexCopy(target);
+        if (!token || token !== record.token) {
+          throw new AgentError('codex-fork-expired', 'Review the current channel again.');
+        }
+        this.#codexCopies.delete(target.sessionId);
+        const backend = backends.get('codex');
+        try {
+          const result = await backend.forkForCurrentProvider(target,
+            this.#host('codex', target.cwd ?? process.cwd(), locale),
+            record.expectedProvider, record.providerFingerprint);
+          if (!record.owner.current() || this.#disposed ||
+              typeof result?.sessionId !== 'string' || !result.sessionId.trim() ||
+              result.sessionId === target.sessionId || result.sessionId.length > 512 ||
+              typeof result.cwd !== 'string' || !result.cwd.trim() || result.cwd.length > 4096 ||
+              (target.cwd && target.cwd !== result.cwd)) throw new Error('unverified copy');
+          // Keep only public identifiers. In particular, do not serialize the thread.
+          record.owner.scopes.clear();
+          return { sessionId: result.sessionId, cwd: result.cwd };
+        } catch (error) {
+          if (error?.code === 'codex-fork-expired') {
+            throw new AgentError('codex-fork-expired', 'Review the current channel again.');
+          }
+          throw new AgentError('codex-fork-failed', 'Could not verify the copy. Check history before trying again.');
+        }
+      });
+    });
+  }
+
   async start(options) {
     return (await this.#acquire(options)).key;
   }
@@ -1295,10 +1376,7 @@ export class AgentHub {
     for (;;) {
       // One start at a time: capacity check, eviction, open and publish cannot interleave,
       // but waiting for a busy slot releases `#opening` so other starts/reattaches are never blocked.
-      const step = this.#opening.then(() => this.#start(options, configurePi));
-      // Keep only the ordering barrier, not a reference to the created session.
-      this.#opening = step.then(() => {}, () => {});
-      const result = await step;
+      const result = await this.#withOpening(() => this.#start(options, configurePi));
       if ('key' in result) return result;
       try { await result.wait; }
       finally {
@@ -1370,12 +1448,20 @@ export class AgentHub {
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
     const servers = lent ? [...own ?? [], lent.server] : own;
+    const codexOwner = backendId === 'codex' && target.kind === 'resume' ? this.#catalogOwner(backendId) : null;
+    if (codexOwner) this.#codexCopies.delete(target.sessionId);
     let session;
     try {
       retired?.owner.check();
       session = await backend.open(target, this.#host(backendId, cwd, locale, servers));
+    } catch (error) {
+      lent?.end();
+      if (codexOwner && error?.code === 'codex-provider-mismatch' && typeof backend.forkForCurrentProvider === 'function') {
+        this.#rememberCodexMismatch(target, error, codexOwner);
+        throw new AgentError('codex-provider-mismatch', 'This session uses a different provider. Reconnect it or continue in a copy.');
+      }
+      throw error;
     }
-    catch (error) { lent?.end(); throw error; }
     const key = `${backendId}/${session.ref.sessionId}`;
     if (retired && (key !== requestedKey || this.#live.has(key) || session.cwd !== target.cwd ||
         (session.ref.backendId && session.ref.backendId !== backendId) || !retired.owner.current())) {
@@ -2166,6 +2252,7 @@ export class AgentHub {
     this.#stopInstall.abort();
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, this.#kiroOauthInFlight?.promise.catch(() => {}), ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     this.#catalogs.clear();
+    this.#codexCopies.clear();
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
