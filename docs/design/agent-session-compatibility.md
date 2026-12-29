@@ -1,13 +1,13 @@
 # Agent 历史会话与跨账号兼容性
 
-核对基线为 Pocket `f089ff8629`，下文同时记录此轮三个 Host 修复。依据为仓库实际绑定、上游公开协议和 Windows 上的模拟 CLI 回归。官方文档描述的能力可能比用户安装的版本新。未连接真实账号，未删除或归档任何用户会话。
+核对基线为 Pocket `f089ff8629`，清单保留当时行为，下文另外标注 2.3.36 之后的改动。依据为仓库实际绑定、上游公开协议和 Windows 上的模拟 CLI 回归。官方文档描述的能力可能比用户安装的版本新。未连接真实账号，未删除或归档任何用户会话。
 
 ## 从列表到继续对话
 
 1. [AgentController](../../native/feature-agent/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/agent/AgentController.kt) 的 `readHistory` 读设备快照，再通过 [AgentOperations.sessions](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/protocol/AgentOperations.kt) 向目标 Host 请求指定目录或全部目录，超时 45 秒。这个请求不带 `cached`。只有 [WebSocket 通道](../../runtime/agent-host/lib/agents/routes.js) 显式请求 `cached: true` 时，才有缓存命中后推送新列表的约定。
 2. [AgentHub.sessions](../../runtime/agent-host/lib/agents/hub.js) 按后端和目录保存上次成功结果。列表只含摘要。预览使用 `catalog.preview`，缺失、不可读、无此能力和真实空会话需分别处理。ACP 通用目录没有预览方法。不要用一次有副作用的恢复来模拟预览。
 3. 点击已保存行传原始 `backendId + sessionId + cwd`。已有活实例按 `backendId/sessionId` 复用，已结束实例重新走 `open(target.kind=resume)`。Host 等 `history()` 成功才公开实例。权限、登录、工作目录、原有模型或扩展不可用，都可能让恢复失败。主机和客户端都应保留原 ID、原目录、可见历史与重试入口。恢复成功也不证明下一次推理会被当前账号接受。
-4. [命令入口](../../runtime/agent-host/lib/agents/commands.js) 拒绝缺 ID 的恢复。检查 [实际后端](../../runtime/agent-host/lib/vendor/agent-backends/agent-backends.mjs) 的 `openAcpSession`、`loadClaudeTranscript` 和 Codex `threadResume` 分支，未见失败后改走新建。单独注意 [嵌入入口](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeConversations.kt) 传 `initialBackend` 且无 `initialLive` 时，[AgentRoute](../../native/feature-agent/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/agent/AgentRoute.kt) 首次进入可触发 `createChat`。因此切入引擎后再打开历史，可能已先建一个空会话。应把浏览历史和主动新建作为两个明确动作。
+4. 2.3.35 基线中，[命令入口](../../runtime/agent-host/lib/agents/commands.js) 拒绝缺 ID 的恢复。检查 [实际后端](../../runtime/agent-host/lib/vendor/agent-backends/agent-backends.mjs) 的 `openAcpSession`、`loadClaudeTranscript` 和 Codex `threadResume` 分支，未见失败后改走新建。单独注意 [嵌入入口](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeConversations.kt) 传 `initialBackend` 且无 `initialLive` 时，[AgentRoute](../../native/feature-agent/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/agent/AgentRoute.kt) 首次进入可触发 `createChat`。因此切入引擎后再打开历史，可能已先建一个空会话。2.3.36 已通过 279c7d4e5a 将这两个动作分开，实机配合回环主机观察到三次切换和恢复旧会话均不触发新建。
 5. `close` 和 `close-all` 结束 Host 实例，离开页面仅解除订阅。当前通用 Agent 命令没有持久历史删除、归档、改名入口。不能通过删快照、卸载 CLI 或手改文件来替代这些操作。
 
 ## 各后端能力
@@ -55,3 +55,12 @@
 | `99e78a5f24` | 暂停第一次 resume，同时提交要求重启的切换和下一次 resume。原实现报告关闭 0 个实例并复用旧连接。现在切换与 open 串行，关闭先前实例，再按原 ID 续接。切换可能等待尚未完成的 open。 |
 
 上述证据说明了目录异常和旧实例复用。没有 Android 进程崩溃日志，不能以此断定整机闪退的原因。手机只做轻量检查，重型验证交给 CI。
+
+
+## 切换 Codex 供应商后的失败复现
+
+2026-12-29 在空的 CODEX_HOME 下，以真实 Pocket 适配器、Windows Codex 0.179.0 及 0.180.0-alpha.5.1 和本机回环模拟供应商为样本。每次使用独立进程，未用真实凭据或历史。适配器将渠道 ID 映射为 `dshtui-<id>`。切换到不同 ID 后，`thread/list` 和 `thread/read` 可以返回旧历史，`thread/resume` 却因原供应商未配置被拒绝。相同 ID 下只换令牌或 URL 可继续，后续请求会走新的登录或地址。此结论只针对所测版本和模拟服务。
+
+Pocket 的 `openFailureText` 把这一类 -32600 一并解释为找不到会话，可能导致用户误判为历史丢失。保留原会话和真实拒绝原因是首要要求。旧会话含敏感内容，不能在不告知用户的情况下把历史发送到另一条线路。该复现未导致 Android 崩溃，仍需独立的进程崩溃证据。
+
+在 0.179.0 上再用原生 thread/fork 显式指向所选新供应商。fork 本身没有发模型请求，返回新的 ID 和指向原会话的 forkedFromId，历史仍包含测试首轮。用 Pocket 重新打开副本后，后续测试消息使用新渠道，原始 JSONL 内容未变。该实验用于后续功能设计，2.3.37 尚未开放跨渠道复制按钮。
