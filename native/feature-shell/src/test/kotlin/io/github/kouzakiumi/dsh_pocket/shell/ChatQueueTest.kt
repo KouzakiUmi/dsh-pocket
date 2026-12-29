@@ -290,12 +290,55 @@ class ChatQueueTest {
         assertEquals("/hello", held.draft.text)
         assertFalse(held.observed(emptyList(), listOf(source)))
         assertFalse(held.observed(emptyList(), emptyList()))
+        assertFalse(held.restorable(emptyList(), emptyList()))
+        assertFalse(held.restorable(emptyList(), listOf(source)))
+        assertFalse(held.observed(listOf(UserChatItem(1, 0, "/hello", emptyList(), emptyList(),
+            "unrelated", messageId = "item")), emptyList()))
         assertTrue(held.uncertain)
         val echo = UserChatItem(1, 0, "/hello", emptyList(), emptyList(), "sent-item")
         assertTrue(held.observed(listOf(echo), emptyList()))
         held.removed()
+        assertTrue(held.restorable(emptyList(), emptyList()))
         assertFalse(held.uncertain)
         assertFalse(held.observed(listOf(echo), emptyList()))
+    }
+
+    @Test fun acceptanceRequiresTheSameEditorOwnerQuoteAndAttachmentsEvenIfTheTextMatches() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403))
+            val chat = Conversation("session", server.url("/").toString(), "cookie=a", "host", draft = "A")
+            try {
+                val draft = ChatDraftSubmission("A")
+                fun start(): Attempt = Attempt("A", emptyList()).also {
+                    it.started(draft)
+                    chat.retry = it
+                    assertTrue(chat.trackPrompt(draft, null, null, it))
+                }
+                val previous = start()
+                assertSame(previous, chat.pendingPrompt(draft, null)?.attempt)
+                chat.detachPending()
+                chat.draft = "B"
+                chat.draft = "A"
+                assertNull(chat.pendingPrompt(draft, null))
+                assertFalse(chat.acceptReceipt(previous, null))
+                val quoted = start()
+                chat.restoredQuote = "other"
+                assertFalse(chat.acceptReceipt(quoted, null, fromFollow = true))
+                assertEquals("other", chat.restoredQuote)
+                chat.restoredQuote = null
+                assertFalse(chat.acceptReceipt(start(), null, editorText = "newer"))
+                val attached = Attempt("A", listOf("missing")).also { it.started(draft) }
+                chat.retry = attached
+                assertFalse(chat.acceptReceipt(attached, null))
+                assertEquals("A", chat.draft)
+                assertEquals(0, chat.clearToken)
+                assertTrue(chat.acceptReceipt(start(), null))
+                assertEquals("", chat.draft)
+                assertEquals(1, chat.clearToken)
+            } finally {
+                chat.close()
+            }
+        }
     }
 
     @Test fun confirmedWithdrawalAfterALostReplyRetainsOneCopyAndKeepsOtherSessionsSeparate() {

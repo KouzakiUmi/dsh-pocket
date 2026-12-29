@@ -17,6 +17,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 
+private fun HeldPrompt.label(strings: L10n, busy: Boolean) = when {
+    withdrawing != null && !busy -> strings.chatWithdrawFailed
+    uncertain -> strings.chatReceiptPending
+    else -> strings.chatHeldDrafts
+}
+
 /** Accessible even when the reader lost its registration. Only Check touches the live reader. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -37,9 +43,10 @@ internal fun ChatDraftShelfBar(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.End) {
         if (rows.isNotEmpty()) {
-            val label = if (unresolved) strings.chatReceiptPending else strings.chatHeldDrafts
+            val recent = rows.lastOrNull { it.uncertain } ?: rows.last()
+            val label = recent.label(strings, chat.busy)
             TextButton(onClick = { show = true }, modifier = Modifier.weight(1f).testTag("chat-held")) {
-                Text(label + " (" + rows.size + ") · " + rows.last().preview, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label + " (" + rows.size + ") · " + recent.preview, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (hasDraft) TextButton(enabled = enabled, modifier = Modifier.testTag("chat-hold"), onClick = {
@@ -59,7 +66,8 @@ internal fun ChatDraftShelfBar(
             },
             confirmButton = {
                 TextButton(enabled = enabled, onClick = {
-                    if (current() && target in chat.heldPrompts) {
+                    if (current() && target in chat.heldPrompts &&
+                        (target.attempt == null || target.attempt !== chat.retry)) {
                         chat.shelf.remove(chat.id, target)
                         deleting = null
                         if (chat.heldPrompts.isEmpty()) show = false
@@ -89,20 +97,15 @@ internal fun ChatDraftShelfBar(
             }
             itemsIndexed(rows) { index, row ->
                 HorizontalDivider()
-                Text(if (row.uncertain) strings.chatReceiptPending else strings.chatHeldDrafts,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(row.label(strings, chat.busy), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
                 Text(row.preview, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                val removing = row.withdrawing
-                val stillQueued = removing != null && frame.inbox.any { it.id == removing.id }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(enabled = enabled, onClick = { deleting = row }) { Text(strings.commonDelete) }
-                    TextButton(enabled = enabled && empty && !stillQueued,
+                    TextButton(enabled = enabled && (row.attempt == null || row.attempt !== chat.retry),
+                        onClick = { deleting = row }) { Text(strings.commonDelete) }
+                    TextButton(enabled = enabled && empty && row.restorable(frame.items, frame.inbox),
                         modifier = Modifier.testTag("chat-held-restore-$index"), onClick = {
-                            if (!current() || row !in chat.heldPrompts) return@TextButton
-                            val now = chat.session.state.value
-                            if (row.observed(now.items, now.inbox) ||
-                                removing != null && now.inbox.any { it.id == removing.id }) return@TextButton
-                            if (chat.restoreHeld(row, tray)) show = false
+                            if (current() && chat.restoreHeld(row, tray)) show = false
                         }) { Text(strings.chatRestoreDraft) }
                 }
             }

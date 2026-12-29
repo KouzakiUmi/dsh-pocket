@@ -36,6 +36,11 @@ internal class HeldPrompt(
     fun matches(submission: ChatDraftSubmission, mode: MediaGeneration?) =
         draft == submission && generation?.header == mode?.header
 
+    // Empty, stale and reconnecting frames cannot prove a removal. Only removed()
+    // releases this lock, after the Host has positively acknowledged the queue RPC.
+    fun restorable(items: List<ChatItem>, inbox: List<QueuedPrompt>) =
+        withdrawing == null && !observed(items, inbox)
+
     fun observed(items: List<ChatItem>, inbox: List<QueuedPrompt>): Boolean {
         if (attempt?.observed(items, inbox) == true) return true
         val source = withdrawing ?: return false
@@ -101,12 +106,12 @@ internal class ChatDraftShelf {
 internal val Conversation.heldPrompts get() = shelf[id]
 
 internal fun Conversation.pendingPrompt(draft: ChatDraftSubmission, mode: MediaGeneration?) =
-    heldPrompts.firstOrNull { it.attempt != null && it.matches(draft, mode) }
+    heldPrompts.firstOrNull { it.attempt != null && it.attempt === retry && it.matches(draft, mode) }
 
 /** Once the editor diverges, keep observing the old request independently of this draft. */
 internal fun Conversation.detachPending() {
-    val active = retry ?: return
-    if (heldPrompts.any { it.attempt === active }) retry = null
+    editorRevision++
+    retry = null
 }
 
 /** Reserve the original before any prompt RPC. A retired registration can lose the response, too. */
@@ -119,8 +124,29 @@ internal fun Conversation.settlePrompt(attempt: Attempt) {
     heldPrompts.firstOrNull { it.attempt === attempt }?.let { shelf.remove(id, it) }
 }
 
-/** Resolve old and active sends independently. A late echo is never an instruction to
- * clear an edited draft, even if text matches but the quote or attachments changed. */
+/** Confirming delivery never claims a later edit, even if the user typed the same body again. */
+internal fun Conversation.acceptReceipt(
+    attempt: Attempt, tray: ChatImageInput?, editorText: String = draft, fromFollow: Boolean = false,
+): Boolean {
+    val original = heldPrompts.firstOrNull { it.attempt === attempt }
+    settlePrompt(attempt)
+    if (retry !== attempt) return false
+    retry = null
+    val same = tray?.busy != true && editorText == draft && draft == attempt.submittedText &&
+        restoredQuote == attempt.submittedQuote && tray?.attachments.orEmpty().map { it.id } == attempt.attachments &&
+        original?.generation?.header == generation?.header
+    if (same) {
+        if (tray != null) attempt.attachments.forEach(tray::remove)
+        restoredQuote = null
+        generation = null
+        accept(draft, prompt = true)
+        if (fromFollow || attempt.original) draftVersion++
+    } else acceptedPrompts.tryEmit(Unit)
+    saveDraft()
+    return same
+}
+
+/** Resolve old and active sends independently. */
 internal fun Conversation.resolveHeld(
     items: List<ChatItem>, inbox: List<QueuedPrompt>, tray: ChatImageInput, editorText: String = draft,
 ): Boolean {
@@ -129,21 +155,10 @@ internal fun Conversation.resolveHeld(
         if (row.payload != null && row.attempt != null && inbox.any { it.requestId == row.attempt.requestId }) {
             tray.retainQueued(row.attempt.requestId, row.payload)
         }
-        shelf.remove(id, row)
+        if (row.attempt == null || row.attempt !== retry) shelf.remove(id, row)
     }
     val active = retry?.takeIf { it.observed(items, inbox) } ?: return proven.isNotEmpty()
-    val original = proven.firstOrNull { it.attempt === active }
-    retry = null
-    if (!tray.busy && editorText == draft && draft == active.submittedText && restoredQuote == active.submittedQuote &&
-        tray.attachments.map { it.id } == active.attachments &&
-        (original == null || original.generation?.header == generation?.header)) {
-        active.attachments.forEach(tray::remove)
-        restoredQuote = null
-        generation = null
-        accept(draft, prompt = true)
-        draftVersion++
-    }
-    saveDraft()
+    acceptReceipt(active, tray, editorText, fromFollow = true)
     return true
 }
 
@@ -167,7 +182,8 @@ internal fun Conversation.holdDraft(tray: ChatImageInput): Boolean {
 }
 
 internal fun Conversation.restoreHeld(row: HeldPrompt, tray: ChatImageInput): Boolean {
-    if (row !in heldPrompts || generation != null || !canReturnPrompt(
+    val frame = session.state.value
+    if (row !in heldPrompts || !row.restorable(frame.items, frame.inbox) || generation != null || !canReturnPrompt(
             draft, restoredQuote, !tray.busy && tray.attachments.isEmpty(), retry?.submittedText != null
         )) return false
     if (row.payload != null && !tray.restoreQueued(row.payload)) return false

@@ -280,7 +280,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                             submit(target, strings.chatTimelineEditFailed) {
                                 actions.commands.editQueueItem(target.id, updated)
                             }
-                        } else submit(target, strings.stateChatUndoFailed) {
+                        } else submit(target, strings.chatWithdrawFailed) {
                             selected = null
                             val kept = target.withdrawalDraft(originals)
                             if (kept != null && !chat.shelf.add(chat.id, kept)) {

@@ -1219,11 +1219,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (voiceOnly) return chat
             // No automatic dispatch from recomposition, restored drafts or later reconnects.
             if (generation == null && submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
-                command(chat, live, submission, strings.chatCommandFailed)
+                command(chat, live, submission, strings.chatCommandFailed, tray = images)
             } else {
                 send(chat, live, submission, images.images, images.files, strings, generation = generation, tray = images) {
-                    chat.generation = null
-                    submission.attachments.forEach { images.remove(it.id) }
                     if (source === directoryHost && current(chat)) refresh()
                 }
             }
@@ -1599,8 +1597,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String,
-                resolved: String? = null) {
+                resolved: String? = null, tray: ChatImageInput? = null, editor: ExtensionEditor? = null) {
         if (chat.busy || !current(chat, actions)) return
+        val revision = chat.editorRevision
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
             if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
@@ -1608,6 +1607,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             val token = line.drop(1).takeWhile { !it.isWhitespace() }
             val catalog = actions.commands.commandNames()
             checkCurrent(chat, actions)
+            if (chat.editorRevision != revision) return@runOperation
             if (token !in catalog) {
                 check(resolved == null)
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
@@ -1639,10 +1639,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     throw e
                 }
                 checkCurrent(chat, actions)
-                chat.settlePrompt(attempt)
-                chat.retry = null
+                chat.acceptReceipt(attempt, tray, editor?.field?.text?.toString() ?: chat.draft)
                 countTurn()
-                chat.accept(draft.text, prompt = true)
                 return@runOperation
             }
             executeHostCommand(chat, actions, line, failure, draft)
@@ -1652,7 +1650,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
              choice: PromptMode? = null, generation: MediaGeneration? = null, original: String? = null, tray: ChatImageInput? = null,
-             interrupt: Boolean = false, accepted: () -> Unit) {
+             interrupt: Boolean = false, editor: ExtensionEditor? = null, accepted: () -> Unit = {}) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
         val initial = chat.session.state.value
         if ((choice != null || interrupt) && (chat.stopping || !initial.running || chat.draft != submission.text)) return
@@ -1752,11 +1750,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             checkCurrent(chat, actions)
-            chat.settlePrompt(attempt)
-            chat.retry = null
-            if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
+            chat.acceptReceipt(attempt, tray, editor?.field?.text?.toString() ?: chat.draft)
             countTurn()
-            chat.accept(submission.text, prompt = true)
             if (asFiles) error = strings.stateChatTextOnlyModel
             else if (stopped == ChatStopResult.Refused) error = strings.stateChatStopSteered
             accepted()
@@ -2100,8 +2095,6 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             send(child, owner, draft, tray.images, emptyList(), strings, original = prompt.text, tray = tray) {
-                draft.attachments.forEach { tray.remove(it.id) }
-                if (child.draft.isEmpty()) child.draftVersion++
                 refresh()
             }
         }
@@ -2405,6 +2398,7 @@ internal class Conversation private constructor(
     var movingQueue by mutableStateOf(false)
     var forkNotice by mutableStateOf<ForkNotice?>(null)
     var revealReply by mutableStateOf<ReplyReveal?>(null)
+    var editorRevision = 0
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     val acceptedPrompts = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)

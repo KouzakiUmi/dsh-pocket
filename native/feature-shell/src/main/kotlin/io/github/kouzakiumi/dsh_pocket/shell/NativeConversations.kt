@@ -2924,7 +2924,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     // Keep this callback across streaming frames, but retire it with its registration.
     val turnStarted = frame.progress.turnStartedAt
     val dispatch: (ChatDraftSubmission, PromptMode?, Boolean) -> Unit = remember(
-        chat, actions, images, voice, strings, generation, turnStarted,
+        chat, actions, images, voice, strings, generation, turnStarted, editor,
     ) {
         { draft: ChatDraftSubmission, mode: PromptMode?, interrupt: Boolean ->
             if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments &&
@@ -2932,10 +2932,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 voice.cancel()
                 voice.stopReading()
                 model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images,
-                    interrupt = interrupt) {
-                    chat.generation = null
-                    draft.attachments.forEach { images.remove(it.id) }
-                }
+                    interrupt = interrupt, editor = editor)
             }
         }
     }
@@ -2952,7 +2949,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             "/terminal" -> { chat.accept(draft.text); openTerminal() }
             "/features" -> { chat.accept(draft.text); openFeatures() }
             "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
-            else -> model.command(chat, actions, draft, strings.chatCommandFailed, resolved = command)
+            else -> model.command(chat, actions, draft, strings.chatCommandFailed,
+                resolved = command, tray = images, editor = editor)
         }
     }
     val workspaceCwd = frame.cwd
@@ -3198,12 +3196,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         command?.skill == true -> sendPrompt(draft, null)
                         command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
                         actions != null && !images.busy && images.attachments.isEmpty() ->
-                            model.command(chat, actions, draft, strings.chatCommandFailed)
+                            model.command(chat, actions, draft, strings.chatCommandFailed, tray = images, editor = editor)
                     }
                 } else sendPrompt(draft, null)
             },
             onDraftChanged = {
-                if (chat.retry?.submittedText != it) chat.detachPending()
+                if (chat.draft != it && chat.retry?.submittedText != it) chat.detachPending()
                 if (it != chat.importedText) chat.importedText = null
                 chat.draft = it
                 model.scheduleDraft(chat)
