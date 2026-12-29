@@ -361,7 +361,8 @@ jobs:
   settings-ui:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci/pocket-')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A cold Android 11 settings runner spent 29 minutes on SDK setup, compilation and tests.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

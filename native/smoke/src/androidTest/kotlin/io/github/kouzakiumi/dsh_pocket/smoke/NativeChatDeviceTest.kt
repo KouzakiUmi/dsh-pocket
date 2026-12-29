@@ -803,6 +803,9 @@ class NativeChatDeviceTest {
             assertEquals("alt", take(host.writes).getString("model"))
             compose.waitUntil(10_000) { gone("chat-model-sheet") }
             node("overview-model").assert(hasText("Alternate 2"))
+            node("quick-panel").performTouchInput { swipeRight() }
+            compose.waitUntil(10_000) { gone("quick-panel") }
+            node("composer-field").assertIsDisplayed()
             assertTrue(host.writes.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
         }
     }
