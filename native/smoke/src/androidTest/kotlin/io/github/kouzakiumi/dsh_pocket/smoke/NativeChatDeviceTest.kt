@@ -829,6 +829,31 @@ class NativeChatDeviceTest {
             assertEquals("shared", take(prompts).getString("sessionId"))
             assertEquals("t1", take(host.modelAtPrompt))
             assertTrue(host.writes.isEmpty() && draftCreates.isEmpty())
+
+            // The fixture omits modelSelection from follow and sends no control changes.
+            // A receipt alone is provisional in both places until a picker read succeeds.
+            fun expectComposerLabel(label: String, partial: Boolean) {
+                node("composer-field").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("chat-model-picker") and
+                        hasContentDescription(label, substring = partial)).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            expectComposerLabel("Twins (t1) · ", partial = true)
+            node("chat_timeline").performTouchInput { swipeLeft() }
+            node("overview-model").performScrollTo().assert(hasText("Twins (t1) · ", substring = true))
+            node("overview-model").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("chat-model-row:fixture/t1") and isSelected())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            node("overview-model").performScrollTo().assert(hasText("Twins (t1)"))
+            node("quick-panel").performTouchInput { swipeRight() }
+            compose.waitUntil(10_000) { gone("quick-panel") }
+            expectComposerLabel("Twins (t1)", partial = false)
+            assertTrue(host.writes.isEmpty() && prompts.isEmpty() && draftCreates.isEmpty())
         }
     }
 

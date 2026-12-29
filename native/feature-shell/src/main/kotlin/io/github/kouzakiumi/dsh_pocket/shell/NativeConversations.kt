@@ -2779,7 +2779,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onChoose = { if (active()) chat.generation = it })
     }
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
-    val currentModel = chat.observeModel(actions, row)
+    val modelDisplay = chat.observeModelDisplay(actions, row)
+    val currentModel = modelDisplay.current
     if (showUsage && actions != null) SessionUsageSheet(frame, strings, currentModel, { showUsage = false }) {
         ChatUsageFooter(host, strings, currentModel?.provider, model.workOnly || model.safeMode) {
             showUsage && model.owns(host) && model.selection === chat && chat.owns(actions)
@@ -2812,7 +2813,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     if (actions != null) {
         if (chooseModel) ChatModelSheet(actions, strings, initialSelection = currentModel, onDismiss = { chooseModel = false },
-            onAccepted = { model.modelReceipt(chat, it, strings) },
+            onAccepted = { owner, read -> model.modelReceipt(chat, owner, strings, accepted = read) },
+            onReadSelection = { owner, read -> model.readSelection(chat, owner, read) },
             onSelected = { selected -> model.modelReceipt(chat, actions, strings, selected) })
     }
     val status = when {
@@ -3101,7 +3103,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 onOpen = { turn -> onTrajectory(turn) }),
             onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ::beginCall else null,
             modelPicker = {
-                ModelPickerButton(currentModel, strings, actions != null && !chat.busy) {
+                ModelPickerButton(currentModel, strings, actions != null && !chat.busy, pending = modelDisplay.pending) {
                     chooseModel = true
                 }
             },
