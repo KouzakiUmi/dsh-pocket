@@ -101,9 +101,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
@@ -218,6 +220,49 @@ class AgentScreenTest {
             }
         }
         compose.runOnIdle { host.open("", """"auth":{"login":true}""") }
+    }
+
+    @Test fun codexProviderChangeShowsTheDestinationAndKeepsTheOriginalDraftAfterCopying() {
+        val originalKey = agentDraftKey("codex", null, "s1")
+        val saved = mutableMapOf(originalKey to "private draft")
+        val drafts = AgentDrafts(saved::get) { key, value -> saved[key] = value }
+        val controller = host.controller
+        val token = "531b4a0f-aebe-4033-bcc1-e73eff58ff58"
+        host.replies["open"] = { throw DshRemoteException("agent-backends/codex-provider-mismatch", "private details") }
+        host.replies["preview"] = { """{"events":[{"type":"user.message","id":"one","text":"prior message"}]}""" }
+        host.replies["codex-fork-offer"] = { """{"token":"$token","providerLabel":"Office 2"}""" }
+        host.replies["codex-fork"] = { """{"sessionId":"s2","cwd":"/work"}""" }
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                val live by controller.state.collectAsState()
+                AgentScreen(live, strings, controller.actions {}, drafts = drafts)
+            }
+        }
+        compose.runOnIdle { controller.resume(AgentSessionSummary("s1", "Original", "/work"), "codex") }
+        compose.onNodeWithText(strings.agentCodexRouteMissing).assertIsDisplayed()
+        compose.onNodeWithText("private details", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertExists()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("private draft")
+        val request = compose.onNodeWithTag("agent-codex-copy-request")
+        request.performClick()
+        compose.onNodeWithText(strings.agentCodexCopyExplain("Office 2")).assertExists()
+        compose.onNodeWithText(token, substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("agent-codex-copy-cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(0, host.requests.count { it.first == "codex-fork" })
+            assertEquals("s1", controller.state.value.chat?.sessionId)
+            host.replies["open"] = { """{"key":"codex/s2","backendId":"codex","sessionId":"s2","cwd":"/work"}""" }
+        }
+        request.performClick()
+        compose.onNodeWithTag("agent-codex-copy-confirm").performClick()
+        compose.onNodeWithTag("agent-codex-recovery").assertDoesNotExist()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
+        compose.runOnIdle {
+            assertEquals("codex/s2", controller.state.value.chat?.key)
+            assertEquals("private draft", saved[originalKey])
+            assertEquals(1, host.requests.count { it.first == "codex-fork" })
+            assertEquals(0, host.requests.count { it.first == "submit" })
+        }
     }
 
     @Test fun slashPicksFocusArgumentsAndDoNotCrossAnAuthorizationOrDraftChange() {

@@ -1,4 +1,13 @@
 {
+  "agentCodexRouteMissing": "이 대화는 다른 모델 제공업체를 사용합니다. 기존 제공업체로 전환한 후 다시 시도하세요.",
+  "agentCodexCopy": "현재 제공업체로 계속",
+  "agentCodexCopyExplain": "{provider}에서 사본을 만듭니다. 원래 대화와 초안은 그대로 유지되며 메시지는 자동으로 전송되지 않습니다. 사본에서 메시지를 보내면 대화 기록이 이 제공업체에 전달될 수 있습니다.",
+  "agentCodexCopyCreate": "사본 만들기",
+  "agentCodexCopyChecking": "현재 제공업체 확인 중…",
+  "agentCodexCopyCreating": "사본 만드는 중…",
+  "agentCodexCopyFailed": "현재 제공업체를 확인할 수 없습니다. 설정을 확인한 후 다시 시도하세요.",
+  "agentCodexCopyExpired": "확인이 만료되었습니다. 원래 대화를 다시 열고 제공업체를 다시 확인하세요.",
+  "agentCodexCopyUnknown": "사본이 이미 만들어졌을 수 있습니다. 중복 생성을 피하려면 먼저 Codex 대화 기록을 확인하세요.",
   "agentSendSteer": "개입 중",
   "agentQueued": "대기열에 추가됨",
   "agentCompactedTokens": "압축됨: {before} → {after} 토큰",

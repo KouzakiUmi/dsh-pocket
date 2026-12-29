@@ -427,7 +427,8 @@ fun AgentRoute(
             val screen = if (scope == null) state.copy(backends = visible) else state.copy(
                 backends = visible.filter { it.id == scope }, live = state.live.filter { it.backendId == scope },
             )
-            AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current, onBack)
+            AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current,
+                copyCurrent = { !overHive && rosterCurrent() }, onBack = onBack)
                 .copy(onLeaveChat = if (overHive || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
                     sessionNavigation = !overHive, quickPanelEnabled = quickPanelEnabled,
@@ -472,6 +473,7 @@ internal fun AgentController.actions(
     loadImage: AgentImageReader? = null,
     enabled: (String) -> Boolean = { true },
     current: () -> Boolean = { true },
+    copyCurrent: () -> Boolean = current,
     onBack: () -> Unit,
 ) = AgentScreenActions(
     loadImage = loadImage,
@@ -498,6 +500,10 @@ internal fun AgentController.actions(
     },
     onAttach = this::attach,
     onLeaveChat = this::leaveChat,
+    onCodexCopy = { shown, action ->
+        val backend = shown.backendId
+        codexCopy(shown, action) { copyCurrent() && enabled(backend) }
+    },
     onReconnect = state.value.chat.let { shown ->
         {
             val latest = state.value.chat

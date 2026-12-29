@@ -1,4 +1,13 @@
 {
+  "agentCodexRouteMissing": "This chat uses a different model provider. Switch back to the original provider and retry.",
+  "agentCodexCopy": "Use current provider",
+  "agentCodexCopyExplain": "A copy will be created using {provider}. The original chat and draft will stay where they are. No message will be sent automatically. When you send a message in the copy, this provider may receive your chat history.",
+  "agentCodexCopyCreate": "Create copy",
+  "agentCodexCopyChecking": "Checking the current provider…",
+  "agentCodexCopyCreating": "Creating a copy…",
+  "agentCodexCopyFailed": "Couldn’t verify the current provider. Check your provider settings and try again.",
+  "agentCodexCopyExpired": "Confirmation expired. Retry opening the original chat and check the provider again.",
+  "agentCodexCopyUnknown": "The copy may already exist. Check your Codex history first to avoid creating duplicates.",
   "agentSendSteer": "Steering",
   "agentQueued": "Queued",
   "agentCompactedTokens": "Compacted: {before} → {after} tokens",

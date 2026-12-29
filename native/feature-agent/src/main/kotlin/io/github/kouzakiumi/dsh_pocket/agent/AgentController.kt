@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTurnTarget
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentWatchException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexForkOffer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
@@ -37,6 +38,24 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 enum class AgentConnection { Opening, Connected, Reconnecting, Disconnected, Ended }
+
+enum class CodexCopyAction { Request, Cancel, Confirm }
+
+internal enum class CopyPhase { Missing, Checking, Confirm, Copying, Expired, Failed, Unknown }
+
+/** A fresh identity per transition keeps stale taps from authorizing a later offer. */
+class CodexCopyState internal constructor(
+    internal val phase: CopyPhase = CopyPhase.Missing,
+    internal val offer: CodexForkOffer? = null,
+) {
+    internal val busy get() = phase == CopyPhase.Checking || phase == CopyPhase.Confirm || phase == CopyPhase.Copying
+    internal val canRequest get() = phase == CopyPhase.Missing || phase == CopyPhase.Failed
+    internal fun invalidate() = when (phase) {
+        CopyPhase.Checking, CopyPhase.Confirm -> CodexCopyState(CopyPhase.Expired)
+        CopyPhase.Copying -> CodexCopyState(CopyPhase.Unknown)
+        else -> this
+    }
+}
 
 /** Something the person should be told; the page words it. */
 sealed interface AgentNotice {
@@ -113,6 +132,7 @@ data class AgentChat(
     /** Captured before create/resume resolves, even when the reply beats the first composition. */
     val draftOrigin: String = agentDraftKey(backendId, key, sessionId),
     val modeDefault: AgentModeDefault? = null,
+    val codexCopy: CodexCopyState? = null,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -234,7 +254,7 @@ class AgentController(
             mutable.update { page ->
                 page.copy(chat = page.chat?.let { chat ->
                     val caps = chat.capabilities
-                    chat.copy(modeDefault = null, capabilities = when {
+                    chat.copy(modeDefault = null, codexCopy = chat.codexCopy?.invalidate(), capabilities = when {
                         retired -> caps.copy(commands = emptyList(), commandsDeclared = false, commandsPending = false)
                         caps.commandsDeclared -> caps
                         else -> caps.copy(commands = emptyList())
@@ -458,6 +478,9 @@ class AgentController(
     }
 
     private fun readHistory(query: AgentHistory) {
+        mutable.value.chat?.takeIf { it.codexCopy?.busy == true }?.let { shown ->
+            updateChat(shown.id) { it.copy(codexCopy = it.codexCopy?.invalidate()) }
+        }
         val read = ++historyRead
         val cwd = query.workspace.takeUnless { query.allFolders }
         val store = sessionSnapshots
@@ -601,6 +624,7 @@ class AgentController(
     /** Tries to read the open session again after it was lost. */
     fun reconnect() {
         val chat = mutable.value.chat ?: return
+        if (chat.codexCopy?.busy == true) return
         if (chat.connection == AgentConnection.Ended) return retryCurrentSession()
         if (chat.connection == AgentConnection.Opening || chat.connection == AgentConnection.Reconnecting) return
         // The first open/resume may have failed before there was a live key to watch.
@@ -613,6 +637,68 @@ class AgentController(
         reattach?.cancel()
         updateChat(owner) { it.copy(connection = AgentConnection.Reconnecting) }
         reattach = scope.launch { readAgain(owner, chat) }
+    }
+
+    /** Only a typed provider mismatch arms this action. A normal retry never forks. */
+    internal fun codexCopy(shown: AgentChat, action: CodexCopyAction, current: () -> Boolean) {
+        val source = shown.sessionId ?: return
+        val previous = shown.codexCopy ?: return
+        val owner = shown.id
+        fun owns(step: CodexCopyState): Boolean {
+            val page = mutable.value
+            val live = page.chat ?: return false
+            return owner == generation && live.codexCopy === step && live.backendId == "codex" &&
+                live.sessionId == source && live.cwd == shown.cwd && live.draftKey == shown.draftKey &&
+                live.connection == AgentConnection.Disconnected && !live.sending && !live.configuring &&
+                page.history == null && current()
+        }
+        if (!owns(previous)) return
+        val pending = when (action) {
+            CodexCopyAction.Request -> {
+                if (!previous.canRequest) return
+                CodexCopyState(CopyPhase.Checking)
+            }
+            CodexCopyAction.Cancel -> {
+                if (previous.phase == CopyPhase.Confirm) updateChat(owner) { it.copy(codexCopy = CodexCopyState()) }
+                return
+            }
+            CodexCopyAction.Confirm -> {
+                if (previous.phase != CopyPhase.Confirm || previous.offer == null) return
+                CodexCopyState(CopyPhase.Copying)
+            }
+        }
+        updateChat(owner) { it.copy(codexCopy = pending) }
+        fun finish(next: CodexCopyState) = updateChat(owner) {
+            if (it.codexCopy === pending) it.copy(codexCopy = next) else it
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (!owns(pending)) return@launch
+                if (action == CodexCopyAction.Request) {
+                    val offer = operations.codexForkOffer(source, shown.cwd)
+                    if (owns(pending)) finish(CodexCopyState(CopyPhase.Confirm, offer))
+                } else {
+                    val copy = operations.codexFork(checkNotNull(previous.offer))
+                    if (!owns(pending)) return@launch
+                    // A new visit and draft key leave the source text and attachments in their own editor.
+                    openChat(AgentChat("codex", sessionId = copy.sessionId, title = shown.title, cwd = copy.cwd),
+                        entry = AgentEntryTarget("codex", current = current), copied = true) {
+                        operations.resume("codex", copy.sessionId, copy.cwd, lang)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owns(pending)) finish(CodexCopyState(when ((error as? DshRemoteException)?.code) {
+                    "agent-backends/codex-fork-expired" -> CopyPhase.Expired
+                    "agent-backends/codex-fork-failed" -> CopyPhase.Unknown
+                    else -> if (action == CodexCopyAction.Request) CopyPhase.Failed else CopyPhase.Unknown
+                }))
+            } finally {
+                // The route may have lost ownership without a change to its chat id.
+                finish(pending.invalidate())
+            }
+        }
     }
 
     fun send(text: String, images: List<PromptImage> = emptyList()) = submit(text, images, retry = null)
@@ -1208,7 +1294,7 @@ class AgentController(
 
     private fun openChat(
         chat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
-        retiredInstance: String? = null,
+        retiredInstance: String? = null, copied: Boolean = false,
         request: suspend (String?) -> AgentAttachment,
     ) {
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
@@ -1226,11 +1312,14 @@ class AgentController(
         mutable.update { it.copy(chat = chat.copy(id = owner), history = null, notice = null) }
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
-        fun invalidRecovery(session: AgentLiveSession) = retiredInstance != null &&
-            (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
-                session.instanceId.isNullOrBlank() || session.instanceId == retiredInstance || session.status == "disposed" ||
-                session.backendId != chat.backendId || session.sessionId != chat.sessionId || session.key != chat.key)
-        fun retry() { openChat(chat, expected, entry, retiredInstance, request) }
+        fun invalidRecovery(session: AgentLiveSession): Boolean {
+            if (!copied && retiredInstance == null) return false
+            if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
+                session.status == "disposed" || session.backendId != chat.backendId || session.sessionId != chat.sessionId) return true
+            return retiredInstance != null &&
+                (session.instanceId.isNullOrBlank() || session.instanceId == retiredInstance || session.key != chat.key)
+        }
+        fun retry() { openChat(chat, expected, entry, retiredInstance, copied, request) }
         fun refused() {
             buffered = null
             retryOpen = ::retry
@@ -1242,7 +1331,7 @@ class AgentController(
                 val savedDefaults = defaults?.loadChatDefaults(chat.backendId)
                 val mode = savedDefaults?.mode
                 if (!isActive || owner != generation) return@launch
-                if (retiredInstance != null && grant != commandGrant) {
+                if ((retiredInstance != null || copied) && grant != commandGrant) {
                     refused()
                     return@launch
                 }
@@ -1306,7 +1395,11 @@ class AgentController(
                         cwd = opened.cwd.ifBlank { chat.cwd })
                     updateChat(owner) { confirmed.copy(id = owner) }
                     retryOpen = retiredRetry(confirmed, error.cause, entry)
-                        ?: { openChat(confirmed, opened, entry) { operations.attach(opened.key) } }
+                        ?: { openChat(confirmed, opened, entry, copied = copied) { operations.attach(opened.key) } }
+                }
+                if (opened == null && expected == null && providerMismatch(owner, chat, error, grant)) {
+                    if (chat.timeline.items.isEmpty()) previewFailedResume(owner, chat)
+                    return@launch
                 }
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
@@ -1321,6 +1414,17 @@ class AgentController(
 
     private fun AgentTimelineSnapshot.readOnly() =
         copy(running = false, permissions = emptyList(), questions = emptyList(), queue = emptyList())
+
+    private fun providerMismatch(owner: Int, source: AgentChat, error: Exception, grant: Long): Boolean {
+        if (source.backendId != "codex" || source.sessionId.isNullOrBlank() ||
+            (error as? DshRemoteException)?.code != "agent-backends/codex-provider-mismatch") return false
+        val recovery = CodexCopyState(if (grant == commandGrant) CopyPhase.Missing else CopyPhase.Expired)
+        updateChat(owner) {
+            it.copy(connection = AgentConnection.Disconnected, timeline = it.timeline.readOnly(), codexCopy = recovery)
+        }
+        mutable.update { it.copy(notice = null) }
+        return true
+    }
 
     /** The host may still allow a transcript read when a CLI cannot resume.
      * Never surface pending approvals, update the live reducer, or send from this preview. */
@@ -1518,8 +1622,8 @@ class AgentController(
         val sessionId = chat.sessionId ?: return null
         buffered = mutableListOf()
         updateChat(owner) { it.copy(connection = AgentConnection.Opening) }
+        val grant = commandGrant
         try {
-            val grant = commandGrant
             val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang)
             if (owner != generation) {
                 discard(attachment.session.key)
@@ -1535,6 +1639,20 @@ class AgentController(
         } catch (error: Exception) {
             if (owner == generation) {
                 buffered = null
+                if (providerMismatch(owner, chat, error, grant)) {
+                    // The pending send or channel restart ends here. A retry only reopens the original.
+                    val pending = AgentChat(chat.backendId, sessionId = sessionId, title = chat.title, cwd = chat.cwd,
+                        draftKey = chat.draftKey, acceptedCount = chat.acceptedCount, initialDraft = chat.initialDraft,
+                        timeline = chat.timeline.readOnly())
+                    retryOpen = {
+                        openChat(pending) { operations.resume(chat.backendId, sessionId, chat.cwd.ifBlank { null }, lang) }
+                    }
+                    // Don't keep the previous send or restart busy while the transcript loads.
+                    if (chat.timeline.items.isEmpty()) scope.launch {
+                        if (owner == generation) previewFailedResume(owner, chat)
+                    }
+                    return null
+                }
                 updateChat(owner) { it.copy(connection = AgentConnection.Ended) }
             }
             // Nothing was sent: report a refusal, not an uncertain delivery.
