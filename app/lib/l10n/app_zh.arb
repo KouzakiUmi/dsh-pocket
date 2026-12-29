@@ -977,6 +977,27 @@
     }
   },
   "activityQuotaTitle": "订阅额度",
+  "activityQuotaClaudeSdk": "Claude Agent SDK（实验性）",
+  "activityQuotaSessionEvents": "本次会话上报的额度",
+  "activityQuotaApi": "此会话使用 API Key 或自定义线路，无法查询 {provider} 订阅额度。",
+  "@activityQuotaApi": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "activityQuotaRemainingCount": "{window} · 剩余 {count} 次",
+  "@activityQuotaRemainingCount": {
+    "placeholders": {
+      "window": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "activityQuotaRefresh": "刷新额度",
   "activityQuotaPermissionDenied": "当前订阅无权查额度",
   "activityQuotaAuthError": "登录过期或无权限，请重登订阅账号",

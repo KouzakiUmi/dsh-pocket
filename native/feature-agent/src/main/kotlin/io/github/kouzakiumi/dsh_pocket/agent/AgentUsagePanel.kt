@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,10 +55,10 @@ internal fun agentMoney(cost: AgentSessionCost): String {
 
 internal fun agentWindowName(strings: L10n, name: String) = when (name) {
     "five_hour" -> strings.agentControlWindowFiveHour
-    "seven_day" -> strings.agentControlWindowWeekly
+    "seven_day", "weekly" -> strings.agentControlWindowWeekly
     "seven_day_opus" -> strings.agentControlWindowWeeklyOpus
     "seven_day_sonnet" -> strings.agentControlWindowWeeklySonnet
-    else -> name.ifBlank { strings.agentControlLimits }
+    else -> name.takeIf { AgentAccountQuota.isDuration(it) } ?: strings.agentControlLimits
 }
 
 private fun category(strings: L10n, name: String): String {
@@ -92,7 +93,12 @@ internal fun AgentUsagePanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (chat.canReadQuota) {
-            DshSheetGroup(title = "Codex CLI · ${strings.activityQuotaTitle}") {
+            val source = when (chat.backendId) {
+                "claude" -> strings.activityQuotaClaudeSdk
+                "acp:agy" -> "Antigravity CLI"
+                else -> "Codex CLI"
+            }
+            DshSheetGroup(title = "$source · ${strings.activityQuotaTitle}") {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (openDetails != null) {
                         TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
@@ -147,8 +153,11 @@ internal fun AgentUsagePanel(
                 }
             }
         }
-        if (usage.limits.isNotEmpty() && !chat.canReadQuota) {
-            DshSheetGroup(title = "CLI · ${strings.agentControlLimits}") {
+        // Claude also reports rate-limit events on this conversation's stream. They
+        // remain useful in the quick panel and when the SDK cannot read a snapshot.
+        if (usage.limits.isNotEmpty() && (!chat.canReadQuota || chat.backendId == "claude")) {
+            DshSheetGroup(title = if (chat.backendId == "claude") strings.activityQuotaSessionEvents
+                else "CLI · ${strings.agentControlLimits}") {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     usage.limits.forEach { limit ->
                         val name = agentWindowName(strings, limit.name)
@@ -188,14 +197,11 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
     val quota = reading?.value
     val message = when (quota?.status) {
         null -> strings.activityQuotaUnavailable
-        AgentAccountQuota.Status.Api -> when (strings.locale) {
-            L10nLocale.Zh -> "此会话使用 API Key 或自定义渠道，无法查询 ChatGPT 订阅额度。"
-            L10nLocale.En -> "ChatGPT subscription limits are unavailable for API keys and custom providers."
-            L10nLocale.Ja -> "API キーやカスタム接続先では ChatGPT の契約上限を確認できません。"
-            L10nLocale.Ko -> "API 키 또는 사용자 지정 공급자에서는 ChatGPT 구독 한도를 확인할 수 없습니다."
-            L10nLocale.Ru -> "Лимиты подписки ChatGPT недоступны при использовании ключа API или стороннего провайдера."
-            L10nLocale.Es -> "Los límites de la suscripción de ChatGPT no están disponibles con claves de API ni proveedores personalizados."
-        }
+        AgentAccountQuota.Status.Api -> strings.activityQuotaApi(when (chat.backendId) {
+            "claude" -> "Claude"
+            "acp:agy" -> "Antigravity"
+            else -> "ChatGPT"
+        })
         AgentAccountQuota.Status.SignedOut -> strings.activityQuotaSignedOut
         AgentAccountQuota.Status.Auth -> strings.activityQuotaAuthError
         AgentAccountQuota.Status.Denied -> strings.activityQuotaPermissionDenied
@@ -211,13 +217,20 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val buckets = quota?.buckets.orEmpty()
-    buckets.forEach { bucket ->
+    buckets.forEachIndexed { index, bucket ->
+        if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
         if (buckets.size > 1 || !bucket.label.equals("codex", ignoreCase = true)) {
-            Text(bucket.label, style = MaterialTheme.typography.labelLarge)
+            Text(bucket.label, style = MaterialTheme.typography.titleSmall)
         }
         bucket.windows.forEach { window ->
-            QuotaMeter(strings, agentWindowName(strings, window.name), window.utilization,
-                window.resetsAt?.let { strings.agentControlLimitResets(clock.format(it)) })
+            val name = agentWindowName(strings, window.name)
+            val reset = window.resetsAt?.let { strings.agentControlLimitResets(clock.format(it)) }
+            val used = window.utilization
+            if (used != null) QuotaMeter(strings, name, used, reset)
+            else window.remainingAmount?.let { count ->
+                Text(strings.activityQuotaRemainingCount(name, count.toString()), style = MaterialTheme.typography.bodyMedium)
+                if (reset != null) Text(reset, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         val balance = if (bucket.unlimited) "∞" else bucket.balance
         if (balance != null) Text("${strings.engineAccountBalance} · $balance")

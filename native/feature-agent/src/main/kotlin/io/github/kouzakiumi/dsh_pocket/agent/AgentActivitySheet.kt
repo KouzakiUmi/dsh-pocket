@@ -35,6 +35,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import kotlinx.coroutines.CancellationException
 
 internal object AgentActivityTags {
@@ -91,8 +92,9 @@ val AgentChat.hasContextInfo: Boolean
     }
 
 internal val AgentChat.canReadQuota: Boolean
-    get() = backendId == "codex" && capabilities.accountQuota && connection == AgentConnection.Connected &&
-        !instanceId.isNullOrBlank() && !key.isNullOrBlank()
+    get() = AgentAccountQuota.supports(backendId) && capabilities.accountQuota && connection == AgentConnection.Connected &&
+        !instanceId.isNullOrBlank() && key != null && key.startsWith("$backendId/") &&
+        key.substringAfter('/').isNotBlank() && (sessionId == null || key == "$backendId/$sessionId")
 
 val AgentChat.hasUsageInfo: Boolean
     get() = canReadQuota || hasContextInfo || timeline.usage.run { cost != null || limits.isNotEmpty() || last != null }
