@@ -5,7 +5,26 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
-internal val copilotPreset = "GitHub Copilot" to "copilot --acp --stdio"
+/** Installation is a separate host-side action. Only the ACP invocation is registered. */
+internal enum class GuidedAgent(val tag: String, val preset: Pair<String, String>, val setup: String) {
+    Copilot("copilot", "GitHub Copilot" to "copilot --acp --stdio", "npm install -g @github/copilot\ncopilot login"),
+    Autohand("autohand", "Autohand Code" to "autohand --acp", "npm install -g autohand-cli\nautohand --setup"),
+    Junie("junie", "JetBrains Junie" to "junie --acp=true", "https://junie.jetbrains.com/docs/junie-cli.html\njunie");
+
+    private val argv by lazy { agentWords(preset.second) }
+
+    // Use exact arguments, never a label or a substring. Preserve manually
+    // registered alternatives and don't endorse extra flags as a known preset.
+    fun matches(words: List<String>) = words == argv || when (this) {
+        Copilot -> words == listOf("copilot", "--acp")
+        Autohand -> words == listOf("autohand", "--mode", "acp")
+        Junie -> words == listOf("junie", "--acp", "true")
+    }
+
+    companion object {
+        fun identify(words: List<String>) = entries.firstOrNull { it.matches(words) }
+    }
+}
 
 internal val customAgentPresets = listOf(
     "TRAE CLI" to "traecli acp serve",
@@ -17,19 +36,15 @@ internal val customAgentPresets = listOf(
     "Devin" to "devin acp",
     "Perch" to "perch acp",
     "Kimi" to "kimi acp",
-    copilotPreset,
+    GuidedAgent.Copilot.preset,
+    GuidedAgent.Autohand.preset,
+    GuidedAgent.Junie.preset,
     "Cursor" to "cursor-agent acp",
     "Cline" to "cline --acp",
     "Kilo Code" to "kilo acp",
     "Mistral Vibe" to "vibe-acp",
     "Goose" to "goose acp",
 )
-
-private val copilotWords = agentWords(copilotPreset.second)
-
-// Hosts keep their original argv. Older Pocket builds omitted the default stdio transport.
-internal fun isCopilotPreset(words: List<String>) =
-    words == copilotWords || words == listOf("copilot", "--acp")
 
 /** ACP passes an executable and an argument vector directly to the Host. Backslashes
  * in Windows paths are literal and adjacent quoted fragments are one argument. */

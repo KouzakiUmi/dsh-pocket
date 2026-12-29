@@ -23,7 +23,7 @@ class AgentCustomTest {
         assertEquals(words, agentWords(agentCommand(words)))
         assertEquals(listOf("tool", "--dir=two words", "", "\\path"),
             agentWords(""" tool  --dir="two words" '' \path """))
-        assertEquals(15, customAgentPresets.size)
+        assertEquals(17, customAgentPresets.size)
         assertEquals("traecli acp serve", customAgentPresets.first().second)
         assertEquals("goose acp", customAgentPresets.last().second)
     }
@@ -32,11 +32,29 @@ class AgentCustomTest {
         val preset = customAgentPresets.single { it.first == "GitHub Copilot" }
         val words = agentWords(preset.second)
         assertEquals(listOf("copilot", "--acp", "--stdio"), words)
-        assertTrue(isCopilotPreset(words))
-        assertTrue(isCopilotPreset(agentWords("copilot  --acp")))
-        assertFalse(isCopilotPreset(words + "--allow-all"))
-        assertFalse(isCopilotPreset(listOf("other", "--acp", "--stdio")))
-        assertFalse(isCopilotPreset(listOf("copilot", "login")))
+        assertEquals(GuidedAgent.Copilot, GuidedAgent.identify(words))
+        assertEquals(GuidedAgent.Copilot, GuidedAgent.identify(agentWords("copilot  --acp")))
+        assertNull(GuidedAgent.identify(words + "--allow-all"))
+        assertNull(GuidedAgent.identify(listOf("other", "--acp", "--stdio")))
+        assertNull(GuidedAgent.identify(listOf("copilot", "login")))
+    }
+
+    @Test fun freeModelShortcutsMatchOnlyVerifiedStdioInvocations() {
+        val cases = mapOf(
+            GuidedAgent.Autohand to listOf("autohand", "--acp"),
+            GuidedAgent.Junie to listOf("junie", "--acp=true"),
+        )
+        for ((agent, argv) in cases) {
+            assertEquals(agent.preset, customAgentPresets.single { agent.matches(agentWords(it.second)) })
+            assertEquals(argv, agentWords(agent.preset.second))
+            assertEquals(agent, GuidedAgent.identify(argv))
+            assertNull(GuidedAgent.identify(argv + "--allow-all"))
+            assertNull(GuidedAgent.identify(listOf(argv.first(), "--login")))
+        }
+        assertEquals(GuidedAgent.Autohand, GuidedAgent.identify(agentWords("autohand --mode acp")))
+        assertEquals(GuidedAgent.Junie, GuidedAgent.identify(agentWords("junie --acp true")))
+        assertNull(GuidedAgent.identify(agentWords("junie --acp=false")))
+        assertFalse(customAgentPresets.any { it.second.startsWith("freebuff ") })
     }
 
     @Test fun onlyTheCurrentRosterCanRemoveItsOriginalRow() = runBlocking {

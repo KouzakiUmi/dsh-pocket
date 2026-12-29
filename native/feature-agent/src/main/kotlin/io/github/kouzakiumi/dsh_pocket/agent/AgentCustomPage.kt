@@ -120,12 +120,13 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
                         DshSettingsRow(s.agentCustomAdd, Modifier.testTag("agent-custom-add"),
                             leading = { ChatGlyph(0xe030) }, enabled = !busy,
                             onClick = { openForm("" to "") })
-                        if (shown.entries.none { isCopilotPreset(listOf(it.command) + it.args) }) {
+                        for (agent in GuidedAgent.entries) {
+                            if (shown.entries.any { agent.matches(listOf(it.command) + it.args) }) continue
                             DshSettingsDivider()
-                            DshSettingsRow(copilotPreset.first, Modifier.testTag("agent-custom-copilot"),
-                                subtitle = copilotGuide(s.locale).plan, value = s.commonAdd,
+                            DshSettingsRow(agent.preset.first, Modifier.testTag("agent-custom-${agent.tag}"),
+                                subtitle = agent.guide(s.locale).plan, value = s.commonAdd,
                                 leading = { ChatGlyph(0xe030) }, enabled = !busy,
-                                onClick = { openForm(copilotPreset) })
+                                onClick = { openForm(agent.preset) })
                         }
                     }
                 }
@@ -142,9 +143,9 @@ fun AgentCustomPage(channel: AgentChannel, s: L10n, current: () -> Boolean, back
         menu?.let { row ->
             fun owns() = menu === row && valid() && shown.owns(row)
             DshBottomSheet({ if (menu === row) menu = null }, title = row.label, closeContentDescription = s.commonClose) {
-                if (isCopilotPreset(listOf(row.command) + row.args)) {
+                GuidedAgent.identify(listOf(row.command) + row.args)?.let { agent ->
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-                        CopilotSetup(copilotGuide(s.locale))
+                        AgentPresetSetup(agent, agent.guide(s.locale))
                     }
                 }
                 DshSettingsRow(s.agentCustomCopyCommand, Modifier.testTag("agent-custom-copy"), onClick = {
@@ -190,14 +191,14 @@ private fun CustomAgentForm(
     var label by remember { mutableStateOf(initial.first) }
     var command by remember { mutableStateOf(initial.second) }
     val words = remember(command) { agentWords(command) }
-    val guide = if (isCopilotPreset(words)) copilotGuide(s.locale) else null
+    val preset = GuidedAgent.identify(words)
     var confirming by remember(label, command) { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     DshBottomSheet(close, title = s.agentCustomAdd, closeContentDescription = s.commonClose) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
-                if (guide != null) CopilotSetup(guide)
+                if (preset != null) AgentPresetSetup(preset, preset.guide(s.locale))
                 OutlinedTextField(label, { label = it; edited() },
                     Modifier.fillMaxWidth().testTag("agent-custom-name"), singleLine = true,
                     enabled = !busy, shape = MaterialTheme.shapes.medium, label = { Text(s.commonName) })
@@ -222,8 +223,9 @@ private fun CustomAgentForm(
                 Text(s.agentCustomPresets, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((name, line) in customAgentPresets) {
+                        val tag = GuidedAgent.entries.firstOrNull { it.preset.second == line }?.tag
                         FilterChip(selected = label == name && command == line, enabled = !busy,
-                            modifier = if (line == copilotPreset.second) Modifier.testTag("agent-custom-copilot-preset") else Modifier,
+                            modifier = if (tag != null) Modifier.testTag("agent-custom-$tag-preset") else Modifier,
                             shape = DshThemeTokens.style.pillShape(32f),
                             onClick = {
                                 if (!busy) {
@@ -237,7 +239,7 @@ private fun CustomAgentForm(
                     }
                 }
             }
-            Button({ if (guide != null) confirming = true else add(label, words) },
+            Button({ if (preset != null) confirming = true else add(label, words) },
                 Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("agent-custom-save"),
                 shape = DshThemeTokens.style.pillShape(40f),
                 enabled = !busy && label.isNotBlank() && !words.firstOrNull().isNullOrBlank()) {
@@ -245,11 +247,11 @@ private fun CustomAgentForm(
             }
         }
     }
-    if (confirming && guide != null) {
+    if (confirming && preset != null) {
         DshConfirmDialog(
-            title = copilotPreset.first, message = guide.confirm,
+            title = preset.preset.first, message = preset.guide(s.locale).confirm,
             confirmLabel = s.commonAdd, dismissLabel = s.commonCancel,
-            confirmModifier = Modifier.testTag("agent-custom-copilot-confirm"),
+            confirmModifier = Modifier.testTag("agent-custom-${preset.tag}-confirm"),
             onConfirm = { if (confirming && !busy) { confirming = false; add(label, words) } },
             onDismiss = { confirming = false },
         )
