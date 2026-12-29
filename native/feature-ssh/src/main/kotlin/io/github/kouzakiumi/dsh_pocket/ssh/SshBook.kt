@@ -144,6 +144,51 @@ internal class SshBook(
         if (value == null) secrets.delete(key) else secrets.write(key, value)
     }
 
+    private fun publish(id: String, invalidate: Boolean) {
+        if (invalidate) generation(id).incrementAndGet()
+        changes.value++
+    }
+
+    // Even older installations read the fixed secret keys. They must be empty
+    // at the instant the saved destination changes, including during rollback.
+    // An interrupted edit can require re-entry, never a login with the other
+    // machine's credentials. Caller holds the book lock and is NonCancellable.
+    private suspend fun retarget(
+        id: String, original: String, replacement: String, before: List<String?>, after: List<String?>,
+    ) {
+        suspend fun transfer(fields: List<String?>, clear: Boolean) {
+            fields.forEachIndexed { i, value ->
+                if (value != null) put("$id.${SECRET_FIELDS[i]}", if (clear) null else value)
+            }
+            if (clear) check(SECRET_FIELDS.none { secrets.contains("$id.$it") })
+        }
+        var committing = false
+        var writingNew = false
+        try {
+            transfer(before, clear = true)
+            committing = true
+            check(commit(replacement) && read() == replacement)
+            writingNew = true
+            transfer(after, clear = false)
+        } catch (_: Exception) {
+            try {
+                val current = read()
+                check(current == original || current == replacement)
+                // A failed secret write can still have changed the in-memory map.
+                if (writingNew) transfer(after, clear = true)
+                if (committing) check(commit(original))
+                check(read() == original)
+                transfer(before, clear = false)
+            } catch (_: Exception) {
+                // A rejected commit may have updated only the in-memory map.
+                // Retire the login instead of restoring to an uncertain route.
+                publish(id, invalidate = true)
+            }
+            failSsh(Problem.SAVE)
+        }
+        publish(id, invalidate = true)
+    }
+
     private suspend fun change(id: String, expected: SshHost?, next: SshHost?, updated: List<String?>?) {
         transaction(Problem.SAVE) { snapshot ->
             val index = snapshot.index(id, expected)
@@ -155,6 +200,10 @@ internal class SshBook(
             var committing = false
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
+                if (expected != null && next != null && updated != null && expected.viewTarget != next.viewTarget) {
+                    retarget(id, checkNotNull(snapshot.raw), replacement, before, updated)
+                    return@withContext
+                }
                 try {
                     updated?.forEachIndexed { i, value ->
                         if (value != before[i]) {
@@ -170,9 +219,7 @@ internal class SshBook(
                     val invalidates = if (updated == null) expected?.pin != null else {
                         touched.isNotEmpty() || expected == null || next == null || !expected.sameConnection(next)
                     }
-                    if (invalidates) generation(id).incrementAndGet()
-                    changes.value++
-                    Unit
+                    publish(id, invalidates)
                 } catch (_: Exception) {
                     // A failed SharedPreferences commit can still update the in-memory map.
                     if (committing) runCatching { commit(snapshot.raw) }
