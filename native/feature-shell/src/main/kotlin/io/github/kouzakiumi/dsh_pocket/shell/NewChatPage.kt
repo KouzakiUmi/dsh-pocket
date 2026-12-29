@@ -222,7 +222,11 @@ internal fun NewChatPage(
                 TextButton({ draft.generation = null }, enabled = enabled) { Text(strings.mediaModeExit) }
             }
         }
-        ComposerExtensions(null, strings, plugins = null, enabled = enabled) { draft.field.text.toString() }
+        ComposerExtensions(null, strings, plugins = null, enabled = enabled, draftActions = {
+            NewChatDraftActions(model, draft, images, strings) {
+                current() && picker == null && voice.phase == VoicePhase.Idle
+            }
+        }) { draft.field.text.toString() }
         draft.guideNote?.let { note ->
             if (draft.field.text.isNotBlank()) Text(note, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

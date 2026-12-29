@@ -23,6 +23,7 @@ internal class HeldPrompt(
     val imported: Boolean = false,
     val attempt: Attempt? = null,
     withdrawing: QueuedPrompt? = null,
+    val guideNote: String? = null,
 ) {
     init { require(draft.attachments == payload?.attachments.orEmpty()) }
 
@@ -77,7 +78,9 @@ internal class WorkspacePrompt(
 
 /** One authenticated login. Never evict a pending receipt or serialize attachments into preferences. */
 internal class ChatDraftShelf {
-    private val rows = mutableStateMapOf<String, List<HeldPrompt>>()
+    // null is the unallocated composer for this login. No Host session ID (even "new")
+    // can see or forget those entries. All composers still share the same memory limit.
+    private val rows = mutableStateMapOf<String?, List<HeldPrompt>>()
     private val moved = mutableStateMapOf<String, List<QueueDelivery>>()
     private val uploads = linkedMapOf<Pair<String, String>, WorkspacePrompt>()
 
@@ -108,7 +111,7 @@ internal class ChatDraftShelf {
         }
     }
 
-    operator fun get(session: String) = rows[session].orEmpty()
+    operator fun get(session: String?) = rows[session].orEmpty()
     fun recovery(session: String) = moved[session].orEmpty()
     fun recover(session: String, value: List<QueueDelivery>) {
         if (value.isEmpty()) moved.remove(session) else moved[session] = value
@@ -121,7 +124,8 @@ internal class ChatDraftShelf {
             heldBytes + movedBytes + (payload?.byteCount ?: 0) <= 32L * 1024 * 1024
     }
 
-    fun add(session: String, row: HeldPrompt): Boolean {
+    fun add(session: String?, row: HeldPrompt): Boolean {
+        if (session == null && (row.uncertain || row.draft.quote != null)) return false
         val existing = get(session)
         if (row in existing) return true
         if (!hasRoom(row.payload)) return false
@@ -142,7 +146,7 @@ internal class ChatDraftShelf {
         row.removed()
     }
 
-    fun remove(session: String, row: HeldPrompt) {
+    fun remove(session: String?, row: HeldPrompt) {
         val left = get(session) - row
         if (left.isEmpty()) rows.remove(session) else rows[session] = left
     }

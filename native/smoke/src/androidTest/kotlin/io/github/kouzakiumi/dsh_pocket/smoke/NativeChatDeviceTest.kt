@@ -1987,6 +1987,37 @@ class NativeChatDeviceTest {
         assertTrue(prompts.isEmpty())
     }
 
+    @Test fun savingTheFirstDraftDoesNotCreateOrSendAndSurvivesStartingAnotherChat() = withMainChat(2) {
+        node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-welcome").assertExists()
+        node("composer-field").performTextReplacement("keep for later")
+        enabledNode("chat-hold").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-held").assertIsDisplayed()
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        assertEquals(1, follows.get())
+        assertTrue(draftCreates.isEmpty() && prompts.isEmpty())
+        node("composer-field").performTextReplacement("send this instead")
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-held-restore-0").assertIsNotEnabled()
+        compose.onNodeWithTag("chat-check-delivery").assertDoesNotExist()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("chat-held-restore-0") }
+        node("composer-field").assert(hasText("send this instead"))
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        take(draftCreates)
+        val sent = take(prompts)
+        assertEquals("shared", sent.getString("sessionId"))
+        assertEquals("send this instead", sent.getJSONArray("content").getJSONObject(0).getString("text"))
+        compose.waitUntil(10_000) { gone("chat-held") && gone("chat-hold") }
+        node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-welcome").assertExists()
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-held-restore-0").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { gone("chat-held") }
+        node("composer-field").assert(hasText("keep for later"))
+        assertTrue(draftCreates.isEmpty() && prompts.isEmpty() && queueUpdates.isEmpty())
+    }
+
     @Test fun plainTextAnswersTheOnlyQuestionThroughItsOriginalTicket() = withMainChat(1) {
         val stream = take(eventStreams)
         val request = JSONObject().put("type", "waterfall").put("eventId", "answer-from-field")

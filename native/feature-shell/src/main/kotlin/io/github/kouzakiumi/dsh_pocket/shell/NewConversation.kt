@@ -1,7 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.*
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
+import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
@@ -25,6 +29,34 @@ internal class NewConversation(initial: String = "") {
     var busy by mutableStateOf(false)
     var presets by mutableStateOf<List<NewChatChoice>?>(null)
     var permissions by mutableStateOf<List<NewChatChoice>?>(null)
+
+    val editingAllowed get() = !busy && question == null && repair == null
+
+    fun holdDraft(drafts: SessionDrafts, tray: ChatImageInput): Boolean {
+        if (!editingAllowed || tray.busy) return false
+        val text = field.text.toString()
+        if (text.isBlank() && tray.attachments.isEmpty()) return false
+        val draft = ChatDraftSubmission(text, attachments = tray.attachments)
+        if (!drafts.shelf.add(null, HeldPrompt(draft, tray.completedDraft(), generation, guideNote = guideNote))) return false
+        field.clearText()
+        generation = null
+        guideNote = null
+        tray.clear()
+        // Retire any previously autosaved editor text. Only the live login keeps the held copy.
+        drafts.save(NEW_DRAFT, "", null)
+        return true
+    }
+
+    fun restoreHeld(shelf: ChatDraftShelf, row: HeldPrompt, tray: ChatImageInput): Boolean {
+        if (!editingAllowed || row !in shelf[null] || field.text.isNotEmpty() || generation != null ||
+            tray.busy || tray.attachments.isNotEmpty()) return false
+        if (row.payload != null && !tray.restoreQueued(row.payload)) return false
+        field.setTextAndPlaceCursorAtEnd(row.draft.text)
+        generation = row.generation
+        guideNote = row.guideNote
+        shelf.remove(null, row)
+        return true
+    }
 
     // Creating a chat and applying its picks are separate RPCs. If a later RPC fails, a manual
     // retry for the same destination reuses the confirmed create, never another host or folder.

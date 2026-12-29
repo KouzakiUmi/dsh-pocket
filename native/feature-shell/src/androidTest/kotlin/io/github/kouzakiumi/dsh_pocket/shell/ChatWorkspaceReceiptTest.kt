@@ -16,6 +16,48 @@ import org.junit.Test
 class ChatWorkspaceReceiptTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun theUnallocatedShelfKeepsOriginalsAcrossEditorsButNotAcrossLoginsOrNamedSessions() {
+        val body = "  keep exact text\n"
+        val writes = mutableListOf<Pair<String, String>>()
+        val drafts = SessionDrafts(mapOf(NEW_DRAFT to body)) { key, text -> writes.add(key to text) }
+        val first = NewConversation(body)
+        val next = NewConversation()
+        val session = mutableStateOf(first.key)
+        val media = ChatDraftMedia()
+        lateinit var tray: ChatImageInput
+        rule.setContent {
+            tray = rememberChatImageInput(session.value, media) { error("unexpected file read") }
+        }
+        val file = IncomingShareFile("spec.md", "text/markdown", "original".encodeToByteArray())
+        rule.runOnIdle {
+            first.guideNote = "guide"
+            assertTrue(tray.receiveMarkdown(file))
+            first.busy = true
+            assertFalse(first.holdDraft(drafts, tray))
+            first.busy = false
+            assertTrue(first.holdDraft(drafts, tray))
+            assertTrue(first.field.text.isEmpty() && tray.attachments.isEmpty())
+            assertNull(first.guideNote)
+            assertEquals(listOf(NEW_DRAFT to ""), writes)
+            assertTrue(drafts.shelf[NEW_DRAFT].isEmpty())
+            drafts.shelf.forget(NEW_DRAFT)
+            session.value = next.key
+        }
+        rule.runOnIdle {
+            val held = drafts.shelf[null].single()
+            assertFalse(next.restoreHeld(SessionDrafts().shelf, held, tray))
+            assertFalse(NewConversation("typing").restoreHeld(drafts.shelf, held, tray))
+            assertTrue(tray.receiveMarkdown(file))
+            assertFalse(next.restoreHeld(drafts.shelf, held, tray))
+            tray.clear()
+            assertTrue(next.restoreHeld(drafts.shelf, held, tray))
+            assertEquals(body, next.field.text.toString())
+            assertEquals("guide", next.guideNote)
+            assertSame(file.bytes, tray.files.single().bytes)
+            assertTrue(drafts.shelf[null].isEmpty())
+        }
+    }
+
     @Test fun textOnlyWorkspaceQueueRestoresOriginalFilesAndQuoteAfterReentryWithoutTrimmingUserText() {
         val media = ChatDraftMedia()
         val shelf = ChatDraftShelf()

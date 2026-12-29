@@ -3127,7 +3127,16 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                             }
                         }, send = { if (actions != null) model.queuePhoneRoute(chat, actions, route, strings) })
                 }
-                if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
+                val draftAvailable = front && !callOpen &&
+                    voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
+                // Pending receipts must stay visible even if the quick actions are scrolled away.
+                val compactShelf = actions != null && !frame.running && frame.inbox.isEmpty() &&
+                    chat.queuedRecovery.isEmpty() && chat.heldPrompts.none { it.uncertain }
+                if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins,
+                    draftActions = if (!compactShelf) null else ({
+                        ChatDraftShelfBar(model, chat, frame, editor, images, strings,
+                            available = draftAvailable, canRefresh = false, compact = true)
+                    }))
                 ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
                     actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
                     execute("/$name", ChatDraftSubmission(chat.draft))
@@ -3145,9 +3154,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                     }
                 }
-                val draftAvailable = front && !callOpen &&
-                    voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
-                ChatDraftShelfBar(model, chat, frame, editor, images, strings,
+                if (!compactShelf) ChatDraftShelfBar(model, chat, frame, editor, images, strings,
                     available = draftAvailable, canRefresh = requests.isEmpty() && continued.isEmpty() &&
                         frame.phase != Phase.SIGN_IN_REQUIRED && frame.phase != Phase.LOADING)
                 if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
