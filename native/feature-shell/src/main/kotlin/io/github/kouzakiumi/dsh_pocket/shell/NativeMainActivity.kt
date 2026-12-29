@@ -454,7 +454,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             },
                         )
                     } else if (standalone && destination == ShellPage.Appearance) {
-                        CompositionLocalProvider(LocalSettingFocus provides page.focus) {
+                        CompositionLocalProvider(LocalSettingFocus provides rememberSettingFocus(page.focus)) {
                             SettingsAppearance(strings, model, config, mode, ::go, ::leave)
                         }
                     } else if (standalone && destination == ShellPage.Search) {
@@ -471,7 +471,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             back = ::leave,
                         )
                     } else if (standalone && destination in devicePages) {
-                        CompositionLocalProvider(LocalSettingFocus provides page.focus) {
+                        CompositionLocalProvider(LocalSettingFocus provides rememberSettingFocus(page.focus)) {
                             val chat = if (managed && destination in setOf(ShellPage.Diagnostics, ShellPage.Interface,
                                 ShellPage.Privacy)) remember(entry) {
                                 runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
@@ -557,7 +557,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
                     } else null
                     if (engine != null) CompositionLocalProvider(
-                        LocalSettingFocus provides route.focus,
+                        LocalSettingFocus provides rememberSettingFocus(route.focus),
                         LocalChatPreferences provides options.chat,
                     ) {
                         EngineStatus(engine, strings,

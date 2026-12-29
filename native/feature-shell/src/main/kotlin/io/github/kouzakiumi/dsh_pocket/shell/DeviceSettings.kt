@@ -325,12 +325,14 @@ internal fun DeviceSettingsPage(
                 }
                 DshSettingsSection(title = strings.performanceEffects) {
                     val allow = options.animations && systemMotionAllowed()
-                    val focus = LocalSettingFocus.current
+                    val request = LocalSettingFocus.current
+                    val focus = request?.target
                     val detailTarget = motionDetails.any { it.name == focus }
                     var expanded by rememberSaveable(focus) { mutableStateOf(detailTarget) }
                     Toggle(strings.performanceBlur, SwitchKey.Blur, options.blur, model)
                     val fallback = !allow && (detailTarget || focus == SwitchKey.Fluid.name)
-                    CompositionLocalProvider(LocalSettingFocus provides if (fallback) SwitchKey.Animations.name else focus) {
+                    val anchor = if (fallback) request?.copy(target = SwitchKey.Animations.name) else request
+                    CompositionLocalProvider(LocalSettingFocus provides anchor) {
                         Toggle(strings.performanceAnimations, SwitchKey.Animations, options.animations, model,
                             strings.performanceSystemMotion)
                     }
@@ -410,7 +412,24 @@ internal fun DeviceSettingsPage(
     }
 }
 
-internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
+/** The target keeps its group expanded. Only the first mounted anchor may scroll this visit. */
+internal data class SettingFocus(val target: String, private val consumed: MutableState<Boolean>) {
+    fun claim(): Boolean {
+        if (consumed.value) return false
+        consumed.value = true
+        return true
+    }
+}
+
+internal val LocalSettingFocus = staticCompositionLocalOf<SettingFocus?> { null }
+
+@Composable
+internal fun rememberSettingFocus(target: String?): SettingFocus? {
+    if (target == null) return null
+    // The navigation entry survives lazy item recycling and visiting a child page.
+    val consumed = rememberSaveable(target) { mutableStateOf(false) }
+    return remember(target, consumed) { SettingFocus(target, consumed) }
+}
 
 @Composable
 internal fun SlimModeSection(
@@ -571,20 +590,26 @@ internal fun PrivacyRows(
 }
 
 @Composable
-internal fun settingFocus(key: String): Modifier =
-    if (LocalSettingFocus.current == key) {
-        val requester = remember { BringIntoViewRequester() }
-        var highlighted by remember { mutableStateOf(true) }
-        LaunchedEffect(requester) {
-            withFrameNanos { }
+internal fun settingFocus(key: String): Modifier {
+    val request = LocalSettingFocus.current
+    if (request == null || request.target != key) return Modifier
+    val requester = remember { BringIntoViewRequester() }
+    var highlighted by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(requester, request) {
+        withFrameNanos { }
+        if (!request.claim()) return@LaunchedEffect
+        highlighted = true
+        try {
             requester.bringIntoView()
             kotlinx.coroutines.delay(1500)
+        } finally {
             highlighted = false
         }
-        Modifier.bringIntoViewRequester(requester).then(
-            if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier,
-        )
-    } else Modifier
+    }
+    return Modifier.bringIntoViewRequester(requester).then(
+        if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier,
+    )
+}
 
 internal fun appInfo(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

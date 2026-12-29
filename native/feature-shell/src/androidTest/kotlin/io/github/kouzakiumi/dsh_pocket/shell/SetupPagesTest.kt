@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -687,6 +689,54 @@ class SetupPagesTest {
         compose.runOnIdle { assertEquals(Confirmation.Always, saved) }
     }
 
+    @Test fun settingSearchRevealsOnceAcrossRecycledRowsAndCanRevealAgainOnANewVisit() {
+        lateinit var list: LazyListState
+        var visit by mutableIntStateOf(0)
+        var fallback by mutableStateOf(true)
+        var mounts = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                list = rememberLazyListState()
+                key(visit) {
+                    val request = rememberSettingFocus("detail")
+                    CompositionLocalProvider(LocalSettingFocus provides request) {
+                        val expanded = LocalSettingFocus.current?.target == "detail"
+                        LazyColumn(Modifier.fillMaxWidth().requiredHeight(180.dp), state = list) {
+                            item { Spacer(Modifier.height(120.dp)) }
+                            if (expanded) item("detail") {
+                                // Performance settings can substitute the parent switch for a disabled effect.
+                                val anchor = if (fallback) request?.copy(target = "parent") else request
+                                CompositionLocalProvider(LocalSettingFocus provides anchor) {
+                                    DisposableEffect(Unit) { mounts++; onDispose {} }
+                                    Spacer(settingFocus(if (fallback) "parent" else "detail").fillMaxWidth().height(120.dp))
+                                }
+                            }
+                            items(30) { Spacer(Modifier.height(80.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(list.firstVisibleItemScrollOffset > 0)
+            list.requestScrollToItem(20)
+        }
+        compose.runOnIdle {
+            assertEquals(20, list.firstVisibleItemIndex)
+            list.requestScrollToItem(0)
+        }
+        compose.runOnIdle {
+            assertTrue(mounts >= 2)
+            assertEquals(0, list.firstVisibleItemScrollOffset)
+            fallback = false
+        }
+        compose.runOnIdle {
+            assertEquals(0, list.firstVisibleItemScrollOffset)
+            visit++
+        }
+        compose.runOnIdle { assertTrue(list.firstVisibleItemScrollOffset > 0) }
+    }
+
     @Test fun launcherSettingsRendersWithIconShortcutFocusAnchor() {
         val host = object : PictureShortcutHost {
             override val images = listOf("mist", "night", "frost", "ink").associateWith { android.R.drawable.ic_menu_gallery }
@@ -700,7 +750,7 @@ class SetupPagesTest {
         }
         compose.setContent {
             DshTheme(darkTheme = false) {
-                CompositionLocalProvider(LocalSettingFocus provides "iconShortcutRow") {
+                CompositionLocalProvider(LocalSettingFocus provides rememberSettingFocus("iconShortcutRow")) {
                     LauncherSettings(strings, host) {}
                 }
             }
