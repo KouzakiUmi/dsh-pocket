@@ -531,14 +531,16 @@ private fun buildInlineAnnotatedString(
     val dark = DshThemeTokens.isDark
     val scheme = MaterialTheme.colorScheme
     val linkColor = style.link ?: scheme.primary
-    val wallpaperInlineCode = surfaces.wallpaperGuarded && style.inlineCodeBg == null && style.inlineCodeFg == null
+    val customInlineCodeBg = style.inlineCodeBg
+    val customInlineCodeFg = style.inlineCodeFg
+    val wallpaperInlineCode = surfaces.wallpaperGuarded && customInlineCodeBg == null && customInlineCodeFg == null
     val inlineCodeBg = when {
         wallpaperInlineCode -> if (dark) Color.White.copy(alpha = 0.07f) else scheme.onSurface.copy(alpha = 0.065f)
-        style.inlineCodeBg != null -> style.inlineCodeBg
+        customInlineCodeBg != null -> customInlineCodeBg
         surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
         else -> colors.codeWellBg
     }
-    val inlineCodeFg = style.inlineCodeFg ?: colors.codeWellFg
+    val inlineCodeFg = customInlineCodeFg ?: colors.codeWellFg
     val currentOnLink by rememberUpdatedState(onLink)
     val codeStyle = style.codeTextStyle(
         TextStyle(
