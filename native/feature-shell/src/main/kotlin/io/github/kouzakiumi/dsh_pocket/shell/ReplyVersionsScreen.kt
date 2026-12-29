@@ -38,7 +38,9 @@ internal fun WithReplyVersions(
     val points = remember(frame.artifactLog) { frame.artifactLog?.replyPoints() }
     val branchable = points?.branchable.orEmpty()
     val candidate = remember(frame.artifactLog, frame.running, frame.inbox.isNotEmpty(), owner) {
-        if (owner == null) null else regenerableReply(frame.items, branchable, frame.running, frame.inbox.isNotEmpty())
+        if (owner == null) null else regenerableReply(
+            frame.items, points?.regenerable.orEmpty(), frame.running, frame.inbox.isNotEmpty(),
+        )
     }
     val available = remember(model.sessions, model.workspace) {
         val archived = model.workspace?.archivedIds.orEmpty()

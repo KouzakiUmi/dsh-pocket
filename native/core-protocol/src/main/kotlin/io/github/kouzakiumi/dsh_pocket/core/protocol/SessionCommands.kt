@@ -441,7 +441,7 @@ class SessionCommands internal constructor(
      * Forks at the `turn/end` closing the reply at [replySeq] (`bumpTitle = true`) and clears
      * inherited queued prompts on the child session.
      *
-     * Returns `null` without issuing any RPC when [replySeq] does not close a finished non-error turn.
+     * Returns `null` without issuing any RPC when [replySeq] is not a branchable closing reply.
      */
     suspend fun forkAfterReply(
         events: Iterable<SessionLogEvent>,
@@ -490,11 +490,16 @@ class SessionCommands internal constructor(
         }
 
         /**
-         * Returns the `turn/end` seq closing the `assistant/message` at [replySeq], or `null` when
-         * the reply has no visible text, the turn is still open/errored, or another visible event
-         * (step, tool call/result, retry) follows it. [events] must be ordered by seq.
+         * RC2's turn footer branches through `turn/end` after the last text reply. This is a
+         * client rule. Older hosts still decide whether to accept that exact `session/fork`
+         * cut, and a rejection must never be retried with a different boundary.
          */
-        fun forkPointAfterReply(events: Iterable<SessionLogEvent>, replySeq: Int): Int? {
+        fun forkPointAfterReply(events: Iterable<SessionLogEvent>, replySeq: Int): Int? =
+            replyCut(events, replySeq)?.seq
+
+        internal class ReplyCut(val seq: Int, val regenerable: Boolean)
+
+        internal fun replyCut(events: Iterable<SessionLogEvent>, replySeq: Int): ReplyCut? {
             val iterator = events.iterator()
             while (iterator.hasNext()) {
                 val event = iterator.next()
@@ -503,19 +508,29 @@ class SessionCommands internal constructor(
                     return null
                 }
                 var expected = event.seq
+                // Regeneration replays the prompt. Keep its stricter guard even when
+                // the completed history (including tool outcomes) can be copied.
+                var regenerable = !event.interrupted
                 while (iterator.hasNext()) {
                     val next = iterator.next()
                     if (next.seq != ++expected) return null
-                    when (next) {
-                        is TurnEndedEvent -> return if (next.turn != event.turn || next.reason.isError) null else next.seq
+                    val tailTurn = when (next) {
+                        is TurnEndedEvent -> {
+                            if (next.turn != event.turn || next.reason.kind == "interrupted") return null
+                            return ReplyCut(next.seq, regenerable && !next.reason.isError)
+                        }
                         is TurnStartedEvent -> return null
-                        is AssistantMessageEvent,
-                        is ToolCallEvent,
-                        is ToolResultEvent,
-                        is LlmRetryEvent,
-                        -> return null
-                        else -> Unit
+                        is AssistantMessageEvent -> {
+                            if (hasReplyText(next)) return null
+                            next.turn
+                        }
+                        is ToolCallEvent -> next.turn
+                        is ToolResultEvent -> next.turn
+                        is LlmRetryEvent -> next.turn
+                        else -> continue
                     }
+                    if (tailTurn != event.turn) return null
+                    regenerable = false
                 }
                 return null
             }
@@ -543,7 +558,7 @@ class SessionCommands internal constructor(
             return null
         }
 
-        private fun hasReplyText(event: AssistantMessageEvent): Boolean =
+        internal fun hasReplyText(event: AssistantMessageEvent): Boolean =
             event.message.parts.any { part -> part is TextPart && part.text.hasDartNonWhitespace() }
 
         private fun deliversPrompt(event: SessionLogEvent): Boolean =

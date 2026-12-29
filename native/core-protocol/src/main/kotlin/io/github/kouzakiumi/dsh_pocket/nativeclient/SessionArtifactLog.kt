@@ -100,7 +100,11 @@ fun SessionLogEvent.traceInput(): SessionTraceEvent? = when (this) {
 }
 
 /** Durable sequence numbers only. The reader still checks the actual cut again on dispatch. */
-class SessionReplyPoints internal constructor(val finished: Set<Int>, val branchable: Set<Int>)
+class SessionReplyPoints internal constructor(
+    val finished: Set<Int>,
+    val branchable: Set<Int>,
+    val regenerable: Set<Int>,
+)
 
 /**
  * Persistent tail of the already loaded event stream. Publishing a frame only copies one
@@ -126,6 +130,7 @@ class SessionArtifactLog internal constructor(
     fun replyPoints(): SessionReplyPoints {
         val finished = hashSetOf<Int>()
         val branchable = hashSetOf<Int>()
+        val regenerable = hashSetOf<Int>()
         val closing = mutableListOf<SessionLogEvent>()
         val replies = mutableListOf<Int>()
         var end: TurnEndedEvent? = null
@@ -148,17 +153,20 @@ class SessionArtifactLog internal constructor(
                     if (event.turn == end?.turn) replies += event.seq
                     if (closing.isNotEmpty()) {
                         closing += event
-                        if (SessionCommands.forkPointAfterReply(closing.asReversed(), event.seq) != null) {
-                            branchable += event.seq
+                        if (SessionCommands.hasReplyText(event)) {
+                            SessionCommands.replyCut(closing.asReversed(), event.seq)?.let { cut ->
+                                branchable += event.seq
+                                if (cut.regenerable) regenerable += event.seq
+                            }
+                            closing.clear()
                         }
-                        closing.clear()
                     }
                 }
                 else -> if (closing.isNotEmpty()) closing += event
             }
             node = node.previous
         }
-        return SessionReplyPoints(finished, branchable)
+        return SessionReplyPoints(finished, branchable, regenerable)
     }
 
     fun trajectory(): List<SessionTraceEvent> {
