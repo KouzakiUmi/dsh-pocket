@@ -259,9 +259,11 @@ class EngineSettingsTest {
         visible("engine.error")
         first.offline = false
         rule.onNodeWithTag("engine.error").performClick()
-        rule.waitUntil(5_000) {
-            rule.onAllNodes(hasTestTag("engine.inventory")).fetchSemanticsNodes().isNotEmpty()
-        }
+        // The plugin section is the second LazyColumn item. It may not be composed
+        // until scrolled into view on a short display or after an offline retry.
+        visible("engine.page.general")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine.inventory"))
+        rule.onNodeWithTag("engine.inventory").assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithTag("engine.providers").assertDoesNotExist()
         rule.onNodeWithTag("engine.mcp").assertDoesNotExist()
         rule.onNodeWithTag("engine.plugins").assertDoesNotExist()
