@@ -498,7 +498,15 @@ internal fun AgentController.actions(
     },
     onAttach = this::attach,
     onLeaveChat = this::leaveChat,
-    onReconnect = this::reconnect,
+    onReconnect = state.value.chat.let { shown ->
+        {
+            val latest = state.value.chat
+            if (shown != null && latest != null && current() && enabled(shown.backendId) &&
+                latest.activity.attachment === shown.activity.attachment && latest.connection == shown.connection) {
+                reconnect()
+            }
+        }
+    },
     onSend = this::send,
     onReview = { shown, peers, ask ->
         val latest = state.value

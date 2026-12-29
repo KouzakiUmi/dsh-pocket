@@ -234,12 +234,21 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         if (op == "close") ensureCurrent(operation)
         // The watch supplies the authoritative snapshot. Asking open for the full log
         // too can exceed the unary reply budget before the watch is even started.
-        val watchOpened = op == "open" && args.boolean("feed") != true
+        val watchOpened = (op == "open" || op == "resume-retired") && args.boolean("feed") != true
         val request = if (watchOpened) JsonObject(args + ("feed" to JsonPrimitive(true))) else args
         val result = remoteCall(op, request, timeout)
         ensureCurrent(operation)
         if (watchOpened) {
             val opened = AgentLiveSession.fromJson(result)
+            if (op == "resume-retired") {
+                // Validate before replacing any watch, including another live chat's
+                // watch if a Host returned the wrong key or skipped its instance id.
+                val target = args["target"] as? JsonObject
+                if (opened.instanceId.isNullOrBlank() || opened.instanceId == args.string("instanceId") ||
+                    opened.backendId != args.string("backend") || opened.sessionId != target?.string("sessionId") ||
+                    opened.key != opened.backendId + "/" + opened.sessionId || opened.cwd != target?.string("cwd") ||
+                    opened.status == "disposed") throw DshProtocolException("Unexpected retired session identity")
+            }
             operation.opened = opened.takeIf { it.key.isNotBlank() }
             return attach(opened.key, operation, opened.instanceId)
         }

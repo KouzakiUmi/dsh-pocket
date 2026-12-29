@@ -90,6 +90,16 @@ class AgentOperations(private val channel: AgentChannel) {
         return open(backend, sessionId, cwd, lang, mode)
     }
 
+    /** Manual recovery only. Old Hosts must reject this instead of treating it as an ordinary open. */
+    suspend fun resumeRetired(
+        backend: String, sessionId: String, cwd: String, instanceId: String, lang: String = "zh",
+    ): AgentAttachment {
+        requireText(sessionId, "sessionId")
+        requireText(cwd, "cwd")
+        requireText(instanceId, "instanceId")
+        return open(backend, sessionId, cwd, lang, mode = null, retiredInstance = instanceId)
+    }
+
     suspend fun attach(key: String, timeout: Duration = 90.seconds): AgentAttachment =
         AgentAttachment.fromJson(session("attach", key, timeout))
 
@@ -433,11 +443,13 @@ class AgentOperations(private val channel: AgentChannel) {
         cwd: String?,
         lang: String,
         mode: String?,
+        retiredInstance: String? = null,
     ): AgentAttachment {
         requireText(backend, "backend")
         return AgentAttachment.fromJson(
-            send("open") {
+            send(if (retiredInstance == null) "open" else "resume-retired") {
                 put("backend", backend)
+                if (retiredInstance != null) put("instanceId", retiredInstance)
                 putJsonObject("target") {
                     put("kind", if (sessionId == null) "create" else "resume")
                     if (sessionId != null) put("sessionId", sessionId)

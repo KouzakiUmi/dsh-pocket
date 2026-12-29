@@ -75,6 +75,9 @@ class AgentControllerTest {
         """{"key":"$backend/s1","backendId":"$backend","sessionId":"s1","instanceId":"i",
             "capabilities":{},"events":$events}"""
 
+    private fun inWork(instance: String = "i", events: String = "[]") = attachment(events = events)
+        .replace("\"instanceId\":\"i\"", "\"instanceId\":\"$instance\",\"cwd\":\"/work\"")
+
     private fun events(vararg events: String, key: String = "claude/s1", turn: String? = null) =
         AgentPush.Events(
             key,
@@ -947,6 +950,114 @@ class AgentControllerTest {
         assertNull(controller.state.value.chat)
         assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
         assertEquals(listOf("open", "attach", "detach"), sent.map { it.first })
+    }
+
+    @Test fun lostWatchOnlyArmsManualRecoveryOfTheOriginalInstanceAndFolder() {
+        replies["open"] = { inWork(events = "[" + message("saved") + "]") }
+        controller.startNew("claude")
+        val draft = chat.draftKey
+        val stale = controller.actions {}.onReconnect
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        pushes.tryEmit(AgentPush.Down)
+        pushes.tryEmit(AgentPush.Down)
+        stale()
+        controller.actions(current = { false }) {}.onReconnect()
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(listOf("open", "attach"), sent.map { it.first })
+        controller.newChatCwd = { "/elsewhere" }
+        val pending = CompletableDeferred<String>()
+        replies["resume-retired"] = { pending.await() }
+        val retry = controller.actions {}.onReconnect
+        retry()
+        retry()
+        controller.retryCurrentSession()
+        controller.send("never dispatch while recovering")
+        assertEquals(AgentConnection.Opening, chat.connection)
+        assertEquals(listOf("saved"), texts())
+        assertEquals(listOf("open", "attach", "resume-retired"), sent.map { it.first })
+        val request = sent.last().second
+        assertEquals("claude", request.getValue("backend").jsonPrimitive.content)
+        assertEquals("i", request.getValue("instanceId").jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement("""{"kind":"resume","sessionId":"s1","cwd":"/work"}"""), request["target"])
+        assertFalse(request.containsKey("mode"))
+        pending.complete(inWork("resumed"))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals("resumed", chat.instanceId)
+        assertEquals(draft, chat.draftKey)
+        assertFalse(chat.canChooseWorkspace)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun interruptedCreateOnlyChangesToGuardedRecoveryAfterAConfirmedNotLive() {
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
+        replies["open"] = { throw AgentWatchException(confirmed, DshTransportException("lost")) }
+        controller.startNew("claude")
+        val draft = chat.draftKey
+        replies["attach"] = { throw DshRemoteException("agent-backends/no-session", "not-live") }
+        controller.retryCurrentSession()
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(listOf("open", "attach", "attach"), sent.map { it.first })
+        replies["resume-retired"] = { inWork("renewed") }
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals("renewed", chat.instanceId)
+        assertEquals("/work", chat.cwd)
+        assertEquals(draft, chat.draftKey)
+        assertEquals(listOf("open", "attach", "attach", "resume-retired"), sent.map { it.first })
+    }
+
+    @Test fun retiredSessionStaysReadOnlyIfTheHostRefusesOrReturnsTheWrongIdentity() {
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
+        replies["open"] = { throw AgentWatchException(confirmed, DshRemoteException("agent-backends/not-live", "gone")) }
+        controller.resume(AgentSessionSummary("s1", "saved", "/work"), "claude")
+        val draft = chat.draftKey
+        for (code in listOf("unknown-op", "session-changed", "catalog-stale")) {
+            replies["resume-retired"] = { throw DshRemoteException("agent-backends/$code", "refused") }
+            controller.retryCurrentSession()
+            pushes.tryEmit(AgentPush.Closed("claude/s1", "late close"))
+            controller.send("private")
+            assertEquals(AgentConnection.Disconnected, chat.connection)
+            assertEquals(draft, chat.draftKey)
+        }
+        for (wrong in listOf(inWork(), inWork(""), inWork("new").replace("/work", "/other"),
+            inWork("new").replace("s1", "other"), inWork("new").replace("claude", "codex"))) {
+            replies["resume-retired"] = { wrong }
+            controller.retryCurrentSession()
+            assertEquals(AgentConnection.Disconnected, chat.connection)
+            assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+            controller.send("private")
+        }
+        assertEquals(1, ops("open"))
+        assertEquals(8, ops("resume-retired"))
+        assertEquals(0, ops("submit"))
+        assertEquals(draft, chat.draftKey)
+    }
+
+    @Test fun lateRecoveryCannotTakeOverANewGrantOrVisit() {
+        fun grant() = AgentModeDefaults("ssh.office", { null }, { _, _ -> false }, Dispatchers.Unconfined, AgentCommandInventory())
+        controller.modeDefaults = grant()
+        val expected = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.attach(expected)
+        val first = CompletableDeferred<String>()
+        replies["resume-retired"] = { first.await() }
+        controller.retryCurrentSession()
+        controller.modeDefaults = grant()
+        first.complete(inWork("stale"))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        val second = CompletableDeferred<String>()
+        replies["resume-retired"] = { second.await() }
+        controller.retryCurrentSession()
+        replies["open"] = { attachment("codex") }
+        controller.startNew("codex")
+        val current = chat
+        second.complete(inWork("late"))
+        assertEquals(current, chat)
+        assertEquals(2, ops("resume-retired"))
+        assertEquals(0, ops("submit"))
     }
 
     @Test fun confirmedChannelRestartWaitsForThisVisitsCloseAndNeverSubmitsText() {

@@ -326,6 +326,16 @@ export function createAgentCommands(hub, {
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang, ...(mode ? { mode } : {}) });
       return message.feed === true ? hub.view(key) : attach(key);
     },
+    // A distinct operation fails closed on Hosts that would ignore new open fields.
+    async 'resume-retired'(message) {
+      const backendId = str(message.backend, 128), instanceId = str(message.instanceId, 128);
+      const target = targetOf(message.target);
+      if (!backendId?.trim() || !instanceId?.trim() || message.feed !== true ||
+          target.kind !== 'resume' || !target.sessionId.trim() || !target.cwd?.trim()) {
+        throw bad('resume-retired requires backend, instanceId, a resume target with cwd and a feed');
+      }
+      return hub.resumeRetired({ backendId, instanceId, target, locale: message.lang });
+    },
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {
       const key = str(message.key, 1024) ?? '';
