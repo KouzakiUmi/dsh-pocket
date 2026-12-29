@@ -788,6 +788,25 @@ class NativeChatDeviceTest {
         }
     }
 
+    @Test fun conversationPanelShowsTheCatalogDefaultThenConfirmsTheActualSessionChoice() {
+        val host = ModelHost().also { models = it }
+        host.release.countDown()
+        withMainChat(1) {
+            node("chat_timeline").performTouchInput { swipeLeft() }
+            node("overview-model").performScrollTo()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("overview-model") and hasText("First")).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(host.writes.isEmpty())
+            node("overview-model").performClick()
+            node("chat-model-row:fixture/alt").performClick()
+            assertEquals("alt", take(host.writes).getString("model"))
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            node("overview-model").assert(hasText("Alternate 2"))
+            assertTrue(host.writes.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
+        }
+    }
+
     @Test fun existingChatRefreshesOpenPickerOnHostEventAndRetriesOnlyTheRead() {
         val host = ModelHost().also { models = it }
         withMainChat(1) {

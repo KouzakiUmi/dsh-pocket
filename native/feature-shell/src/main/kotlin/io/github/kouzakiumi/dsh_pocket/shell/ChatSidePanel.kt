@@ -39,9 +39,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
 import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
 import io.github.kouzakiumi.dsh_pocket.chat.SessionOverviewFigures
-import io.github.kouzakiumi.dsh_pocket.chat.resolveEffortLabel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
 import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
@@ -225,6 +223,9 @@ internal fun ConversationQuickPanel(
                     val frame by chat.session.state.collectAsStateWithLifecycle()
                     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
                     val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
+                    // Mirror the keyboard's default for display only. Never save it as a session override.
+                    val catalog = LocalHeaderCatalog.current
+                    val displayModel = selectedModel ?: catalog?.defaultSelection?.takeUnless { row?.isSubagent == true }
                     val registration = frame.actions
                     val workspace = frame.cwd ?: row?.cwd
                     val readOnly = registration == null || row?.isSubagent == true
@@ -236,7 +237,7 @@ internal fun ConversationQuickPanel(
                     val choose: (() -> Unit)? = if (readOnly) null else ({
                         if (mounted() && !chat.busy) pick = true
                     })
-                    if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
+                    if (pick && registration != null && !readOnly) ChatModelSheet(registration, s, initialSelection = selectedModel,
                         onDismiss = { pick = false }, onSelected = {
                             if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
                         })
@@ -270,11 +271,11 @@ internal fun ConversationQuickPanel(
                                             model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
                                     }
                                 }
-                                SessionOverviewSetting(s.shellPanelModel, selectedModel?.model ?: s.activityModel, under,
+                                SessionOverviewSetting(s.shellPanelModel, modelControlName(displayModel, catalog, s), under,
                                     0xe077, "overview-model", enabled = !chat.busy, open = choose)
-                                selectedModel?.reasoningEffort?.let {
+                                modelControlEffort(displayModel, s)?.let {
                                     SessionOverviewSetting(s.engineFieldReasoningEffort,
-                                        resolveEffortLabel(ReasoningEffort(it, it), s), under,
+                                        it, under,
                                         0xe0b5, "overview-effort", enabled = !chat.busy, open = choose)
                                 }
                                 val app = LocalContext.current.applicationContext as? StandaloneChatHost

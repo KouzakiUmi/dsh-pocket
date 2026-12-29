@@ -44,19 +44,25 @@ internal fun rememberHeaderCatalog(model: ChatHostModel): ChatModelCatalog? {
     return catalog
 }
 
+internal fun modelControlName(active: ModelSelection?, catalog: ModelCatalog?, strings: L10n): String {
+    if (active == null) return strings.viewModelSelect
+    return shortModelName(catalog?.models?.firstOrNull {
+        it.provider == active.provider && it.id == active.model
+    }?.name ?: active.model)
+}
+
+internal fun modelControlEffort(active: ModelSelection?, strings: L10n): String? =
+    active?.reasoningEffort?.let {
+        if (active.provider == "trae" && it == "low") strings.pickerTraeLight
+        else resolveEffortLabel(ReasoningEffort(it, it), strings)
+    }
+
 @Composable
 internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enabled: Boolean, onClick: () -> Unit) {
     val catalog = LocalHeaderCatalog.current
     val active = selection ?: catalog?.defaultSelection
-    val name = remember(active, catalog, strings) {
-        if (active == null) strings.viewModelSelect else shortModelName(catalog?.models?.firstOrNull {
-            it.provider == active.provider && it.id == active.model
-        }?.name ?: active.model)
-    }
-    val effort = active?.reasoningEffort?.let {
-        if (active.provider == "trae" && it == "low") strings.pickerTraeLight
-        else resolveEffortLabel(ReasoningEffort(it, it), strings)
-    }
+    val name = remember(active, catalog, strings) { modelControlName(active, catalog, strings) }
+    val effort = modelControlEffort(active, strings)
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)
     val muted = colors.onSurfaceVariant

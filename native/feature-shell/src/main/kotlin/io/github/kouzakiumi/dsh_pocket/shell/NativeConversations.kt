@@ -2811,7 +2811,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
     }
     if (actions != null) {
-        if (chooseModel) ChatModelSheet(actions, strings, onDismiss = { chooseModel = false },
+        if (chooseModel) ChatModelSheet(actions, strings, initialSelection = currentModel, onDismiss = { chooseModel = false },
             onSelected = { selected -> model.confirmedModel(chat, selected, strings) })
     }
     val status = when {
