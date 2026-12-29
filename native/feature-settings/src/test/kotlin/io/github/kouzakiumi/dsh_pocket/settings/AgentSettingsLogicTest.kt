@@ -199,6 +199,89 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun verificationRequiresExplicitCapabilityAndConfirmationForTheCurrentAgySnapshot() {
+        val action = AgentMaintenance.VerifyInstall
+        val candidate = AgentBackendInfo("acp:agy", "Antigravity", true, true, canVerifyInstall = true)
+        assertTrue(candidate.supports(action))
+        assertTrue(!candidate.copy(id = "acp:custom-agy").supports(action))
+        assertTrue(!candidate.copy(installed = false).supports(action))
+        assertTrue(!candidate.copy(unchecked = true).supports(action))
+        assertTrue(!candidate.copy(canUninstall = true).supports(action))
+        assertTrue(!AgentBackendInfo.fromJson(buildJsonObject {
+            put("id", "acp:agy")
+            put("installed", true)
+            put("canVerifyInstall", "true")
+        }).supports(action))
+
+        host.backend = "acp:agy"
+        val controller = controller()
+        controller.select(host.backend)
+        fun verify(page: AgentSettingsState, confirm: Boolean = true, current: Boolean = true) {
+            controller.maintain(page.backends.first(), page.detection, action, confirm) { current }
+        }
+        verify(controller.state.value) // An older host omitted the capability.
+        host.canVerifyInstall = true
+        controller.load(refresh = true)
+        val previous = controller.state.value
+        verify(previous, confirm = false)
+        verify(previous, current = false)
+        controller.load(refresh = true)
+        verify(previous)
+        assertTrue(host.calls.none { it.first == "verify-install" })
+
+        val readback = CompletableDeferred<Unit>()
+        host.listGate = readback
+        host.verifyInstall = {
+            host.managed = true
+            buildJsonObject { put("ok", true) }
+        }
+        val fresh = controller.state.value
+        verify(fresh)
+        verify(fresh)
+        assertTrue(controller.state.value.refreshing)
+        assertNull(controller.state.value.outcome)
+        assertEquals(buildJsonObject { put("backend", "acp:agy"); put("confirm", true) },
+            host.calls.single { it.first == "verify-install" }.second)
+        assertEquals("true", host.calls.last { it.first == "list" }.second["refresh"]?.jsonPrimitive?.content)
+        readback.complete(Unit)
+        assertEquals(AgentMaintenanceResult.Verified, controller.state.value.outcome)
+        assertTrue(controller.state.value.backends.first().canUninstall)
+        verify(controller.state.value)
+        controller.load(refresh = true)
+        assertNull(controller.state.value.outcome)
+        assertEquals(1, host.calls.count { it.first == "verify-install" })
+    }
+
+    @Test
+    fun verificationNeverAssumesOwnershipFromASingleReplyOrRetriesTheWrite() {
+        host.backend = "acp:agy"
+        host.canVerifyInstall = true
+        fun checkResult(expected: AgentMaintenanceResult = AgentMaintenanceResult.VerifyFailed, reply: () -> JsonElement?) {
+            host.managed = false
+            host.listError = null
+            host.verifyInstall = reply
+            val controller = controller()
+            controller.select(host.backend)
+            val page = controller.state.value
+            host.calls.clear()
+            controller.maintain(page.backends.first(), page.detection, AgentMaintenance.VerifyInstall, true) { true }
+            assertEquals(listOf("verify-install", "list"), host.calls.map { it.first })
+            assertEquals(expected, controller.state.value.outcome)
+        }
+        checkResult { buildJsonObject { put("ok", true) } } // Still unmanaged on re-detection.
+        checkResult {
+            host.listError = DshTransportException("offline")
+            buildJsonObject { put("ok", true) }
+        }
+        checkResult { buildJsonObject { put("ok", false) } }
+        checkResult { host.managed = true; buildJsonObject { } }
+        checkResult { host.managed = true; buildJsonObject { put("ok", "true") } }
+        checkResult { host.managed = true; throw DshTransportException("reply lost") }
+        checkResult { throw DshRemoteException("agent-backends/unmanaged-installation", "different binary") }
+        checkResult(AgentMaintenanceResult.InUse) { throw DshRemoteException("agent-backends/agent-in-use", "busy") }
+    }
+
+    @Test
     fun loadShowsBackendsLiveSessionsAndLimits() {
         host.live = mutableMapOf("claude/1" to "idle", "claude/old" to "disposed")
         val state = controller().state.value
@@ -477,6 +560,9 @@ private class FakeAgentHost : AgentChannel {
     var ignoreWrites = false
     var loseWriteReply = false
     var settingsUnreadable = false
+    var backend = "claude"
+    var canVerifyInstall: Boolean? = null
+    var verifyInstall: () -> JsonElement? = { null }
     var managed = false
     var unknown = false
     var removeError: Exception? = null
@@ -522,6 +608,7 @@ private class FakeAgentHost : AgentChannel {
                     put("useG1Credits", agyCredits)
                 }
             }
+            "verify-install" -> verifyInstall()
             "uninstall" -> {
                 removeError?.let { throw it }
                 buildJsonObject { }
@@ -561,10 +648,12 @@ private class FakeAgentHost : AgentChannel {
     private fun snapshot() = buildJsonObject {
         putJsonArray("backends") {
             addJsonObject {
-                put("id", "claude")
-                put("label", "Claude")
+                put("id", backend)
+                put("label", if (backend == "acp:agy") "Antigravity" else "Claude")
+                if (backend.startsWith("acp:")) put("kind", "acp")
                 put("installed", true)
                 put("canUninstall", managed)
+                canVerifyInstall?.let { put("canVerifyInstall", it) }
                 if (unknown) put("unknown", true)
             }
             addJsonObject {

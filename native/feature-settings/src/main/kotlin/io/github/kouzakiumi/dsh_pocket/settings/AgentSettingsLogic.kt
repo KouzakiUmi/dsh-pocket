@@ -112,8 +112,10 @@ internal data class AgentSettingsState(
     val agyCatalogFailed: Boolean = false,
 )
 
-internal enum class AgentMaintenance { Install, Repair, Update, Uninstall }
-internal enum class AgentMaintenanceResult { Installed, Uninstalled, InstallFailed, UninstallFailed, InUse, Unmanaged }
+internal enum class AgentMaintenance { Install, Repair, Update, Uninstall, VerifyInstall }
+internal enum class AgentMaintenanceResult {
+    Installed, Uninstalled, InstallFailed, UninstallFailed, InUse, Unmanaged, Verified, VerifyFailed,
+}
 
 internal val updateableAgents = setOf("claude", "codex", "acp:pi", "acp:agy")
 internal val alwaysListedAgents = setOf("acp:agy", "acp:kiro", "acp:perch", "acp:devin")
@@ -124,6 +126,7 @@ internal fun AgentBackendInfo.supports(action: AgentMaintenance): Boolean = when
     AgentMaintenance.Repair -> id == "acp:pi" && canUninstall && !stale && !unchecked
     AgentMaintenance.Update -> installed && !unchecked && stale && (id in updateableAgents || !installVersion.isNullOrBlank())
     AgentMaintenance.Uninstall -> canUninstall
+    AgentMaintenance.VerifyInstall -> id == "acp:agy" && installed && !unchecked && canVerifyInstall && !canUninstall
 }
 
 internal fun AgentSettingsState.owns(item: AgentBackendInfo, revision: Int): Boolean =
@@ -176,6 +179,7 @@ internal class AgentSettingsController(
     /** [refresh] asks the Host to detect its agents again instead of using its cache. */
     fun load(refresh: Boolean = false) {
         if (state.value.maintenance != null) return
+        if (refresh) mutableState.update { it.copy(outcome = null) }
         loadBackends(refresh)
         loadLimits()
         loadDisabled()
@@ -219,36 +223,46 @@ internal class AgentSettingsController(
         item: AgentBackendInfo, revision: Int, action: AgentMaintenance, confirmed: Boolean, current: () -> Boolean,
     ) {
         val removing = action == AgentMaintenance.Uninstall
+        val verifying = action == AgentMaintenance.VerifyInstall
         fun owns() = scope.isActive && current() && state.value.let {
             it.detail == item.id && it.owns(item, revision) && it.toggling == null && it.saving == null
         }
-        if (!owns() || state.value.maintenance != null || !item.supports(action) || (removing && !confirmed)) return
+        if ((removing || verifying) && !confirmed) return
+        if (!owns() || state.value.maintenance != null || !item.supports(action)) return
         mutableState.update { it.copy(maintenance = action, outcome = null) }
         scope.launch {
             if (!owns()) {
                 mutableState.update { it.copy(maintenance = null) }
                 return@launch
             }
-            val failure = if (removing) AgentMaintenanceResult.UninstallFailed else AgentMaintenanceResult.InstallFailed
+            val failure = when {
+                removing -> AgentMaintenanceResult.UninstallFailed
+                verifying -> AgentMaintenanceResult.VerifyFailed
+                else -> AgentMaintenanceResult.InstallFailed
+            }
             val result = try {
                 val args = buildJsonObject {
                     put("backend", item.id)
-                    if (removing) put("confirm", true)
+                    if (removing || verifying) put("confirm", true)
                 }
-                val reply = if (removing) channel.request("uninstall", args)
-                    else channel.request("install", args, 10.minutes)
+                val reply = when {
+                    removing -> channel.request("uninstall", args)
+                    verifying -> channel.request("verify-install", args)
+                    else -> channel.request("install", args, 10.minutes)
+                }
                 when {
                     reply !is JsonObject -> failure
                     removing && ("ok" !in reply || reply["ok"] == JsonPrimitive(true)) -> AgentMaintenanceResult.Uninstalled
-                    !removing && reply["ok"] == JsonPrimitive(true) -> AgentMaintenanceResult.Installed
-                    else -> failure
+                    reply["ok"] != JsonPrimitive(true) -> failure
+                    verifying -> AgentMaintenanceResult.Verified
+                    else -> AgentMaintenanceResult.Installed
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: DshRemoteException) {
                 when (error.code) {
                     "agent-backends/agent-in-use" -> AgentMaintenanceResult.InUse
-                    "agent-backends/unmanaged-installation" -> AgentMaintenanceResult.Unmanaged
+                    "agent-backends/unmanaged-installation" -> if (removing) AgentMaintenanceResult.Unmanaged else failure
                     else -> failure
                 }
             } catch (_: Exception) {
@@ -256,14 +270,25 @@ internal class AgentSettingsController(
             }
             if (!isActive) return@launch
             val visible = owns()
-            mutableState.update { it.copy(maintenance = null, outcome = result.takeIf { visible }) }
-            if (visible) loadBackends(refresh = true)
+            // A positive acknowledgement alone does not establish ownership of the current binary.
+            val verifyId = item.id.takeIf { result == AgentMaintenanceResult.Verified }
+            mutableState.update { it.copy(maintenance = null, outcome = result.takeIf { visible && verifyId == null }) }
+            if (visible) loadBackends(refresh = true, verifyId = verifyId)
         }
     }
 
-    private fun loadBackends(refresh: Boolean, checkAvailability: Boolean = false, only: List<String>? = null) {
+    private fun loadBackends(
+        refresh: Boolean, checkAvailability: Boolean = false, only: List<String>? = null, verifyId: String? = null,
+    ) {
         val generation = ++listGeneration
         val liveAt = liveVersion
+        fun AgentSettingsState.readbackOutcome(rows: List<AgentBackendInfo> = emptyList()): AgentMaintenanceResult? {
+            if (verifyId == null || detail != verifyId) return outcome
+            val agent = rows.singleOrNull { it.id == verifyId }
+            return if (agent != null && agent.installed && !agent.unchecked && agent.canUninstall) {
+                AgentMaintenanceResult.Verified
+            } else AgentMaintenanceResult.VerifyFailed
+        }
         mutableState.update {
             it.copy(
                 phase = if (it.phase == AgentSettingsPhase.Ready) it.phase else AgentSettingsPhase.Loading,
@@ -280,6 +305,7 @@ internal class AgentSettingsController(
                         phase = AgentSettingsPhase.Ready,
                         refreshing = false,
                         backends = snapshot.backends,
+                        outcome = it.readbackOutcome(snapshot.backends),
                         detection = generation,
                         disabled = if (checkAvailability) disabled else it.disabled,
                         authentication = null,
@@ -299,6 +325,7 @@ internal class AgentSettingsController(
                             else -> AgentSettingsPhase.Failed
                         },
                         refreshing = false,
+                        outcome = it.readbackOutcome(),
                         loadError = error.message.orEmpty(),
                     )
                 }

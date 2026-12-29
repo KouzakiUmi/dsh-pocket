@@ -158,7 +158,7 @@ internal fun AgentBackendSettings(
     } else null
     val account = authentication != null && backend.supportsAccountManagement
     val prompt = backend.offerSignIn && channel?.assigned != true
-    var remove by remember(controller, id, state.detection) { mutableStateOf(false) }
+    var confirmation by remember(controller, id, state.detection) { mutableStateOf<AgentMaintenance?>(null) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
     val scope = rememberCoroutineScope()
@@ -195,22 +195,25 @@ internal fun AgentBackendSettings(
             active() && controller.state.value.authentication == null
         }
     }
-    if (remove && idle && backend.canUninstall) {
+    val pending = confirmation
+    if (pending != null && idle && backend.supports(pending)) {
+        val removing = pending == AgentMaintenance.Uninstall
+        val tag = if (removing) "agent-uninstall" else "agent-verify-install"
         DshConfirmDialog(
-            title = s.agentUninstallTitle,
-            message = s.agentUninstallBody,
+            title = if (removing) s.agentUninstallTitle else s.agentVerifyInstallTitle,
+            message = if (removing) s.agentUninstallBody else s.agentVerifyInstallBody,
             confirmLabel = s.commonConfirm,
             dismissLabel = s.commonCancel,
-            destructive = true,
-            confirmModifier = Modifier.testTag("agent-uninstall-confirm"),
-            dismissModifier = Modifier.testTag("agent-uninstall-cancel"),
+            destructive = removing,
+            confirmModifier = Modifier.testTag("$tag-confirm"),
+            dismissModifier = Modifier.testTag("$tag-cancel"),
             onConfirm = {
-                if (remove) {
-                    remove = false
-                    maintain(AgentMaintenance.Uninstall, confirmed = true)
+                if (confirmation == pending) {
+                    confirmation = null
+                    maintain(pending, confirmed = true)
                 }
             },
-            onDismiss = { remove = false },
+            onDismiss = { confirmation = null },
         )
     }
     if (manual && command != null && idle) ManualInstallSheet(s, command, { active() && owns() && manual }) { manual = false }
@@ -282,7 +285,7 @@ internal fun AgentBackendSettings(
     val status = when {
         state.loadError != null -> s.agentBackendDetectFailed
         state.refreshing && state.phase != AgentSettingsPhase.Ready -> s.agentBackendDetecting
-        state.maintenance == AgentMaintenance.Uninstall -> s.commonInProgress
+        state.maintenance == AgentMaintenance.Uninstall || state.maintenance == AgentMaintenance.VerifyInstall -> s.commonInProgress
         state.maintenance == AgentMaintenance.Update -> s.agentSettingsUpdating
         state.maintenance != null -> s.agentBackendInstalling
         else -> agentBackendDetail(s, backend, disabled)
@@ -294,6 +297,8 @@ internal fun AgentBackendSettings(
         AgentMaintenanceResult.InstallFailed -> s.agentBackendInstallFailed(s.commonFailedTryAgain)
         AgentMaintenanceResult.InUse -> s.agentUninstallBusy
         AgentMaintenanceResult.Unmanaged -> s.agentUninstallUnmanaged
+        AgentMaintenanceResult.Verified -> s.agentVerifyInstallDone
+        AgentMaintenanceResult.VerifyFailed -> s.agentVerifyInstallFailed
         null -> null
     }
     DshSettingsScaffold(backend.label, Modifier.testTag("agent-backend-detail"),
@@ -336,10 +341,12 @@ internal fun AgentBackendSettings(
         } }
         if (backend.canUninstall) item { DshSettingsSection {
             DshSettingsRow(s.agentUninstallTitle, Modifier.testTag("agent-settings-uninstall"), danger = true,
-                enabled = idle, onClick = { if (owns()) remove = true })
-        } } else if (backend.installed && (id in updateableAgents || !backend.installVersion.isNullOrBlank())) item {
-            DshSettingsSection { DshSettingsRow(s.agentUninstallUnmanaged) }
-        }
+                enabled = idle, onClick = { if (owns()) confirmation = AgentMaintenance.Uninstall })
+        } } else if (backend.supports(AgentMaintenance.VerifyInstall)) item { DshSettingsSection {
+            DshSettingsRow(s.agentVerifyInstallTitle, Modifier.testTag("agent-settings-verify-install"),
+                subtitle = s.agentVerifyInstallHint, enabled = idle,
+                onClick = { if (owns()) confirmation = AgentMaintenance.VerifyInstall })
+        } }
         if (!backend.unchecked && !backend.installed) item {
             DshSettingsSection(footer = if (backend.detectionTimedOut) null else s.agentsAfterInstall) {
                 when {

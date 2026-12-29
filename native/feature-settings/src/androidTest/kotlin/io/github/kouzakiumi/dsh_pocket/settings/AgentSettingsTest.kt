@@ -472,6 +472,47 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun signedInAgyOffersManagementOnlyAfterDetectionAndAnExplicitConfirmation() {
+        host.backend = "acp:agy"
+        show()
+        fun tap(tag: String) {
+            await(tag)
+            rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag(tag).assertIsEnabled() }.isSuccess }
+            rule.onNodeWithTag(tag).performClick()
+        }
+        tap(AgentSettingsTags.backend(host.backend))
+        await("agent-settings-detect")
+        rule.onNodeWithText("1.6.5 · ${strings.agentSignInAccount}").assertExists()
+        rule.onNodeWithText(strings.agentUninstallUnmanaged).assertDoesNotExist()
+        rule.onNodeWithTag("agent-settings-uninstall").assertDoesNotExist()
+        rule.onNodeWithTag("agent-settings-verify-install").assertDoesNotExist()
+
+        host.canVerifyInstall = true
+        tap("agent-settings-detect")
+        awaitRow("agent-settings-verify-install", strings.agentVerifyInstallTitle)
+        tap("agent-settings-verify-install")
+        rule.onNodeWithText(strings.agentVerifyInstallBody).assertExists()
+        rule.onNodeWithTag("agent-verify-install-cancel").performClick()
+        assertTrue(host.ops("verify-install").isEmpty())
+        tap("agent-settings-verify-install")
+        rule.onNodeWithTag("agent-verify-install-confirm").performClick()
+        await("agent-maintenance-result")
+        rule.onNodeWithText(strings.agentVerifyInstallDone).assertExists()
+        await("agent-settings-uninstall")
+        rule.onNodeWithTag("agent-settings-verify-install").assertDoesNotExist()
+        assertEquals(buildJsonObject {
+            put("op", "verify-install")
+            put("backend", "acp:agy")
+            put("confirm", true)
+        }, host.ops("verify-install").single())
+        assertEquals("true", host.ops("list").last()["refresh"]?.jsonPrimitive?.content)
+        assertTrue(host.ops("uninstall").isEmpty() && host.ops("install").isEmpty() && host.ops("login").isEmpty())
+        tap("agent-settings-detect")
+        rule.waitUntil(5_000) { count("agent-maintenance-result") == 0 }
+        assertEquals(1, host.ops("verify-install").size)
+    }
+
+    @Test
     fun backendRowOffersLoginAndRequiresExplicitRemovalThenRedetects() {
         host.managed = true
         val opened = mutableListOf<String>()
@@ -564,7 +605,8 @@ private class FakeAgentCarrier : DshCarrier {
     @Volatile var backend = "claude"
     @Volatile var planner = "Gemini Neon (High)"
     var allowed = true
-    var managed = false
+    @Volatile var managed = false
+    @Volatile var canVerifyInstall = false
     var missing = false
     @Volatile var installed = true
     @Volatile var maxLive = 2
@@ -642,6 +684,9 @@ private class FakeAgentCarrier : DshCarrier {
                             }
                             putJsonObject("codexLaunch") { docsBudget?.let { put("project_doc_max_bytes", it) } }
                         }
+                    } else if (op == "verify-install") {
+                        managed = true
+                        put("ok", true)
                     } else if (op == "install") {
                         installed = true
                         put("ok", true)
@@ -649,11 +694,16 @@ private class FakeAgentCarrier : DshCarrier {
                         putJsonArray("backends") {
                             addJsonObject {
                                 put("id", backend)
-                                if (backend.startsWith("acp:")) put("acp", true)
-                                put("label", "Claude")
+                                if (backend.startsWith("acp:")) put("kind", "acp")
+                                if (backend == "acp:agy") {
+                                    put("label", "Antigravity")
+                                    put("version", "1.6.5")
+                                    put("oauth", "ok")
+                                    if (canVerifyInstall && !managed) put("canVerifyInstall", true)
+                                } else put("label", "Claude")
                                 put("installed", installed)
                                 if (missing) put("auth", "missing")
-                                put("canUninstall", managed)
+                                if (managed) put("canUninstall", true)
                                 if (!installed) putJsonObject("install") { put("version", "1") }
                             }
                         }

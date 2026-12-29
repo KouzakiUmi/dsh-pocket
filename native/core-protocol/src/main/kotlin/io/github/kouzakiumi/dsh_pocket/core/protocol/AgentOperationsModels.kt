@@ -48,6 +48,7 @@ data class AgentBackendInfo(
     val activeChannel: JsonObject? = null,
     val oauth: String? = null,
     val cliConfigured: Boolean = false,
+    val canVerifyInstall: Boolean = false,
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
@@ -94,6 +95,7 @@ data class AgentBackendInfo(
                 activeChannel = map["activeChannel"].agentObject(),
                 oauth = map.agentString("oauth"),
                 cliConfigured = map.agentBoolean("cliConfigured") ?: false,
+                canVerifyInstall = map.agentBoolean("canVerifyInstall") == true,
             )
         }
     }
