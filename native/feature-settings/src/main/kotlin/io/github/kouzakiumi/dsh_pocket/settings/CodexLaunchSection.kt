@@ -27,7 +27,7 @@ private fun launchText(locale: L10nLocale) = when (locale) {
     L10nLocale.Zh -> LaunchText(
         "Codex 启动设置", "项目说明上限", "单次工具输出上限", "跟随 CLI",
         "在此主机新建会话或结束进程后恢复会话时生效。不会修改全局配置。上限越高，可能占用的上下文越多。",
-        "项目路径下的 AGENTS.md 等文件共用此字节上限。CLI 通常默认 32 KiB。提示中的总量还可能包含全局和线程说明，这两部分不受此项限制。",
+        "同一项目路径下的 AGENTS.md 共用此上限，默认通常为 32 KiB。遇到截断提示时，可选择大于文件总量的预设。全局和线程说明另计。",
         "控制写入会话历史的单次工具输出长度。部分模型按字节估算，工具本身也可能提前截断输出。",
     )
     L10nLocale.En -> LaunchText(
@@ -112,7 +112,14 @@ private fun CodexLaunchEditor(
     save: (Int?) -> Unit, dismiss: () -> Unit,
 ) {
     val docs = field == CodexLaunchField.ProjectDocs
-    val unit = if (docs) "B" else "tokens"
+    val unit = if (!docs) "tokens" else when (s.locale) {
+        L10nLocale.Zh -> "字节数"
+        L10nLocale.En -> "Bytes"
+        L10nLocale.Ja -> "バイト数"
+        L10nLocale.Ko -> "바이트"
+        L10nLocale.Ru -> "Байты"
+        L10nLocale.Es -> "Bytes"
+    }
     val choices = if (docs) listOf(131_072, 262_144) else listOf(8192, 16384)
     var input by remember(field, current) { mutableStateOf(current?.toString().orEmpty()) }
     val value = field.parseBudget(input)
@@ -131,7 +138,10 @@ private fun CodexLaunchEditor(
                 value = input, onValueChange = { input = it },
                 modifier = Modifier.fillMaxWidth().testTag("codex-launch-input"), singleLine = true,
                 label = { Text(unit) }, isError = input.isNotEmpty() && value == null,
-                supportingText = { Text("${field.range.first} – ${field.range.last} $unit") },
+                supportingText = {
+                    if (docs) Text("1 KiB – 1 MiB   (1024 – 1048576 B)")
+                    else Text("${field.range.first} – ${field.range.last} $unit")
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
             Text(text.timing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

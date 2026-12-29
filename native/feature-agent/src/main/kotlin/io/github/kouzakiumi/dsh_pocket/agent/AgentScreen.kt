@@ -881,7 +881,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                     ) {
                         val labels = remember(strings) { buildChatTimelineLabels(strings) }
                         val stall = log.stall
-                        val liveLabels = if (stall != null && log.running && !chat.stopping && chat.key != null &&
+                        val stallLabels = if (stall != null && log.running && !chat.stopping && chat.key != null &&
                             chat.connection == AgentConnection.Connected && page.history == null && chat.activity.panel == null) {
                             val visit = key(chat.activity.attachment, chat.activity.inputTurn, stall) { rememberCoroutineScope() }
                             labels.copy(turnAction = { row ->
@@ -894,6 +894,16 @@ private fun BoxWithConstraintsScope.ChatPage(
                                 }
                             })
                         } else labels
+                        val settings = actions.inventoryActions?.settings?.takeIf {
+                            chat.backendId == "codex" && page.history == null && chat.activity.panel == null
+                        }
+                        val liveLabels = if (settings == null) stallLabels else stallLabels.copy(turnAction = { item ->
+                            if (item.kind in setOf("info", "warning") && "project_doc_max_bytes" in item.text) {
+                                TurnAction(strings.commonSettings, true) {
+                                    if (actions.ownsComposer(chat)) settings()
+                                }
+                            } else stallLabels.turnAction?.invoke(item)
+                        })
                         ChatTimeline(
                             turnLayout.items, liveLabels,
                             Modifier.fillMaxSize().chatScrollEdges(timeline),

@@ -69,6 +69,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeroStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlAccount
@@ -105,6 +106,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -287,6 +289,28 @@ class AgentScreenTest {
 
     private fun chat(timeline: AgentTimelineSnapshot = AgentTimelineSnapshot()) =
         AgentChat("claude", id = 1, key = "claude/s1", connection = AgentConnection.Connected, timeline = timeline)
+
+    @Test fun codexInstructionWarningCanOpenSettingsWithoutChangingBudgetsOrSending() {
+        val log = AgentTimelineSnapshot(items = listOf(
+            NoticeChatItem(1, "info", "Loaded only 32768 of 68960 bytes. Increase project_doc_max_bytes."),
+            NoticeChatItem(2, "warning", "Other warning"),
+        ))
+        state = AgentUiState(chat = chat(log).copy(backendId = "codex", key = "codex/s1"))
+        var current = true
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    ownsComposer = { current },
+                    inventoryActions = AgentInventoryActions(settings = { events += "settings" })))
+            }
+        }
+        compose.onNodeWithText(strings.commonSettings).assertIsDisplayed().performClick()
+        compose.runOnIdle { current = false }
+        compose.onNodeWithText(strings.commonSettings).performClick()
+        assertEquals(listOf("settings"), recorded())
+        compose.runOnIdle { state = state.copy(chat = chat(log)) }
+        compose.onNodeWithText(strings.commonSettings).assertDoesNotExist()
+    }
 
     @Test fun emptyAgentAttemptsDoNotSplitToolGroupsAndOnlyTheMatchedEndFoldsTheProcess() {
         val log = AgentTimeline()
