@@ -656,6 +656,38 @@ class PluginSettingsTest {
     }
 
     @Test
+    fun onlyRouterDetailsExplainTheSessionPanelAcrossLocalesAndHostVersions() {
+        val router = PluginBundle("dsh-unified-router", enabled = true, installed = true, version = "0.10.20")
+        var bundle by mutableStateOf(router)
+        var strings by mutableStateOf(en)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginSettingsContent(
+                    state = PluginSettingsState(
+                        loading = false, capabilities = PluginHostCapabilities(canListBundles = true),
+                        bundles = listOf(bundle), page = PluginScreenPage.Detail(bundle.name),
+                    ),
+                    strings = strings, onBack = {}, onRefresh = {}, onQueryChange = {}, onOpenDetail = {},
+                    onOpenConfig = {}, onToggleBundle = { _, _ -> }, onTogglePlugin = { _, _ -> },
+                    onDraftChange = { _, _ -> }, onDraftUnset = {}, onDiscardDraft = {}, onSaveConfig = {},
+                    onDismissNotice = {},
+                )
+            }
+        }
+        val follow = hasText("跟随当前模型", substring = true) and hasText("SSH", substring = true)
+        rule.onNode(follow and hasText("“Plugins” → “Unified Quota”", substring = true))
+            .performScrollTo().assertIsDisplayed()
+        rule.runOnIdle {
+            strings = L10n.of(L10nLocale.Zh)
+            bundle = router.copy(version = null)
+        }
+        rule.onNode(follow and hasText("主会话侧栏", substring = true) and hasText("全部渠道", substring = true))
+            .performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { bundle = router.copy(name = "dsh-unified-router-extra") }
+        rule.onNodeWithText("跟随当前模型", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun detailPageShowsEnableToggleAndGroupedActions() {
         val bundle = PluginBundle(
             name = "bundle-a",

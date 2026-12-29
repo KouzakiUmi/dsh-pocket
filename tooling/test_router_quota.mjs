@@ -55,8 +55,9 @@ function mount(t, read, { plugin = patched, entries = {} } = {}) {
     const feed = core.feed('dsh-unified-router', 'quota', 'panel', normalizeScope(target), locale);
     assert.ok(feed);
     return {
+      feed,
       data: () => feed.pending?.value ?? feed.data,
-      tap: name => actions[name](target),
+      tap: (name, value) => actions[name](target, { value }),
       close: () => feed.stop(),
     };
   }
@@ -113,6 +114,82 @@ test('mounted chats use the modelSelection projection without replaying the full
   assert.deepEqual(queries, [['live', ['modelSelection']]]);
   assert.equal(panel.data().providerLabel, '白鹿 OpenAPI');
   assert.equal(calls.length, 0);
+});
+
+test('detaching and reattaching during linger catches up, respects manual navigation and expires it on disposal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tick = () => t.mock.timers.tick(Math.ceil(1000 / LIMITS.dataHz));
+  const { open, services, event, calls } = mount(t, () => projection(bailu));
+  const session = { id: 'same' };
+  function subscribe(id, rev) {
+    const { feed, tap } = open(session.id);
+    const messages = [], sub = { id, send: frame => messages.push(frame) };
+    feed.attach(sub, rev);
+    return { feed, tap, messages, detach: () => feed.detach(sub) };
+  }
+  const first = subscribe('first');
+  await flush();
+  tick();
+  assert.match(first.feed.data.caption, /demo-a/);
+  services.sessions.set(session.id, session);
+  function select(next) {
+    services.sessionProjections = { getProjections: () => projection(next) };
+    event(session, { type: 'model/selection', data: next });
+    tick();
+  }
+  select(teleai);
+  const last = first.messages.at(-1);
+  assert.equal(last.t, 'patch');
+  assert.match(last.merge.caption, /demo-b/);
+  first.detach();
+  select(bailu);
+  assert.equal(first.messages.at(-1), last);
+  const resumed = subscribe('resumed', last.rev);
+  assert.equal(resumed.feed, first.feed);
+  assert.match(resumed.messages[0].data.caption, /demo-a/);
+
+  resumed.tap('overview');
+  tick();
+  resumed.detach();
+  select(teleai);
+  const browsing = subscribe('browsing');
+  assert.equal(browsing.feed, resumed.feed);
+  assert.equal(browsing.messages[0].data.providerLabel, '全部渠道');
+  assert.equal(browsing.messages[0].data.actions.find(a => a.action === 'follow')?.label, '跟随当前模型');
+  browsing.tap('follow');
+  tick();
+  assert.match(browsing.feed.data.caption, /demo-b/);
+  browsing.tap('overview');
+  tick();
+  browsing.detach();
+  t.mock.timers.tick(LIMITS.feedLingerMs);
+  const fresh = subscribe('fresh');
+  await flush();
+  tick();
+  assert.notEqual(fresh.feed, browsing.feed);
+  assert.match(fresh.feed.data.caption, /demo-b/);
+  assert.equal(calls.length, 1, 'only the cold chat needs a history read');
+});
+
+test('a manually opened channel stays pinned through model changes until follow is tapped', async t => {
+  const entries = { 'bailu/apikey.snapshot': { value: { hasApiKey: true } } };
+  const { open, event } = mount(t, () => projection(teleai), { entries });
+  const panel = open('browsing');
+  await flush();
+  panel.tap('overview');
+  const list = panel.data().body.find(node => node.type === 'list');
+  const action = list?.items.find(row => row.action?.args?.provider === 'bailu')?.action;
+  assert.equal(action?.id, 'channel');
+  panel.tap(action.id, action.args);
+  for (const data of [bailu, teleai]) {
+    const chosen = { type: 'model/selection', data };
+    event({ id: 'browsing', snapshotEvents: () => [chosen] }, chosen);
+    assert.equal(panel.data().providerLabel, '白鹿 OpenAPI');
+    assert.doesNotMatch(panel.data().caption, /demo-/);
+    assert.ok(panel.data().actions.some(a => a.action === 'follow'));
+  }
+  panel.tap('follow');
+  assert.match(panel.data().caption, /demo-b/);
 });
 
 test('overview survives unavailable, disabled, external and migration-only hints, refresh retries', async t => {

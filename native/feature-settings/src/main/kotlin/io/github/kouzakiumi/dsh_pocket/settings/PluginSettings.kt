@@ -103,6 +103,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
+// The bundled panel localizes its title but sends the same action label in every locale.
+private const val RouterFollowAction = "跟随当前模型"
+
+private val L10n.routerQuotaHelp: String
+    get() = when (locale) {
+        L10nLocale.Zh -> "在 DSH 主会话侧栏打开「$hubPlugins」中的「统一额度」。使用 UR 模型时，可在「全部渠道」点「$RouterFollowAction」。手动安装或通过 SSH 连接时，请在宿主上更新 UR 插件。"
+        L10nLocale.En -> "In the main DSH chat sidebar, open “$hubPlugins” → “Unified Quota”. To follow the current UR model, tap “$RouterFollowAction” in the overview. For manual installs or SSH connections, update UR on the host."
+        L10nLocale.Ja -> "DSH のメインチャットのサイドバーで「$hubPlugins」→「Unified Quota」を開きます。現在の UR モデルに追従するには、一覧で「$RouterFollowAction」をタップします。手動インストールまたは SSH 接続の場合は、ホスト側で UR を更新してください。"
+        L10nLocale.Ko -> "DSH 기본 채팅의 사이드바에서 ‘$hubPlugins’ → ‘Unified Quota’를 여세요. 현재 UR 모델을 따라가려면 개요에서 ‘$RouterFollowAction’을 누르세요. 수동 설치 또는 SSH 연결 시 호스트에서 UR을 업데이트하세요."
+        L10nLocale.Ru -> "На боковой панели основного чата DSH откройте «$hubPlugins» → «Unified Quota». Чтобы отслеживать текущую модель UR, нажмите «$RouterFollowAction» в обзоре. При ручной установке или подключении по SSH обновите UR на хосте."
+        L10nLocale.Es -> "En la barra lateral del chat principal de DSH, abre «$hubPlugins» → «Unified Quota». Para seguir el modelo actual de UR, toca «$RouterFollowAction» en el resumen. Si instalaste UR manualmente o usas SSH, actualiza UR en el servidor."
+    }
+
 /** Stable test tags for [PluginSettings] Compose UI regressions. */
 object PluginSettingsTags {
     const val Root = "plugin-settings"
@@ -521,7 +534,11 @@ internal fun PluginSettingsContent(
                         }
                     }
                     item(key = "detail-info") {
-                        DshSettingsSection(Modifier.padding(vertical = DshSpace.sm), title = strings.pluginsDetailsTitle) {
+                        DshSettingsSection(
+                            Modifier.padding(vertical = DshSpace.sm),
+                            title = strings.pluginsDetailsTitle,
+                            footer = if (bundle.name == "dsh-unified-router") strings.routerQuotaHelp else null,
+                        ) {
                             if (canToggleDetail) DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
                             else DshSettingsRow(strings.pluginsInstalledVersion, subtitle = bundle.summary(locale),
                                 value = bundle.version ?: "—",
