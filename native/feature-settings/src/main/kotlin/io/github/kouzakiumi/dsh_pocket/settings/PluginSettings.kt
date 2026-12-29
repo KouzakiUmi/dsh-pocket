@@ -26,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -832,7 +831,7 @@ private fun BundleListRow(
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            Switch(
+            DshSwitch(
                 checked = bundle.enabled,
                 onCheckedChange = onToggle,
                 enabled = canToggle,
@@ -891,7 +890,7 @@ private fun PluginEntryListRow(
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            Switch(
+            DshSwitch(
                 checked = entry.enabled,
                 onCheckedChange = onToggle,
                 enabled = canToggle,
@@ -944,6 +943,15 @@ private fun ConfigFieldRow(
     onChange: (JsonElement) -> Unit,
     onReset: () -> Unit,
 ) {
+    if (field.kind == PluginFieldKind.BooleanField) {
+        DshSettingsSwitchRow(
+            title = field.label, subtitle = field.description,
+            checked = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
+            onCheckedChange = { onChange(JsonPrimitive(it)) },
+            enabled = enabled, modifier = Modifier.testTag(PluginSettingsTags.configField(field.key)),
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -962,13 +970,7 @@ private fun ConfigFieldRow(
                     )
                 }
             }
-            if (field.kind == PluginFieldKind.BooleanField) {
-                Switch(
-                    checked = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
-                    onCheckedChange = { onChange(JsonPrimitive(it)) },
-                    enabled = enabled,
-                )
-            } else if (enabled) {
+            if (enabled) {
                 TextButton(
                     onClick = onReset,
                     contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),

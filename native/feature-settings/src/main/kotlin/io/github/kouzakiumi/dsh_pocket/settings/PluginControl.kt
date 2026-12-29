@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -76,6 +78,42 @@ private fun Children(children: List<ControlNode>, drafts: PluginDrafts, gap: Int
 @Composable
 private fun PluginError(message: String) {
     Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+}
+
+/** The surrounding row reserves its icon and disclosure first. Measure each text block once at
+ * the remaining width, keeping the Go side-by-side layout only when both fit without clipping. */
+@Composable
+private fun PluginListLabel(
+    title: String, subtitle: String?, trailing: String?, tone: Color, error: String?, modifier: Modifier,
+) {
+    Layout(modifier = modifier, content = {
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            if (subtitle != null) Text(
+                subtitle, Modifier.padding(top = 2.dp), color = DshThemeTokens.colors.textTertiary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (error != null) PluginError(error)
+        }
+        if (trailing != null) Text(
+            trailing, color = tone, textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+        )
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val label = children.first().measure(loose)
+        val value = children.getOrNull(1)?.measure(loose)
+        val combined = label.width + if (value == null) 0 else 12.dp.roundToPx() + value.width
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxOf(combined, constraints.minWidth)
+        val below = combined > width
+        val height = if (value != null && below) label.height + 4.dp.roundToPx() + value.height
+            else maxOf(label.height, value?.height ?: 0)
+        layout(width, height) {
+            label.placeRelative(0, if (below) 0 else (height - label.height) / 2)
+            if (value != null) value.placeRelative(width - value.width,
+                if (below) height - value.height else (height - value.height) / 2)
+        }
+    }
 }
 
 @Composable
@@ -237,7 +275,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                         val action = drafts.resolve(entry["action"])?.takeUnless { it == JsonNull }
                         val tappable = !drafts.readOnly && action != null
                         val waiting = drafts.busy[path] == true
-                        val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && !waiting) {
+                        val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && !waiting, role = Role.Button) {
                             drafts.tap(path, action)
                         } else Modifier
                         val tone = pluginToneColor(drafts.resolve(entry["tone"]).panelText(24))
@@ -255,37 +293,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                                     if (glyph != null) ChatGlyph(glyph, size = 18, color = tone ?: muted)
                                 }
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (subtitle != null) {
-                                    Text(
-                                        subtitle,
-                                        Modifier.padding(top = 2.dp),
-                                        color = tertiary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                drafts.errors[path]?.let { PluginError(it) }
-                            }
-                            if (trailing != null) {
-                                Text(
-                                    trailing,
-                                    Modifier.widthIn(max = 140.dp),
-                                    color = tone ?: muted,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                    textAlign = TextAlign.End,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            PluginListLabel(title, subtitle, trailing, tone ?: muted, drafts.errors[path], Modifier.weight(1f))
                             if (tappable) {
                                 Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                                     if (waiting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)

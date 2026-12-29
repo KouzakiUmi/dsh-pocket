@@ -1,13 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -281,6 +288,52 @@ class PluginControlsComposeTest {
         }
         compose.onNodeWithText("Refresh").assertDoesNotExist()
         compose.onNodeWithText("Step Plan").assertHasNoClickAction()
+    }
+
+    @Test fun quotaListReflowsAtSidebarWidthAndLargeFontWithoutLosingTheRowAction() {
+        val amount = "5 小时 100% · 周 100%"
+        val tree = pluginTree(Json.parseToJsonElement("""{"type":"list","items":[
+            {"title":"MiniMax","subtitle":"M Plan Plus","trailing":"$amount","tone":"good",
+                "action":{"id":"channel","args":{"provider":"minimax"}}},
+            {"title":"Step","trailing":"30%","action":{"id":"channel","args":{"provider":"step"}}}
+        ]}""").jsonObject, strings)
+        val scale = mutableStateOf(1f)
+        val width = mutableStateOf(200.dp)
+        val sent = mutableListOf<PluginControlAction>()
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember { PluginDrafts(JsonNull, strings, jobs) { action, _ -> sent.add(action) } }
+            DshTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                    Column(Modifier.width(width.value).verticalScroll(rememberScrollState())) { PluginControl(tree, drafts) }
+                }
+            }
+        }
+        fun bounds(text: String): androidx.compose.ui.geometry.Rect {
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            val results = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val result = results.single()
+            assertFalse(text, result.hasVisualOverflow)
+            assertTrue(text, (0 until result.lineCount).none(result::isLineEllipsized))
+            return node.fetchSemanticsNode().boundsInRoot
+        }
+        fun checkStacked() {
+            val title = bounds("MiniMax")
+            val plan = bounds("M Plan Plus")
+            val value = bounds(amount)
+            assertTrue(plan.top >= title.bottom)
+            assertTrue(value.top > plan.bottom)
+        }
+        checkStacked()
+        assertTrue(bounds("Step").right < bounds("30%").left)
+        compose.runOnIdle { width.value = 320.dp }
+        assertTrue(bounds("MiniMax").right < bounds(amount).left)
+        assertTrue(bounds(amount).top < bounds("M Plan Plus").bottom)
+        compose.runOnIdle { scale.value = 1.8f }
+        checkStacked()
+        compose.onNodeWithText(amount).assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals("minimax", sent.single().args.field("provider")) }
     }
 
     @Test fun unifiedRouterQuotaNavigatesLiveDataAndPostsTheSelectedProviderInTheCurrentSession() {

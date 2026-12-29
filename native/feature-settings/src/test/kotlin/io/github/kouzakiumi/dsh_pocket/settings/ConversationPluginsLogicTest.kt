@@ -116,6 +116,38 @@ class ConversationPluginsLogicTest {
         }
     }
 
+    @Test fun quotaReadsLiveUpdatesAndActionsUseTheNewSessionAfterSwitchingChats(): Unit = runBlocking {
+        val pkg = "dsh-unified-router"
+        val manifest = json("""{"v":1,"plugins":[{"pkg":"$pkg","contributes":{"panels":[
+            {"id":"quota","placement":["chat.panel","session.tab","features"],"live":true}
+        ]}}]}""")
+        val panels = conversationPluginsFrom(listOf(PluginBundle(pkg, enabled = true, installed = true)),
+            null, manifest, "zh")
+        val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+        val first = PaneScope(PresetOwnerKey(carrier), "first", "zh", false, null, null)
+        val next = first.copy(session = "new & second")
+        assertNotEquals(first, next)
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            for ((scope, entry) in listOf(first to panels.panels.single(), next to panels.detail().panels.single())) {
+                server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"quota"}}"""))
+                web.pluginView(scope, entry) { true }
+                val query = checkNotNull(server.request().requestUrl)
+                assertEquals("/dsh-go/v1/views/$pkg/quota", query.encodedPath)
+                assertEquals(listOf(scope.session), query.queryParameterValues("sessionId"))
+                val target = scope.target(entry)
+                val subscription = PluginSubscription("q", entry.pkg, entry.id, target).subscribe()
+                assertEquals(scope.session, subscription.nested("scope").field("sessionId"))
+                server.enqueue(MockResponse().setBody("{}"))
+                web.pluginInvoke(false, PluginInvocation(pkg, entry.id, "panel", target, "zh", "follow")) { true }
+                val invoke = server.request()
+                assertEquals("/dsh-go/v1/invoke", invoke.path)
+                assertEquals(scope.session, json(invoke.body.readUtf8()).nested("scope").field("sessionId"))
+            }
+        }
+    }
+
     @Test fun panelIconsUseTheClosedManifestVocabularyThenTheMatchingPackagePicture() {
         val picture = "https://cdn.example.org/tools.png"
         val rows = bundles.map { if (it.name == "tools") it.copy(meta = PluginDisplayMeta(icon = picture)) else it }
