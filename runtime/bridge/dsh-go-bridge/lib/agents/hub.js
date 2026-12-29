@@ -866,7 +866,17 @@ export class AgentHub {
     });
   }
 
-  async useChannel(id, backendId, on, { restartLive = false } = {}) {
+  useChannel(id, backendId, on, options) {
+    // Observe a complete live set and finish any requested retirement before
+    // a later resume can reattach. Enter #channelOp *inside* this barrier:
+    // the preceding open may itself need the channel queue to sync its gateway.
+    const step = this.#opening.then(() => this.#useChannel(id, backendId, on, options));
+    this.#opening = step.then(() => {}, () => {});
+    return step;
+  }
+
+  async #useChannel(id, backendId, on, { restartLive = false } = {}) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const livesBefore = [...this.#live.values()].filter(live => live.backendId === backendId);
     const outcome = await this.#changeChannels(async (channels, backends) => {
       const targetIds = targetIdsOf(backends);

@@ -233,6 +233,34 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.deepEqual(ids(await request(socket, { cached: true })), ['current:codex:*']);
   });
 
+  test(`${name}: restartLive includes an opening resume and does not close the next resume`, async t => {
+    const f = fixture(t), entered = pending(), release = pending();
+    const saved = await f.hub.saveChannel({ name: 'Fixture', transport: 'direct',
+      endpoints: { responses: 'https://example.invalid/v1' }, models: ['fixture'], key: 'synthetic-key' });
+    const calls = [], disposed = [];
+    f.backends.get('codex').open = async target => {
+      const index = calls.push(target.kind);
+      entered.resolve();
+      await release.promise;
+      return {
+        ref: { backendId: 'codex', sessionId: target.sessionId }, cwd: process.cwd(), status: 'idle',
+        capabilities: {}, history: async () => [], subscribe: () => () => {}, dispose: async () => { disposed.push(index); },
+      };
+    };
+    const resume = () => f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'existing', cwd: process.cwd() } });
+    const before = resume();
+    await entered.promise;
+    const switching = f.hub.useChannel(saved.channel.id, 'codex', true, { restartLive: true });
+    const after = resume();
+    release.resolve();
+    const [oldKey, result, key] = await Promise.all([before, switching, after]);
+    assert.equal(oldKey, key);
+    assert.equal(result.closedLive, 1);
+    assert.deepEqual(disposed, [1]);
+    assert.deepEqual(calls, ['resume', 'resume']);
+    assert.deepEqual(f.hub.liveSessions().map(live => live.key), [key]);
+  });
+
   test(`${name}: switching channels rejects a pending old session list and preview, and permits a fresh read`, async t => {
     const f = fixture(t), socket = f.connect();
     const saved = await socket.request({ op: 'channel-save', name: 'Fixture',
