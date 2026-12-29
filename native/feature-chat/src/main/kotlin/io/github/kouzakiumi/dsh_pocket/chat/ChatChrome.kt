@@ -279,9 +279,11 @@ public fun ChatChromeFrame(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    // The jump button and last row must clear the entire bottom layer.
+                    // Measure outside both insets. Parents may already consume either one.
+                    .onSizeChanged { size -> if (bottomHeightPx != size.height) bottomHeightPx = size.height }
                     .navigationBarsPadding()
-                    .imePadding()
-                    .onSizeChanged { size -> if (bottomHeightPx != size.height) bottomHeightPx = size.height },
+                    .imePadding(),
             ) {
                 bottom()
             }

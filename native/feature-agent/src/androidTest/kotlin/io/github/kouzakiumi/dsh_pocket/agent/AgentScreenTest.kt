@@ -41,6 +41,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1361,11 +1362,38 @@ class AgentScreenTest {
         return receipt
     }
 
+    // The platform IME can still be moving when Compose is idle. Hit the real control
+    // once its bounds settle, including when the draft action disappears on acceptance.
+    private fun tapSettledAgentControl(tag: String) {
+        val control = compose.onNodeWithTag(tag)
+        var bounds: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        compose.waitUntil(5_000) {
+            val rect = control.fetchSemanticsNode().boundsInRoot
+            val now = android.os.SystemClock.uptimeMillis()
+            if (rect != bounds) {
+                bounds = rect
+                since = now
+            }
+            !rect.isEmpty && now - since >= 120
+        }
+        control.assertIsDisplayed().assertIsEnabled()
+        if (tag == "chat-jump-to-bottom") assertAboveAgentBar(control.fetchSemanticsNode().boundsInRoot.bottom)
+        control.performClick()
+    }
+
+    private fun agentBarTop() = compose.onNodeWithTag("agent-bottom-bar").fetchSemanticsNode().boundsInRoot.top
+
+    private fun assertAboveAgentBar(bottom: Float) {
+        val top = agentBarTop()
+        assertTrue("Content ends at $bottom but the composer begins at $top", bottom <= top)
+    }
+
     @Test fun delayedAgentReceiptPreservesReadingAndTheExplicitJumpStillWorks() {
         val receipt = delayAgentReceipt()
         val field = compose.onNodeWithTag(ChatComposerTags.Field)
         field.performTextInput("send once")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        tapSettledAgentControl(ChatComposerTags.Primary)
         compose.runOnIdle { assertTrue(host.controller.state.value.chat!!.sending) }
         // ScrollToIndex alone bypasses the user's drag (including IME dismissal and
         // cancelling follow-on-acceptance). Start reading with a real list gesture.
@@ -1376,11 +1404,26 @@ class AgentScreenTest {
         compose.onNodeWithText("line 1").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.runOnIdle { receipt.complete("""{"accepted":true}""") }
+        compose.waitUntil(5_000) {
+            val chat = host.controller.state.value.chat!!
+            chat.acceptedCount == 1 && !chat.sending &&
+                compose.onAllNodesWithTag("agent-hold").fetchSemanticsNodes().isEmpty()
+        }
         field.assertTextContains("")
         compose.onNodeWithText("line 1").assertIsDisplayed()
-        compose.onNodeWithTag("chat-jump-to-bottom").performClick()
-        compose.onNodeWithText("line 40").assertIsDisplayed()
+        tapSettledAgentControl("chat-jump-to-bottom")
+        awaitLatestAgentLine()
+    }
+
+    private fun awaitLatestAgentLine() {
+        val last = compose.onNodeWithText("line 40")
+        compose.waitUntil(5_000) {
+            last.isDisplayed() && compose.onAllNodesWithTag("chat-jump-to-bottom").fetchSemanticsNodes().isEmpty() &&
+                last.fetchSemanticsNode().boundsInRoot.bottom <= agentBarTop()
+        }
+        last.assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
+        assertAboveAgentBar(last.fetchSemanticsNode().boundsInRoot.bottom)
     }
 
     @Test fun queuedAgentReceiptFollowsWhenTheReaderHasNotMovedSinceSubmitting() {
@@ -1388,7 +1431,7 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("queue this")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        tapSettledAgentControl(ChatComposerTags.Primary)
         compose.runOnIdle {
             assertTrue(host.controller.state.value.chat!!.sending)
             val submitted = host.requests.single { it.first == "submit" }.second.getValue("input").jsonObject
@@ -1401,8 +1444,7 @@ class AgentScreenTest {
                 compose.onAllNodes(hasTestTag(ChatComposerTags.Field) and hasText("")).fetchSemanticsNodes().size == 1
         }
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("")
-        compose.onNodeWithText("line 40").assertIsDisplayed()
-        compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
+        awaitLatestAgentLine()
     }
 
     @Test fun checkingALostReceiptDoesNotCountAsANewSendWhileReading() {
@@ -1410,7 +1452,7 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("lost")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        tapSettledAgentControl(ChatComposerTags.Primary)
         compose.runOnIdle { receipt.completeExceptionally(DshRemoteException("submission-unknown", "lost")) }
         compose.onNodeWithTag("agent-held").performClick()
         compose.runOnIdle {
@@ -1436,7 +1478,7 @@ class AgentScreenTest {
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
         val field = compose.onNodeWithTag(ChatComposerTags.Field)
         field.performTextInput("first")
-        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        tapSettledAgentControl(ChatComposerTags.Primary)
         field.performTextReplacement("next")
         compose.onNodeWithText("line 1").assertIsDisplayed()
         compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()

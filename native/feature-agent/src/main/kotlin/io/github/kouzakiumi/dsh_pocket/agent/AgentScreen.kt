@@ -1070,7 +1070,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             }
         },
         bottom = {
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().testTag("agent-bottom-bar")) {
                 val disconnected = chat.connection == AgentConnection.Disconnected
                 if (failedHistory && log.items.isNotEmpty()) {
                     Text(strings.agentBackendHistory + " · " + strings.agentModeReadOnly,
