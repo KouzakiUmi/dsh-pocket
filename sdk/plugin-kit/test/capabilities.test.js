@@ -37,6 +37,23 @@ test('test host matches panel data and actions to the declared backend and valid
   await assert.rejects(h.invoke('agent', { action: 'show', scope: { backend: 'codex' } }), { code: 'not-found' })
   assert.throws(() => h.subscribe('agent', { backend: 'bad id' }), { code: 'bad-request' })
 })
+test('only an immediate panel action can acknowledge a data update with an empty object', async t => {
+  const h = createTestHost({ pkg, caps: { features: ['audio', 'micro'] } })
+  t.after(() => h.dispose())
+  h.dshGo.panel('panel', { view: { type: 'text', text: 'View' }, actions: { navigate: () => ({}) } })
+  assert.deepEqual(await h.invoke('panel', { action: 'navigate' }), { effects: [], issues: [] })
+  const opts = { panels: new Set(['panel']), source: 'panel' }
+  assert.deepEqual(checkEffects(Object.create(null), opts), { effects: [], issues: [], violation: false })
+  for (const value of [[{}], { unknown: 'value' }, { [Symbol()]: true }, new Date()]) {
+    assert.equal(checkEffects(value, opts).issues[0].code, 'bad-effect')
+  }
+  for (const extra of [{ static: true }, { deferred: true }, { fileResult: true }, { source: undefined }]) {
+    assert.equal(normalize({}, { ...opts, ...extra }).violation, true)
+  }
+  const invalid = structuredClone(pkg)
+  invalid.dshGo.contributes['composer.actions'][0].effect = {}
+  assert.ok(parseManifest(invalid, '.').issues.some(issue => issue.path.endsWith('/effect') && issue.code === 'invalid-field'))
+})
 test('static/deferred, absolute URLs, foreign media and undeclared capability are rejected', () => {
   const opts = { panels: new Set(), capabilities: { declared: ['audio'], features: ['audio'], media: ['clip'] } }
   for (const src of ['https://example.com/a', 'http://127.0.0.1:8765/a', 'file:/a', 'media:other']) assert.equal(normalize({ type: 'audio', op: 'play', instance: 'one', src }, opts).effects.length, 0)

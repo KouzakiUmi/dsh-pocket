@@ -101,6 +101,26 @@ async function fixture(t, declaration = manifest) {
     holdNextMediaResponse: () => { holdMedia = true; }, guardCalls: () => guardCalls };
 }
 
+test('empty panel navigation results stay healthy while malformed effects still report issues', async t => {
+  const f = await fixture(t);
+  f.service.panel('panel', { view: { type: 'text', text: 'Panel' },
+    actions: { navigate: () => ({}), array: () => [{}], typo: () => ({ copies: 'text' }) } });
+  f.service.on('go', () => ({}));
+  async function tap(action) {
+    const response = await f.request('invoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ v: 1, pkg: 'voice-test', id: 'panel', surface: 'panel', action }) });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  for (let i = 0; i < LIMITS.violationsToDegrade; i++) {
+    assert.deepEqual(await tap('navigate'), { v: 1, effects: [], issues: [] });
+  }
+  for (const reply of [await tap('array'), await tap('typo'), await f.invoke()]) {
+    assert.deepEqual(reply.effects, []);
+    assert.equal(reply.issues[0].code, 'bad-effect');
+  }
+});
+
 test('backend filters survive discovery and missing capability declarations cannot enable an action', async t => {
   const f = await fixture(t, { v: 1, contributes: {
     panels: [

@@ -117,7 +117,13 @@ export function validate(e, opts) {
  */
 export function normalize(result, opts) {
   const issues = [];
-  const list = expand(result);
+  // A panel can publish its navigation through the data feed and return {}.
+  // Only the entire immediate result may be empty. Keep list items, manifest
+  // effects, deferred results and file callbacks under their existing rules.
+  const acknowledged = typeof opts?.source === "string" && opts.panels?.has(opts.source)
+    && !opts.static && !opts.deferred && !opts.fileResult
+    && isPlainObject(result) && Reflect.ownKeys(result).length === 0;
+  const list = acknowledged ? [] : expand(result);
   if (list === undefined) {
     return { effects: [], issues: [{ path: "/runtime/effects", code: "bad-effect", severity: "warn", message: "handler returned neither an effect, an effect list nor a shorthand object" }], violation: true };
   }
