@@ -110,6 +110,93 @@ class AgentCustomPageTest {
         }
     }
 
+    @Test fun copilotShortcutExplainsHostSetupAndConfirmsBeforeSavingOnlyTheAcpCommand() {
+        show()
+        rule.onNodeWithTag("agent-custom-copilot").performScrollTo()
+            .assertTextContains("Copilot Free", substring = true).performClick()
+        rule.onNodeWithTag("agent-custom-copilot-guide").assertIsDisplayed()
+        rule.onNodeWithText("npm install -g @github/copilot\ncopilot login").assertExists()
+        rule.onNodeWithText("/user switch", substring = true).assertExists()
+        rule.onNodeWithTag("agent-custom-name").assertTextContains("GitHub Copilot")
+        rule.onNodeWithTag("agent-custom-command").assertTextContains("copilot --acp --stdio")
+        rule.onNodeWithTag("agent-custom-save").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-confirm").assertIsDisplayed()
+        rule.onNodeWithText(s.commonCancel).performClick()
+        rule.runOnIdle { assertEquals(listOf("custom-agents"), host.requests.map { it.first }) }
+        rule.onNodeWithTag("agent-custom-save").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-confirm").performClick()
+        rule.onNodeWithTag("agent-custom-copilot").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-row-$id").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-guide").assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf("custom-agents", "custom-agent-add", "custom-agents"), host.requests.map { it.first })
+            assertEquals(Json.parseToJsonElement(
+                """{"agent":{"label":"GitHub Copilot","command":"copilot","args":["--acp","--stdio"]}}"""
+            ), host.requests[1].second)
+        }
+    }
+
+    @Test fun autohandSetupOnlySavesTheVerifiedAcpArgvAndNeverRunsSetup() {
+        show()
+        rule.onNodeWithTag("agent-custom-autohand").performScrollTo()
+            .assertTextContains("Fantail", substring = true).performClick()
+        rule.onNodeWithText("npm install -g autohand-cli\nautohand --setup").assertExists()
+        rule.onNodeWithTag("agent-custom-command").assertTextContains("autohand --acp")
+        rule.onNodeWithTag("agent-custom-save").performClick()
+        rule.onNodeWithTag("agent-custom-autohand-confirm").performClick()
+        rule.onNodeWithTag("agent-custom-autohand").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-row-$id").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-custom-autohand-guide").assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf("custom-agents", "custom-agent-add", "custom-agents"), host.requests.map { it.first })
+            assertEquals(Json.parseToJsonElement(
+                """{"agent":{"label":"Autohand Code","command":"autohand","args":["--acp"]}}"""
+            ), host.requests[1].second)
+        }
+    }
+
+    @Test fun junieSetupRequiresConfirmationAndRecognizesAnExistingAlternateSpelling() {
+        val first = host
+        show()
+        rule.onNodeWithTag("agent-custom-add").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-custom-junie-preset").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-custom-junie-guide").assertExists()
+        rule.onNodeWithText("/model", substring = true).assertExists()
+        rule.onNodeWithTag("agent-custom-command").assertTextContains("junie --acp=true")
+        rule.onNodeWithTag("agent-custom-save").performClick()
+        rule.onNodeWithTag("agent-custom-junie-confirm").assertIsDisplayed()
+        rule.runOnIdle {
+            host = Host(Json.parseToJsonElement(
+                """{"id":"$id","label":"Custom name","command":"junie","args":["--acp","true"]}"""
+            ).jsonObject)
+        }
+        rule.onNodeWithTag("agent-custom-junie-confirm").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-junie").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-row-$id").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-custom-junie-guide").assertExists()
+        rule.runOnIdle { assertTrue((first.requests + host.requests).all { it.first == "custom-agents" }) }
+    }
+
+    @Test fun copilotConfirmationDoesNotFollowTheUserToADifferentHost() {
+        val first = host
+        show()
+        rule.onNodeWithTag("agent-custom-add").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-preset").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-custom-save").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-confirm").assertExists()
+        rule.runOnIdle {
+            host = Host(Json.parseToJsonElement(
+                """{"id":"$id","label":"Renamed","command":"copilot","args":["--acp"]}"""
+            ).jsonObject)
+        }
+        rule.onNodeWithTag("agent-custom-copilot-confirm").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-save").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-copilot").assertDoesNotExist()
+        rule.onNodeWithTag("agent-custom-row-$id").performClick()
+        rule.onNodeWithTag("agent-custom-copilot-guide").assertExists()
+        rule.runOnIdle { assertTrue((first.requests + host.requests).all { it.first == "custom-agents" }) }
+    }
+
     @Test fun returningToSameHostDiscardsBothAnAddFormAndADeleteConfirmation() {
         val a = Host(existing)
         val b = Host(existing)
