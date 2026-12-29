@@ -107,7 +107,7 @@ fun chatTimelineScrollDecision(
 
 data class ChatToolSummary(val title: String, val detail: String?)
 
-class ChatChildOpener(val ids: Set<String>, val open: (String) -> Boolean)
+class ChatChildOpener(val ids: Set<String>, val enabled: Boolean = true, val open: (String) -> Boolean)
 
 val LocalChatChildren = androidx.compose.runtime.compositionLocalOf<ChatChildOpener?> { null }
 

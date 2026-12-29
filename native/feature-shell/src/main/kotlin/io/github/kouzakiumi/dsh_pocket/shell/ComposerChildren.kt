@@ -16,18 +16,21 @@ internal fun rememberComposerChildren(
 ): ChatChildOpener? {
     val carrier = model.carrier ?: return null
     val actions = frame.actions ?: return null
-    if (!visible || frame.phase != NativeChatFrame.Phase.READY) return null
+    if (frame.phase != NativeChatFrame.Phase.READY) return null
     val rows = model.hostSessions
     val nodes = remember(chat, rows) { subagentLineage(chat.id, rows) }
     if (nodes.isEmpty()) return null
     val mounted = remember(chat, actions) { java.util.concurrent.atomic.AtomicBoolean(true) }
     DisposableEffect(mounted) { onDispose { mounted.set(false) } }
-    fun current() = mounted.get() && model.selection === chat && model.owns(carrier) && chat.owns(actions) &&
+    // Keep the verified lineage (and its button width) while a panel covers the chat.
+    val interactive by rememberUpdatedState(visible)
+    val openChild by rememberUpdatedState(onOpenSubagent)
+    fun current() = interactive && mounted.get() && model.selection === chat && model.owns(carrier) && chat.owns(actions) &&
         chat.session.state.value.phase == NativeChatFrame.Phase.READY
-    return remember(chat, actions, rows) {
-        ChatChildOpener(nodes.mapTo(mutableSetOf()) { it.id }) { id ->
+    return remember(chat, actions, rows, visible) {
+        ChatChildOpener(nodes.mapTo(mutableSetOf()) { it.id }, enabled = visible) { id ->
             val node = nodes.singleOrNull { it.id == id }
-            val open = onOpenSubagent
+            val open = openChild
             if (node == null || open == null || !current() || model.hostSessions !== rows) false
             else {
                 open(node)

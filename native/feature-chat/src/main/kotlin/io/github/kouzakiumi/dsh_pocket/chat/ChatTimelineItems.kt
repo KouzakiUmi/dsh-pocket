@@ -541,7 +541,7 @@ private fun ToolMessage(
             val beforeToggle = rememberTimelineBlockToggle()
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
-                    .clickable {
+                    .clickable(enabled = child == null || children?.enabled == true) {
                         if (child != null && children?.open?.invoke(child) == true) return@clickable
                         beforeToggle(expanded)
                         manual = !expanded
@@ -738,7 +738,7 @@ private fun NoticeMessage(
     val children = LocalChatChildren.current
     val child = item.senderSessionId
     val action = if (item.kind == "subagent-settled" && child != null && children != null && child in children.ids &&
-        labels.visualStrings != null) TurnAction(labels.visualStrings.chatSubagent, true) { children.open(child) }
+        labels.visualStrings != null) TurnAction(labels.visualStrings.chatSubagent, children.enabled) { children.open(child) }
         else labels.turnAction?.invoke(item)
     val ink = if (isError) colors.danger else colors.textTertiary
     TimelinePinnedBlock(expanded, Modifier.fillMaxWidth(), header = {

@@ -38,9 +38,16 @@ class HostActionCardTest {
         }
         val cards = HostActionCards(host, "current", false) { true }
         val reply = AssistantChatItem("a9", "action-card untrusted-name", "", seq = 9, messageId = "one")
-        rule.setContent { DshTheme(darkTheme = false) { HostActionCard(s, cards, reply) { true } } }
+        val front = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { DshTheme(darkTheme = false) { HostActionCard(s, cards, reply, interactive = front.value) { true } } }
         rule.onNodeWithText("verified-target").assertIsDisplayed()
         rule.onNodeWithText("untrusted-name").assertDoesNotExist()
+        val card = rule.onNodeWithTag("host-card-one")
+        val position = card.fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { front.value = false }
+        rule.onNodeWithTag("host-card-enable").assertIsNotEnabled()
+        assertEquals(position, card.fetchSemanticsNode().boundsInRoot)
+        rule.runOnIdle { front.value = true }
         rule.onNodeWithTag("host-card-enable").performClick()
         rule.onNodeWithText(s.hostCardEnabled).assertIsDisplayed()
         rule.onNodeWithTag("host-card-enable").assertDoesNotExist()

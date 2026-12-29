@@ -2132,7 +2132,8 @@ private fun ChatListContent(
                             } else {
                                 ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox, memberBack,
                                     images = images, timeline = timeline, reducedMotion = reducedMotion,
-                                    front = !shortcuts && !expanded && !features && (details == null || beside),
+                                    presented = !expanded && !features && (details == null || beside),
+                                    quickPanelVisible = shortcuts,
                                     liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     onPhoneConfirmation = { visit(HostSettingsPage(ShellPage.PhoneConfirm)) },
@@ -2686,7 +2687,7 @@ private fun EmbeddedAgentSurface(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, memberBack: (() -> Unit)?, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
-                       liveJobs: Int, hostLabel: String, narrow: Boolean, front: Boolean,
+                       liveJobs: Int, hostLabel: String, narrow: Boolean, presented: Boolean, quickPanelVisible: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
                        onPhoneConfirmation: () -> Unit,
                        manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
@@ -2695,6 +2696,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     openSubagent: (io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit = {},
     openEngineDetails: (() -> Unit)? = null,
 ) {
+    // A sliding panel covers a still-visible timeline. Dropping trailing buttons or
+    // whole cards here rewraps older messages and moves the user's reading anchor.
+    val front = presented && !quickPanelVisible
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     ConfirmRestoredPermission(strings, chat, front && !callOpen && actions != null && frame.phase == Phase.READY)
@@ -2851,11 +2855,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val items = remember(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected) {
         commandTimeline(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected)
     }
-    val replyLocked = model.replyPromptLocked(chat, frame) || !front || callOpen || frame.inbox.isNotEmpty() ||
+    val replyUnavailable = model.replyPromptLocked(chat, frame) || !presented || callOpen || frame.inbox.isNotEmpty() ||
         requests.isNotEmpty() || chat.regenerating
+    val replyLocked by rememberUpdatedState(replyUnavailable || !front)
     val state = ChatScreenState(
         sessionKey = chat.key,
-        visualReplyBlocked = replyLocked,
+        visualReplyBlocked = replyUnavailable,
         quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = chatTitleShown(frame.title ?: row?.title.orEmpty(), strings),
@@ -2992,8 +2997,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         else HostActionCards(host, chat.id, model.relayHost) { stillCurrent() && chat.owns(actions) }
     }
     val replyMenu = ChatReplyMenu(
-        hostCard = if (cards == null || !front) null else { reply ->
-            HostActionCard(strings, cards, reply, frame.progress.actionCardSeq) { ownsReply(reply) }
+        hostCard = if (cards == null || !presented) null else { reply ->
+            HostActionCard(strings, cards, reply, frame.progress.actionCardSeq, interactive = front) { ownsReply(reply) }
         },
         reading = reading.takeIf { voice.reading },
         onReadSelection = { text ->

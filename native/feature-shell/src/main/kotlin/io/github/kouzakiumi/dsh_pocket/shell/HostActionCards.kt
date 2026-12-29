@@ -155,15 +155,20 @@ internal class HostActionCards(
 
 @Composable
 internal fun HostActionCard(
-    s: L10n, cards: HostActionCards, reply: AssistantChatItem, decisionSeq: Int = -1, owned: () -> Boolean,
+    s: L10n, cards: HostActionCards, reply: AssistantChatItem, decisionSeq: Int = -1,
+    interactive: Boolean = true, owned: () -> Boolean,
 ) {
     val id = reply.actionCardId ?: return
     val seq = reply.seq ?: return
     val scope = rememberCoroutineScope()
     val owner by rememberUpdatedState(owned)
-    LaunchedEffect(cards, id, seq, decisionSeq) { if (owner()) cards.refresh(maxOf(seq, decisionSeq)) }
+    val active by rememberUpdatedState(interactive)
+    LaunchedEffect(cards, id, seq, decisionSeq, interactive) {
+        if (active && owner()) cards.refresh(maxOf(seq, decisionSeq))
+    }
     if (cards.failed) {
-        TextButton({ scope.launch { if (owner()) cards.refresh(maxOf(seq, decisionSeq), force = true) } }) { Text(s.hostCardReadFailed) }
+        TextButton({ scope.launch { if (active && owner()) cards.refresh(maxOf(seq, decisionSeq), force = true) } },
+            enabled = interactive) { Text(s.hostCardReadFailed) }
         return
     }
     val card = cards.proposal(id) ?: return
@@ -208,8 +213,8 @@ internal fun HostActionCard(
             FlowRow {
                 for (verb in card.verbs) {
                     TextButton(
-                        onClick = { scope.launch { cards.act(card, verb, reply) { owner() } } },
-                        enabled = cards.supported && !busy && response !in setOf("accepted", "unconfirmed") &&
+                        onClick = { scope.launch { if (active) cards.act(card, verb, reply) { owner() } } },
+                        enabled = interactive && cards.supported && !busy && response !in setOf("accepted", "unconfirmed") &&
                             card.allowed(verb, cards.relay), modifier = Modifier.testTag("host-card-$verb"),
                     ) {
                         Text(when (verb) {
