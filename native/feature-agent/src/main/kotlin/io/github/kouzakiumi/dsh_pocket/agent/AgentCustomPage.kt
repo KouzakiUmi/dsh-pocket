@@ -12,7 +12,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -205,7 +204,7 @@ private fun CustomAgentForm(
                 OutlinedTextField(command, { command = it; edited() },
                     Modifier.fillMaxWidth().testTag("agent-custom-command"), singleLine = true,
                     enabled = !busy, shape = MaterialTheme.shapes.medium, label = { Text(s.agentCustomCommand) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    textStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium),
                     supportingText = { Text(s.agentCustomCommandHelper) }, placeholder = { Text("my-agent acp") })
                 if (words.isNotEmpty()) {
                     Text(s.agentCustomRuns, style = MaterialTheme.typography.bodySmall)
@@ -214,7 +213,7 @@ private fun CustomAgentForm(
                         words.forEachIndexed { index, word ->
                             Surface(shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                                 Text(word, Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("agent-custom-word-$index"),
-                                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                    style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                             }
                         }
                     }

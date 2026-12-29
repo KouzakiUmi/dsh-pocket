@@ -733,12 +733,7 @@ private fun HostDestinations(
                 }
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
-                val hostLabel = when (model.hostKind) {
-                    "computer" -> strings.remotePairComputer
-                    "relay" -> strings.remotePathRelay
-                    "ssh" -> "SSH"
-                    else -> strings.commonThisPhone
-                }
+                val hostLabel = agentHostLabel(model.hostKind, strings)
                 val quickDestinations = if (overHive) emptyList() else quick.items.filter { item ->
                     when (item) {
                         QuickPanelDestination.Features -> !model.agentOnly && !useWeb
@@ -1254,9 +1249,10 @@ private fun HostDestinations(
                 authentication = { request ->
                     if (request.keys) {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentKeyPage(request.channel, request.backend.id,
-                            strings, request.current, agentDefaults, request.back)
+                            strings, request.current, agentDefaults, agentHostLabel(model.hostKind, strings), request.back)
                     } else {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentSignInPage(agentHost, request.backend, strings,
+                            hostLabel = agentHostLabel(model.hostKind, strings),
                             defaults = agentDefaults,
                             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                             local = model.managedLocal, current = request.current,
@@ -1755,12 +1751,7 @@ private fun ChatListContent(
         var pickingEngine by remember(view, model.agentCarrier) { mutableStateOf(false) }
         var switchingHost by remember(model.carrier) { mutableStateOf(false) }
         var networkDetails by remember(model.carrier) { mutableStateOf(false) }
-        val hostLabel = when (model.hostKind) {
-            "computer" -> strings.remotePairComputer
-            "relay" -> strings.remotePathRelay
-            "ssh" -> "SSH"
-            else -> strings.commonThisPhone
-        }
+        val hostLabel = agentHostLabel(model.hostKind, strings)
         val pending = if (chat == null) false else key(chat) {
             val frame by chat.session.state.collectAsStateWithLifecycle()
             frame.actions?.pending?.collectAsStateWithLifecycle()?.value?.isNotEmpty() == true
@@ -2582,6 +2573,13 @@ internal class EmbeddedAgentStore : androidx.lifecycle.ViewModel() {
         host = null
         engine = null
     }
+}
+
+private fun agentHostLabel(kind: String?, strings: L10n) = when (kind) {
+    "computer" -> strings.remotePairComputer
+    "relay" -> strings.remotePathRelay
+    "ssh" -> "SSH"
+    else -> strings.commonThisPhone
 }
 
 private fun hostChannelPicker(host: DshCarrier, strings: L10n, current: () -> Boolean): AgentChannelPicker = { route ->

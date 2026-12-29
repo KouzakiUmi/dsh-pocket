@@ -8,7 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import io.github.kouzakiumi.dsh_pocket.core.design.*
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 
@@ -150,7 +150,7 @@ internal fun AgentPresetSetup(agent: GuidedAgent, guide: AgentPresetGuide) {
             Text(guide.plan, style = type.labelLarge, color = scheme.primary)
             Text(guide.setup, style = type.bodySmall)
             SelectionContainer {
-                Text(agent.setup, style = type.bodySmall, fontFamily = FontFamily.Monospace)
+                Text(agent.setup, style = DshThemeTokens.style.codeTextStyle(type.bodySmall))
             }
             Text(guide.account, style = type.bodySmall, color = scheme.onSurfaceVariant)
         }

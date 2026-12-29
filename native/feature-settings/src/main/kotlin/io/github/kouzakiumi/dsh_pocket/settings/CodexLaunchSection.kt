@@ -8,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -120,7 +119,7 @@ private fun CodexLaunchEditor(
     DshBottomSheet(onDismissRequest = dismiss, title = text.title(field), closeContentDescription = s.commonClose) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(field.key, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            Text(field.key, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.labelMedium))
             Text(if (docs) text.docsHint else text.toolsHint, style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (preset in choices) {

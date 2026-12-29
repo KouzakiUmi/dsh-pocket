@@ -341,7 +341,7 @@ fun AgentRoute(
                 }
             }
         } else if (login != null) key(login.id) {
-            AgentSignInPage(carrier, login, strings, local, channelLabel = channelLabel,
+            AgentSignInPage(carrier, login, strings, local, channelLabel = channelLabel, hostLabel = hostLabel,
                 defaults = modeDefaults,
                 current = { model.signIn == login.id && current() && login.id !in hidden },
                 onTerminal = onLoginTerminal, onChannels = if (onBackendChannels == null) onChannels else ({
@@ -433,7 +433,7 @@ fun AgentRoute(
                     }),
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)
-                        if (channel != null) AgentKeyPage(channel, id, strings, defaults = modeDefaults, current = {
+                        if (channel != null) AgentKeyPage(channel, id, strings, defaults = modeDefaults, hostLabel = hostLabel, current = {
                             current() && model.channel(controller) === channel && id !in hidden &&
                                 controller.state.value.chat?.backendId == id && valid()
                         }, back = { back(); controller.loadList(null, refresh = true) })
