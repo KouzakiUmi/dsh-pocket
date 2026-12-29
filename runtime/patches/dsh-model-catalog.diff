@@ -1,0 +1,183 @@
+# Bound read-only model discovery per controller without changing login defaults (model-catalog.test.mjs).
+--- a/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/index.js
+@@ -1,2 +1,3 @@
++import { pocketModelRows } from './pocket-model-rows.js';
+ import { openNativeTextFile } from "@deepseek-ai/dsh-native-command";
+ import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
+@@ -260,11 +261,12 @@
+ * @returns the catalog with non-empty provider groups, isolated failures and any active auxiliary tasks.
+ */
+-async function buildModelCatalog(ctx, defaultSelection = ctx.agentDefaultModel.currentSelection()) {
++async function buildModelCatalog(ctx, defaultSelection = ctx.agentDefaultModel.currentSelection(), owner) {
+ 	const providers = ctx.llm.listProviders();
+-	const catalog = await Promise.all(providers.map(async (provider) => {
++	const catalog = await pocketModelRows(owner, providers, async (provider, signal) => {
+ 		try {
+ 			const models = await ctx.llm.listModels(provider.id);
++			signal?.throwIfAborted();
+ 			const entries = await Promise.all(models.map(async (model) => {
+-				const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id);
++				const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id, signal);
+ 				let reasoning;
+ 				if (resolved.reasoning !== void 0) reasoning = {
+@@ -303,5 +305,5 @@
+ 			};
+ 		}
+-	}));
++	});
+ 	const groups = catalog.flatMap((item) => item.kind === "group" ? [item.group] : []).filter((group) => group.models.length > 0);
+ 	const auxiliary = ctx.get("auxiliaryModel");
+@@ -417,5 +419,5 @@
+ 		*/
+ 		catalog() {
+-			return buildModelCatalog(this.ctx);
++			return buildModelCatalog(this.ctx, undefined, this);
+ 		}
+ 	};
+--- a/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/types/models.js
++++ b/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/types/models.js
+@@ -1,2 +1,3 @@
++import { pocketModelRows } from '../pocket-model-rows.js';
+ /** Shared projection of the live LLM registry into the browser model catalog. */
+ var __runInitializers = (this && this.__runInitializers) || function (thisArg, initializers, value) {
+@@ -43,11 +44,12 @@
+  * @returns the catalog with non-empty provider groups, isolated failures and any active auxiliary tasks.
+  */
+-async function buildModelCatalog(ctx, defaultSelection = ctx.agentDefaultModel.currentSelection()) {
++async function buildModelCatalog(ctx, defaultSelection = ctx.agentDefaultModel.currentSelection(), owner) {
+     const providers = ctx.llm.listProviders();
+-    const catalog = await Promise.all(providers.map(async (provider) => {
++    const catalog = await pocketModelRows(owner, providers, async (provider, signal) => {
+         try {
+             const models = await ctx.llm.listModels(provider.id);
++            signal?.throwIfAborted();
+             const entries = await Promise.all(models.map(async (model) => {
+-                const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id);
++                const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id, signal);
+                 let reasoning;
+                 if (resolved.reasoning !== undefined) {
+@@ -87,5 +89,5 @@
+             };
+         }
+-    }));
++    });
+     const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
+         .filter(group => group.models.length > 0);
+@@ -194,5 +196,5 @@
+          */
+         catalog() {
+-            return buildModelCatalog(this.ctx);
++            return buildModelCatalog(this.ctx, undefined, this);
+         }
+     };
+--- a/node_modules/@deepseek-ai/dsh-api-settings-controller/src/models.ts
++++ b/node_modules/@deepseek-ai/dsh-api-settings-controller/src/models.ts
+@@ -1,2 +1,3 @@
++import { pocketModelRows } from '../lib/pocket-model-rows.js';
+ /** Shared projection of the live LLM registry into the browser model catalog. */
+
+@@ -21,11 +22,12 @@
+  * @returns the catalog with non-empty provider groups, isolated failures and any active auxiliary tasks.
+  */
+-async function buildModelCatalog(ctx: Context, defaultSelection: ModelSelection = ctx.agentDefaultModel.currentSelection()): Promise<ModelCatalog> {
++async function buildModelCatalog(ctx: Context, defaultSelection: ModelSelection = ctx.agentDefaultModel.currentSelection(), owner?: object): Promise<ModelCatalog> {
+   const providers = ctx.llm.listProviders()
+-  const catalog = await Promise.all(providers.map(async (provider) => {
++  const catalog = await pocketModelRows(owner, providers, async (provider, signal) => {
+     try {
+       const models = await ctx.llm.listModels(provider.id)
++      signal?.throwIfAborted()
+       const entries = await Promise.all(models.map(async (model) => {
+-        const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)
++        const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id, signal)
+         let reasoning: ModelReasoning | undefined
+         if (resolved.reasoning !== undefined) {
+@@ -64,5 +66,5 @@
+       }
+     }
+-  }))
++  })
+   const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
+     .filter(group => group.models.length > 0)
+@@ -163,5 +165,5 @@
+   @Remote
+   catalog(): Promise<ModelCatalog> {
+-    return buildModelCatalog(this.ctx)
++    return buildModelCatalog(this.ctx, undefined, this)
+   }
+ }
+--- /dev/null
++++ b/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/pocket-model-rows.js
+@@ -0,0 +1,64 @@
++// A read can outlive the picker. Only share a completion signal for each
++// provider on this controller. Another caller must fetch its own rows.
++const activeReads = new WeakMap();
++
++export async function pocketModelRows(owner, providers, read) {
++  // Login initialization also builds a catalog to choose a persistent default.
++  // It must never infer that a provider has gone away from a partial result.
++  if (!owner || !providers.length) return Promise.all(providers.map(provider => read(provider)));
++  const state = activeReads.get(owner) ?? { active: new Map(), retry: false };
++  activeReads.set(owner, state);
++  // A refresh following a partial result gets the full budget even if another
++  // provider replies quickly. Keep only timing state, never model data.
++  const { active, retry } = state;
++  state.retry = false;
++  const rows = new Map();
++  const abort = new AbortController();
++  let release;
++  const cutoff = new Promise(resolve => { release = resolve; });
++  let found = false, elapsed = false;
++  const partial = setTimeout(() => {
++    if (retry) return;
++    elapsed = true;
++    if (found) release();
++  }, 8_000);
++  // Allow the only usable route longer, within the settings RPC's 30 s limit.
++  const deadline = setTimeout(release, 25_000);
++  try {
++    const work = providers.map(async provider => {
++      const id = provider.id;
++      // Some adapters cannot cancel listModels. Repeated refreshes should not
++      // multiply those requests. A dead adapter cannot block a new login forever.
++      while (active.has(id)) {
++        const prior = active.get(id);
++        if (performance.now() >= prior.until) break;
++        await Promise.race([prior.done, cutoff]);
++        if (abort.signal.aborted) return;
++      }
++      const reading = read(provider, abort.signal);
++      const lease = { done: reading.then(() => {}, () => {}), until: performance.now() + 45_000 };
++      active.set(id, lease);
++      try {
++        const row = await reading;
++        if (abort.signal.aborted) return;
++        rows.set(id, row);
++        if (row.kind === 'group' && row.group.models.length) {
++          found = true;
++          if (elapsed) release();
++        }
++      } finally {
++        if (active.get(id) === lease) active.delete(id);
++      }
++    });
++    await Promise.race([Promise.all(work), cutoff]);
++    if (elapsed && found && rows.size < providers.length) state.retry = true;
++    return providers.map(({ id, name }) => rows.get(id) ?? {
++      kind: 'failure', failure: { id, name, message: 'Model discovery timed out' },
++    });
++  } finally {
++    abort.abort();
++    clearTimeout(partial);
++    clearTimeout(deadline);
++    rows.clear();
++  }
++}
+--- /dev/null
++++ b/node_modules/@deepseek-ai/dsh-api-settings-controller/lib/pocket-model-rows.d.ts
+@@ -0,0 +1,4 @@
++export declare function pocketModelRows<P extends { id: string; name: string }, T extends
++  { kind: 'group'; group: { models: readonly unknown[] } } | { kind: 'failure' }>(
++  owner: object | undefined, providers: readonly P[], read: (provider: P, signal?: AbortSignal) => Promise<T>
++): Promise<Array<T | { kind: 'failure'; failure: { id: string; name: string; message: string } }>>;

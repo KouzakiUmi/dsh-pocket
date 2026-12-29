@@ -76,6 +76,7 @@ dsh-tools.diff
 dsh-mcp-client.diff
 dsh-api-remotes.diff
 dsh-api-settings-controller.diff
+dsh-model-catalog.diff
 rrule.diff
 dsh-client-input-trigger.diff
 dsh-client-ui-agent-preset.diff
