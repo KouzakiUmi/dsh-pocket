@@ -129,8 +129,8 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     const { key, session, seen, pending } = await f.open();
     assert.equal(ok(await f.call({ op: 'capabilities', key })).queues, true);
     assert.deepEqual(ok(await f.submit(key, 'a', 'turn')), { accepted: true });
-    assert.deepEqual(ok(await f.submit(key, 'b')), { accepted: true });
-    assert.deepEqual(ok(await f.submit(key, 'c', 'steer')), { accepted: true });
+    assert.deepEqual(ok(await f.submit(key, 'b')), { accepted: true, queued: true });
+    assert.deepEqual(ok(await f.submit(key, 'c', 'steer')), { accepted: true, queued: true });
     assert.deepEqual(session.submitted, ['a']);
     assert.deepEqual(pending(), [
       { type: 'pending.changed', items: items('b') },
@@ -217,7 +217,7 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     await tick();
     assert.deepEqual(session.submitted, ['bash: sleep 30']);
     // A user instruction arriving during the long command waits in the ACP hub queue.
-    assert.deepEqual(ok(await f.submit(key, 'new instruction')), { accepted: true });
+    assert.deepEqual(ok(await f.submit(key, 'new instruction')), { accepted: true, queued: true });
     assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: items('new instruction') });
 
     f.hub.peers.halt(key, ctx);

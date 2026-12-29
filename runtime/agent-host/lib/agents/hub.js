@@ -1791,7 +1791,7 @@ export class AgentHub {
         live.claiming = false;
         live.queue.push({ input, staged, sent: false });
         this.#publish(live, [this.#pending(live)]);
-        return { accepted: true };
+        return { accepted: true, queued: true };
       }
       // ACP has no steering: with no turn left to join, it is the next turn.
       placement = 'followup';
