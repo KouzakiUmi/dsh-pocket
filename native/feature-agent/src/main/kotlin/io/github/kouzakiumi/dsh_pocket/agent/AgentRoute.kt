@@ -237,6 +237,7 @@ fun AgentRoute(
     val controller = model.bind(carrier, strings.locale.tag, onLocalDismiss != null &&
         (initialSessionKey != null || onLocalCreated != null || model.member != null))
     key(controller) {
+        if (drafts != null) controller.outbox = drafts.outbox
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
@@ -514,6 +515,9 @@ internal fun AgentController.actions(
         }
     },
     onSend = this::send,
+    onDelivery = { shown, id, withdraw ->
+        if (current() && enabled(shown.backendId)) deliveryAction(shown, id, withdraw)
+    },
     onReview = { shown, peers, ask ->
         val latest = state.value
         if (current() && latest.chat === shown && activity.ownsComposer(shown) && !shown.timeline.running &&

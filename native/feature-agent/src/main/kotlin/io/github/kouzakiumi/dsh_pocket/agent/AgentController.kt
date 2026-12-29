@@ -3,9 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentDelivery
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.chat.fitAgentImages
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -66,6 +68,9 @@ sealed interface AgentNotice {
 
     /** A message may or may not have arrived. It was not and will not be resent. */
     data object SubmitUnsure : AgentNotice
+    data object HoldFull : AgentNotice
+    data object AlreadyAccepted : AgentNotice
+    data object WithdrawFailed : AgentNotice
 
     data class AlreadyAnswered(val allowed: Boolean) : AgentNotice
 
@@ -122,6 +127,8 @@ data class AgentChat(
     val answering: Set<String> = emptySet(),
     /** Advances when the Host accepts a message; only then may the draft be cleared. */
     val acceptedCount: Int = 0,
+    val lastSubmissionId: String? = null,
+    val acceptedDraft: ChatDraftSubmission? = null,
     /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
     val configuring: Boolean = false,
     val instanceId: String? = null,
@@ -239,6 +246,7 @@ class AgentController(
     private var commandGrant = 0L
     private var retiredCommandChat: Int? = null
     internal var sessionSnapshots: AgentSessionSnapshotStore? = null
+    internal var outbox = AgentOutbox()
     internal var modeDefaults: AgentModeDefaults? = null
         set(value) {
             if (field === value) return
@@ -276,7 +284,7 @@ class AgentController(
     internal var onAcceptedText: ((key: String, requestId: String, text: String) -> Unit)? = null
     val activity = AgentActivityController(operations, scope, mutable) { item ->
         submit(item.text, emptyList(), retry = item)
-    }
+    }.also { it.locallyTracked = { chat, id -> outbox.tracked(chat, id) } }
 
     private val strings = L10n.forTag(lang)
     private val timeline = AgentTimeline(strings = strings)
@@ -739,6 +747,18 @@ class AgentController(
         if (!ended && chat.connection != AgentConnection.Connected) return
         val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
             text.trim() == "/login" && chat.capabilities.login
+        val captured = outbox.capture?.takeIf { it.first == chat.draftKey && retry == null }?.second
+        outbox.capture = null
+        if (!login && retry == null) {
+            val duplicate = outbox.duplicate(chat, text, captured)
+            if (duplicate != null) {
+                if (duplicate.matches(chat) && duplicate.phase == DeliveryPhase.Unknown) deliveryAction(chat, duplicate.id!!, false)
+                else if (duplicate.phase == DeliveryPhase.Confirmed || duplicate.phase == DeliveryPhase.Queued)
+                    notice(AgentNotice.AlreadyAccepted)
+                else notice(AgentNotice.SubmitUnsure)
+                return
+            }
+        }
         if (!ended && !chat.takesInputNow && !login && interrupt == null) {
             mutable.update { it.copy(notice = AgentNotice.Busy) }
             return
@@ -758,9 +778,19 @@ class AgentController(
                 uncertain = if (uncertain) it.activity.uncertain + item.ref else it.activity.uncertain,
             ))
         }
-        updateChat(owner) { it.copy(sending = true) }
+        // Reserve memory before opening a process, uploading files or interrupting a running turn.
+        val reserved = if (login || retry != null) null else DeliveryRow(chat.storageKey,
+            captured ?: AgentInput(text), newId(), chat.instanceId, chat.draftKey, text)
+        if (reserved != null && !outbox.add(reserved)) {
+            notice(AgentNotice.HoldFull)
+            return
+        }
+        if (reserved != null) outbox.unlinkPrevious(chat, reserved)
+        updateChat(owner) { it.copy(sending = true, lastSubmissionId = reserved?.id) }
         mutable.update { it.copy(notice = null) }
         scope.launch {
+            var dispatched: DeliveryRow? = null
+            var tried = false
             try {
                 // An ended session is picked up again first; the person asked for this message now.
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
@@ -782,7 +812,8 @@ class AgentController(
                     }
                     try {
                         operations.login(key)
-                        if (attached()) updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
+                        if (attached()) updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
+                            acceptedDraft = captured?.snapshot()) }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -817,7 +848,11 @@ class AgentController(
                     resized
                 }
                 val paths = try {
-                    files.map { file -> operations.putFile(key, file.name, file.bytes, ::attached) }
+                    files.map { file -> operations.putFile(key, file.name, file.bytes, source.instanceId, ::attached) }
+                } catch (error: DshRemoteException) {
+                    if (attached()) notice(if (error.code.substringAfterLast('/') == "not-live")
+                        AgentNotice.SessionChanged else AgentNotice.UploadFailed)
+                    return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -871,15 +906,33 @@ class AgentController(
                     if (text.isNotBlank()) add(text.trim() + "\n")
                     paths.forEach { add("Attached file: $it") }
                 }.joinToString("\n")
-                val requestId = newId()
+                val requestId = reserved?.id ?: newId()
                 val listener = onAcceptedText
-                val receipt = operations.submit(key, message, requestId, placement, pictures)
+                if (reserved != null) {
+                    reserved.storage = current.storageKey
+                    reserved.instance = current.instanceId
+                    reserved.nativeQueue = current.timeline.running && placement != AgentPlacement.TURN &&
+                        current.backendId in setOf("codex", "claude")
+                    dispatched = reserved
+                }
+                tried = true
+                val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
+                dispatched?.let { row ->
+                    if (row.proof == null) row.queued = row.queued || receipt.queued || row.nativeQueue
+                    if (!receipt.accepted || receipt.dropped) outbox.forget(row)
+                    else recordAccepted(row)
+                }
                 if (!currentSubmission()) return@launch
+                if (dispatched?.phase == DeliveryPhase.Unknown || dispatched?.phase == DeliveryPhase.Refused) {
+                    // A terminal queue event won the race with the earlier enqueue response.
+                    return@launch
+                }
                 if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
                     if (retry != null) rememberRetry(retry)
                     else {
-                        updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
+                        updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
+                            acceptedDraft = reserved?.input?.snapshot()) }
                         if (text.isNotBlank() && listener != null && listener === onAcceptedText && attached()) {
                             listener(key, requestId, text)
                         }
@@ -888,18 +941,157 @@ class AgentController(
                     notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }
             } catch (error: CancellationException) {
+                if (tried && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
+                dispatched?.phase = DeliveryPhase.Unknown
+                if (dispatched != null && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
                 throw error
             } catch (error: DshRemoteException) {
-                if (currentSubmission()) notice(AgentNotice.Failed(error.message))
+                if (tried && error.code.substringAfterLast('/') == "submission-unknown") {
+                    if (dispatched != null) lostReceipt(dispatched, owner)
+                    else if (retry != null && currentSubmission()) {
+                        rememberRetry(retry, uncertain = true)
+                        notice(AgentNotice.SubmitUnsure)
+                    }
+                } else {
+                    dispatched?.let(outbox::forget)
+                    if (currentSubmission()) notice(if (error.code.substringAfterLast('/') == "not-live")
+                        AgentNotice.SessionChanged else AgentNotice.Failed(error.message))
+                }
             } catch (_: Exception) {
-                if (currentSubmission()) {
+                if (dispatched != null) lostReceipt(dispatched, owner)
+                else if (currentSubmission()) {
                     if (retry != null) rememberRetry(retry, uncertain = true)
                     notice(AgentNotice.SubmitUnsure)
                 }
             } finally {
+                if (reserved != null && dispatched == null) outbox.forget(reserved)
                 updateChat(owner) { it.copy(sending = false) }
             }
         }
+    }
+
+    private fun recordAccepted(row: DeliveryRow) {
+        val chat = mutable.value.chat
+        val current = chat?.takeIf { row.matches(it) }
+        when {
+            row.proof == AgentDelivery.Unknown -> row.phase = DeliveryPhase.Unknown
+            row.proof == AgentDelivery.Withdrawn -> row.phase = DeliveryPhase.Withdrawn
+            row.proof == AgentDelivery.Refused -> row.phase = DeliveryPhase.Refused
+            !row.claimed && (row.queued || current?.timeline?.queue?.any { it.id == row.id && !it.dropped } == true) -> {
+                outbox.rememberQueued(row)
+                row.phase = DeliveryPhase.Queued
+            }
+            row.linked && (current?.draftKey != row.visit || current?.lastSubmissionId != row.id) ->
+                row.phase = DeliveryPhase.Confirmed
+            else -> outbox.forget(row)
+        }
+    }
+
+    private suspend fun lostReceipt(row: DeliveryRow, owner: Int) {
+        row.phase = DeliveryPhase.Unknown
+        if (owner != generation) return
+        val chat = mutable.value.chat ?: return
+        if (!row.matches(chat)) return
+        if (row.proof != null && row.proof != AgentDelivery.Unknown) settle(row, owner)
+        else checkDelivery(chat, row, owner, false)
+    }
+
+    internal fun deliveryAction(shown: AgentChat, id: String, withdraw: Boolean) {
+        val owner = generation
+        val row = outbox.shown(shown).singleOrNull { it.id == id } ?: return
+        if (!row.matches(shown) || row.checking || !activity.ownsComposer(shown)) return
+        scope.launch { checkDelivery(shown, row, owner, withdraw) }
+    }
+
+    private suspend fun checkDelivery(shown: AgentChat, row: DeliveryRow, owner: Int, withdraw: Boolean) {
+        val id = row.id ?: return
+        val key = shown.key ?: return
+        fun current() = generation == owner && outbox.has(row) && mutable.value.chat?.let { row.matches(it) } == true
+        if (!current() || row.checking) return
+        if (withdraw) {
+            if (row.phase != DeliveryPhase.Queued || shown.instanceId == null || !shown.capabilities.withdrawQueued ||
+                (!row.queued && mutable.value.chat?.timeline?.queue?.none { it.id == id && !it.dropped } != false)) return
+        } else if (row.phase != DeliveryPhase.Unknown) return
+        row.checking = true
+        try {
+            if (withdraw) {
+                if (operations.withdrawQueued(key, shown.instanceId!!, id)) row.proof = AgentDelivery.Withdrawn
+            } else {
+                val proof = operations.submission(key, shown.instanceId, id)
+                if (current() && (row.proof == null || row.proof == AgentDelivery.Unknown)) {
+                    if (proof == AgentDelivery.Accepted && row.nativeQueue && !row.claimed) {
+                        if (row.proof == null) row.proof = AgentDelivery.Queued
+                    } else row.proof = proof
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A failed read is not a new send. A lost withdrawal is not permission to send again.
+        } finally {
+            row.checking = false
+        }
+        if (!current()) return
+        if (withdraw && row.proof != AgentDelivery.Withdrawn) {
+            // The request may have succeeded just before the wire broke. A read
+            // recovers its result without issuing another withdrawal or prompt.
+            row.checking = true
+            val latest = try {
+                operations.submission(key, shown.instanceId, id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } finally {
+                row.checking = false
+            }
+            if (!current()) return
+            if (row.phase == DeliveryPhase.Queued && latest != null && latest != AgentDelivery.Queued) {
+                row.proof = latest
+                if (latest == AgentDelivery.Accepted) row.claimed = true
+                settle(row, owner)
+            }
+            if (row.phase == DeliveryPhase.Withdrawn) return
+            notice(AgentNotice.WithdrawFailed)
+        } else if (row.proof == null) notice(AgentNotice.SubmitUnsure)
+        else settle(row, owner)
+    }
+
+    private fun settle(row: DeliveryRow, owner: Int) {
+        val chat = mutable.value.chat ?: return
+        if (generation != owner || !outbox.has(row) || !row.matches(chat)) return
+        if (row.phase == DeliveryPhase.Queued && row.proof != AgentDelivery.Withdrawn &&
+            row.proof != AgentDelivery.Refused && row.proof != AgentDelivery.Unknown) {
+            if (row.claimed) recordAccepted(row)
+            return
+        }
+        when (row.proof) {
+            AgentDelivery.Unknown -> {
+                row.phase = DeliveryPhase.Unknown
+                return
+            }
+            AgentDelivery.Queued, AgentDelivery.Accepted -> {
+                row.queued = row.proof == AgentDelivery.Queued
+                recordAccepted(row)
+                if (row.linked && chat.draftKey == row.visit && chat.lastSubmissionId == row.id) {
+                    updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
+                        acceptedDraft = row.input.snapshot()) }
+                    if (row.message.isNotBlank()) onAcceptedText?.invoke(chat.key ?: return, row.id!!, row.message)
+                }
+            }
+            AgentDelivery.Withdrawn -> row.phase = DeliveryPhase.Withdrawn
+            AgentDelivery.Refused -> row.phase = DeliveryPhase.Refused
+            null -> return
+        }
+        if (mutable.value.notice == AgentNotice.SubmitUnsure) mutable.update { it.copy(notice = null) }
+    }
+
+    private fun observeDelivery(owner: Int, events: List<JsonObject>) {
+        val chat = mutable.value.chat ?: return
+        outbox.reattached(chat)
+        outbox.observe(chat, events)
+        for (row in outbox.shown(chat)) if (row.matches(chat) &&
+            (row.phase == DeliveryPhase.Queued || row.phase == DeliveryPhase.Unknown && row.proof != null)) settle(row, owner)
     }
 
     fun stop() {
@@ -1612,6 +1804,7 @@ class AgentController(
                 timeline = snapshot,
             )
         }
+        observeDelivery(owner, attachment.events)
         syncCommands(owner)
         modeDefaults?.takeIf { it.supports(session.backendId) }?.let { store ->
             val caps = attachment.capabilities
@@ -1774,6 +1967,7 @@ class AgentController(
                         },
                     )
                 }
+                observeDelivery(owner, push.events)
                 // A reset replaces the attachment ticket above. Bind the new read to
                 // that ticket, never replay unfiltered command names from the log.
                 if (reset) syncCommands(owner, publish = false)

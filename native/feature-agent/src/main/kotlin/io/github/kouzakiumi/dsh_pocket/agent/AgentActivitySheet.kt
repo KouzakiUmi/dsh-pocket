@@ -63,9 +63,10 @@ internal fun AgentActivityBar(
     chat: AgentChat,
     strings: L10n,
     actions: AgentActivityController,
+    showQueue: Boolean = true,
 ) {
     if (chat.connection != AgentConnection.Connected) return
-    ActivityActions(chat, strings) { actions.open(chat, it) }
+    ActivityActions(chat, strings, showQueue) { actions.open(chat, it) }
 }
 
 @Composable
@@ -82,7 +83,7 @@ internal fun AgentActivityHost(
 
 @Composable
 internal fun AgentActivityButtons(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {
-    ChatComposerActions { ActivityActions(chat, strings, onOpen) }
+    ChatComposerActions { ActivityActions(chat, strings, onOpen = onOpen) }
 }
 
 /** A capacity alone supplies neither a reading nor an action. Some CLIs offer details on demand. */
@@ -100,11 +101,11 @@ val AgentChat.hasUsageInfo: Boolean
     get() = canReadQuota || hasContextInfo || timeline.usage.run { cost != null || limits.isNotEmpty() || last != null }
 
 @Composable
-private fun ActivityActions(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {
+private fun ActivityActions(chat: AgentChat, strings: L10n, showQueue: Boolean = true, onOpen: (AgentPanel) -> Unit) {
     val log = chat.timeline
     val usage = log.usage
     val caps = chat.capabilities
-    if (log.queue.isNotEmpty()) {
+    if (showQueue && log.queue.isNotEmpty()) {
         val dropped = log.queue.any { it.dropped && it.ref !in chat.activity.resent }
         val label = if (dropped) strings.agentControlQueuedDropped else strings.agentQueued
         ChatComposerAction("$label · ${log.queue.size}", 0xe018, Modifier.testTag(AgentActivityTags.Queue),
@@ -277,10 +278,10 @@ internal fun <T : Any> AgentRead(
 private fun QueuedInputs(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(chat.timeline.queue, key = { it.id }) { item ->
-            val resend = item.dropped && item.ref !in chat.activity.resent
+            val resend = item.dropped && item.ref !in chat.activity.resent && !actions.locallyTracked(chat, item.id)
             val label = when {
                 item.ref in chat.activity.uncertain -> strings.agentSubmitUnsure
-                resend -> strings.agentControlQueuedDropped
+                item.dropped -> strings.agentControlQueuedDropped
                 item.steer -> strings.chatSteerNextStep
                 else -> strings.chatQueuedAfterTurn
             }

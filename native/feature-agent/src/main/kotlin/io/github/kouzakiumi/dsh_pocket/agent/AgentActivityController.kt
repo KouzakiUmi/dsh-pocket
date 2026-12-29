@@ -131,6 +131,7 @@ class AgentActivityController internal constructor(
     private val resend: (AgentQueued) -> Unit,
 ) {
     private var active = true
+    internal var locallyTracked: (AgentChat, String) -> Boolean = { _, _ -> false }
 
     internal fun foreground(value: Boolean) {
         active = value
@@ -255,7 +256,7 @@ class AgentActivityController internal constructor(
 
     internal fun retryQueued(shown: AgentChat, item: AgentQueued) {
         val chat = current(shown) ?: return
-        if (chat.activity.panel != AgentPanel.Queue || item.ref in chat.activity.resent ||
+        if (chat.activity.panel != AgentPanel.Queue || item.ref in chat.activity.resent || locallyTracked(chat, item.id) ||
             chat.timeline.queue.none { it === item && it.dropped } || item.text.isBlank() || chat.sending ||
             chat.configuring || !chat.takesInputNow
         ) return

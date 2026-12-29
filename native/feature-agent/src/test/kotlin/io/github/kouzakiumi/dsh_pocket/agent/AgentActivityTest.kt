@@ -444,4 +444,18 @@ class AgentActivityTest {
         assertTrue(item.ref in chat.activity.uncertain)
         assertEquals(AgentNotice.SubmitUnsure, controller.state.value.notice)
     }
+
+    @Test fun hostUnknownRetryIsNeverPerformedTwice() {
+        val dropped = """{"type":"pending.changed","items":[{"id":"a","text":"retry"}],"dropped":["a"]}"""
+        openSession(dropped)
+        replies["submit"] = { throw io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException(
+            "agent-backends/submission-unknown", "lost") }
+        repeat(2) {
+            activity.open(chat, AgentPanel.Queue)
+            activity.retryQueued(chat, chat.timeline.queue.single())
+            push(dropped)
+        }
+        assertEquals(1, sent("submit").size)
+        assertEquals(AgentNotice.SubmitUnsure, controller.state.value.notice)
+    }
 }

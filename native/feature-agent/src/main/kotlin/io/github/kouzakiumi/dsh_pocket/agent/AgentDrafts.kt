@@ -31,6 +31,7 @@ class AgentDrafts(
     private val write: (String, String) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     internal val media = ChatDraftMedia()
+    internal val outbox = AgentOutbox()
     private val quotes = linkedMapOf<String, String>()
     private var active: AgentEditor? = null
     private var closed = false
@@ -51,6 +52,7 @@ class AgentDrafts(
         write(editor.key, "")
         quotes.remove(editor.key)
         media.move(editor.key, destination)
+        outbox.moved(editor.key, destination)
         editor.key = destination
         save(editor)
     }
@@ -68,6 +70,7 @@ class AgentDrafts(
         closed = true
         active = null
         media.close()
+        outbox.clear()
         quotes.clear()
     }
 }

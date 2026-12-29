@@ -1124,6 +1124,28 @@ class AgentScreenTest {
         compose.onNodeWithText(diagnostic).assertExists()
     }
 
+    @Test fun holdingAndRestoringAnAgentMessageDoesNotSubmitOrOverwriteAnotherDraft() {
+        show(AgentUiState(chat = chat()))
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("hold this")
+        compose.onNodeWithTag("agent-hold").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("keep too")
+        compose.onNodeWithTag("agent-hold").performClick()
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-restore-0").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("hold this")
+        compose.onNodeWithTag("agent-held").assertExists()
+        assertTrue(recorded().isEmpty())
+    }
+
+    @Test fun aLateReceiptForADifferentEditorSnapshotDoesNotClearTheNewSubmission() {
+        show(AgentUiState(chat = chat()))
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("new attachment note")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1,
+            acceptedDraft = io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission("earlier message"))) }
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("new attachment note")
+    }
+
     @Test fun theDraftClearsOnlyOnceAccepted() {
         show(AgentUiState(chat = chat()))
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("hello")

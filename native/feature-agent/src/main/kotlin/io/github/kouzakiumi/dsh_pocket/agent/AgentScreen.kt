@@ -216,6 +216,7 @@ data class AgentScreenActions(
     val inventoryActions: AgentInventoryActions? = null,
     val pluginPane: (@Composable () -> (@Composable () -> Unit)?)? = null,
     val onCodexCopy: ((AgentChat, CodexCopyAction) -> Unit)? = null,
+    val onDelivery: ((AgentChat, String, Boolean) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -348,6 +349,9 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
     val text = when (notice) {
         is AgentNotice.Failed -> agentFailureText(notice.message, strings)
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
+        AgentNotice.HoldFull -> strings.chatHoldFull
+        AgentNotice.AlreadyAccepted -> strings.hostCardAccepted
+        AgentNotice.WithdrawFailed -> strings.chatWithdrawFailed
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
         AgentNotice.ImageReadFailed -> strings.chatReadImageFailed
@@ -501,6 +505,26 @@ private fun BoxWithConstraintsScope.ChatPage(
     val timeline = rememberChatTimelineState()
     var attachFailed by remember { mutableStateOf(false) }
     val images = rememberChatImageInput("agent:${chat.draftKey}", drafts.media, destination) { attachFailed = true }
+    val bound = drafts.outbox.linked(chat)
+    LaunchedEffect(editor, bound, bound?.phase) {
+        val row = bound ?: return@LaunchedEffect
+        fun unchanged() = draft.text.toString() == row.input.text && quote == row.input.quote &&
+            images.attachments.map { it.id } == row.input.media?.attachments.orEmpty().map { it.id }
+        // A reply may have arrived off-screen. Only consume the exact draft that
+        // was left behind. A subsequent edit permanently detaches this receipt.
+        if (row.linked && row.phase in listOf(DeliveryPhase.Queued, DeliveryPhase.Confirmed)) {
+            if (unchanged() && !images.busy && actions.ownsComposer(chat)) {
+                draft.clearText()
+                quote = null
+                images.attachments.forEach { images.remove(it.id) }
+                drafts.save(editor)
+                row.linked = false
+                if (row.phase == DeliveryPhase.Confirmed) drafts.outbox.forget(row)
+            }
+        } else if (row.linked) snapshotFlow { unchanged() }.collect {
+            if (!it) row.linked = false
+        }
+    }
 
     var menu by remember { mutableStateOf<AgentSendMenu?>(null) }
     val turn = if (actions.onInterrupt != null) chat.interruptOwner else chat.sendModeOwner
@@ -531,12 +555,17 @@ private fun BoxWithConstraintsScope.ChatPage(
         val message = withChatQuote(quote, text)
         val hostSteer = !command && choice == null && actions.busySteer && chat.timeline.running
         val owner = if (hostSteer) turn ?: return else choice?.turn
-        if (interrupt || hostSteer && !chat.steers) {
-            actions.onInterrupt?.invoke(owner ?: return, message, images.images, images.files)
-        } else if (images.files.isNotEmpty()) {
-            actions.onSendAttachments?.invoke(owner, steer || hostSteer, message, images.images, images.files)
-        } else if (owner == null) actions.onSend(message, images.images)
-        else actions.onSendMode?.invoke(owner, steer || hostSteer, message, images.images)
+        drafts.outbox.capture = chat.draftKey to AgentInput(text, quote, images.completedDraft())
+        try {
+            if (interrupt || hostSteer && !chat.steers) {
+                actions.onInterrupt?.invoke(owner ?: return, message, images.images, images.files)
+            } else if (images.files.isNotEmpty()) {
+                actions.onSendAttachments?.invoke(owner, steer || hostSteer, message, images.images, images.files)
+            } else if (owner == null) actions.onSend(message, images.images)
+            else actions.onSendMode?.invoke(owner, steer || hostSteer, message, images.images)
+        } finally {
+            drafts.outbox.capture = null
+        }
     }
 
     val sendMenu = menu?.let { choice ->
@@ -565,6 +594,20 @@ private fun BoxWithConstraintsScope.ChatPage(
         val previous = editor.accepted
         editor.accepted = chat.acceptedCount
         if (previous == chat.acceptedCount) return@LaunchedEffect
+        val confirmed = chat.acceptedDraft
+        if (confirmed != null) {
+            // A response can arrive after the user has already edited the next prompt.
+            val ids = confirmed.attachments.map { it.id }
+            if (editor.submitted == confirmed.text && draft.text.toString() == confirmed.text && quote == confirmed.quote &&
+                images.attachments.map { it.id } == ids) {
+                draft.clearText()
+                quote = null
+                ids.forEach(images::remove)
+                drafts.save(editor)
+            }
+            timeline.scrollToBottom()
+            return@LaunchedEffect
+        }
         if (shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), editor.submitted)) {
             draft.clearText()
         }
@@ -1014,7 +1057,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                         Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!controls) NoticeBar(notice, strings, actions.onDismissNotice,
+                if (!controls && (notice != AgentNotice.SubmitUnsure || drafts.outbox.pending(chat).isEmpty())) NoticeBar(notice, strings, actions.onDismissNotice,
                     onRetry = when {
                         (disconnected || chat.connection == AgentConnection.Ended) &&
                             (notice is AgentNotice.Failed || notice == AgentNotice.ChannelRestartFailed) -> actions.onReconnect
@@ -1029,6 +1072,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                 if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
                 if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
                 Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
+                val showShelf = answer == null && !expanded && !controls && !details && pending == 0
                 if (attachFailed) {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1050,8 +1094,12 @@ private fun BoxWithConstraintsScope.ChatPage(
                             onReset = ::resetMode, onOpen = { openControls(permissions = true) })
                     }
                 }) {
+                    if (showShelf) AgentSavedInputs(chat, strings, actions, drafts, editor, images)
                     if (!details && !typingLandscape) {
-                        AgentActivityBar(chat, strings, actions.activity)
+                        val covered = showShelf && log.queue.isNotEmpty() && log.queue.all { item ->
+                            drafts.outbox.shown(chat).any { row -> row.id == item.id && row.matches(chat) }
+                        }
+                        AgentActivityBar(chat, strings, actions.activity, showQueue = !covered)
                     }
                 }
                 (if (commandMissing) strings.stateCommandMissing else commandError)?.let { Text(it, color = MaterialTheme.colorScheme.error,

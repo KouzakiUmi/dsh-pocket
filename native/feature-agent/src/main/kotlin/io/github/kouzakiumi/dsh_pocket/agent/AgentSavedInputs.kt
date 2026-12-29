@@ -1,0 +1,141 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun AgentSavedInputs(
+    chat: AgentChat, s: L10n, actions: AgentScreenActions,
+    drafts: AgentDrafts, editor: AgentEditor, images: ChatImageInput,
+) {
+    val box = drafts.outbox
+    val rows = box.shown(chat)
+    val unknown = rows.any { it.phase == DeliveryPhase.Unknown }
+    var open by remember(editor, rows.isEmpty()) { mutableStateOf(false) }
+    var removing by remember(editor) { mutableStateOf<DeliveryRow?>(null) }
+    var full by remember(editor) { mutableStateOf(false) }
+    val typed by remember(editor) { derivedStateOf { editor.field.text.isNotEmpty() } }
+    val hasDraft = typed || editor.quote.value != null || images.attachments.isNotEmpty()
+    if (!hasDraft && rows.isEmpty()) return
+    val enabled = !images.busy && !chat.sending && !chat.stopping && !chat.configuring
+    fun current() = enabled && actions.ownsComposer(chat) && !images.busy && editor.key == chat.storageKey
+    fun clear() {
+        editor.field.clearText()
+        editor.quote.value = null
+        images.attachments.forEach { images.remove(it.id) }
+        editor.submitted = null
+        editor.submittedQuote = null
+        editor.submittedImages = emptyList()
+        drafts.save(editor)
+    }
+    if (full) AlertDialog(onDismissRequest = { full = false },
+        text = { Text(s.chatHoldFull) },
+        confirmButton = { TextButton({ full = false }) { Text(s.commonClose) } })
+    if (rows.isNotEmpty()) {
+        val label = when {
+            unknown -> s.chatReceiptPending
+            rows.last().phase == DeliveryPhase.Confirmed -> s.hostCardAccepted
+            rows.last().phase == DeliveryPhase.Refused -> s.agentControlQueuedDropped
+            rows.all { it.phase == DeliveryPhase.Queued } -> s.agentQueued
+            rows.last().phase == DeliveryPhase.Withdrawn -> s.chatWithdrawn
+            else -> s.chatHeldDrafts
+        }
+        ChatComposerAction("$label · ${rows.size}", 0xe018, Modifier.testTag("agent-held")) { open = true }
+    }
+    if (hasDraft) ChatComposerAction(s.chatHoldDraft, null, Modifier.testTag("agent-hold"), enabled = enabled) {
+        if (!current()) return@ChatComposerAction
+        val input = AgentInput(editor.field.text.toString(), editor.quote.value, images.completedDraft())
+        if (input.text.isEmpty() && input.quote == null && input.media == null) return@ChatComposerAction
+        val original = box.linked(chat)?.takeIf { it.input.snapshot() == input.snapshot() }
+        full = original == null && !box.add(DeliveryRow(chat.storageKey, input))
+        if (!full) original?.linked = false
+        if (!full) clear()
+    }
+    if (!open || rows.isEmpty()) return
+    val deleting = removing?.takeIf { it in rows && (it.phase != DeliveryPhase.Queued || !chat.capabilities.withdrawQueued) }
+    if (deleting != null) {
+        AlertDialog(onDismissRequest = { removing = null }, title = { Text(s.commonDelete) },
+            text = { Text(s.chatHeldLocalOnly + "\n" + deleting.input.preview, maxLines = 8, overflow = TextOverflow.Ellipsis) },
+            confirmButton = { TextButton({
+                if (current() && box.has(deleting) && !deleting.checking) {
+                    box.forget(deleting)
+                    removing = null
+                    full = false
+                    if (deleting.phase == DeliveryPhase.Unknown) actions.onDismissNotice()
+                }
+            }) { Text(s.commonDelete) } },
+            dismissButton = { TextButton({ removing = null }) { Text(s.commonCancel) } })
+        return
+    }
+    DshBottomSheet(onDismissRequest = { open = false }, title = s.chatHeldDrafts) {
+        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            item {
+                Text(s.chatHeldLocalOnly, style = MaterialTheme.typography.bodySmall)
+                if (unknown) Text(s.chatReceiptHint)
+                if (hasDraft && rows.any { it.phase in listOf(DeliveryPhase.Saved, DeliveryPhase.Refused, DeliveryPhase.Withdrawn) }) Text(s.chatRestoreDraftBusy, style = MaterialTheme.typography.bodySmall)
+            }
+            itemsIndexed(rows) { index, row ->
+                val ready = enabled && !row.checking && row.phase != DeliveryPhase.Sending
+                val queued = row.phase == DeliveryPhase.Queued
+                val label = when (row.phase) {
+                    DeliveryPhase.Sending -> s.commonInProgress
+                    DeliveryPhase.Confirmed -> s.hostCardAccepted
+                    DeliveryPhase.Unknown -> s.chatReceiptPending
+                    DeliveryPhase.Queued -> s.agentQueued
+                    DeliveryPhase.Withdrawn -> s.chatWithdrawn
+                    DeliveryPhase.Refused -> s.agentControlQueuedDropped
+                    else -> s.chatHeldDrafts
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(row.input.preview, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (row.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    val canWithdraw = queued && chat.capabilities.withdrawQueued
+                    if (row.id != null && row.matches(chat) && (canWithdraw || row.phase == DeliveryPhase.Unknown)) {
+                        TextButton(enabled = ready && chat.connection == AgentConnection.Connected && actions.onDelivery != null,
+                            modifier = Modifier.testTag(if (queued) "agent-withdraw-$index" else "agent-check-$index"),
+                            onClick = {
+                                if (current() && box.has(row)) actions.onDelivery?.invoke(chat, row.id, queued)
+                            }) { Text(if (queued) s.chatWithdraw else s.chatCheckDelivery) }
+                    }
+                    if (!canWithdraw) {
+                        TextButton({ removing = row }, enabled = ready) { Text(s.commonDelete) }
+                        if (!queued && row.phase != DeliveryPhase.Confirmed && !(row.phase == DeliveryPhase.Unknown && hasDraft)) TextButton(enabled = ready && !hasDraft, modifier = Modifier.testTag("agent-restore-$index"), onClick = {
+                            if (!current() || !box.has(row) || row.checking || editor.field.text.isNotEmpty() ||
+                                editor.quote.value != null || images.attachments.isNotEmpty() ||
+                                row.phase == DeliveryPhase.Queued) return@TextButton
+                            val input = row.input
+                            if (input.media != null && !images.restoreQueued(input.media)) return@TextButton
+                            editor.field.setTextAndPlaceCursorAtEnd(input.text)
+                            editor.quote.value = input.quote
+                            drafts.save(editor)
+                            if (row.phase != DeliveryPhase.Unknown) box.forget(row)
+                            else {
+                                box.unlinkPrevious(chat, row)
+                                row.linked = true
+                                editor.submitted = input.text
+                            }
+                            full = false
+                            open = false
+                        }) { Text(s.chatRestoreDraft) }
+                    }
+                }
+            }
+        }
+    }
+}

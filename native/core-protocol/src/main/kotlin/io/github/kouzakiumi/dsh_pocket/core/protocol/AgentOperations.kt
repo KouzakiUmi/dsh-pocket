@@ -224,10 +224,14 @@ class AgentOperations(private val channel: AgentChannel) {
         clientMessageId: String,
         placement: AgentPlacement = AgentPlacement.TURN,
         images: List<PromptImage> = emptyList(),
+        instanceId: String? = null,
     ): AgentSubmitReceipt {
         requireText(clientMessageId, "clientMessageId")
         require(text.isNotBlank() || images.isNotEmpty()) { "Input needs text or an image" }
-        val reply = session("submit", key) {
+        // A text submit waits only for the receipt. The turn itself is observed on the feed.
+        // Keep the upload budget for image payloads on slow relays.
+        val reply = session("submit", key, if (images.isEmpty()) 15.seconds else 90.seconds) {
+            if (instanceId != null) put("instanceId", instanceId)
             putJsonObject("input") {
                 put("text", text)
                 put("clientMessageId", clientMessageId)
@@ -247,7 +251,25 @@ class AgentOperations(private val channel: AgentChannel) {
         }.agentObjectOrEmpty()
         val accepted = reply.agentBoolean("accepted")
             ?: throw DshProtocolException("agent-backends: submit result unknown")
-        return AgentSubmitReceipt(accepted, reply.agentString("reason"), reply.agentBoolean("dropped") ?: false)
+        return AgentSubmitReceipt(accepted, reply.agentString("reason"), reply.agentBoolean("dropped") ?: false,
+            reply.agentBoolean("queued") == true)
+    }
+
+    suspend fun submission(key: String, instance: String?, id: String): AgentDelivery? {
+        requireText(id, "clientMessageId")
+        return AgentDelivery.read(session("submission", key, 6.seconds) {
+            put("clientMessageId", id)
+            if (instance != null) put("instanceId", instance)
+        }, id)
+    }
+
+    suspend fun withdrawQueued(key: String, instance: String, id: String): Boolean {
+        requireText(id, "clientMessageId")
+        requireText(instance, "instanceId")
+        return AgentDelivery.read(session("withdraw-input", key, 10.seconds) {
+            put("clientMessageId", id)
+            put("instanceId", instance)
+        }, id) == AgentDelivery.Withdrawn
     }
 
     /**
@@ -465,7 +487,9 @@ class AgentOperations(private val channel: AgentChannel) {
      * Uploads a file into the session's folder in chunks the channel carries, and returns its
      * path on the Host.
      */
-    suspend fun putFile(key: String, name: String, bytes: ByteArray, current: () -> Boolean = { true }): String {
+    suspend fun putFile(
+        key: String, name: String, bytes: ByteArray, instanceId: String? = null, current: () -> Boolean = { true },
+    ): String {
         requireText(name, "name")
         var upload: String? = null
         var at = 0
@@ -474,6 +498,7 @@ class AgentOperations(private val channel: AgentChannel) {
             val end = minOf(at + UPLOAD_CHUNK, bytes.size)
             val more = end < bytes.size
             val reply = session("put-file", key) {
+                if (instanceId != null) put("instanceId", instanceId)
                 put("name", name)
                 put("data", Base64.getEncoder().encodeToString(bytes.copyOfRange(at, end)))
                 upload?.let { put("upload", it) }

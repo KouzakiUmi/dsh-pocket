@@ -852,6 +852,188 @@ class AgentControllerTest {
         assertEquals(1, ops("submit"))
     }
 
+    @Test fun lostSubmissionQueriesOnlyItsOwnReceiptAndNeverDispatchesAgain() {
+        open()
+        replies["submit"] = { throw DshTransportException("lost") }
+        replies["submission"] = { """{"type":"input.delivery","clientMessageId":"different","state":"accepted","result":{"accepted":true}}""" }
+        controller.send("same words")
+        val id = sent.first { it.first == "submit" }.second["input"]!!.jsonObject["clientMessageId"]!!.jsonPrimitive.content
+        val request = sent.last { it.first == "submission" }.second
+        assertEquals("i", request["instanceId"]!!.jsonPrimitive.content)
+        assertEquals(id, request["clientMessageId"]!!.jsonPrimitive.content)
+        assertEquals(0, chat.acceptedCount)
+        pushes.tryEmit(events("""{"type":"user.message","id":"wrong","text":"same words"}"""))
+        assertEquals(0, chat.acceptedCount)
+        replies["submission"] = { """{"type":"input.delivery","clientMessageId":"$id","state":"accepted","result":{"accepted":true}}""" }
+        controller.send("same words")
+        assertEquals(1, ops("submit"))
+        assertEquals(2, ops("submission"))
+        assertEquals(1, chat.acceptedCount)
+        assertNull(controller.state.value.notice)
+        assertTrue(controller.outbox.shown(chat).isEmpty())
+        pushes.tryEmit(events(message(id)))
+        assertEquals(1, chat.acceptedCount)
+    }
+
+    @Test fun exactPushBeatsALostReplyAndAReadThatCompletesAfterANewerDraft() {
+        open()
+        replies["submit"] = { throw DshRemoteException("agent-backends/submission-unknown", "pending") }
+        val answer = CompletableDeferred<String>()
+        replies["submission"] = { answer.await() }
+        controller.send("first")
+        val id = controller.outbox.pending(chat).single().id!!
+        pushes.tryEmit(events(message(id)))
+        assertEquals("first", chat.acceptedDraft?.text)
+        assertEquals(1, chat.acceptedCount)
+        answer.complete("{}")
+        assertEquals(1, chat.acceptedCount)
+        assertEquals(1, ops("submit"))
+        assertNull(controller.state.value.notice)
+        replies["submission"] = { "{}" }
+        controller.send("second")
+        val second = controller.outbox.pending(chat).single().id!!
+        replies["submit"] = { """{"accepted":false}""" }
+        controller.send("third")
+        pushes.tryEmit(events(message(second)))
+        assertEquals(1, chat.acceptedCount)
+        assertTrue(controller.outbox.pending(chat).isEmpty())
+    }
+
+    @Test fun queuedAcknowledgementBeforePushRetainsItsDraftUntilExplicitWithdrawal() {
+        replies["open"] = { attachment("acp:agy").replace("\"capabilities\":{}", """ "capabilities":{"queues":true,"withdrawQueued":true}""") }
+        controller.startNew("acp:agy")
+        replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        controller.send("later")
+        val row = controller.outbox.shown(chat).single()
+        assertEquals(DeliveryPhase.Queued, row.phase)
+        replies["withdraw-input"] = { """{"type":"input.delivery","clientMessageId":"${row.id}","state":"withdrawn","result":{"accepted":false,"dropped":true}}""" }
+        controller.deliveryAction(chat, row.id!!, true)
+        assertEquals(DeliveryPhase.Withdrawn, row.phase)
+        assertEquals("later", row.input.text)
+        assertEquals(1, ops("withdraw-input"))
+        assertEquals(1, ops("submit"))
+        assertEquals(1, chat.acceptedCount)
+    }
+
+    @Test fun confirmationWhileAwayGuardsTheOriginalEditorAcrossReentry() {
+        for (queued in listOf(false, true)) {
+            open()
+            val response = CompletableDeferred<String>()
+            replies["submit"] = { response.await() }
+            val text = "during navigation $queued"
+            controller.send(text)
+            controller.leaveChat()
+            response.complete("""{"accepted":true,"queued":$queued}""")
+            open()
+            val row = controller.outbox.shown(chat).single()
+            assertEquals(if (queued) DeliveryPhase.Queued else DeliveryPhase.Confirmed, row.phase)
+            val before = ops("submit")
+            controller.send(text)
+            assertEquals(before, ops("submit"))
+            assertEquals(AgentNotice.AlreadyAccepted, controller.state.value.notice)
+            controller.outbox.forget(row)
+        }
+    }
+
+    @Test fun aQueueCheckDoesNotPretendTheCliClaimedItAndTheOriginalReceiptCannotOverrideADrop() {
+        open()
+        replies["submit"] = { throw DshTransportException("lost") }
+        controller.send("queued")
+        val row = controller.outbox.pending(chat).single()
+        val id = row.id!!
+        val initial = """{"type":"input.delivery","clientMessageId":"$id","state":"accepted","result":{"accepted":true,"queued":true}}"""
+        replies["submission"] = { initial }
+        controller.deliveryAction(chat, id, false)
+        assertEquals(DeliveryPhase.Queued, row.phase)
+        pushes.tryEmit(events("""{"type":"pending.changed","items":[],"dropped":["$id"]}""", initial))
+        assertEquals(DeliveryPhase.Refused, row.phase)
+        assertTrue(controller.activity.locallyTracked(chat, id))
+        assertTrue(controller.outbox.has(row))
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun anInterruptedQueueWithNoFinalResultStaysUncertainUntilItsOwnProofArrives() {
+        open()
+        replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        controller.send("uncertain")
+        val row = controller.outbox.shown(chat).single()
+        val id = row.id!!
+        pushes.tryEmit(events("""{"type":"pending.changed","items":[],"discarded":["$id"]}""",
+            """{"type":"input.delivery","clientMessageId":"$id","state":"unknown"}"""))
+        assertEquals(DeliveryPhase.Unknown, row.phase)
+        replies["submission"] = { """{"type":"input.delivery","clientMessageId":"$id","state":"refused","result":{"accepted":false,"dropped":true}}""" }
+        controller.deliveryAction(chat, id, false)
+        assertEquals(DeliveryPhase.Refused, row.phase)
+        assertEquals("uncertain", row.input.text)
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun nativeFollowupsStayRecoverableEvenWithoutAnInitialPendingItemsEvent() {
+        for (backend in listOf("claude", "codex")) {
+            open(backend)
+            replies["submit"] = { """{"accepted":true}""" }
+            val key = "$backend/s1"
+            pushes.tryEmit(events("""{"type":"turn.start"}""", key = key))
+            controller.send("saved during work")
+            val row = controller.outbox.shown(chat).single()
+            val id = row.id!!
+            assertEquals(DeliveryPhase.Queued, row.phase)
+            val stale = """{"type":"input.delivery","clientMessageId":"$id","state":"accepted","result":{"accepted":true}}"""
+            pushes.tryEmit(events(stale, key = key))
+            assertEquals(DeliveryPhase.Queued, row.phase)
+            pushes.tryEmit(events("""{"type":"pending.changed","items":[],"dropped":["$id"]}""", stale, key = key))
+            assertEquals(DeliveryPhase.Refused, row.phase)
+            assertEquals("saved during work", row.input.text)
+            controller.send("next")
+            val second = controller.outbox.shown(chat).last()
+            pushes.tryEmit(events("""{"type":"pending.changed","items":[],"claimed":["${second.id}"]}""", key = key))
+            assertFalse(controller.outbox.has(second))
+        }
+    }
+
+    @Test fun lostWithdrawalIsReconciledWithOneReadAndNoSecondMutation() {
+        replies["open"] = { attachment("acp:agy").replace("\"capabilities\":{}", """ "capabilities":{"queues":true,"withdrawQueued":true}""") }
+        controller.startNew("acp:agy")
+        replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        controller.send("kept")
+        val row = controller.outbox.shown(chat).single()
+        replies["withdraw-input"] = { throw DshTransportException("lost") }
+        replies["submission"] = { """{"type":"input.delivery","clientMessageId":"${row.id}","state":"withdrawn","result":{"accepted":false,"dropped":true}}""" }
+        controller.deliveryAction(chat, row.id!!, true)
+        assertEquals(DeliveryPhase.Withdrawn, row.phase)
+        assertEquals(1, ops("withdraw-input"))
+        assertEquals(1, ops("submission"))
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun fullDraftStoreRejectsBeforeUploadOrSubmissionAndNeverEvictsAnEntry() {
+        open()
+        repeat(30) { assertTrue(controller.outbox.add(DeliveryRow(chat.storageKey, AgentInput("draft $it")))) }
+        controller.send("one more")
+        assertEquals(0, ops("submit"))
+        assertEquals(30, controller.outbox.shown(chat).size)
+        assertEquals(AgentNotice.HoldFull, controller.state.value.notice)
+    }
+
+    @Test fun restoringAnOlderPendingMessageAfterSendingANewerOneConsumesOnlyTheRestoredDraft() {
+        open()
+        replies["submit"] = { throw DshTransportException("lost") }
+        controller.send("early")
+        val row = controller.outbox.pending(chat).single()
+        row.linked = false
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.send("later")
+        assertEquals("later", chat.acceptedDraft?.text)
+        row.linked = true
+        replies["submission"] = { """{"type":"input.delivery","clientMessageId":"${row.id}","state":"accepted","result":{"accepted":true}}""" }
+        controller.deliveryAction(chat, row.id!!, false)
+        assertEquals(DeliveryPhase.Confirmed, row.phase)
+        assertTrue(controller.outbox.has(row))
+        controller.send("early")
+        assertEquals(2, ops("submit"))
+        assertEquals(AgentNotice.AlreadyAccepted, controller.state.value.notice)
+    }
+
     @Test fun aRefusedReattachStopsAtDisconnected() {
         open()
         replies["attach"] = { throw DshRemoteException("agent-backends/no-session", "gone") }
@@ -1313,6 +1495,7 @@ class AgentControllerTest {
         replies["submit"] = { """{"accepted":true}""" }
         controller.interruptAndSend(owner, "review", emptyList(), listOf(ChatFileDraft("a", "message.txt", byteArrayOf(1)))) { true }
         assertEquals(listOf("put-file", "cancel"), sent.map { it.first }.filter { it == "cancel" || it == "put-file" })
+        assertEquals("i", sent.single { it.first == "put-file" }.second["instanceId"]!!.jsonPrimitive.content)
         assertEquals("4", sent.last { it.first == "cancel" }.second["target"]!!.jsonObject["turnToken"].toString())
         assertTrue(chat.sending && chat.stopping)
         assertEquals(0, ops("submit"))
@@ -1320,6 +1503,7 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
         pushes.tryEmit(events("""{"type":"turn.end"}""", key = key))
         val submit = sent.single { it.first == "submit" }.second
+        assertEquals("i", submit["instanceId"]!!.jsonPrimitive.content)
         assertEquals("turn", submit["placement"]!!.jsonPrimitive.content)
         assertEquals("review\n\nAttached file: /work/message.txt", submit["input"]!!.jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals(1, chat.acceptedCount)

@@ -404,8 +404,9 @@ class AgentOperationsTest {
     @Test fun uploadsGoInChunksUnderOneId(): Unit = runBlocking {
         reply = { """{"upload":"u","path":"/w/.dsh-go/uploads/f"}""" }
         val size = 2 * 1024 * 1024 + 1
-        assertEquals("/w/.dsh-go/uploads/f", operations.putFile("k", "f", ByteArray(size)))
+        assertEquals("/w/.dsh-go/uploads/f", operations.putFile("k", "f", ByteArray(size), instanceId = "before-switch"))
         assertEquals(2, sent.size)
+        sent.forEach { assertEquals("before-switch", it.args.agentString("instanceId")) }
         assertNull(sent[0].args.agentString("upload"))
         assertEquals(true, sent[0].args.agentBoolean("more"))
         assertEquals("u", sent[1].args.agentString("upload"))

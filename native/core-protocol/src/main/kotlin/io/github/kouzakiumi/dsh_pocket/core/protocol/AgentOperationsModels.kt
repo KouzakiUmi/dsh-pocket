@@ -281,6 +281,7 @@ data class AgentSessionCapabilities(
     val accountQuota: Boolean = false,
     /** A declared model control may temporarily have zero options. Null or absent means unsupported. */
     val modelsDeclared: Boolean = models.isNotEmpty() || !model.isNullOrBlank(),
+    val withdrawQueued: Boolean = false,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {
@@ -313,6 +314,7 @@ data class AgentSessionCapabilities(
                 accountQuota = flag("accountQuota"),
                 login = map["auth"].agentObjectOrEmpty().agentBoolean("login") ?: false,
                 queues = flag("queues"),
+                withdrawQueued = flag("withdrawQueued"),
                 goals = flag("goals"),
                 subagents = flag("subagents"),
                 subagentHistory = flag("subagentHistory"),
@@ -339,7 +341,10 @@ data class AgentAttachment(
             if (session.key.isEmpty()) throw DshProtocolException("agent-backends: attachment without key")
             var capabilities = AgentSessionCapabilities.fromJson(map["capabilities"])
             if (map.agentBoolean("syntheticBypass") == true) capabilities = capabilities.copy(syntheticBypass = true)
-            return AgentAttachment(session, capabilities, map.agentObjects("events"))
+            // A compacted replay may no longer contain input.delivery. The Host keeps these
+            // receipts separately for the lifetime of this exact CLI instance.
+            return AgentAttachment(session, capabilities, map.agentObjects("events") +
+                map.agentObjects("submissions").filter { it.agentString("type") == "input.delivery" })
         }
     }
 }
@@ -348,7 +353,32 @@ data class AgentAttachment(
 data class AgentSessionPreview(val events: List<JsonObject>, val hasEarlier: Boolean)
 
 /** How a submission went. [dropped]: the backend is sure it never ran it. */
-data class AgentSubmitReceipt(val accepted: Boolean, val reason: String? = null, val dropped: Boolean = false)
+data class AgentSubmitReceipt(
+    val accepted: Boolean, val reason: String? = null, val dropped: Boolean = false, val queued: Boolean = false,
+)
+
+enum class AgentDelivery {
+    Queued, Accepted, Refused, Withdrawn, Unknown;
+
+    companion object {
+        /** Unknown, malformed and mismatched receipts cannot settle an editor. */
+        fun read(json: JsonElement?, id: String): AgentDelivery? {
+            val event = json.agentObject() ?: return null
+            if (event.agentString("type") != "input.delivery" || event.agentString("clientMessageId") != id) return null
+            if (event.agentString("state") == "unknown") return Unknown
+            val result = event["result"].agentObject() ?: return null
+            val accepted = result.agentBoolean("accepted") ?: return null
+            val dropped = result.agentBoolean("dropped")
+            return when (event.agentString("state")) {
+                "accepted" -> (if (result.agentBoolean("queued") == true) Queued else Accepted)
+                    .takeIf { accepted && dropped != true }
+                "refused" -> Refused.takeIf { !accepted }
+                "withdrawn" -> Withdrawn.takeIf { !accepted && dropped == true }
+                else -> null
+            }
+        }
+    }
+}
 
 data class AgentHostSettings(
     val idleMinutes: Int,
