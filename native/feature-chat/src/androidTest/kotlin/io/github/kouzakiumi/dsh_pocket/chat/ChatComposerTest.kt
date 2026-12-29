@@ -41,7 +41,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -270,7 +269,9 @@ class ChatComposerTest {
         field().performTextInput("a")
         field().performKeyInput { pressKey(Key.Enter) }
         assertEquals("a\n", text())
-        field().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        // Dispatch a single physical chord against committed text. The emulator's
+        // IME may otherwise claim the modifier between separate injected events.
+        press(AndroidKey.KEYCODE_ENTER, AndroidKey.META_CTRL_ON or AndroidKey.META_CTRL_LEFT_ON)
         assertEquals(listOf("send"), userEvents())
     }
 

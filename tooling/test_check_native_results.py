@@ -18,6 +18,8 @@ class NativeResultsTest(TestCase):
         self.assertEqual(sum(map(len, groups)), len(compose))
         self.assertEqual(groups[0] | groups[1] | groups[2], compose)
         self.assertTrue(all(groups))
+        self.assertIn("feature-agent", groups[2])
+        self.assertIn("AgentThemeTest", groups[2]["feature-agent"])
         self.assertTrue(smoke.keys().isdisjoint(compose))
         self.assertEqual(smoke | compose, results.SUITES["device"][1])
         self.assertEqual(set(results.suite_modules("device", "conversations")),

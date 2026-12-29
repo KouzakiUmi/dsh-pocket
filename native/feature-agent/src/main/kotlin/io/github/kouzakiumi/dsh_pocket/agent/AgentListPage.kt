@@ -58,7 +58,9 @@ private fun sessionClock(strings: L10n) = remember(strings) {
 internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
     val list = rememberLazyListState()
     val clock = sessionClock(strings)
-    val fresh = state.backends.isNotEmpty() || (!state.loading && !state.listFailed)
+    // A retained roster can still be browsed after refresh fails. It no longer
+    // proves which account a new CLI would use.
+    val fresh = !state.listFailed && (state.backends.isNotEmpty() || !state.loading)
     val showProviders = actions.onProviders != null
     val backends = remember(state.detection, state.backends, showProviders) {
         val counts = state.backends.groupingBy { it.id }.eachCount()
@@ -262,7 +264,7 @@ private fun BackendLine(backend: AgentBackendInfo, strings: L10n, actions: Agent
             ChatGlyph(0xe087, "$label · ${strings.commonSignIn}", 20, LocalContentColor.current)
         }
         if (usable && backend.resumable) IconButton({ if (visit.isActive) actions.onHistory(id) },
-            Modifier.testTag(AgentTags.history(id)), enabled = fresh) {
+            Modifier.testTag(AgentTags.history(id))) {
             ChatGlyph(0xe0ae, "$label · ${strings.agentBackendHistory}", 21, LocalContentColor.current)
         }
         if (usable) {

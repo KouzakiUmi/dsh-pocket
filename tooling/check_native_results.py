@@ -58,7 +58,7 @@ SUITES = {
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("DevicesPageTest", "SessionTimelineTest", "PluginControlsComposeTest", "MarketEngagementComposeTest", "VoiceCallPageTest", "VoiceScribeSettingsTest", "ShareScreenTest", "WebHomePageTest", "PullRequestPanelTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "PluginRemovalComposeTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "VoiceSpeechEditorTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest", "WallpaperSettingsTest"),
         "feature-shell": ("BotCardsTest", "HostActionCardTest", "AutomaticDiagnosticRowsTest", "BotDetailsPageTest", "SetupPagesTest", "SystemAccessPageTest", "NotificationSettingsTest", "AppearanceSettingsTest", "RemoteHostsTest", "PocketUpdateSheetTest", "AboutPageTest", "RelayWebPageTest", "ThemeStudioSheetTest",),
-        "feature-agent": ("ChildPromptScreenTest", "AgentCustomPageTest", "AgentScreenTest", "AgentActivityScreenTest", "AgentListPageTest"),
+        "feature-agent": ("ChildPromptScreenTest", "AgentCustomPageTest", "AgentScreenTest", "AgentActivityScreenTest", "AgentListPageTest", "AgentThemeTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
     }),
@@ -73,7 +73,9 @@ def suite_modules(suite, group=None):
         return {name: modules[name] for name in ("core-platform", "feature-chat", "feature-agent", "feature-settings", "feature-shell")}
     if suite == "device" and group in ("chat", "settings", "platform"):
         def runner(name):
-            if name in ("feature-chat", "feature-agent"):
+            # Agent adds several minutes to the longest shard. Run it with
+            # the smaller platform modules, once, on the same Android image.
+            if name == "feature-chat":
                 return "chat"
             if name in ("feature-settings", "feature-shell"):
                 return "settings"

@@ -354,7 +354,10 @@ class ChatTimelineTest {
                 it.config.contains(SemanticsActions.OnLongClick)
             }
         }
-        rule.onNodeWithTag("attachment-thumb-1").performScrollTo().performTouchInput { longClick() }
+        // Exercise the thumbnail action, independently of the row's own held
+        // gesture and the reader's initial scroll-to-bottom animation.
+        rule.onNodeWithTag("attachment-thumb-1").performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("attachment-action-share").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
         rule.onNodeWithTag("attachment-action-share").performClick()

@@ -390,7 +390,7 @@ fun ChatComposer(
         // in both paths (physical keyboard and forwarded/Compose key events).
         .onPreInterceptKeyBeforeSoftKeyboard { event ->
             val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-            val hardwareSend = keyStatus.hardwareEnterSends && !event.isAltPressed &&
+            val hardwareSend = (keyStatus.hardwareEnterSends || event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed &&
                 event.nativeKeyEvent.flags and AndroidKeyEvent.FLAG_SOFT_KEYBOARD == 0
             (fullscreen || sendMenu != null && event.key == Key.Escape ||
                 enter && (event.isShiftPressed || hardwareSend)) &&
