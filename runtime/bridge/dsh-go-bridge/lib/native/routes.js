@@ -8,10 +8,10 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { normalize as normalizeEffects, splitPending } from "./effects.js";
-import { ID, NEGOTIATED_PLACEMENTS, PKG, PROTOCOL, SEMVER } from "./limits.js";
+import { ID, NEGOTIATED_PLACEMENTS, PKG, PROTOCOL, SCOPE_KEYS, SEMVER } from "./limits.js";
 import { insidePackage, panelTitle } from "./manifest.js";
 import { acceptUpgrade } from "./ws.js";
-import { LOCALE, call, errorText, isPlainObject, normalizeScope, toJson, utf8Bytes, viewStats, withTimeout } from "./util.js";
+import { LOCALE, call, errorText, isPlainObject, matchesBackend, normalizeScope, toJson, utf8Bytes, viewStats, withTimeout } from "./util.js";
 
 export const STREAM_PATH = "/dsh-go/v1/stream";
 const BASE = "/dsh-go/v1/";
@@ -50,9 +50,9 @@ function parseCaps(sp) {
   const app = SEMVER.test(rawApp) ? rawApp : "0.0.0";
   const rawLocale = sp.get("locale") ?? "";
   const locale = rawLocale.length <= 35 && LOCALE.test(rawLocale) ? rawLocale : "";
-  const list = (name) => (sp.get(name) ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "" && s.length <= 64).slice(0, 64);
+  const list = (name, max = 64) => (sp.get(name) ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "" && s.length <= 64).slice(0, max);
   const surfaces = list("surfaces");
-  const components = list("components");
+  const components = list("components", 128);
   const features = featuresOf(list("features"));
   const placements = surfaces.filter((s) => NEGOTIATED_PLACEMENTS.includes(s));
   return {
@@ -87,7 +87,7 @@ function splitPackagePath(rest) {
 
 function scopeFromQuery(sp) {
   const raw = {};
-  for (const k of ["sessionId", "turnId", "messageId", "callId"]) if (sp.has(k)) raw[k] = sp.get(k);
+  for (const k of SCOPE_KEYS) if (sp.has(k)) raw[k] = sp.get(k);
   const scope = normalizeScope(raw);
   if (scope === undefined) fail(400, "bad-request", "invalid scope value");
   return scope;
@@ -193,7 +193,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (!ID.test(id)) fail(400, "bad-request", "path must be views/<pkg>/<panel id>");
     const scope = scopeFromQuery(url.searchParams);
     const rec = pluginOrFail(pkg, caps);
-    const item = rec.parsed.items.panels.find((p) => p.id === id);
+    const item = rec.parsed.items.panels.find((p) => p.id === id && matchesBackend(p.backends, scope.scope.backend));
     if (item === undefined) fail(404, "not-found", `${pkg} declares no panel ${id}`);
     const reg = core.registration(pkg, "panels", id);
     // Like invoke: a view or first data that finishes after a reload answers no-handler.
@@ -272,7 +272,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (body.v !== PROTOCOL) fail(400, Number.isInteger(body.v) ? "unsupported-version" : "bad-request", `v must be ${PROTOCOL}`);
     if (typeof body.pkg !== "string" || !PKG.test(body.pkg)) fail(400, "bad-request", "pkg is not a package name");
     if (typeof body.id !== "string" || !ID.test(body.id)) fail(400, "bad-request", "id is not an id");
-    const surfaceKey = SURFACE_KEYS[body.surface];
+    const surfaceKey = Object.hasOwn(SURFACE_KEYS, body.surface) ? SURFACE_KEYS[body.surface] : undefined;
     if (surfaceKey === undefined) fail(400, "bad-request", "surface must be composer.actions, composer.tools, message.actions, session.actions, composer.strip or panel");
     const isPanel = body.surface === "panel";
     if (body.action !== undefined && (!isPanel || typeof body.action !== "string" || body.action.length < 1 || body.action.length > 64)) fail(400, "bad-request", "action is a 1-64 character string, panel only");
@@ -293,7 +293,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (body.userGesture !== undefined && typeof body.userGesture !== "boolean") fail(400, "bad-request", "userGesture must be a boolean");
 
     const rec = pluginOrFail(body.pkg);
-    const item = rec.parsed.items[surfaceKey]?.find((x) => x.id === body.id);
+    const item = rec.parsed.items[surfaceKey]?.find((x) => x.id === body.id && matchesBackend(x.backends, scope.scope.backend));
     if (item === undefined) fail(404, "not-found", `${body.pkg} declares no ${body.surface} ${body.id}`);
     const capabilityConn = connById.get(body.stream);
     if (!(item.requires ?? []).every(x => capabilityConn?.features?.includes(x))) fail(409, "unsupported", "action requires negotiated capabilities");
@@ -301,7 +301,8 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     const panel = isPanel ? core.registration(body.pkg, "panels", body.id) : undefined;
     const handler = core.registration(body.pkg, "handlers", body.id);
     let kind = "panels", registration = panel;
-    let fn = isPanel && body.action !== undefined ? panel?.def.actions?.[body.action] : undefined;
+    const actions = panel?.def.actions;
+    let fn = actions && body.action !== undefined && Object.hasOwn(actions, body.action) ? actions[body.action] : undefined;
     if (fn == null) { kind = "handlers"; registration = handler; fn = handler?.def; }
     if (typeof fn !== "function") fail(409, "no-handler", `no handler for ${body.id}${body.action ? `/${body.action}` : ""}`);
     // Bind all results (not only file capabilities) to this exact registration.
@@ -360,7 +361,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     } finally {
       release();
     }
-    const panels = new Set(rec.parsed.items.panels.map((p) => p.id));
+    const panels = new Set(rec.parsed.items.panels.filter(p => matchesBackend(p.backends, scope.scope.backend)).map(p => p.id));
     if (!current()) { settleUsage(4); return rejectStale(); }
     if (deferred !== undefined) {
       return startPending(res, { settleUsage, pkg: body.pkg, id: body.id, streamId: body.stream, scope, panels, source: isPanel ? body.id : undefined, controller, deferred, current, filterPatches });
@@ -615,6 +616,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (state !== "ok") return end("not-native");
     const declared = rec.parsed.ids.get(msg.id);
     if (declared !== "panels" && declared !== "composer.strip" && declared !== "turn.note") return end("not-found");
+    if (!rec.parsed.items[declared].some(item => item.id === msg.id && matchesBackend(item.backends, scope.scope.backend))) return end("not-found");
     // A turn's note belongs to a conversation.
     if (declared === "turn.note" && scope.scope.sessionId === undefined) return end("not-found");
     const feed = core.feed(msg.pkg, msg.id, declared === "panels" ? "panel" : declared === "turn.note" ? "note" : "strip", scope, conn.locale);

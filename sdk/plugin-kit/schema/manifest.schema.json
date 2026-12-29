@@ -178,6 +178,9 @@
             "properties": {
               "id": {
                 "$ref": "#/$defs/id"
+              },
+              "backends": {
+                "$ref": "#/$defs/backends"
               }
             },
             "additionalProperties": false
@@ -283,6 +286,9 @@
               "files"
             ]
           }
+        },
+        "backends": {
+          "$ref": "#/$defs/backends"
         }
       }
     },
@@ -305,6 +311,9 @@
         "panel": {
           "$ref": "#/$defs/id",
           "description": "Own panel opened on tap."
+        },
+        "backends": {
+          "$ref": "#/$defs/backends"
         }
       }
     },
@@ -354,6 +363,9 @@
             "sheet"
           ],
           "description": "How the panel opens: a pushed page (default) or a sheet."
+        },
+        "backends": {
+          "$ref": "#/$defs/backends"
         }
       }
     },
@@ -406,6 +418,9 @@
         "panel": {
           "$ref": "#/$defs/id",
           "description": "Opens this plugin's panel. Write panel or effect, not both."
+        },
+        "backends": {
+          "$ref": "#/$defs/backends"
         }
       },
       "if": {
@@ -418,6 +433,17 @@
           "effect": false
         }
       }
+    },
+    "backends": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(\\*|[a-z0-9][a-z0-9_.:-]{0,63})$"
+      },
+      "description": "Optional backend filter (dsh, external, * or backend id); omitted means [\"dsh\"]."
     }
   }
 }

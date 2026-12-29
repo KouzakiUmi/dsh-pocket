@@ -1,6 +1,6 @@
 // Small pure helpers shared by the native-plugin modules. Node built-ins only.
 import { createHash } from "node:crypto";
-import { LIMITS, SCOPE_KEYS, SEMVER, TONES } from "./limits.js";
+import { BACKEND_ID, LIMITS, SCOPE_KEYS, SEMVER, TONES } from "./limits.js";
 
 export const isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
   && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -156,6 +156,16 @@ export function withoutNulls(v) {
 }
 
 const SCOPE_VALUE = /^[^\u0000-\u001f\u007f]{1,256}$/;
+const SCOPE_PATH_VALUE = /^[^\u0000-\u001f\u007f]{1,512}$/;
+const SCOPE_HUNK_VALUE = /^[^\u0000-\u001f\u007f]{1,64}$/;
+
+function validScopeValue(key, v) {
+  if (typeof v !== "string") return false;
+  if (key === "backend") return BACKEND_ID.test(v);
+  if (key === "hunk") return SCOPE_HUNK_VALUE.test(v);
+  if (key === "path" || key === "artifactId" || key === "cwd") return SCOPE_PATH_VALUE.test(v);
+  return SCOPE_VALUE.test(v);
+}
 
 /** Canonical scope: known keys with valid string values, sorted. Invalid values -> undefined. */
 export function normalizeScope(raw) {
@@ -165,13 +175,33 @@ export function normalizeScope(raw) {
   for (const k of SCOPE_KEYS) {
     const v = raw[k];
     if (v === undefined || v === null || v === "") continue;
-    if (typeof v !== "string" || !SCOPE_VALUE.test(v)) return undefined;
+    if (!validScopeValue(k, v)) return undefined;
     scope[k] = v;
   }
   return { scope, key: JSON.stringify(scope) };
 }
 
 export const scopeMatches = (scope, partial) => Object.entries(partial).every(([k, v]) => scope[k] === v);
+
+/** Omission means DSH. An invalid explicit filter must not turn into a DSH contribution. */
+export function parseBackends(raw, report) {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 16) {
+    report("backends must list 1 to 16 targets");
+    return undefined;
+  }
+  const out = [];
+  raw.forEach((entry, i) => {
+    if (typeof entry !== "string" || (entry !== "*" && !BACKEND_ID.test(entry))) {
+      report("backend target must be dsh, external, * or a backend id", i);
+    } else if (!out.includes(entry)) out.push(entry);
+  });
+  return out.length ? out : undefined;
+}
+
+/** Existing declarations target DSH sessions unless they opt into other backends. */
+export function matchesBackend(backends = ["dsh"], backend = "dsh") {
+  return backends.includes("*") || backends.includes(backend) || (backend !== "dsh" && backends.includes("external"));
+}
 
 /** Typed nodes (objects with a string `type`) and their nesting depth in a view tree. */
 export function viewStats(view) {

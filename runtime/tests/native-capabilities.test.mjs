@@ -18,6 +18,7 @@ import { normalize } from '../bridge/dsh-go-bridge/lib/native/effects.js';
 import { CapabilityRuntime } from '../bridge/dsh-go-bridge/lib/native/capability-runtime.js';
 import { microModel } from '../bridge/dsh-go-bridge/lib/native/capabilities.js';
 import { LIMITS } from '../bridge/dsh-go-bridge/lib/native/limits.js';
+import { normalizeScope } from '../bridge/dsh-go-bridge/lib/native/util.js';
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const manifest = { v: 1, capabilities: ['audio', 'voice', 'micro', 'overlay'], contributes: {
   'composer.actions': [{ id: 'go', label: 'Go' }], media: [{ id: 'clip' }], micro: [{ id: 'caption' }], overlays: [{ id: 'captionOverlay', channel: 'caption' }], panels: [{ id: 'panel', title: 'Panel', micro: 'caption' }] } };
@@ -33,7 +34,7 @@ async function fixture(t, declaration = manifest) {
   const connection = { requestRejection(req) { guardCalls++; if (req.headers.authorization !== 'Bearer test') return 401; if (req.headers.origin === 'https://evil.invalid') return 403; } };
   const ctx = { logger: { warn() {} }, get: n => n === 'loader' ? { entries: () => entries } : n === 'connection' ? connection : services[n],
     provide(n, s) { services[n] = s; }, effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
-    on(n, fn) { hooks.set(n, fn); }, inject(deps, fn) { fn(ctx); },
+    on(n, fn) { hooks.set(n, fn); }, inject(deps, fn) { if (deps.every(name => ctx[name] ?? ctx.get(name))) fn(ctx); },
     webServer: { tapIndex() { return () => {}; }, register(r) { routes.push(r); return () => {}; }, registerUpgrade(r) { upgrades.push(r); return () => {}; } } };
   apply(ctx, { persist: false, guardRoutes: false });
   const responses = []; let holdMedia = false, mediaRouteGate;
@@ -99,6 +100,125 @@ async function fixture(t, declaration = manifest) {
     },
     holdNextMediaResponse: () => { holdMedia = true; }, guardCalls: () => guardCalls };
 }
+
+test('backend filters survive discovery and missing capability declarations cannot enable an action', async t => {
+  const f = await fixture(t, { v: 1, contributes: {
+    panels: [
+      { id: 'quota', title: 'Quota', placement: ['chat.panel', 'session.tab', 'features'] },
+      { id: 'agent', title: 'Agent', backends: ['codex', 'acp:agy', 'codex'] },
+      { id: 'bad', title: 'Bad', backends: ['INVALID ID'] },
+    ],
+    'composer.actions': [{ id: 'go', label: 'Go', backends: ['*'], requires: ['host-root'] }],
+    'composer.tools': [{ id: 'tool', label: 'Tool', backends: ['external'] }],
+    'message.actions': [{ id: 'msg', label: 'Message', backends: ['claude'] }],
+    'session.actions': [{ id: 'session', label: 'Session', backends: ['*'] }],
+    'composer.strip': [{ id: 'strip', text: 'Cost', backends: ['external'] }],
+    'turn.note': [{ id: 'note', backends: ['acp:agy'] }],
+  } });
+  f.service.panel('quota', { view: { type: 'text', text: 'Quota' }, data(_scope, emit) { emit({ total: 0 }); } });
+  f.service.on('go', () => assert.fail('undeclared requirement must not dispatch'));
+  const response = await f.request('contributions?surfaces=panels,plugin,chat.panel,session.tab&features=host-root');
+  const [plugin] = (await response.json()).plugins;
+  const items = plugin.contributes;
+  assert.deepEqual(items.panels[0], { id: 'quota', title: 'Quota', placement: ['chat.panel', 'session.tab', 'features'], live: true, ready: true });
+  assert.deepEqual(items.panels[1].backends, ['codex', 'acp:agy']);
+  assert.equal(items.panels.length, 2);
+  assert.ok(plugin.issues.some(issue => issue.path.endsWith('/backends/0') && issue.code === 'invalid-field'));
+  for (const [key, target] of Object.entries({ 'composer.actions': '*', 'composer.tools': 'external', 'message.actions': 'claude',
+    'session.actions': '*', 'composer.strip': 'external', 'turn.note': 'acp:agy' })) {
+    assert.deepEqual(items[key][0].backends, [target]);
+  }
+  assert.equal(items['composer.actions'][0].ready, false);
+  const w = await f.ws(['host-root', 'canvas', 'hooks', 'audio']);
+  assert.deepEqual(w.welcome.features, ['audio']);
+  assert.equal((await f.invoke(w)).status, 409);
+});
+
+test('panel view, data, action and refresh share a canonical scope across HTTP and the stream', async t => {
+  const f = await fixture(t, { v: 1, contributes: {
+    panels: [{ id: 'quota', title: 'Quota', placement: ['chat.panel', 'session.tab'], backends: ['*'] }],
+  } });
+  const calls = [], feeds = [], actions = [];
+  f.service.panel('quota', {
+    view(scope, caps) {
+      calls.push({ scope, caps });
+      return { type: 'text', text: 'Quota' };
+    },
+    data(scope, emit) { feeds.push(scope); emit({ summary: scope.backend ?? 'dsh' }); },
+    actions: { channel(scope, { value }) { actions.push({ scope, value }); return { patch: { summary: value.provider } }; } },
+  });
+  const scope = { sessionId: 'same', turnId: 'turn', messageId: 'm1', callId: 'call', backend: 'acp:agy',
+    cwd: '/workspace', path: '/workspace/a b', hunk: '2', artifactId: 'artifact' };
+  const components = Array.from({ length: 90 }, (_, i) => 'component' + i);
+  const params = new URLSearchParams({ ...scope, extra: 'discard', components: components.join(','),
+    surfaces: 'panels,chat.panel,session.tab', features: 'audio,host-root' });
+  const current = await (await f.request('views/voice-test/quota?' + params)).json();
+  assert.deepEqual(calls[0].scope, scope);
+  assert.deepEqual(calls[0].caps.components, components);
+  assert.deepEqual(calls[0].caps.features, ['audio']);
+  assert.deepEqual(feeds, [scope]);
+  assert.equal(current.data.summary, scope.backend);
+  const w = await f.ws();
+  const subscribe = (sub, s, rev) => w.send({ t: 'sub', sub, pkg: 'voice-test', id: 'quota', scope: s, rev });
+  subscribe('agent', scope, current.rev);
+  assert.equal((await w.next(m => m.sub === 'agent')).t, 'sync');
+  subscribe('native', { sessionId: 'same' });
+  assert.equal((await w.next(m => m.sub === 'native')).data.summary, 'dsh');
+  assert.equal(feeds.length, 2);
+  const value = { provider: 'selected' };
+  const reply = await f.request('invoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ v: 1, pkg: 'voice-test', surface: 'panel', id: 'quota', action: 'channel', scope, value }) });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(actions, [{ scope, value }]);
+  const patch = await w.next(m => m.t === 'patch');
+  assert.equal(patch.sub, 'agent');
+  assert.equal(patch.base, current.rev);
+  assert.deepEqual(patch.merge, { summary: 'selected' });
+  f.service.refresh('quota', { backend: 'acp:agy' });
+  w.send({ t: 'ping', at: 1 });
+  await w.next(m => m.t === 'pong');
+  assert.deepEqual(w.messages.filter(m => m.t === 'stale').map(m => m.sub), ['agent']);
+  assert.equal(w.messages.some(m => m.sub === 'native'), false);
+});
+
+test('undeclared external sessions cannot open, subscribe to or invoke a DSH-only contribution', async t => {
+  const f = await fixture(t, { v: 1, contributes: {
+    panels: [{ id: 'quota', title: 'Quota' }, { id: 'other', title: 'Other', backends: ['external'] }],
+    'composer.actions': [{ id: 'go', label: 'Go', backends: ['codex'] }],
+  } });
+  let calls = 0;
+  f.service.panel('quota', { view() { calls++; return { type: 'text', text: 'only dsh' }; },
+    data(_scope, emit) { calls++; emit({}); }, actions: { copy() { calls++; } } });
+  f.service.panel('other', { view: { type: 'text', text: 'external' } });
+  f.service.on('go', () => ({ open: 'panel:quota' }));
+  const scope = { backend: 'claude', sessionId: 'same' };
+  assert.equal((await f.request('views/voice-test/quota?backend=claude')).status, 404);
+  assert.equal((await f.request('views/voice-test/other?backend=dsh')).status, 404);
+  assert.equal((await f.request('views/voice-test/other?backend=acp%3Aagy')).status, 200);
+  assert.equal((await f.request('views/voice-test/quota?backend=bad%20id')).status, 400);
+  const w = await f.ws();
+  w.send({ t: 'sub', sub: 'bad', pkg: 'voice-test', id: 'quota', scope });
+  assert.deepEqual(await w.next(m => m.sub === 'bad'), { t: 'end', sub: 'bad', reason: 'not-found' });
+  const reply = await f.request('invoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ v: 1, pkg: 'voice-test', surface: 'panel', id: 'quota', action: 'copy', scope }) });
+  assert.equal(reply.status, 404);
+  assert.equal(calls, 0);
+  assert.equal((await f.invoke(w, scope)).status, 404);
+  const codex = await f.invoke(w, { backend: 'codex' });
+  assert.equal(codex.status, 200);
+  assert.deepEqual(codex.effects, [], 'an action cannot target a panel excluded for the current backend');
+});
+
+test('extended scope fields reject malformed or overlong values', () => {
+  for (const [key, limit] of Object.entries({ sessionId: 256, path: 512, cwd: 512, artifactId: 512, hunk: 64, backend: 64 })) {
+    const value = 'a'.repeat(limit);
+    assert.equal(normalizeScope({ [key]: value }).scope[key], value);
+    assert.equal(normalizeScope({ [key]: value + 'a' }), undefined);
+    assert.equal(normalizeScope({ [key]: 'a\u0000b' }), undefined);
+  }
+  assert.equal(normalizeScope({ backend: '*' }), undefined);
+  assert.equal(normalizeScope({ backend: 'BAD' }), undefined);
+});
 
 test('old manifest/effect semantics and 4Hz budget remain unchanged', () => {
   const parsed = parseManifest({ name: 'old', dshGo: { v: 1, contributes: {} } }, '.');

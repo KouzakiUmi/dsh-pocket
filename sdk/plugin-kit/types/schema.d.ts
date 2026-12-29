@@ -526,6 +526,7 @@ export interface ManifestAction {
   /** Static effect(s) executed by the app without invoke. */
   effect?: InvokeStaticEffect | InvokeStaticEffect[]
   requires?: Array<"audio" | "voice" | "micro" | "overlay" | "files">
+  backends?: ManifestBackends
 }
 
 export interface ManifestStrip {
@@ -535,6 +536,7 @@ export interface ManifestStrip {
   text?: ManifestText
   /** Own panel opened on tap. */
   panel?: ManifestId
+  backends?: ManifestBackends
 }
 
 export interface ManifestPanel {
@@ -548,6 +550,7 @@ export interface ManifestPanel {
   micro?: ManifestId
   /** How the panel opens: a pushed page (default) or a sheet. */
   presentation?: "page" | "sheet"
+  backends?: ManifestBackends
 }
 
 export interface ManifestTool {
@@ -560,7 +563,11 @@ export interface ManifestTool {
   requires?: Array<"audio" | "voice" | "micro" | "overlay" | "files">
   /** Opens this plugin's panel. Write panel or effect, not both. */
   panel?: ManifestId
+  backends?: ManifestBackends
 }
+
+/** Optional backend filter (dsh, external, * or backend id); omitted means ["dsh"]. */
+export type ManifestBackends = string[]
 
 /** dsh-go native plugin manifest (package.json "dshGo"), protocol v1 */
 export interface Manifest {
@@ -591,6 +598,7 @@ export interface Manifest {
     "session.actions"?: ManifestAction[]
     "turn.note"?: {
       id: ManifestId
+      backends?: ManifestBackends
     }[]
   }
   capabilities?: Array<"audio" | "voice" | "micro" | "overlay" | "files">
@@ -609,6 +617,11 @@ export interface InvokeScope {
   turnId?: InvokeScopeValue
   messageId?: InvokeScopeValue
   callId?: InvokeScopeValue
+  path?: InvokeScopePathValue
+  artifactId?: InvokeScopePathValue
+  hunk?: InvokeScopeHunkValue
+  cwd?: InvokeScopePathValue
+  backend?: InvokeBackendId
 }
 
 export interface InvokeRequest {
@@ -798,6 +811,12 @@ export interface InvokeFileCompletionResponse {
   issues?: ContributionsIssue[]
 }
 
+export type InvokeScopePathValue = string
+
+export type InvokeScopeHunkValue = string
+
+export type InvokeBackendId = string
+
 /** POST /dsh-go/v1/invoke, protocol v1 */
 export type InvokeRequestRoot = InvokeRequest
 
@@ -837,6 +856,7 @@ export interface ContributionsPlugin {
     "turn.note"?: {
       id: ContributionsId
       ready: boolean
+      backends?: ManifestBackends
     }[]
   }
   issues: ContributionsIssue[]
@@ -851,6 +871,7 @@ export interface ContributionsAction {
   effect?: InvokeStaticEffect[]
   ready: boolean
   requires?: Array<"audio" | "voice" | "micro" | "overlay" | "files">
+  backends?: ManifestBackends
 }
 
 export interface ContributionsStrip {
@@ -863,6 +884,7 @@ export interface ContributionsStrip {
   /** strip(id) registered: subscribe on the stream */
   live?: boolean
   ready: boolean
+  backends?: ManifestBackends
 }
 
 export interface ContributionsPanel {
@@ -874,6 +896,7 @@ export interface ContributionsPanel {
   live: boolean
   micro?: ManifestId
   presentation?: "page" | "sheet"
+  backends?: ManifestBackends
 }
 
 export interface ContributionsIssue {

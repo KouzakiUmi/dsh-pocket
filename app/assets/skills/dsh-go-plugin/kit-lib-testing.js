@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path'
 import { normalize as normalizeEffects, splitPending } from './bridge/effects.js'
 import { ICON, ID, LIMITS, PROTOCOL, TONES } from './bridge/limits.js'
 import { parseManifest, renderPlugin } from './bridge/manifest.js'
-import { chars, cleanLine, isPlainObject, sanitizeNotes, toJson, truncateChars, viewStats, withoutNulls } from './bridge/util.js'
+import { chars, cleanLine, isPlainObject, matchesBackend, normalizeScope, sanitizeNotes, toJson, truncateChars, viewStats, withoutNulls } from './bridge/util.js'
 
 const CONTEXT_FOR = { 'composer.actions': ['draft', 'clipboard'], 'composer.tools': ['draft', 'clipboard'], 'message.actions': ['message'] }
 const SURFACE_OF = { 'composer.actions': 'composer.actions', 'message.actions': 'message.actions', 'composer.strip': 'composer.strip', panel: 'panels', 'composer.tools': 'composer.tools', 'session.actions': 'session.actions' }
@@ -229,6 +229,12 @@ export function createTestHost(options = {}) {
   }
 
   const surfaceItem = (surface, id) => parsed.items[SURFACE_OF[surface]]?.find((x) => x.id === id)
+  function scopeFor(item, raw) {
+    const scope = normalizeScope(raw)?.scope
+    if (!scope) throw new HostError(400, 'bad-request', 'invalid scope')
+    if (item && !matchesBackend(item.backends, scope.backend)) throw new HostError(404, 'not-found', 'contribution unavailable for this backend')
+    return scope
+  }
 
   function findSurface(id) {
     for (const surface of ['composer.actions', 'message.actions', 'composer.strip', 'composer.tools', 'session.actions']) if (surfaceItem(surface, id)) return surface
@@ -329,13 +335,15 @@ export function createTestHost(options = {}) {
       if (surface === undefined) throw new HostError(404, 'not-found', `${parsed.pkg} declares no contribution ${id}`)
       const item = surfaceItem(surface, id)
       if (item === undefined) throw new HostError(404, 'not-found', `${parsed.pkg} declares no ${surface} ${id}`)
+      const scope = scopeFor(item, request.scope)
       if (!(item.requires ?? []).every(x => caps.features?.includes(x))) throw new HostError(409, 'unsupported', 'action requires capabilities')
       if (item.effect !== undefined) throw new HostError(409, 'no-handler', `${id} has a static effect; the app runs it without invoke`)
       let fn
-      if (surface === 'panel' && request.action !== undefined) fn = regs.panels.get(id)?.actions?.[request.action]
+      const actions = surface === 'panel' && regs.panels.get(id)?.actions
+      if (actions && request.action !== undefined && Object.hasOwn(actions, request.action)) fn = actions[request.action]
       fn ??= regs.handlers.get(id)
       if (typeof fn !== 'function') throw new HostError(409, 'no-handler', `no handler for ${id}${request.action ? `/${request.action}` : ''}`)
-      const arg = { ...(request.scope ?? {}) }
+      const arg = { ...scope }
       for (const k of (CONTEXT_FOR[surface] ?? []).filter((k) => parsed.wants.includes(k))) {
         if (typeof request.context?.[k] === 'string') arg[k] = request.context[k]
       }
@@ -350,7 +358,7 @@ export function createTestHost(options = {}) {
         if (error instanceof HostError) throw error
         throw Object.assign(new HostError(500, 'plugin-error', `handler failed: ${error?.message ?? error}`), { cause: error })
       }
-      const panels = new Set(parsed.items.panels.map((p) => p.id))
+      const panels = new Set(parsed.items.panels.filter(p => matchesBackend(p.backends, scope.backend)).map(p => p.id))
       const source = surface === 'panel' ? id : undefined
       const deferred = splitPending(result)
       if (deferred !== undefined) return startPending(id, deferred, panels, source)
@@ -392,6 +400,7 @@ export function createTestHost(options = {}) {
     async view(id, scope = {}, capsOverride = {}) {
       const item = parsed.items.panels.find((p) => p.id === id)
       if (item === undefined) throw new HostError(404, 'not-found', `${parsed.pkg} declares no panel ${id}`)
+      scope = scopeFor(item, scope)
       const reg = regs.panels.get(id)
       let view
       if (reg !== undefined) {
@@ -415,6 +424,7 @@ export function createTestHost(options = {}) {
     subscribe(id, scope = {}) {
       // As the bridge does: the manifest says what this id is, whatever else is registered under it.
       const kind = parsed.ids.get(id)
+      scope = scopeFor(parsed.items[kind]?.find(item => item.id === id), scope)
       const reg = { 'composer.strip': regs.strips, 'turn.note': regs.notes, panels: regs.panels }[kind]?.get(id)
       const dataFn = reg?.data
       let stopped = false
