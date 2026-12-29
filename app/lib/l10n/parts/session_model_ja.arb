@@ -4,6 +4,7 @@
   "sessionModelDormant": "このメンバーに実行中のセッションはありません。作業が始まるとモデルの確認と変更ができます。",
   "sessionModelUnknown": "現在のモデルは未確認です",
   "sessionModelMismatch": "切り替えを確認できません。更新して現在のモデルを確認してください。",
+  "sessionModelAccepted": "ホストが選択を受け付けました。現在のモデルは未確認です。",
   "sessionModelUnavailable": "モデルを取得できません。接続とホストの対応状況を確認してください。",
   "sessionModelScope": "変更はこのセッションのみです。生成中の返信には以前のモデルが使われる場合があります。",
   "agentEffortUnconfirmed": "思考レベルの切り替えを確認できません。更新して現在のレベルを確認してください。"

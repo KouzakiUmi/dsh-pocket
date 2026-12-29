@@ -34,8 +34,10 @@ class ChatModelCatalog(
         if (!result.value.loading) refresh()
     }
 
-    fun accepts(snapshot: Snapshot) = !retired && snapshot === result.value &&
-        !snapshot.loading && snapshot.catalog != null && current()
+    internal fun ownsLogin(): Boolean = !retired && current()
+
+    fun accepts(snapshot: Snapshot) = snapshot === result.value &&
+        !snapshot.loading && snapshot.catalog != null && ownsLogin()
 
     /** A new session's first ready joins the login read. Later ready events mean reconnect. */
     fun hostChanged(revision: Long) {

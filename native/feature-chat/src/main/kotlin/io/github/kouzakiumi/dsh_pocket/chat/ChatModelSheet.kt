@@ -125,6 +125,7 @@ fun ChatModelSheet(
         ChatModelSheetController(actions.modelGateway(), scope, catalogs, initialSelection)
     }
     val state by controller.state.collectAsState()
+    val displayedRetry = state.pendingRetry
     val currentOnSelected by rememberUpdatedState(onSelected)
     val dismissal = rememberPickerDismissal(controller, onDismiss)
 
@@ -171,7 +172,7 @@ fun ChatModelSheet(
                 }
             },
             onRetrySelect = {
-                controller.retrySelection { confirmed ->
+                controller.retrySelection(displayedRetry) { confirmed ->
                     currentOnSelected(confirmed)
                     if (!controller.state.value.defaultSaveFailed) dismissal.close()
                 }
@@ -308,6 +309,7 @@ internal fun ChatModelSheetContent(
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
     val busy = state.selecting != null || readOnly
+    val confirmation = state.pendingRetry as? ChatModelStep.Confirm
     val interrupt by rememberUpdatedState(interruptClose)
 
     Column(
@@ -334,15 +336,35 @@ internal fun ChatModelSheetContent(
         }
 
         if (state.actionError != null) {
-            val errorText = state.actionError.ifBlank { strings.stateChatModelSwitchFailed }
+            val message = when {
+                confirmation == null -> state.actionError.ifBlank { strings.stateChatModelSwitchFailed }
+                !confirmation.acknowledged -> strings.sessionModelMismatch
+                else -> {
+                    val applied = confirmation.selection
+                    val group = (state.phase as? ChatModelPhase.Ready)?.catalog?.groups?.firstOrNull { it.id == applied.provider }
+                    val model = group?.models?.firstOrNull { isSameModel(applied, it) }
+                    val effort = model?.efforts?.firstOrNull { it.id == applied.reasoningEffort }
+                    val receipt = listOfNotNull(
+                        group?.name ?: applied.provider,
+                        model?.name?.let(::shortModelName) ?: applied.model,
+                        effort?.let { resolveEffortLabel(it, strings) } ?: applied.reasoningEffort,
+                    ).joinToString(" · ")
+                    "${strings.sessionModelAccepted}\n$receipt"
+                }
+            }
             ModelBanner(
-                message = errorText,
-                containerColor = colors.errorContainer,
-                contentColor = colors.onErrorContainer,
-                iconTint = colors.error,
-                actionLabel = if (state.pendingRetry != null) strings.commonRetry else null,
+                message = message,
+                maxLines = if (confirmation != null) 5 else 3,
+                containerColor = if (confirmation != null) dshColors.warningContainer else colors.errorContainer,
+                contentColor = if (confirmation != null) dshColors.onWarningContainer else colors.onErrorContainer,
+                iconTint = if (confirmation != null) dshColors.warning else colors.error,
+                actionLabel = when (state.pendingRetry) {
+                    is ChatModelStep.Confirm -> strings.pluginsRefresh
+                    is ChatModelStep.Write -> strings.commonRetry
+                    null -> null
+                },
                 actionTag = ChatModelSheetTags.ActionRetry,
-                actionEnabled = !busy,
+                actionEnabled = !busy && state.phase !is ChatModelPhase.Loading,
                 onAction = onRetrySelect,
                 closeContentDescription = strings.commonClose,
                 onClose = onDismissActionError,
@@ -396,7 +418,8 @@ internal fun ChatModelSheetContent(
                 if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 val projectionFailed = phase.projection == ChatModelPhase.Projection.Failed
                 val providerFailed = phase.catalog.failures.isNotEmpty()
-                if (providerFailed || projectionFailed) {
+                val offerProjectionRefresh = projectionFailed && confirmation == null
+                if (providerFailed || offerProjectionRefresh) {
                     // The host error may contain a private endpoint or an upstream response.
                     val names = phase.catalog.failures.joinToString(limit = 2, truncated = "…") {
                         it.name.ifBlank { it.provider }
@@ -404,7 +427,7 @@ internal fun ChatModelSheetContent(
                     ModelBanner(
                         message = listOfNotNull(
                             "${strings.engineProviderReadFailed} · $names".takeIf { providerFailed },
-                            strings.sessionModelUnknown.takeIf { projectionFailed },
+                            strings.sessionModelUnknown.takeIf { offerProjectionRefresh },
                         ).joinToString("\n"),
                         containerColor = dshColors.warningContainer,
                         contentColor = dshColors.onWarningContainer,
@@ -437,7 +460,8 @@ internal fun ChatModelSheetContent(
                     // A Bot with no model must still be able to save the host default explicitly.
                     current = phase.currentSelection ?: phase.catalog.defaultSelection.takeIf { useCatalogDefault && !projectionFailed },
                     // A provisional highlight must not make tapping the actual target a no-op.
-                    canReselect = phase.currentSelection != null || phase.projection == ChatModelPhase.Projection.Read,
+                    canReselect = confirmation == null &&
+                        (phase.currentSelection != null || phase.projection == ChatModelPhase.Projection.Read),
                     selecting = state.selecting,
                     query = state.query,
                     strings = strings,
@@ -461,6 +485,7 @@ private fun ModelBanner(
     contentColor: Color,
     iconTint: Color,
     modifier: Modifier = Modifier,
+    maxLines: Int = 3,
     actionLabel: String? = null,
     actionTag: String? = null,
     actionEnabled: Boolean = true,
@@ -490,7 +515,7 @@ private fun ModelBanner(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
                 color = contentColor,
-                maxLines = 3,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )

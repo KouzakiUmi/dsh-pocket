@@ -335,7 +335,7 @@ class ChatModelSheetLogicTest {
             yield()
             assertEquals(1, gateway.setCalls.size)
             assertEquals("Unavailable", controller.state.value.actionError)
-            assertEquals(target, controller.state.value.pendingRetry)
+            assertEquals(target, (controller.state.value.pendingRetry as ChatModelStep.Write).selection)
             assertTrue(confirmed.isEmpty())
 
             // Explicit retry hits readback mismatch: still does not confirm.
@@ -344,15 +344,16 @@ class ChatModelSheetLogicTest {
             yield()
             assertEquals(2, gateway.setCalls.size)
             assertNotNull(controller.state.value.actionError)
-            assertEquals(target, controller.state.value.pendingRetry)
+            assertEquals(target, (controller.state.value.pendingRetry as ChatModelStep.Confirm).selection)
             assertTrue(confirmed.isEmpty())
             assertEquals(other, (controller.state.value.phase as ChatModelPhase.Ready).currentSelection)
 
-            // Explicit retry with matching readback confirms cleanly.
+            // After an acknowledgement even an explicit mismatch can only be refreshed.
             mismatchReadback = false
             controller.retrySelection { confirmed.add(it) }
             yield()
-            assertEquals(3, gateway.setCalls.size)
+            assertEquals(2, gateway.setCalls.size)
+            assertEquals(3, gateway.readCalls)
             assertEquals(listOf(target), confirmed)
             assertNull(controller.state.value.actionError)
             assertNull(controller.state.value.pendingRetry)
@@ -394,11 +395,208 @@ class ChatModelSheetLogicTest {
             writeGate.complete(ModelSelectionResult(selected = target))
             yield()
             assertTrue(confirmed.isEmpty())
-            assertEquals("Readback down", controller.state.value.actionError)
-            assertEquals(target, controller.state.value.pendingRetry)
+            assertEquals("", controller.state.value.actionError)
+            val pending = controller.state.value.pendingRetry as ChatModelStep.Confirm
+            assertEquals(target, pending.selection)
+            assertFalse(pending.acknowledged)
+            controller.retrySelection { confirmed.add(it) }
+            controller.retrySelection { error("double refresh") }
+            yield()
+            assertEquals(3, gateway.readCalls)
+            assertEquals(listOf(target), gateway.setCalls)
+            // A successful response from a legacy host may omit the projection.
+            failReadback = false
+            controller.retrySelection { confirmed.add(it) }
+            yield()
+            assertEquals(listOf(target), confirmed)
+            assertEquals(listOf(target), gateway.setCalls)
         } finally {
             supervisor.cancel()
         }
+    }
+
+    @Test(timeout = 10_000)
+    fun slowConfirmationKeepsTheReceiptAndItsLateResultCannotUndoANewChoice() = runBlocking {
+        val requested = ModelSelection(flash.provider, flash.id, "high")
+        val normalized = requested.copy(reasoningEffort = "medium")
+        val other = ModelSelection(pro.provider, pro.id)
+        val late = CompletableDeferred<ModelSelection>()
+        val gateway = FakeGateway(
+            onListModels = { sampleCatalog },
+            onReadSelection = { other },
+            onSetModel = { _, _, _ ->
+                ModelSelectionResult(normalized, ModelDefaultSave(ModelDefaultSaveStatus.FAILED))
+            },
+        )
+        val controller = ChatModelSheetController(gateway, this, confirmationTimeoutMillis = 40L)
+        val confirmed = mutableListOf<ModelSelection>()
+        try {
+            controller.load()
+            controller.state.first { it.phase is ChatModelPhase.Ready }
+            gateway.onReadSelection = { withContext(NonCancellable) { late.await() } }
+            controller.select(requested) { confirmed.add(it) }
+            val waiting = controller.state.first { it.pendingRetry is ChatModelStep.Confirm }
+            assertEquals(normalized, waiting.pendingRetry?.selection)
+            assertTrue((waiting.pendingRetry as ChatModelStep.Confirm).acknowledged)
+            assertTrue(waiting.defaultSaveFailed)
+            assertNull(waiting.selecting)
+            assertNull((waiting.phase as ChatModelPhase.Ready).currentSelection)
+            assertTrue(confirmed.isEmpty())
+
+            gateway.onReadSelection = { normalized }
+            controller.retrySelection { confirmed.add(it) }
+            controller.state.first { it.selecting == null }
+            assertEquals(listOf(requested), gateway.setCalls)
+            assertEquals(listOf(normalized), confirmed)
+            assertTrue(controller.state.value.defaultSaveFailed)
+            gateway.onSetModel = { _, _, _ -> ModelSelectionResult(other, ModelDefaultSave(ModelDefaultSaveStatus.SAVED)) }
+            gateway.onReadSelection = { other }
+            controller.select(other) { confirmed.add(it) }
+            controller.state.first { it.selecting == null }
+            late.complete(normalized)
+            yield()
+            assertEquals(listOf(requested, other), gateway.setCalls)
+            assertEquals(listOf(normalized, other), confirmed)
+            assertEquals(other, (controller.state.value.phase as ChatModelPhase.Ready).currentSelection)
+            assertFalse(controller.state.value.defaultSaveFailed)
+        } finally {
+            late.complete(normalized)
+            controller.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun anOldRefreshCannotWriteAfterAnExplicitChoiceDismissalOrFailedReload() = runBlocking {
+        val first = ModelSelection(flash.provider, flash.id, "high")
+        val next = ModelSelection(pro.provider, pro.id)
+        val gateway = FakeGateway(
+            onListModels = { sampleCatalog },
+            onReadSelection = { next },
+            onSetModel = { _, _, _ -> ModelSelectionResult(first) },
+        )
+        val controller = ChatModelSheetController(gateway, this)
+        controller.load()
+        controller.state.first { it.phase is ChatModelPhase.Ready }
+        controller.select(first) { error("mismatch") }
+        val refresh = controller.state.first { it.pendingRetry is ChatModelStep.Confirm }.pendingRetry
+        gateway.onSetModel = { _, _, _ -> error("write refused") }
+        controller.select(next) { error("refused") }
+        val writeRetry = controller.state.first { it.pendingRetry is ChatModelStep.Write }.pendingRetry
+        controller.retrySelection(refresh) { error("stale refresh") }
+        yield()
+        assertEquals(listOf(first, next), gateway.setCalls)
+        controller.dismissActionError()
+        controller.retrySelection(writeRetry) { error("dismissed") }
+        yield()
+        assertEquals(listOf(first, next), gateway.setCalls)
+        controller.select(first) { error("refused") }
+        controller.state.first { it.pendingRetry is ChatModelStep.Write }
+        gateway.onListModels = { error("catalog failed") }
+        controller.load()
+        val failed = controller.state.first { it.phase is ChatModelPhase.Error }
+        assertNull(failed.pendingRetry)
+        controller.retrySelection { error("catalog unavailable") }
+        yield()
+        assertEquals(listOf(first, next, first), gateway.setCalls)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun confirmationCanRecoverEvenWhenRefreshingTheCatalogFails() = runBlocking {
+        val selected = ModelSelection(pro.provider, pro.id)
+        val gateway = FakeGateway(
+            onListModels = { sampleCatalog },
+            onReadSelection = { sampleCatalog.defaultSelection },
+            onSetModel = { _, _, _ -> ModelSelectionResult(selected, ModelDefaultSave(ModelDefaultSaveStatus.SAVED)) },
+        )
+        val controller = ChatModelSheetController(gateway, this)
+        controller.load()
+        controller.state.first { it.phase is ChatModelPhase.Ready }
+        controller.select(selected) { error("mismatch") }
+        controller.state.first { it.pendingRetry is ChatModelStep.Confirm }
+        gateway.onListModels = { error("offline") }
+        controller.load()
+        val failed = controller.state.first { it.phase is ChatModelPhase.Error }
+        assertTrue((failed.pendingRetry as ChatModelStep.Confirm).acknowledged)
+        gateway.onReadSelection = { selected }
+        val confirmed = CompletableDeferred<ModelSelection>()
+        controller.retrySelection { confirmed.complete(it) }
+        assertEquals(selected, confirmed.await())
+        assertEquals(2, gateway.listCalls)
+        assertEquals(3, gateway.readCalls)
+        assertEquals(listOf(selected), gateway.setCalls)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun defaultSaveRefreshRetainsJustTheReadAndLoginRetirementDropsLateReplies() = runBlocking {
+        val selected = ModelSelection(flash.provider, flash.id, "high")
+        var current = true
+        var lists = 0
+        val catalogs = ChatModelCatalog(this, { current }) { lists++; sampleCatalog }
+        val gateway = FakeGateway(
+            onReadSelection = { null },
+            onSetModel = { _, _, _ ->
+                // The default save can emit settings/document-updated before the RPC replies.
+                catalogs.hostChanged(2)
+                ModelSelectionResult(selected)
+            },
+        )
+        val controller = ChatModelSheetController(gateway, this, catalogs)
+        val late = CompletableDeferred<ModelSelection>()
+        val confirmed = mutableListOf<ModelSelection>()
+        try {
+            controller.load()
+            controller.state.first { it.phase is ChatModelPhase.Ready }
+            gateway.onReadSelection = { error("private projection detail") }
+            controller.select(selected) { confirmed.add(it) }
+            controller.state.first { it.pendingRetry is ChatModelStep.Confirm }
+            catalogs.state.first { !it.loading }
+            yield()
+            assertEquals(2, lists)
+            assertEquals(selected, controller.state.value.pendingRetry?.selection)
+            gateway.onReadSelection = { late.await() }
+            controller.retrySelection { confirmed.add(it) }
+            yield()
+            assertEquals(3, gateway.readCalls)
+            current = false
+            late.complete(selected)
+            controller.state.first { it.selecting == null }
+            controller.retrySelection { error("expired") }
+            controller.select(selected) { error("expired") }
+            yield()
+            assertTrue(confirmed.isEmpty())
+            assertNull(controller.state.value.pendingRetry)
+            assertEquals(3, gateway.readCalls)
+            assertEquals(listOf(selected), gateway.setCalls)
+        } finally {
+            late.complete(selected)
+            controller.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun dismissingDuringConfirmationDropsLateRepliesWithoutRetry() = runBlocking {
+        val selected = ModelSelection(pro.provider, pro.id)
+        val late = CompletableDeferred<ModelSelection>()
+        val gateway = FakeGateway(
+            onListModels = { sampleCatalog },
+            onSetModel = { _, _, _ -> ModelSelectionResult(selected) },
+        )
+        val controller = ChatModelSheetController(gateway, this)
+        controller.load()
+        controller.state.first { it.phase is ChatModelPhase.Ready }
+        gateway.onReadSelection = { withContext(NonCancellable) { late.await() } }
+        val confirmed = mutableListOf<ModelSelection>()
+        controller.select(selected) { confirmed.add(it) }
+        yield()
+        controller.cancel()
+        late.complete(selected)
+        yield()
+        assertTrue(confirmed.isEmpty())
+        assertNull(controller.state.value.pendingRetry)
+        assertEquals(listOf(selected), gateway.setCalls)
+        assertEquals(2, gateway.readCalls)
     }
 
     @Test(timeout = 30_000)

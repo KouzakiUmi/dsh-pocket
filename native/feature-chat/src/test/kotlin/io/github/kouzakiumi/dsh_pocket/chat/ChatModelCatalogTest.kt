@@ -118,9 +118,9 @@ class ChatModelCatalogTest {
         sheet.load()
         sheet.state.first { it.phase is ChatModelPhase.Ready }
         sheet.select(before) { fail() }
-        sheet.state.first { it.pendingRetry == before }
+        sheet.state.first { (it.pendingRetry as? ChatModelStep.Write)?.selection == before }
         sheet.retrySelection { fail() }
-        sheet.state.first { it.pendingRetry == before }
+        sheet.state.first { (it.pendingRetry as? ChatModelStep.Write)?.selection == before }
         assertEquals(2, session.writes)
         data = level("custom")
         catalogs.hostChanged(2)
@@ -133,7 +133,7 @@ class ChatModelCatalogTest {
         yield()
         assertEquals(2, session.writes)
         sheet.select(after) { fail() }
-        sheet.state.first { it.pendingRetry == after }
+        sheet.state.first { (it.pendingRetry as? ChatModelStep.Write)?.selection == after }
         assertEquals(3, session.writes)
         // Same IDs and levels, different account generation. The user must choose again.
         catalogs.hostChanged(3)
