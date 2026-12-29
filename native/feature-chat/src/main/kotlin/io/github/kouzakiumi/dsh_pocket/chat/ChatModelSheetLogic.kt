@@ -18,12 +18,14 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Narrow RPC seam over [SessionActions.directory] so sheet logic is JVM-testable. */
@@ -65,7 +67,10 @@ sealed interface ChatModelPhase {
     data class Ready(
         val catalog: ModelCatalog,
         val currentSelection: ModelSelection?,
+        val projection: Projection = Projection.Read,
     ) : ChatModelPhase
+
+    enum class Projection { Pending, Read, Failed }
 }
 
 /** Pure UI state for [ChatModelSheet]. */
@@ -192,6 +197,7 @@ internal class ChatModelSheetController(
     private val gateway: ChatModelGateway,
     private val scope: CoroutineScope,
     private val shared: ChatModelCatalog? = null,
+    private val initialSelection: ModelSelection? = null,
 ) {
     private val _state = MutableStateFlow(ChatModelSheetState())
     val state: StateFlow<ChatModelSheetState> = _state.asStateFlow()
@@ -200,6 +206,7 @@ internal class ChatModelSheetController(
     private var loadGeneration = 0
     private var selectGeneration = 0
     private var loadJob: Job? = null
+    private var projectionJob: Job? = null
     private var selectJob: Job? = null
     private var shown: ChatModelCatalog.Snapshot? = null
 
@@ -209,6 +216,7 @@ internal class ChatModelSheetController(
     private suspend fun observeCatalog(catalogs: ChatModelCatalog) {
         catalogs.state.collectLatest { snapshot ->
             if (cancelled) return@collectLatest
+            projectionJob?.cancel()
             // A retry belongs to the exact catalog in which the user picked the route.
             // New credentials can reuse both the old model ID and its effort names.
             if (_state.value.pendingRetry != null) _state.update { it.copy(pendingRetry = null) }
@@ -219,24 +227,48 @@ internal class ChatModelSheetController(
                     _state.update { it.copy(phase = ChatModelPhase.Loading) }
                 }
                 catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(null)) }
-                else -> {
-                    // Refresh only the shared rows. A slow projection must not undo a selection
-                    // confirmed while a model-settings event was being processed.
-                    val selection = if (previous != null) previous.currentSelection else currentSelection()
-                    if (cancelled || !catalogs.accepts(snapshot)) return@collectLatest
-                    shown = snapshot
-                    _state.update { it.copy(phase = ChatModelPhase.Ready(catalog, selection)) }
-                }
+                else -> if (catalogs.accepts(snapshot)) showCatalog(catalog, previous, snapshot)
             }
         }
     }
 
-    private suspend fun currentSelection() = try {
-        gateway.readModelSelection()
-    } catch (cancel: CancellationException) {
-        throw cancel
-    } catch (_: Exception) {
-        null
+    private fun showCatalog(
+        catalog: ModelCatalog,
+        previous: ChatModelPhase.Ready? = null,
+        snapshot: ChatModelCatalog.Snapshot? = null,
+    ) {
+        shown = snapshot
+        val needsRead = catalog.groups.isNotEmpty() && _state.value.selecting == null &&
+            (previous == null || previous.catalog.groups.isEmpty() || previous.projection != ChatModelPhase.Projection.Read)
+        val phase = ChatModelPhase.Ready(
+            catalog, if (previous == null) initialSelection else previous.currentSelection,
+            if (needsRead) ChatModelPhase.Projection.Pending else ChatModelPhase.Projection.Read,
+        )
+        _state.update { it.copy(phase = phase) }
+        if (!needsRead) return
+
+        // session/projections only highlights the current model. A slow session must not
+        // hide a valid catalog or undo an explicit choice made while the read was pending.
+        val generation = selectGeneration
+        projectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val resolved = try {
+                // Older hosts may omit nextModel. Keep the session hint if we have one.
+                ChatModelPhase.Ready(catalog, gateway.readModelSelection() ?: phase.currentSelection)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                phase.copy(projection = ChatModelPhase.Projection.Failed)
+            }
+            if (!isActive || cancelled || generation != selectGeneration || !accepts(snapshot)) return@launch
+            _state.update { it.copy(phase = resolved) }
+        }
+    }
+
+    fun retryProjection() {
+        val phase = _state.value.phase as? ChatModelPhase.Ready ?: return
+        if (cancelled || !accepts(shown) || _state.value.selecting != null ||
+            phase.projection != ChatModelPhase.Projection.Failed) return
+        showCatalog(phase.catalog, phase, shown)
     }
 
     fun load() {
@@ -245,10 +277,11 @@ internal class ChatModelSheetController(
             if (loadJob == null) {
                 shared.start()
                 loadJob = scope.launch { observeCatalog(shared) }
-            } else shared.refresh()
+            } else shared.retry()
             return
         }
-        loadJob?.cancel()
+        if (loadJob?.isActive == true) return
+        projectionJob?.cancel()
         val gen = ++loadGeneration
         _state.update {
             it.copy(
@@ -261,11 +294,7 @@ internal class ChatModelSheetController(
             try {
                 val catalog = gateway.listModels()
                 if (cancelled || gen != loadGeneration) return@launch
-                val current = currentSelection()
-                if (cancelled || gen != loadGeneration) return@launch
-                _state.update {
-                    it.copy(phase = ChatModelPhase.Ready(catalog, current))
-                }
+                showCatalog(catalog)
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
@@ -292,6 +321,7 @@ internal class ChatModelSheetController(
             ?.models?.firstOrNull { it.id == selection.model } ?: return
         if (selection.reasoningEffort != null && model.efforts.none { it.id == selection.reasoningEffort }) return
         val gen = ++selectGeneration
+        projectionJob?.cancel()
         _state.update {
             it.copy(
                 selecting = selection,
@@ -326,7 +356,7 @@ internal class ChatModelSheetController(
                         _state.update { current ->
                             val ready = current.phase as? ChatModelPhase.Ready
                             current.copy(
-                                phase = ready?.copy(currentSelection = outcome.selection) ?: current.phase,
+                                phase = ready?.let { ChatModelPhase.Ready(it.catalog, outcome.selection) } ?: current.phase,
                                 selecting = null,
                                 actionError = null,
                                 pendingRetry = null,
@@ -341,7 +371,7 @@ internal class ChatModelSheetController(
                         _state.update { current ->
                             val ready = current.phase as? ChatModelPhase.Ready
                             current.copy(
-                                phase = ready?.copy(currentSelection = outcome.actual) ?: current.phase,
+                                phase = ready?.let { ChatModelPhase.Ready(it.catalog, outcome.actual) } ?: current.phase,
                                 selecting = null,
                                 actionError = "",
                                 pendingRetry = selection.takeIf { accepts(snapshot) },
@@ -381,8 +411,10 @@ internal class ChatModelSheetController(
         loadGeneration += 1
         selectGeneration += 1
         loadJob?.cancel()
+        projectionJob?.cancel()
         selectJob?.cancel()
         loadJob = null
+        projectionJob = null
         selectJob = null
     }
 }

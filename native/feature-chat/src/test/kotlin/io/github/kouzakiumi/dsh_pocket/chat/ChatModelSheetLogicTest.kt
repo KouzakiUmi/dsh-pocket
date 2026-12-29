@@ -16,9 +16,12 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,6 +96,77 @@ class ChatModelSheetLogicTest {
         ): ModelSelectionResult {
             setCalls.add(ModelSelection(provider, model, reasoningEffort))
             return onSetModel(provider, model, reasoningEffort)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun failedProjectionKeepsTheSessionHintAndRetriesOnlyThatRead() = runBlocking {
+        val hint = ModelSelection(pro.provider, pro.id)
+        val updated = ModelSelection(flash.provider, flash.id, "high")
+        val gate = CompletableDeferred<ModelSelection>()
+        val gateway = FakeGateway(
+            onListModels = { sampleCatalog.copy(failures = emptyList()) },
+            onReadSelection = { error("sensitive diagnostic") },
+        )
+        val controller = ChatModelSheetController(gateway, this, initialSelection = hint)
+        try {
+            controller.load()
+            val failed = controller.state.first {
+                (it.phase as? ChatModelPhase.Ready)?.projection == ChatModelPhase.Projection.Failed
+            }
+            assertEquals(hint, (failed.phase as ChatModelPhase.Ready).currentSelection)
+            assertNull(failed.actionError)
+            gateway.onReadSelection = { gate.await() }
+            controller.retryProjection()
+            controller.retryProjection()
+            assertEquals(hint, (controller.state.value.phase as ChatModelPhase.Ready).currentSelection)
+            gate.complete(updated)
+            controller.state.first { (it.phase as? ChatModelPhase.Ready)?.currentSelection == updated }
+            assertEquals(1, gateway.listCalls)
+            assertEquals(2, gateway.readCalls)
+            assertTrue(gateway.setCalls.isEmpty())
+        } finally {
+            controller.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun stalledProjectionDoesNotHideRowsOrUndoAConfirmedSelection() = runBlocking {
+        for (shared in listOf(false, true)) {
+            val gate = CompletableDeferred<ModelSelection?>()
+            val target = ModelSelection(pro.provider, pro.id)
+            var initial = true
+            val gateway = FakeGateway(
+                onListModels = { sampleCatalog },
+                onReadSelection = {
+                    if (initial) {
+                        initial = false
+                        withContext(NonCancellable) { gate.await() }
+                    } else target
+                },
+                onSetModel = { _, _, _ -> ModelSelectionResult(target) },
+            )
+            val catalogs = if (shared) ChatModelCatalog(this, read = gateway::listModels) else null
+            val controller = ChatModelSheetController(gateway, this, catalogs)
+            try {
+                controller.load()
+                val ready = controller.state.first { it.phase is ChatModelPhase.Ready }.phase as ChatModelPhase.Ready
+                assertEquals(sampleCatalog, ready.catalog)
+                assertNull(ready.currentSelection)
+                assertEquals(1, gateway.readCalls)
+                val confirmed = CompletableDeferred<ModelSelection>()
+                controller.select(target) { confirmed.complete(it) }
+                assertEquals(target, confirmed.await())
+                gate.complete(sampleCatalog.defaultSelection)
+                yield()
+                assertEquals(target, (controller.state.value.phase as ChatModelPhase.Ready).currentSelection)
+                assertEquals(1, gateway.listCalls)
+                assertEquals(2, gateway.readCalls)
+                assertEquals(listOf(target), gateway.setCalls)
+            } finally {
+                gate.complete(null)
+                controller.cancel()
+            }
         }
     }
 
