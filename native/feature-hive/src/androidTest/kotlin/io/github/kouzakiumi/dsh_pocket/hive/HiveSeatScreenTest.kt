@@ -141,6 +141,14 @@ class HiveSeatScreenTest {
 
     private fun node(tag: String) = rule.onNodeWithTag(tag)
     private fun click(tag: String) { node(tag).performScrollTo().performClick() }
+    // The IME resizes this sheet while the seat and starter chips move. Activate
+    // the displayed chip itself and verify each transition before using its dependent row.
+    private fun toggleSetup(tag: String, selected: Boolean) {
+        val chip = node(tag).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        if (selected) chip.assertIsNotSelected() else chip.assertIsSelected()
+        chip.performSemanticsAction(SemanticsActions.OnClick)
+        if (selected) chip.assertIsSelected() else chip.assertIsNotSelected()
+    }
     private fun sheet(tag: String): SemanticsNodeInteraction {
         node("hive-member-sheet").performScrollToNode(hasTestTag(tag))
         return node(tag)
@@ -288,14 +296,14 @@ class HiveSeatScreenTest {
         node("hive-work-text").performTextInput("review")
         node("hive-work-title").assertDoesNotExist()
         node("hive-pick-dsh").assertIsSelected()
-        node("hive-pick-codex").assertIsSelected()
-        click("hive-pick-codex")
-        click("hive-pick-codex")
-        click("hive-first-codex")
-        click("hive-first-dsh")
-        click("hive-work-each")
+        toggleSetup("hive-pick-codex", false)
+        node("hive-first-codex").assertDoesNotExist()
+        toggleSetup("hive-pick-codex", true)
+        toggleSetup("hive-first-codex", true)
+        toggleSetup("hive-first-dsh", false)
+        toggleSetup("hive-work-each", true)
         node("hive-first-dsh").assertDoesNotExist()
-        click("hive-work-split")
+        toggleSetup("hive-work-split", true)
         click("hive-pick-mode-codex")
         click("hive-mode-full-access")
         node("hive-risk-cancel").performClick()
@@ -325,8 +333,8 @@ class HiveSeatScreenTest {
         show(enter = false)
         node("hive-create-room").performClick()
         node("hive-work-text").performTextInput("independent")
-        click("hive-work-each")
-        click("hive-pick-dsh")
+        toggleSetup("hive-work-each", true)
+        toggleSetup("hive-pick-dsh", false)
         node("hive-work-each").assertIsSelected()
         node("hive-first-codex").assertDoesNotExist()
         click("hive-work-submit")
