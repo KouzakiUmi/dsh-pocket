@@ -4,18 +4,20 @@ import java.security.MessageDigest
 import java.util.Base64
 
 // Indexed by the exact frontend module in runtime/locks/dsh-*/package-lock.json.
-// 0.4.0-rc.1 and 0.3.0-rc.1 through rc.4 ship pinned entries that also need the
+// 0.4.0-rc.1 through rc.2 and 0.3.0-rc.1 through rc.4 have entries that need the
 // same-origin upload hook. Older builds can be encountered over SSH. Do not
 // modify other scripts, inline code or plugin bundles.
-private const val client04 = "assets/index-BhM5BQUM.js"
+private const val client04rc2 = "assets/index-B4LutSwI.js"
+private const val client04rc1 = "assets/index-BhM5BQUM.js"
 private const val client03 = "assets/index-DhwETCdw.js"
 private val webEntries = mapOf(
-    client04 to "KFUgUULFOLLsW6fEGufIKHF/SbtPL8DDSUnS1Cc2u1Q=",
+    client04rc2 to "h6NLSE3mrXLUG+eqTSc2INFJgG8TQUmr7mAa2Rpa7Sk=",
+    client04rc1 to "KFUgUULFOLLsW6fEGufIKHF/SbtPL8DDSUnS1Cc2u1Q=",
     client03 to "+l58PeHOIds3zJWriCFOEhJ93T8aJd7ImMH6gaWN9QQ=",
     "assets/index-BgUyXZcc.js" to "x+mCFmD34PBSTMfLGjdaUXHuu+aOFnuA0pC9LqORKG0=",
     "assets/index-BXV-oxvX.js" to "Dz/GuFfk+L1NaWGc4QECQM2qpEOr8IJlMqJO+PbjLvA=",
 )
-private val uploadEntries = setOf(client04, client03)
+private val uploadEntries = setOf(client04rc2, client04rc1, client03)
 
 internal class WebBootModule(val path: String, val bytes: ByteArray)
 

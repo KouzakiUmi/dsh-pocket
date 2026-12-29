@@ -31,18 +31,24 @@ class ChatVersionPager(val index: Int, val count: Int, val select: (Int) -> Unit
 
 data class RegenerableReply(val replySeq: Int, val prompt: UserChatItem)
 
+/** A user-stopped partial answer can have a durable turn end. The reader rules
+ * out crash-interrupted turns before publishing branchable sequence numbers. */
+internal fun AssistantChatItem.canBranch(branchable: Set<Int>?): Boolean =
+    if (branchable == null) settledReply
+    else !streaming && !screenLine && seq?.let { it in branchable } == true
+
 /** Only the last settled human exchange is reproducible. Files cannot be fetched back as prompt bytes. */
 fun regenerableReply(
-    items: List<ChatItem>, branchable: Set<Int>, running: Boolean, queued: Boolean,
+    items: List<ChatItem>, regenerable: Set<Int>, running: Boolean, queued: Boolean,
 ): RegenerableReply? {
-    if (running || queued || branchable.isEmpty()) return null
+    if (running || queued || regenerable.isEmpty()) return null
     var reply: Int? = null
     for (at in items.indices.reversed()) {
         val item = items[at]
         if (reply == null) {
             if (item is NoticeChatItem || item is AssistantChatItem && item.screenLine) continue
             if (item !is AssistantChatItem || !item.settledReply || item.text.isBlank()) return null
-            reply = item.seq?.takeIf { it in branchable } ?: return null
+            reply = item.seq?.takeIf { it in regenerable } ?: return null
         } else if (item is UserChatItem) {
             if (item.sourceKind != "user" || item.files.isNotEmpty() ||
                 item.requestId?.startsWith("peer-") == true || parsePeerDelivery(item.requestId, item.text) != null ||

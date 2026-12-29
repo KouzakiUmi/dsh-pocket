@@ -19,6 +19,16 @@ class ChatReplyActionsTest {
     private val reply = AssistantChatItem("a2", "answer", "", seq = 2)
     private val aside = AssistantChatItem("s3", "aside", "", seq = 3, screenLine = true)
 
+    @Test fun onlyTheReaderCanAuthorizeABranchForAStoppedPartialReply() {
+        val partial = AssistantChatItem("a2", "partial", "", seq = 2, interrupted = true)
+        assertTrue(partial.canBranch(setOf(2)))
+        assertFalse(partial.canBranch(emptySet()))
+        assertFalse(partial.canBranch(null))
+        assertFalse(aside.canBranch(setOf(3)))
+        assertFalse(AssistantChatItem("live", "draft", "", seq = 2, streaming = true).canBranch(setOf(2)))
+        assertNull(regenerableReply(listOf(prompt, partial), setOf(2), false, false))
+    }
+
     @Test fun peerMessagesAreNeverReplayedAsHumanPrompts() {
         val end = NoticeChatItem(4, "error", "raw", LlmFailure("raw", "TRANSPORT"))
         for (id in listOf("peer-7", "disk")) {

@@ -535,8 +535,31 @@ class SessionCommandsTest {
         }
     }
 
+    @Test fun rc2BranchIncludesTheWholeTurnAndNeverRetargetsARejectedFork(): Unit = runBlocking {
+        fun tail(seq: Int, type: String) = logEvent(seq, type, JSONObject().put("turn", 1).put("step", 2))
+        val events = listOf(
+            replyEvent(1, "text"), replyEvent(2, "", toolCall = true),
+            tail(3, "tool/call"), tail(4, "tool/result"), tail(5, "llm/retry"),
+        )
+        val rpc = FakeRpc { _, _ -> throw DshRemoteException("session/forbidden", "denied") }
+        val commands = SessionCommands("src", rpc)
+        assertNull(commands.forkAfterReply(events, 1))
+        assertNull(commands.forkAfterReply(events + turnEndEvent(6, "interrupted"), 1))
+        assertNull(commands.forkAfterReply(events + turnEndEvent(6, "completed"), 2))
+        assertNull(commands.forkAfterReply(events + replyEvent(6, "later") + turnEndEvent(7, "completed"), 1))
+        assertTrue(rpc.calls.isEmpty())
+
+        val closed = events + turnEndEvent(6, "error")
+        assertEquals(6, SessionCommands.forkPointAfterReply(closed, 1))
+        assertTrue(runCatching { commands.forkAfterReply(closed, 1) }.exceptionOrNull() is DshRemoteException)
+        assertEquals(listOf("session/fork"), rpc.endpoints)
+        assertEquals(buildJsonObject {
+            putJsonObject("request") { put("sessionId", "src"); put("atSeq", 6) }
+        }, rpc.calls.single().args)
+    }
+
     @Test
-    fun forkPointsAndEditResendHelpersMatchDartSemantics() = runBlocking {
+    fun forkPointsRequireContiguousEventsAndKeepThePromptEditBoundary() = runBlocking {
         val events = twoTurns()
         assertEquals(13, SessionCommands.forkPointAfterReply(events, 11))
         assertNull(SessionCommands.forkPointAfterReply(events.filter { it.seq != 12 }, 11))
@@ -553,12 +576,12 @@ class SessionCommandsTest {
                 1,
             ),
         )
-        assertNull(
-            SessionCommands.forkPointAfterReply(
-                listOf(replyEvent(1, "text"), turnEndEvent(2, "error")),
-                1,
-            ),
-        )
+        assertEquals(2, SessionCommands.forkPointAfterReply(
+            listOf(replyEvent(1, "text"), turnEndEvent(2, "error")), 1,
+        ))
+        assertNull(SessionCommands.forkPointAfterReply(
+            listOf(replyEvent(1, "text"), turnEndEvent(2, "interrupted")), 1,
+        ))
         assertEquals("修复登录 (1)", SessionCommands.bumpedForkTitle("修复登录"))
         assertEquals("修复登录 (2)", SessionCommands.bumpedForkTitle("修复登录 (1)"))
         assertEquals("修复登录（10）", SessionCommands.bumpedForkTitle("修复登录（9）"))

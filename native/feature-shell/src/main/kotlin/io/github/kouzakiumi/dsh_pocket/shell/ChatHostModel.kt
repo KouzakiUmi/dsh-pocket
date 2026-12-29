@@ -1802,7 +1802,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 frame.inbox.isNotEmpty() || frame.items.lastOrNull { it is AssistantChatItem || it is UserChatItem } !== reply) return false
             if (agents == null) return true
             if (agents.isEmpty() || agents != secondLookAgents("dsh", knownAgents)) return false
-            val last = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.branchable.orEmpty(),
+            val last = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.regenerable.orEmpty(),
                 frame.running, frame.inbox.isNotEmpty()) ?: return false
             return last.replySeq == reply.seq
         }
@@ -1992,7 +1992,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         fun eligible(): Boolean {
             if (!current(chat, actions) || chat.stopping || actions.pending.value.isNotEmpty()) return false
             val frame = chat.session.state.value
-            val candidate = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.branchable.orEmpty(),
+            val candidate = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.regenerable.orEmpty(),
                 frame.running, frame.inbox.isNotEmpty()) ?: return false
             return candidate.replySeq == reply.replySeq && candidate.prompt.seq == prompt.seq &&
                 candidate.prompt.messageId == prompt.messageId && candidate.prompt.text == prompt.text &&

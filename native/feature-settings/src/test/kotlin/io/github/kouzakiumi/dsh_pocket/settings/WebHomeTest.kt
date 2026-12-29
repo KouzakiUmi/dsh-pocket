@@ -102,7 +102,11 @@ class WebHomeTest {
 
     @Test fun bootReaderUsesOnlyPinnedRelativeEntriesAndRejectsReplacements() {
         fun html(src: String) = """<script type="module" crossorigin src="$src"></script>"""
-        for (path in listOf("assets/index-BhM5BQUM.js", "assets/index-DhwETCdw.js")) {
+        val entries = listOf("assets/index-B4LutSwI.js", "assets/index-BhM5BQUM.js", "assets/index-DhwETCdw.js")
+        assertNull(webBootModule(entries.take(2).joinToString("") { html("./$it") }) {
+            error("Ambiguous frontend versions requested a signed read")
+        })
+        for (path in entries) {
             for (src in listOf(
                 "https://elsewhere.invalid/$path", "/$path", "./$path?x", "./$path#x", "./../$path",
                 "./assets/index-unknown.js",

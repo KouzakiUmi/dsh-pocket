@@ -301,8 +301,7 @@ private fun AssistantMessage(
 ) {
     var menu by remember(item.text, item.streaming) { mutableStateOf(false) }
     val actions = LocalChatReplyActions.current
-    val fork = onFork?.takeIf { item.settledReply && showActions &&
-        (actions == null || item.seq in actions.branchable) }?.let { fork -> { fork(item) } }
+    val fork = onFork?.takeIf { showActions && item.canBranch(actions?.branchable) }?.let { fork -> { fork(item) } }
     val regenerate = actions?.takeIf { showActions && it.regenerateSeq != null && it.regenerateSeq == item.seq }
     val hasText = item.text.isNotBlank()
     val answerKey = slice?.owner ?: itemKey
