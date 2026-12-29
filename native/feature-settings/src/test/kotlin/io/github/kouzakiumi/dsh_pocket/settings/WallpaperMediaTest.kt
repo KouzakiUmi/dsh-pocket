@@ -1,5 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
+import io.github.kouzakiumi.dsh_pocket.core.design.DshColors
+import io.github.kouzakiumi.dsh_pocket.core.design.DshPalette
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
+import io.github.kouzakiumi.dsh_pocket.core.design.applyThemePackColors
+import io.github.kouzakiumi.dsh_pocket.core.design.applyThemePackScheme
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -75,7 +83,41 @@ class WallpaperMediaTest {
         assertEquals(0.54f, wallpaperVeilAlpha(dark = true, tone = 0f, guard = true, livePlay = false), 0.001f)
         assertEquals(0.0f, wallpaperVeilAlpha(dark = false, tone = 0f, guard = true, livePlay = true), 0.001f)
         assertEquals(0.25f, wallpaperVeilAlpha(dark = true, tone = 0.25f, guard = true, livePlay = true), 0.001f)
+        assertEquals(0.80f, wallpaperVeilAlpha(dark = true, tone = 1f, guard = true, livePlay = true), 0.001f)
+        assertEquals(1f, wallpaperVeilAlpha(dark = true, tone = 1f, guard = false, livePlay = false), 0.001f)
         assertEquals(0.30f, wallpaperVeilAlpha(dark = false, tone = 0.30f, guard = false, livePlay = false), 0.001f)
+    }
+
+    @Test fun protectedWallpaperKeepsImageDetailEvenWhenTheTargetIsUnreachable() {
+        for (dark in listOf(false, true)) {
+            val impossible = if (dark) 0.0 else 1.0
+            val veil = if (dark) 0xff10171b.toInt() else 0xffeeeeee.toInt()
+            val grid = wallpaperVeilAlphaGrid(
+                intArrayOf(0xffaaaaaa.toInt(), 0xff121212.toInt()), 2, 1, 1, dark, impossible, impossible,
+                0, 0, veil, veil, user = 0.2, lift = if (dark) 1.0 else 0.0,
+            )
+            assertTrue(grid.all { it in .2f..0.8f })
+            assertEquals(.8f, wallpaperVeilAlpha(dark, 1f, guard = true, livePlay = false), .001f)
+        }
+    }
+
+    @Test fun guardedBodyAndCaptionsMeetTheBackdropBoundInEveryBuiltinTheme() {
+        for (pack in ThemePack.BUILT_INS) for (dark in listOf(false, true)) {
+            val accent = DshAccent.fromThemePack(pack)
+            val base = if (dark) DshPalette.darkScheme(accent) else DshPalette.lightScheme(accent)
+            val scheme = applyThemePackScheme(base, pack, dark)
+            val colors = applyThemePackColors(DshColors.forAccent(dark, accent), pack, dark)
+            val bound = wallpaperTextBound(scheme.onSurfaceVariant.luminance().toDouble(), dark)
+            val highContrast = if (dark) Color.White else Color.Black
+            assertEquals(highContrast, wallpaperInk(highContrast, dark, bound))
+            assertEquals(highContrast, wallpaperInk(highContrast.copy(alpha = 0f), dark, bound))
+            for (color in listOf(scheme.onSurface, scheme.onSurfaceVariant, colors.textTertiary, Color.Gray)) {
+                val ink = wallpaperInk(color, dark, bound)
+                val ratio = (ink.luminance().toDouble() + .05) / (bound + .05)
+                val contrast = if (dark) ratio else 1 / ratio
+                assertTrue("${pack.id} dark=$dark ink=$ink contrast=$contrast", contrast >= 4.59)
+            }
+        }
     }
 
     @Test fun spatialVeilProtectsDarkTextOnBrightWallpaperMoreThanDarkWallpaper() {

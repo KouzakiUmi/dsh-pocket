@@ -6,7 +6,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.view.TextureView
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -27,8 +32,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -46,7 +54,11 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSurfaces
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshColors
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshSurfaces
+import io.github.kouzakiumi.dsh_pocket.core.design.Oklch
+import io.github.kouzakiumi.dsh_pocket.core.design.relativeLuminanceArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onStart
@@ -75,26 +87,48 @@ fun WallpaperBackdrop(
                 if (media === item) media = if (item.video && item.play) item.copy(play = false) else null
             })
         }
-        val baseSurfaces = DshThemeTokens.surfaces
-        val dark = DshThemeTokens.isDark
-        val pack = DshThemeTokens.style.pack
-        val preserveCardFill = pack?.let { if (dark) it.palette.dark.cardFill else it.palette.light.cardFill } != null
-        val effectiveSurfaces = if (activeMedia != null) {
-            baseSurfaces.forWallpaper(darkTheme = dark, preserveCardFill = preserveCardFill, guarded = activeMedia.guard)
-        } else {
-            baseSurfaces
-        }
-        CompositionLocalProvider(LocalDshSurfaces provides effectiveSurfaces) {
-            content(activeMedia != null)
-        }
+        WallpaperContent(activeMedia) { content(activeMedia != null) }
     }
 }
 
+/** Keep the content in the same composition slot while the preference loads or changes. */
+@Composable
+internal fun WallpaperContent(media: WallpaperMedia?, content: @Composable () -> Unit) {
+    val base = DshThemeTokens.surfaces
+    val dark = DshThemeTokens.isDark
+    val pack = DshThemeTokens.style.pack
+    val preserve = pack?.let { if (dark) it.palette.dark.cardFill else it.palette.light.cardFill } != null
+    val guarded = media?.guard == true
+    val surfaces = if (media == null) base else base.forWallpaper(dark, preserve, guarded)
+    val scheme = MaterialTheme.colorScheme
+    val colors = DshThemeTokens.colors
+    val ink = remember(scheme, colors, guarded, dark) {
+        if (!guarded) scheme to colors else {
+            val bound = wallpaperTextBound(scheme.onSurfaceVariant.luminance().toDouble(), dark)
+            fun readable(color: Color) = wallpaperInk(color, dark, bound)
+            scheme.copy(
+                onSurface = readable(scheme.onSurface),
+                onBackground = readable(scheme.onBackground),
+                onSurfaceVariant = readable(scheme.onSurfaceVariant),
+            ) to colors.copy(textTertiary = readable(colors.textTertiary))
+        }
+    }
+    CompositionLocalProvider(
+        LocalDshSurfaces provides surfaces, LocalDshColors provides ink.second,
+        LocalContentColor provides if (guarded) ink.first.onSurface else LocalContentColor.current,
+    ) {
+        MaterialTheme(colorScheme = ink.first, content = content)
+    }
+}
+
+private const val MAX_WALLPAPER_VEIL = 0.8f
+
 internal fun wallpaperVeilAlpha(dark: Boolean, tone: Float, guard: Boolean, livePlay: Boolean): Float {
     val clamped = tone.coerceIn(0f, 1f)
-    if (!guard || livePlay) return clamped
+    if (!guard) return clamped
+    if (livePlay) return minOf(clamped, MAX_WALLPAPER_VEIL)
     val floor = if (dark) 0.54f else 0.58f
-    return floor + (1f - floor) * clamped
+    return maxOf(floor, MAX_WALLPAPER_VEIL * clamped)
 }
 
 internal fun WallpaperMedia.motionEnabled(reducedMotion: Boolean, lightweight: Boolean): Boolean =
@@ -149,15 +183,21 @@ internal fun WallpaperSurface(
             }
         }
         if (!item.launch) {
-            val dark = page.luminance() < .5f
+            val dark = DshThemeTokens.isDark
             val tone = if (dark) item.dim else item.lighten
             val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay)
             // Only static guarded still wallpapers use the spatial veil; dynamic playback and unguarded paths are unchanged.
             val spatial = item.guard && !livePlay && !item.video && !item.animated
             if (spatial) {
-                val surfaces = DshThemeTokens.surfaces
+                // Match WallpaperLook.forAccent. Pack fallbacks can be opaque charcoal:
+                // their alpha is NOT the amount of white laid over the entire photo.
+                val accent = DshThemeTokens.surfaces.accent
+                val surfaces = remember(accent, dark) {
+                    if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+                }
                 val density = LocalDensity.current
-                val context = LocalContext.current
+                var viewport by remember { mutableStateOf(IntSize.Zero) }
+                Box(Modifier.fillMaxSize().onSizeChanged { viewport = it })
                 val insets = WindowInsets.safeDrawing
                 val topPx = insets.getTop(density)
                 val bottomPx = insets.getBottom(density)
@@ -169,19 +209,22 @@ internal fun WallpaperSurface(
                     surfaces.card.fill.alpha, surfaces.card.fallbackFill.alpha,
                     surfaces.pill.fill.alpha, surfaces.pill.fallbackFill.alpha,
                 ) else 0f
-                val mask by produceState<ImageBitmap?>(
-                    null, context, item.file, cellPx, dark, topPx, bottomPx, secondaryLum, topArgb, bottomArgb, lift, tone,
-                ) {
-                    value = withContext(Dispatchers.Default) {
-                        buildStaticWallpaperVeil(
-                            context, item.file, dark, tone, topPx, bottomPx, cellPx,
-                            topArgb, bottomArgb, secondaryLum, lift,
-                        )
+                val grid by key(viewport, item.file, item.zoom, item.alignX, item.alignY, dark, accent) {
+                    produceState<WallpaperGrid?>(null, cellPx, topPx, bottomPx, secondaryLum) {
+                        if (viewport.width == 0 || viewport.height == 0) return@produceState
+                        value = withContext(Dispatchers.Default) {
+                            buildStaticWallpaperVeil(
+                                viewport, item, dark, topPx, bottomPx, cellPx,
+                                topArgb, bottomArgb, secondaryLum, lift,
+                            )
+                        }
                     }
                 }
-                val ready = mask
-                if (ready != null) {
-                    Image(ready, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                // A tone drag only changes the minimum opacity, never the source pixels.
+                val mask = remember(grid, tone) { grid?.mask(tone) }
+                if (mask != null) {
+                    Image(mask, contentDescription = null, modifier = Modifier.fillMaxSize().testTag("wallpaper-guard-mask"),
+                        contentScale = ContentScale.FillBounds)
                 } else if (alpha > 0f) {
                     Box(Modifier.fillMaxSize().background(page.copy(alpha = alpha)))
                 }
@@ -205,6 +248,32 @@ private const val WALLPAPER_DEEPEN: Double = 0.55
 
 internal fun wallpaperVeilBound(secondaryLum: Double, dark: Boolean, contrast: Double = WALLPAPER_CONTRAST): Double =
     (if (dark) (secondaryLum + 0.05) / contrast - 0.05 else contrast * (secondaryLum + 0.05) - 0.05).coerceIn(0.0, 1.0)
+
+// Faint theme captions can demand an impossible backdrop. Keep detail in both
+// light and dark photos and adjust only the text that needs the extra contrast.
+internal fun wallpaperTextBound(secondaryLum: Double, dark: Boolean): Double {
+    val bound = wallpaperVeilBound(secondaryLum, dark)
+    return if (dark) maxOf(0.11, bound) else minOf(0.46, bound)
+}
+
+internal fun wallpaperInk(color: Color, dark: Boolean, bound: Double): Color {
+    fun fits(argb: Int): Boolean {
+        val ratio = (relativeLuminanceArgb(argb) + 0.05) / (bound + 0.05)
+        return if (dark) ratio >= WALLPAPER_CONTRAST else ratio <= 1.0 / WALLPAPER_CONTRAST
+    }
+    val initial = color.toArgbInt()
+    // Theme packs may supply translucent text. Checking RGB alone and then
+    // restoring its old alpha can leave even a white caption invisible.
+    if (fits(initial)) return color.copy(alpha = 1f)
+    val ink = Oklch.fromArgb(initial)
+    var lo = ink.l
+    var hi = if (dark) 1.0 else 0.0
+    repeat(14) {
+        val mid = (lo + hi) / 2
+        if (fits(ink.copy(l = mid).toArgb())) hi = mid else lo = mid
+    }
+    return Color(ink.copy(l = hi).toArgb())
+}
 
 internal fun wallpaperVeilColors(dark: Boolean, backdropTopArgb: Int, backdropBottomArgb: Int): Pair<Int, Int> {
     if (!dark) return backdropTopArgb to backdropBottomArgb
@@ -325,7 +394,7 @@ internal fun wallpaperVeilAlphaGrid(
     val first = spread / 2
     need = wallpaperBoxBlur(need, cols, rows, first)
     need = wallpaperBoxBlur(need, cols, rows, spread - first)
-    return FloatArray(n) { i -> maxOf(need[i], user.coerceIn(0.0, 1.0)).coerceIn(0.0, 1.0).toFloat() }
+    return FloatArray(n) { i -> maxOf(need[i], user).toFloat().coerceIn(0f, MAX_WALLPAPER_VEIL) }
 }
 
 internal fun wallpaperVeilMaskArgb(topArgb: Int, bottomArgb: Int, alphas: FloatArray, cols: Int, rows: Int): IntArray {
@@ -415,11 +484,21 @@ private fun wallpaperBoxBlur(v: DoubleArray, cols: Int, rows: Int, radius: Int):
     return out
 }
 
+private class WallpaperGrid(
+    val top: Int, val bottom: Int, val alphas: FloatArray, val cols: Int, val rows: Int,
+) {
+    fun mask(tone: Float): ImageBitmap {
+        val floor = tone.coerceIn(0f, 1f) * MAX_WALLPAPER_VEIL
+        val levels = if (floor == 0f) alphas else FloatArray(alphas.size) { maxOf(alphas[it], floor) }
+        val pixels = wallpaperVeilMaskArgb(top, bottom, levels, cols, rows)
+        return Bitmap.createBitmap(pixels, cols, rows, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+}
+
 private fun buildStaticWallpaperVeil(
-    context: Context,
-    file: java.io.File,
+    viewport: IntSize,
+    item: WallpaperMedia,
     dark: Boolean,
-    tone: Float,
     topPx: Int,
     bottomPx: Int,
     cellPx: Int,
@@ -427,10 +506,10 @@ private fun buildStaticWallpaperVeil(
     bottomArgb: Int,
     secondaryLum: Double,
     lift: Float,
-): ImageBitmap? = runCatching {
-    val metrics = context.resources.displayMetrics
-    val viewW = metrics.widthPixels.coerceAtLeast(1)
-    val viewH = metrics.heightPixels.coerceAtLeast(1)
+): WallpaperGrid? = runCatching {
+    val file = item.file
+    val viewW = viewport.width
+    val viewH = viewport.height
     val cols = (viewW + cellPx - 1) / cellPx
     val rows = (viewH + cellPx - 1) / cellPx
     val w2 = (cols * 2).coerceAtLeast(2)
@@ -438,31 +517,53 @@ private fun buildStaticWallpaperVeil(
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val orientation = if (bounds.outMimeType == "image/jpeg") runCatching {
+        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
+    }.getOrDefault(1) else 1
     val opts = BitmapFactory.Options().apply {
-        inSampleSize = maxOf(1, minOf(bounds.outWidth / (w2 * 2), bounds.outHeight / (h2 * 2)))
+        inSampleSize = maxOf(1, minOf(item.width / (w2 * 2), item.height / (h2 * 2)))
     }
     val src = BitmapFactory.decodeFile(file.path, opts) ?: return null
-    val scaled = Bitmap.createScaledBitmap(src, w2, h2, true)
+    val scaled = Bitmap.createBitmap(w2, h2, Bitmap.Config.ARGB_8888)
     try {
+        // Sample the exact crop drawn by graphicsLayer, including zoom and pan.
+        val frame = item.frame(viewW.toFloat(), viewH.toFloat())
+        val x = (0.5f + frame.x / viewW) * w2
+        val y = (0.5f + frame.y / viewH) * h2
+        val dx = frame.scaleX * w2 / 2
+        val dy = frame.scaleY * h2 / 2
+        // Coil applies EXIF before displaying the source. BitmapFactory does not.
+        Canvas(scaled).apply {
+            translate(x, y)
+            scale(dx, dy)
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> scale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> rotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> scale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { rotate(90f); scale(1f, -1f) }
+                ExifInterface.ORIENTATION_ROTATE_90 -> rotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> { rotate(90f); scale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_270 -> rotate(-90f)
+            }
+            drawBitmap(src, null, RectF(-1f, -1f, 1f, 1f), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
         val px = IntArray(w2 * h2)
         scaled.getPixels(px, 0, w2, 0, 0, w2, h2)
-        val bound = wallpaperVeilBound(secondaryLum, dark)
+        val bound = wallpaperTextBound(secondaryLum, dark)
         val topLum = wallpaperLiftedLuminance(topArgb, lift.toDouble())
         val bottomLum = wallpaperLiftedLuminance(bottomArgb, lift.toDouble())
         val pageLum = if (dark) maxOf(topLum, bottomLum) else minOf(topLum, bottomLum)
         val edgeBound = (bound + pageLum) / 2.0
         val veilColors = wallpaperVeilColors(dark, topArgb, bottomArgb)
-        // Flutter scales the tone slider by WallpaperBake.maxTone (0.8) before applying it as a floor.
         val alphas = wallpaperVeilAlphaGrid(
             px, w2, h2, 2, dark, bound, edgeBound,
             (topPx.toFloat() * h2 / viewH).toInt(),
             (bottomPx.toFloat() * h2 / viewH).toInt(),
-            veilColors.first, veilColors.second, (tone.coerceIn(0f, 1f) * 0.8f).toDouble(), lift.toDouble(),
+            veilColors.first, veilColors.second, 0.0, lift.toDouble(),
         )
-        val mask = wallpaperVeilMaskArgb(veilColors.first, veilColors.second, alphas, cols, rows)
-        Bitmap.createBitmap(mask, cols, rows, Bitmap.Config.ARGB_8888).asImageBitmap()
+        WallpaperGrid(veilColors.first, veilColors.second, alphas, cols, rows)
     } finally {
-        if (scaled != src) scaled.recycle()
+        scaled.recycle()
         src.recycle()
     }
 }.getOrNull()

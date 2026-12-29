@@ -609,10 +609,14 @@ private fun WallpaperPreview(
     }
     Box(Modifier.fillMaxSize().testTag("media-preview-full")) {
         Box(Modifier.fillMaxSize().then(gesture)) {
-            WallpaperSurface(item, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
+            // Framing has no sample chat. Don't decode a new contrast map for every pinch event.
+            val preview = if (framing && !item.launch) item.copy(guard = false) else item
+            WallpaperSurface(preview, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
         }
         if (!framing && !item.launch) {
-            WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, item, reducedMotion, lightweight))
+            WallpaperContent(item) {
+                WallpaperSampleChat(strings, wallpaperPreviewStatus(strings, item, reducedMotion, lightweight))
+            }
         }
         Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
             shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {
