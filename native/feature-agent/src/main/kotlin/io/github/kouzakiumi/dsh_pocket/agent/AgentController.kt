@@ -1373,8 +1373,10 @@ class AgentController(
         syncCommands(owner)
         modeDefaults?.takeIf { it.supports(session.backendId) }?.let { store ->
             val caps = attachment.capabilities
-            val id = session.backendId
-            scope.launch { store.learn(id, caps) }
+            if (caps.models.isNotEmpty() || caps.modes.isNotEmpty() || caps.efforts.isNotEmpty()) {
+                val id = session.backendId
+                scope.launch { store.learn(id, caps) }
+            }
         }
         // Codex can miss both built-ins and skills if the first skills/list fails.
         // A single read can recover them even when no skills/changed event follows.

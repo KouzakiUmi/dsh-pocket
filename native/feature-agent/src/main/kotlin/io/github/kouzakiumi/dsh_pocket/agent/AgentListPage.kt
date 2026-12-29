@@ -58,7 +58,7 @@ private fun sessionClock(strings: L10n) = remember(strings) {
 internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
     val list = rememberLazyListState()
     val clock = sessionClock(strings)
-    val fresh = state.backends.isNotEmpty() && state.detection > 0
+    val fresh = state.backends.isNotEmpty() || (!state.loading && !state.listFailed)
     val showProviders = actions.onProviders != null
     val backends = remember(state.detection, state.backends, showProviders) {
         val counts = state.backends.groupingBy { it.id }.eachCount()

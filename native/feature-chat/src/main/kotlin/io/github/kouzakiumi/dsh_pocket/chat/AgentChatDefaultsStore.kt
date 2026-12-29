@@ -29,6 +29,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 /** Sentinel distinguishing "leave unchanged" from "clear back to Default (null)". */
 val KEEP_DEFAULT_VALUE: String = "\u0000__KEEP__"
@@ -189,9 +190,6 @@ class AgentChatDefaultsStore(
                     next["efforts"] = encodeOptions(capabilities.efforts)
                 }
                 next["images"] = JsonPrimitive(capabilities.imageLimits != null)
-                if (capabilities.commandsDeclared || capabilities.commands.isNotEmpty()) {
-                    next["commands"] = encodeCommands(capabilities.commands)
-                }
                 val updated = JsonObject(next)
                 if (updated == latest) return@withLock true
                 withContext(io) { writePref(key(backend), updated.toString()) }
@@ -235,14 +233,6 @@ class AgentChatDefaultsStore(
                 put("id", opt.id)
                 put("label", opt.label)
                 opt.description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
-            }
-        }
-
-        private fun encodeCommands(commands: List<AgentCommand>): JsonArray = buildJsonArray {
-            for (cmd in commands) addJsonObject {
-                put("name", cmd.name)
-                cmd.description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
-                cmd.argumentHint?.takeIf { it.isNotBlank() }?.let { put("argumentHint", it) }
             }
         }
 

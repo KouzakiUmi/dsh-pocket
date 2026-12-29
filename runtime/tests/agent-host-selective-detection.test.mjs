@@ -136,14 +136,19 @@ for (const [name, Hub, commands, routes] of [
     // Replace catalog stub only after pause resolves by reading through hub.list.
     const listing = f.hub.list({ only: ['acp:agy'] });
     await pause.entered.promise;
-    const { backends } = await f.hub.list({ only: [] });
-    assert.equal(backends[2].unknown, true);
-    let settled = false;
-    const sessions = f.hub.sessions('acp:agy', { cached: false }).then(rows => { settled = true; return rows; });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(settled, false, 'sessions must wait for the pending initial detection');
-    pause.finish.resolve();
-    await listing;
-    assert.deepEqual(await sessions, []);
+    try {
+      const backends = await f.hub.list({ only: [] });
+      assert.equal(backends[2].unknown, true);
+      let settled = false;
+      const sessions = f.hub.sessions('acp:agy', { cached: false }).then(rows => { settled = true; return rows; });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false, 'sessions must wait for the pending initial detection');
+      pause.finish.resolve();
+      await listing;
+      assert.deepEqual(await sessions, []);
+    } finally {
+      pause.finish.resolve();
+      await listing.catch(() => {});
+    }
   });
 }

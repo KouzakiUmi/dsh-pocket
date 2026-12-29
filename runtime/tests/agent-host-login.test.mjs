@@ -187,7 +187,7 @@ if (args[0] === 'login' && args.includes('--use-device-flow')) {
     process.exit(0);
   }, 20);
 }
-if (args[0] === 'login' && args.includes('--license')) {
+else if (args[0] === 'login' && args.includes('--license')) {
   ready('kiro-portal-ready');
   if (process.env.BROWSER) fs.writeFileSync(path.join(root, 'kiro-shim-dir'), path.dirname(process.env.BROWSER));
   const server = http.createServer((req, res) => {
