@@ -164,6 +164,7 @@ private suspend fun ChatViewPersistence.deleteConfirmedSession(
     }
     if (!current()) return strings.shellDeleteOwnerChanged
     drafts.save(id, "", null)
+    drafts.shelf.forget(id)
     attachmentDrafts.forget("session/" + id)
     folders.update(folders.layout.move(setOf(id), null))
     return null

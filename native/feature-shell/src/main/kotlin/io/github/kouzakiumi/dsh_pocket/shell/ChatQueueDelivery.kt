@@ -10,6 +10,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun uncertainDelivery(error: Exception, attached: Boolean) =
     error is DshTransportException || error is DshCarrierLostException ||
+        error is DshProtocolException || error is DshClosedException ||
+        error is DshHttpException && (error.statusCode == 408 || error.statusCode in 500..599) ||
         attached && error is DshRemoteException && error.code == "RESPONSE_TOO_LARGE"
 
 internal enum class ChatStopResult { Idle, TimedOut, Refused }
@@ -61,7 +63,7 @@ internal class QueueDelivery(
 
     fun delivered(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
         attempt.observed(items, queue) || source.requestId?.let { id ->
-            items.any { it is UserChatItem && it.requestId == id }
+            items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == id }
         } == true
 
     fun retry(edited: String): QueueDelivery? {
@@ -150,18 +152,28 @@ internal fun ChatHostModel.sendQueuedNow(
     if (plan.isEmpty() || chat.queuedRecovery.any { it.source.id == selected.id }) return@updateQueue
     suspend fun takeOut(row: QueueDelivery): Boolean {
         if (!current() || chat.session.state.value.inbox.singleOrNull { it.id == row.source.id } != row.source) return false
+        val backup = row.source.withdrawalDraft(row.payload) ?: return false
+        if (!chat.shelf.add(chat.id, backup)) {
+            error = strings.chatHoldFull
+            return false
+        }
         try {
             owner.commands.removeQueueItem(row.source.id)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
+            if (!uncertainDelivery(e, row.payload != null)) chat.shelf.remove(chat.id, backup)
             if (current() && (e !is DshRemoteException || e.code != "session/queue-item-not-found")) {
                 error = strings.stateSendFailed
             }
             return false
         }
         // A replacement follow can predate the response. Retain the removed bytes in this chat only.
-        if (selection === chat) chat.queuedRecovery = chat.queuedRecovery + row
+        chat.shelf.removed(chat.id, backup)
+        if (selection === chat) {
+            chat.shelf.remove(chat.id, backup)
+            chat.queuedRecovery = chat.queuedRecovery + row
+        }
         row.source.requestId?.let { images?.discardQueued(it) }
         return current()
     }
@@ -185,12 +197,15 @@ internal fun ChatHostModel.sendQueuedNow(
                     chat.restoredQuote = draft.quote
                     chat.importedText = draft.text.takeIf { it.trimStart().startsWith("/") }
                     chat.draftVersion++
-                    // Preserve the reissued id after a lost acknowledgement, including stripped private notes.
+                    chat.queuedRecovery = chat.queuedRecovery - row
+                    // Transfer the reserved slot. An edited or held draft must not lose the reissued id.
                     if (row.attempt.submittedText != null) {
                         row.attempt.started(draft, original = true)
                         chat.retry = row.attempt
+                        chat.trackPrompt(draft.copy(attachments = row.payload?.attachments.orEmpty()),
+                            row.payload, null, row.attempt)
                     }
-                    chat.queuedRecovery = chat.queuedRecovery - row
+                    chat.saveDraft()
                 }
             }
         }
@@ -207,6 +222,14 @@ internal fun ChatHostModel.retryQueued(
     if (failed !in chat.queuedRecovery || failed.delivered(frame.items, frame.inbox) ||
         frame.inbox.any { it.id == failed.source.id }) return@updateQueue
     val next = failed.retry(edited) ?: return@updateQueue
+    if (next !== failed && failed.attempt.submittedText != null) {
+        val draft = restoreChatDraft(failed.display).copy(attachments = failed.payload?.attachments.orEmpty())
+        if (!chat.trackPrompt(draft, failed.payload, null, failed.attempt)) {
+            error = strings.chatHoldFull
+            return@updateQueue
+        }
+        failed.attempt.started(draft, original = true)
+    }
     chat.queuedRecovery = chat.queuedRecovery.map { if (it === failed) next else it }
     chat.movingQueue = true
     try {

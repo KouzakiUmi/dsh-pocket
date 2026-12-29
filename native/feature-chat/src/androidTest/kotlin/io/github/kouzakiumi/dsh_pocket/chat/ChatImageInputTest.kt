@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -222,6 +223,37 @@ class ChatImageInputTest {
         ui { current.receive(listOf(uri("private"))) }
         settle(current)
         assertTrue(names(open("third", "session/three", ChatDraftMedia())).isEmpty())
+    }
+
+    @Test fun queuedOriginalsReturnToTheirOwnSessionOnlyAndNeverReplaceTheCurrentDraft() {
+        val holder = ChatImageHolder()
+        val media = ChatDraftMedia()
+        fun open(id: String, login: ChatDraftMedia = media) = holder.forSession(id, login, "session/$id") {
+            ChatImageInput(id, ChatImageLoader { loaded("unused") })
+        }
+        ui {
+            val first = open("a")
+            val file = IncomingShareFile("request.md", "text/markdown", "original".encodeToByteArray())
+            assertTrue(first.receiveReplay(file))
+            val original = checkNotNull(first.completedDraft())
+            first.retainQueued("r", original)
+            first.clear()
+            assertTrue(first.restoreReplyImages("a", ReplyImages(listOf(loaded("newer")))))
+            assertNull(open("b").queuedAttachments("r", 1))
+            val back = open("a")
+            assertEquals("newer", back.attachments.single().name)
+            val restore = checkNotNull(back.queuedRestore("r", 1))
+            assertFalse(restore())
+            back.clear()
+            assertTrue(restore())
+            assertSame(file.bytes, back.files.single().bytes)
+            back.retainQueued("next", original)
+            back.clear()
+            open("b")
+            assertNull(open("a", ChatDraftMedia()).queuedAttachments("next", 1))
+            media.forget("session/a")
+            assertNull(open("a").queuedAttachments("next", 1))
+        }
     }
 
     @Test fun savedAgentImagesMoveOnceAndAClosedLoginRejectsLateDraftSaves() {

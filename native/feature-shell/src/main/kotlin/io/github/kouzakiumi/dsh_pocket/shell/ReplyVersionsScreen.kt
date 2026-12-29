@@ -29,7 +29,7 @@ internal class ReplyTray(val images: ReplyImages) {
 internal fun WithReplyVersions(
     model: ChatHostModel, chat: Conversation, frame: NativeChatFrame, strings: L10n,
     timeline: ChatTimelineState, images: ChatImageInput, imageLoader: (suspend (ImageAttachment) -> ByteArray)?,
-    content: @Composable () -> Unit,
+    editor: ExtensionEditor, content: @Composable () -> Unit,
 ) {
     val view = model.chatView ?: return
     val versions = view.versions
@@ -85,10 +85,11 @@ internal fun WithReplyVersions(
         incoming.ready.complete(images.takeIf { attached })
         if (!attached) model.error = strings.chatReadOriginalImageFailed
     }
-    LaunchedEffect(chat, owner, frame.artifactLog, frame.inbox, chat.busy) {
+    LaunchedEffect(chat, owner, frame.artifactLog ?: frame.items, frame.inbox, chat.busy, chat.heldPrompts) {
         if (owner == null || model.selection !== chat || !chat.owns(owner)) return@LaunchedEffect
         versions.observe(chat.id, frame.items)
-        if (!chat.busy) model.reconcileReceipt(chat, owner, images, strings)
+        if (!chat.busy) model.reconcileReceipt(chat, owner, images, strings,
+            editorText = editor.field?.text?.toString() ?: chat.draft)
     }
     RevealVersion(model, chat, frame, timeline, anchors, strings)
     CompositionLocalProvider(LocalChatReplyActions provides controls,

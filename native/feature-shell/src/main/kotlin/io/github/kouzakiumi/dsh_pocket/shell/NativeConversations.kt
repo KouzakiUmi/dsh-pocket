@@ -3072,7 +3072,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
         },
         reuse = { mode -> if (writable()) chat.generation = mode }) {
-    WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
+    WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader, editor) {
         ChatScreen(state, strings, ChatScreenCallbacks(
             balanceBanner = { LowBalanceBanner(strings, frame.running) },
             composerBanners = {
@@ -3147,10 +3147,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                     }
                 }
+                val draftAvailable = front && !callOpen &&
+                    voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
+                ChatDraftShelfBar(model, chat, frame, editor, images, strings,
+                    available = draftAvailable, canRefresh = requests.isEmpty() && continued.isEmpty() &&
+                        frame.phase != Phase.SIGN_IN_REQUIRED && frame.phase != Phase.LOADING)
                 if (actions != null && (frame.inbox.isNotEmpty() || chat.queuedRecovery.isNotEmpty())) key(chat, actions) {
                     ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
-                        !images.busy && images.attachments.isEmpty() && !callOpen && generation == null &&
-                            voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
+                        draftAvailable && editor.field?.text?.isEmpty() == true &&
+                            !images.busy && images.attachments.isEmpty() && chat.generation == null
                     })
                 }
             },
@@ -3185,7 +3190,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onSend = { draft ->
                 val line = draft.text.trim()
                 if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
-                    draft.text != chat.importedText
+                    draft.text != chat.importedText && chat.pendingPrompt(draft, generation) == null
                 ) {
                     val command = resolveCommand(catalog, line.drop(1))
                     when {
@@ -3198,6 +3203,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 } else sendPrompt(draft, null)
             },
             onDraftChanged = {
+                if (chat.retry?.submittedText != it) chat.detachPending()
                 if (it != chat.importedText) chat.importedText = null
                 chat.draft = it
                 model.scheduleDraft(chat)
@@ -3266,12 +3272,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
             onOpenDrawer = drawer, onNavigateBack = memberBack,
             onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
-            onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+            onRemoveAttachment = { id -> chat.detachPending(); images.remove(id) }, onReceiveImages = images::receive,
             onFork = actions?.let { available -> { item ->
                 item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
             } },
-            onQuote = { chat.restoredQuote = it },
-            onRemoveQuote = { chat.restoredQuote = null },
+            onQuote = { chat.detachPending(); chat.restoredQuote = it },
+            onRemoveQuote = { chat.detachPending(); chat.restoredQuote = null },
             onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
             onLink = chatLinkHandler(model, chat, inbox, strings),
         ), Modifier.imePadding(), timeline = timeline)

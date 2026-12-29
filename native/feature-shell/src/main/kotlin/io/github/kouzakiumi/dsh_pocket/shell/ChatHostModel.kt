@@ -27,6 +27,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegenerateFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegeneratedInNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRegenerateQueueUnknown
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineReceiptUnknown
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatHoldFull
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatForkUnavailable
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
@@ -765,6 +766,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
+        previous?.view?.attachmentDrafts?.close()
         previous?.catalog?.retire()
         previous?.voiceModel?.close()
         if (!switching) bindings.clear()
@@ -1219,7 +1221,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (generation == null && submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
                 command(chat, live, submission, strings.chatCommandFailed)
             } else {
-                send(chat, live, submission, images.images, images.files, strings, generation = generation) {
+                send(chat, live, submission, images.images, images.files, strings, generation = generation, tray = images) {
                     chat.generation = null
                     submission.attachments.forEach { images.remove(it.id) }
                     if (source === directoryHost && current(chat)) refresh()
@@ -1488,7 +1490,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (host === source) closeHost(signOut = false)
             return
         }
-        if (draft == null && saved?.imported == true) next.importedText = saved.text
+        if (draft == null && saved != null) {
+            if (saved.imported) next.importedText = saved.text
+            next.restoredQuote = saved.quote
+            next.generation = saved.generation
+        }
         selection = next
         if (source.connection.remote?.kind == "relay") {
             next.compaction = source.carrier.relayCompaction(
@@ -1605,13 +1611,35 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (token !in catalog) {
                 check(resolved == null)
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
-                val attempt = chat.retry.forSubmission(line, emptyList())
+                val attempt = chat.pendingPrompt(draft, null)?.attempt ?: chat.retry.forSubmission(line, emptyList())
+                if (!chat.trackPrompt(draft, null, null, attempt)) {
+                    error = shortcutStrings?.chatHoldFull ?: failure
+                    return@runOperation
+                }
                 chat.retry = attempt
+                val retrying = attempt.dispatched != null
                 attempt.started(draft)
-                actions.commands.prompt(line, requestId = attempt.requestId,
-                    mode = checkNotNull(attempt.modeForDispatch(null, chat.session.state.value.running)),
-                    timeZone = java.util.TimeZone.getDefault().id)
+                val frame = chat.session.state.value
+                try {
+                    if (!attempt.observed(frame.items, frame.inbox)) {
+                        actions.commands.prompt(line, requestId = attempt.requestId,
+                            mode = checkNotNull(attempt.modeForDispatch(null, frame.running)),
+                            timeZone = java.util.TimeZone.getDefault().id)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    checkCurrent(chat, actions)
+                    if (retrying || uncertainDelivery(e, false)) {
+                        error = shortcutStrings?.chatTimelineReceiptUnknown ?: failure
+                        return@runOperation
+                    }
+                    chat.settlePrompt(attempt)
+                    attempt.rejected()
+                    throw e
+                }
                 checkCurrent(chat, actions)
+                chat.settlePrompt(attempt)
                 chat.retry = null
                 countTurn()
                 chat.accept(draft.text, prompt = true)
@@ -1635,9 +1663,20 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         val ids = submission.attachments.map { it.id }
         if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
-        val attempt = chat.retry?.takeIf { previous -> previous.original && generation == null &&
-            previous.submittedText == submission.text && previous.submittedQuote == submission.quote &&
-            previous.attachments == ids } ?: chat.retry.forSubmission(text, ids)
+        val payload = tray?.completedDraft()
+        if (submission.attachments != payload?.attachments.orEmpty()) return
+        val attempt = chat.pendingPrompt(submission, generation)?.attempt
+            ?: chat.retry?.takeIf { previous -> previous.original && generation == null &&
+                previous.submittedText == submission.text && previous.submittedQuote == submission.quote &&
+                previous.attachments == ids } ?: chat.retry.forSubmission(text, ids)
+        if (chat.heldPrompts.none { it.attempt === attempt } && !chat.shelf.hasRoom(payload)) {
+            error = strings.chatHoldFull
+            return
+        }
+        if (attempt.observed(initial.items, initial.inbox)) {
+            if (tray != null) reconcileReceipt(chat, actions, tray, strings)
+            return
+        }
         chat.retry = attempt
         chat.busy = true
         chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
@@ -1679,9 +1718,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 error = strings.chatCommandCompactionPrevious
                 return@runOperation
             }
+            if (!chat.trackPrompt(submission, payload, generation, attempt)) {
+                attempt.rejected()
+                error = strings.chatHoldFull
+                return@runOperation
+            }
             attempt.started(submission, original != null)
             if (current(chat, actions)) host?.hivePrivate?.sent("dsh/" + chat.id, attempt.requestId, submission.text)
-            if (chat.session.state.value.running) tray?.retainQueued(attempt.requestId, ids)
+            if (payload != null) tray?.retainQueued(attempt.requestId, payload)
             host?.view?.versions?.dispatch(chat.id, attempt.requestId)
             val asFiles = try {
                 delivery.deliver(mode, retrying)
@@ -1691,7 +1735,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 checkCurrent(chat, actions)
                 // A rejection now cannot settle an earlier lost response.
                 val uncertain = uncertainDelivery(e, ids.isNotEmpty())
+                if (observed()) return@runOperation
                 if (!retrying && !uncertain) {
+                    chat.settlePrompt(attempt)
                     attempt.rejected()
                     tray?.discardQueued(attempt.requestId)
                     host?.view?.versions?.reject(chat.id, attempt.requestId)
@@ -1706,6 +1752,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             checkCurrent(chat, actions)
+            chat.settlePrompt(attempt)
             chat.retry = null
             if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
             countTurn()
@@ -1717,7 +1764,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A lost reply can still be proven by its exact request id in this registration. Never re-issue it. */
-    fun reconcileReceipt(chat: Conversation, actions: SessionActions, images: ChatImageInput, strings: L10n) {
+    fun reconcileReceipt(chat: Conversation, actions: SessionActions, images: ChatImageInput, strings: L10n,
+                         editorText: String = chat.draft) {
         if (!current(chat, actions) || chat.busy) return
         val frame = chat.session.state.value
         chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
@@ -1726,18 +1774,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (host?.recoveries?.observed(chat.id, frame.items, frame.inbox) == true &&
             error == strings.chatTimelineReceiptUnknown && chat.retry == null) error = null
         images.reconcileQueued(frame.inbox.mapNotNullTo(mutableSetOf()) { it.requestId }, frame.items)
-        val attempt = chat.retry ?: return
-        val text = attempt.submittedText ?: return
-        if (!attempt.observed(frame.items, frame.inbox)) return
-        chat.retry = null
-        if (error == strings.chatTimelineReceiptUnknown || error == strings.stateSendFailed) error = null
-        attempt.attachments.forEach(images::remove)
-        if (chat.restoredQuote == attempt.submittedQuote) chat.restoredQuote = null
-        if (chat.draft == text) {
-            chat.generation = null
-            chat.accept(text)
-            chat.draftVersion++
-        }
+        val active = chat.retry
+        if (chat.resolveHeld(frame.items, frame.inbox, images, editorText) &&
+            (error == strings.chatTimelineReceiptUnknown && chat.heldPrompts.none { it.uncertain } ||
+                error == strings.stateSendFailed && active != null && chat.retry == null)) error = null
     }
 
     fun stop(chat: Conversation, frame: NativeChatFrame, failure: String) {
@@ -2059,7 +2099,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 error = strings.chatRegenerateFailed
                 return@runOperation
             }
-            send(child, owner, draft, tray.images, emptyList(), strings, original = prompt.text) {
+            send(child, owner, draft, tray.images, emptyList(), strings, original = prompt.text, tray = tray) {
                 draft.attachments.forEach { tray.remove(it.id) }
                 if (child.draft.isEmpty()) child.draftVersion++
                 refresh()
@@ -2187,8 +2227,8 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
     }
 
     fun observed(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
-        submittedText != null && (queue.any { it.requestId == requestId } ||
-            items.any { it is UserChatItem && it.requestId == requestId })
+        submittedText != null && (queue.any { it.message.source.isHuman && it.requestId == requestId } ||
+            items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == requestId })
 
     // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
     fun modeForDispatch(choice: PromptMode?, running: Boolean = false): PromptMode? {
@@ -2229,20 +2269,24 @@ internal class SessionDrafts(
     initial: Map<String, String> = emptyMap(),
     private val write: (String, String) -> Unit = { _, _ -> },
 ) {
-    class Saved(val text: String, val retry: Attempt?, val imported: Boolean = false)
+    val shelf = ChatDraftShelf()
+    class Saved(val text: String, val retry: Attempt?, val imported: Boolean = false,
+                val quote: String? = null, val generation: MediaGeneration? = null)
     private val bySession = initial.mapValuesTo(mutableMapOf()) { Saved(it.value, null) }
     private val persisted = initial.toMutableMap()
 
-    fun save(id: String, text: String, retry: Attempt?, imported: Boolean = false) {
-        if (text.isEmpty() && retry == null) bySession.remove(id)
-        else bySession[id] = Saved(text, retry, imported)
+    fun save(id: String, text: String, retry: Attempt?, imported: Boolean = false,
+             quote: String? = null, generation: MediaGeneration? = null) {
+        if (text.isEmpty() && retry == null && quote == null && generation == null) bySession.remove(id)
+        else bySession[id] = Saved(text, retry, imported, quote, generation)
         if (imported || persisted[id].orEmpty() == text) return
         if (text.isEmpty()) persisted.remove(id) else persisted[id] = text
         write(id, text)
     }
 
     fun take(id: String): Saved? = bySession.remove(id)
-    fun hasText(id: String) = !bySession[id]?.text.isNullOrBlank()
+    fun hasText(id: String) =
+        !bySession[id]?.text.isNullOrBlank() || shelf[id].isNotEmpty() || shelf.recovery(id).isNotEmpty()
 }
 
 /**
@@ -2330,6 +2374,7 @@ internal class Conversation private constructor(
     val session = reader { active && it == id && currentRun() }
     val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
+    val shelf = drafts?.shelf ?: ChatDraftShelf()
     var inputKey = key
     var firstModelSuperseded = false
     val models = ConversationModels()
@@ -2354,7 +2399,9 @@ internal class Conversation private constructor(
     var restoredQuote by mutableStateOf<String?>(null)
     var regenerating by mutableStateOf(false)
     var replyTray by mutableStateOf<ReplyTray?>(null)
-    var queuedRecovery by mutableStateOf(emptyList<QueueDelivery>())
+    var queuedRecovery: List<QueueDelivery>
+        get() = shelf.recovery(id)
+        set(value) { if (active) shelf.recover(id, value) }
     var movingQueue by mutableStateOf(false)
     var forkNotice by mutableStateOf<ForkNotice?>(null)
     var revealReply by mutableStateOf<ReplyReveal?>(null)
@@ -2381,7 +2428,8 @@ internal class Conversation private constructor(
     }
 
     fun saveDraft() {
-        if (active) drafts?.save(id, draft, retry, imported = draft.isNotEmpty() && draft == importedText)
+        if (active) drafts?.save(id, draft, retry, imported = draft.isNotEmpty() && draft == importedText,
+            quote = restoredQuote, generation = generation)
     }
 
     fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
@@ -2418,7 +2466,6 @@ internal class Conversation private constructor(
         active = false
         replyTray?.ready?.complete(null)
         replyTray = null
-        queuedRecovery = emptyList()
         pendingEntry = null
         importedText = null
         grant = null

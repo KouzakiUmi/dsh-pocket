@@ -18,7 +18,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPrompt
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPendingPromptHandlers
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatInlineBridge
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatQuote
-import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
 import io.github.kouzakiumi.dsh_pocket.chat.withoutAppNotes
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -259,12 +258,18 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     val target = selected?.takeIf { it in queue }
     if (target != null) {
         val original = remember(target) { target.text }
+        val count = target.message.parts.count { it is ImagePart || it is FilePart }
+        val originals = target.requestId?.let { images?.queuedAttachments(it, count) }
         var text by remember(target) { mutableStateOf(original) }
         AlertDialog(onDismissRequest = { selected = null },
             title = { Text(if (editing) strings.commonEdit else strings.chatWithdraw) },
             text = {
                 if (editing) OutlinedTextField(text, { text = it }, minLines = 2, maxLines = 8)
-                else Text(target.preview(strings), Modifier.verticalScroll(rememberScrollState()))
+                else Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(target.preview(strings))
+                    if (count > 0 && originals == null) Text(strings.chatWithdrawNoAttachment,
+                        color = MaterialTheme.colorScheme.error)
+                }
             },
             confirmButton = {
                 TextButton(enabled = enabled && (!editing || text.isNotBlank() && text != original),
@@ -276,25 +281,25 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 actions.commands.editQueueItem(target.id, updated)
                             }
                         } else submit(target, strings.stateChatUndoFailed) {
-                            val count = target.message.parts.count { it is ImagePart || it is FilePart }
-                            val attachments = target.requestId?.let { images?.queuedRestore(it, count) }
+                            selected = null
+                            val kept = target.withdrawalDraft(originals)
+                            if (kept != null && !chat.shelf.add(chat.id, kept)) {
+                                model.error = strings.chatHoldFull
+                                return@submit
+                            }
                             try {
                                 actions.commands.removeQueueItem(target.id)
-                            } catch (e: DshRemoteException) {
-                                if (e.code != "session/queue-item-not-found") throw e
+                            } catch (e: Exception) {
+                                if (kept != null && e !is kotlinx.coroutines.CancellationException &&
+                                    !uncertainDelivery(e, count > 0)) chat.shelf.remove(chat.id, kept)
+                                if (e !is DshRemoteException || e.code != "session/queue-item-not-found") throw e
                                 if (model.selection === chat && chat.owns(actions)) model.error = strings.stateChatUndoTooLate
                                 return@submit
                             }
+                            if (kept != null) chat.shelf.removed(chat.id, kept)
                             if (model.selection !== chat || !chat.owns(actions)) return@submit
-                            val draft = restoreChatDraft(withoutAppNotes(target.text))
-                            val restored = readyToRestore() &&
-                                (count == 0 && (draft.text.isNotEmpty() || draft.quote != null) || attachments?.invoke() == true)
-                            if (restored) {
-                                chat.draft = draft.text
-                                chat.restoredQuote = draft.quote
-                                chat.importedText = draft.text.takeIf { it.trimStart().startsWith("/") }
-                                chat.draftVersion++
-                            }
+                            val restored = kept != null && images != null && readyToRestore() &&
+                                chat.restoreHeld(kept, images)
                             target.requestId?.let { images?.discardQueued(it) }
                             Toast.makeText(context, if (restored) strings.chatWithdrawnEditable else strings.chatWithdrawn,
                                 Toast.LENGTH_SHORT).show()
@@ -344,10 +349,11 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 actions.commands.steerQueueItem(item.id)
                             }
                         }) { Text(strings.chatSwitchToSteer) }
-                        TextButton(enabled = enabled, onClick = {
-                            selected = item
-                            editing = false
-                        }) { Text(strings.chatWithdraw) }
+                        TextButton(enabled = enabled, modifier = Modifier.testTag("chat-queue-withdraw-${item.id}"),
+                            onClick = {
+                                selected = item
+                                editing = false
+                            }) { Text(strings.chatWithdraw) }
                     }
                 }
             }

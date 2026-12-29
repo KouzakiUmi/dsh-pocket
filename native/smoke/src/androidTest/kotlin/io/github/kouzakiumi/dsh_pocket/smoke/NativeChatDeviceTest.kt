@@ -64,6 +64,8 @@ class NativeChatDeviceTest {
     }
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
+    private val loseNextPromptReceipt = AtomicBoolean()
+    private val queueUpdates = LinkedBlockingQueue<JSONObject>()
     private val withSchedule = AtomicBoolean()
     private val hiveEnabled = AtomicBoolean()
     private val hiveWatches = java.util.concurrent.ConcurrentHashMap<String, Pair<WebSocket, String>>()
@@ -486,6 +488,13 @@ class NativeChatDeviceTest {
                                 host.modelAtPrompt.add(host.picks[submitted.getString("sessionId")]?.optString("model").orEmpty())
                             }
                             prompts.add(submitted)
+                            if (loseNextPromptReceipt.getAndSet(false)) {
+                                return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            }
+                            JSONObject()
+                        }
+                        "/api/session/updateQueue" -> {
+                            queueUpdates.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
                             JSONObject()
                         }
                         else -> {
@@ -2067,6 +2076,92 @@ class NativeChatDeviceTest {
         assertEquals(event, args.getString("eventId"))
         assertEquals("result", args.getJSONObject("outcome").getString("kind"))
         assertEquals(value, args.getJSONObject("outcome").getString("value"))
+    }
+
+    @Test fun lostReceiptSurvivesRejoinAndOnlyItsExactEchoSettlesIt() = withMainChat(2) {
+        take(followStreams)
+        loseNextPromptReceipt.set(true)
+        node("composer-field").performTextReplacement("original")
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        val sent = take(prompts)
+        val id = sent.getString("requestId")
+        enabledNode("chat-hold").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { gone("chat-hold") }
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-check-delivery").performSemanticsAction(SemanticsActions.OnClick)
+        val reader = take(followStreams)
+        node("composer-field").performTextReplacement("new text")
+        fun echo(messageId: String, rpcId: String) = sendLogRecord(reader, "user/message",
+            JSONObject().put("role", "user").put("id", messageId)
+                .put("source", JSONObject().put("kind", "user").put("rpcId", rpcId))
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "original"))))
+        echo("another", "unrelated")
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("original")).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("chat-held").assertExists()
+        echo("mine", id)
+        compose.waitUntil(10_000) { gone("chat-held") }
+        node("composer-field").assert(hasText("new text"))
+        assertTrue(prompts.isEmpty() && queueUpdates.isEmpty())
+    }
+
+    @Test fun lostSendsSettleSeparatelyEvenAfterTheEditorWasUsedForAnotherMessage() = withMainChat(1) {
+        val reader = take(followStreams)
+        fun sendWithoutReply(body: String): String {
+            loseNextPromptReceipt.set(true)
+            node("composer-field").performTextReplacement(body)
+            enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+            val id = take(prompts).getString("requestId")
+            enabledNode("chat-hold").assertExists()
+            return id
+        }
+        val first = sendWithoutReply("older")
+        val latest = sendWithoutReply("latest")
+        assertNotEquals(first, latest)
+        fun message(id: String, body: String) = JSONObject().put("role", "user").put("id", "q-$id")
+            .put("source", JSONObject().put("kind", "user").put("rpcId", id))
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", body)))
+        sendLogRecord(reader, "agent/inbox/spliced", JSONObject().put("target", "next-turn").put("start", 0)
+            .put("removedCount", 0).put("inserted", JSONArray().put(message(first, "older"))))
+        node("chat-queue").assertExists()
+        node("composer-field").assert(hasText("latest"))
+        node("chat-held").assert(hasText("latest", substring = true))
+        sendLogRecord(reader, "user/message", message(latest, "latest"))
+        compose.waitUntil(10_000) { gone("chat-held") && gone("chat-hold") }
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        assertTrue(prompts.isEmpty() && queueUpdates.isEmpty())
+    }
+
+    @Test fun withdrawingAnInboxMessageKeepsBothTheMessageAndTheNewDraft() = withMainChat(1) {
+        val reader = take(followStreams)
+        val original = JSONObject().put("role", "user").put("id", "q")
+            .put("source", JSONObject().put("kind", "user").put("rpcId", "earlier"))
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "queued text")))
+        fun splice(removed: Int, rows: JSONArray) = sendLogRecord(reader, "agent/inbox/spliced",
+            JSONObject().put("target", "next-turn").put("start", 0).put("removedCount", removed).put("inserted", rows))
+        splice(0, JSONArray().put(original))
+        node("composer-field").performTextReplacement("new text")
+        node("chat-queue").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-queue-withdraw-q").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-queue-confirm").performSemanticsAction(SemanticsActions.OnClick)
+        val change = take(queueUpdates)
+        assertEquals("main", change.getString("sessionId"))
+        assertEquals("q", change.getString("itemId"))
+        assertEquals("remove", change.getJSONObject("action").getString("kind"))
+        splice(1, JSONArray())
+        compose.waitUntil(10_000) { gone("chat-queue") }
+        node("chat-held").assertExists()
+        node("composer-field").assert(hasText("new text"))
+        enabledNode("chat-hold").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { gone("chat-hold") }
+        node("chat-held").performSemanticsAction(SemanticsActions.OnClick)
+        enabledNode("chat-held-restore-0").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("composer-field") and hasText("queued text")).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("chat-held").assert(hasText("new text", substring = true))
+        assertTrue(prompts.isEmpty() && queueUpdates.isEmpty())
     }
 
     @Test fun loginAndSelectOneMainSessionThenSubmitExactlyOnce() = withMainChat(1) {

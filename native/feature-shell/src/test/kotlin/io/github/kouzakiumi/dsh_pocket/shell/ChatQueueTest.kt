@@ -253,6 +253,79 @@ class ChatQueueTest {
         parts: List<Part> = listOf(TextPart(text)),
     ) = QueuedPrompt(Message(id, MessageRole.USER, parts, MessageSource(origin, JSONObject().put("rpcId", "sent-$id"))), steer)
 
+    @Test fun heldSendReconcilesOnlyTheOriginalDispatchAcrossReaderAndDraftChanges() {
+        val drafts = SessionDrafts()
+        val attempt = Attempt("same", emptyList(), "sent-main")
+        val body = ChatDraftSubmission("same", quote = "previous")
+        attempt.modeForDispatch(PromptMode.QUEUE)
+        attempt.started(body)
+        val held = HeldPrompt(body, null, attempt = attempt)
+        assertTrue(drafts.shelf.add("main", held))
+        drafts.save("main", "new", null, quote = "changed")
+        assertEquals("changed", drafts.take("main")?.quote)
+        assertTrue(drafts.hasText("main"))
+        assertTrue(drafts.shelf["other"].isEmpty())
+        assertTrue(SessionDrafts().shelf["main"].isEmpty())
+        assertTrue(held.matches(body, null))
+        assertFalse(held.matches(body.copy(quote = null), null))
+        assertFalse(held.observed(emptyList(), listOf(queued("other", text = "same"))))
+        assertFalse(held.observed(emptyList(), listOf(queued("main", origin = "tool-jobs"))))
+        val sameBody = UserChatItem(1, 0L, "same", emptyList(), emptyList(), "another")
+        assertFalse(held.observed(listOf(sameBody), emptyList()))
+        assertTrue(held.observed(emptyList(), listOf(queued("main"))))
+        assertTrue(held.observed(listOf(UserChatItem(1, 0L, "edited", emptyList(),
+            emptyList(), attempt.requestId)), emptyList()))
+        val newer = HeldPrompt(ChatDraftSubmission("new"), null)
+        assertTrue(drafts.shelf.add("main", newer))
+        drafts.shelf.remove("main", held)
+        assertEquals(listOf(newer), drafts.shelf["main"])
+        drafts.shelf.forget("main")
+        assertFalse(drafts.hasText("main"))
+    }
+
+    @Test fun ambiguousWithdrawalKeepsTheOriginalAndNeverInfersSuccessFromAnEmptyInbox() {
+        val source = queued("item", text = "<dsh-note>app</dsh-note>\n/hello")
+        val held = checkNotNull(source.withdrawalDraft(null))
+        assertTrue(held.imported)
+        assertEquals("/hello", held.draft.text)
+        assertFalse(held.observed(emptyList(), listOf(source)))
+        assertFalse(held.observed(emptyList(), emptyList()))
+        assertTrue(held.uncertain)
+        val echo = UserChatItem(1, 0, "/hello", emptyList(), emptyList(), "sent-item")
+        assertTrue(held.observed(listOf(echo), emptyList()))
+        held.removed()
+        assertFalse(held.uncertain)
+        assertFalse(held.observed(listOf(echo), emptyList()))
+    }
+
+    @Test fun confirmedWithdrawalAfterALostReplyRetainsOneCopyAndKeepsOtherSessionsSeparate() {
+        val shelf = ChatDraftShelf()
+        val source = queued("item")
+        val abandoned = checkNotNull(source.withdrawalDraft(null))
+        val confirmed = checkNotNull(source.withdrawalDraft(null))
+        assertTrue(shelf.add("main", abandoned))
+        assertTrue(shelf.add("main", confirmed))
+        val other = QueueDelivery(queued("other"), null)
+        shelf.recover("second", listOf(other))
+        shelf.removed("main", confirmed)
+        assertEquals(listOf(confirmed), shelf["main"])
+        assertFalse(confirmed.uncertain)
+        assertTrue(shelf.recovery("main").isEmpty())
+        shelf.forget("main")
+        assertSame(other, shelf.recovery("second").single())
+    }
+
+    @Test fun aFullShelfNeverSilentlyReplacesAnEarlierMessage() {
+        val shelf = ChatDraftShelf()
+        val oldest = HeldPrompt(ChatDraftSubmission("first"), null)
+        assertTrue(shelf.add("first", oldest))
+        repeat(29) { assertTrue(shelf.add("more", HeldPrompt(ChatDraftSubmission("text $it"), null))) }
+        assertFalse(shelf.add("new", HeldPrompt(ChatDraftSubmission("new"), null)))
+        assertSame(oldest, shelf["first"].single())
+        shelf.remove("first", oldest)
+        assertTrue(shelf.add("new", HeldPrompt(ChatDraftSubmission("new"), null)))
+    }
+
     @Test fun resumePreservesRemoteAttachmentsAndCannotRunAfterRetirementOrAnIdleTimeout(): Unit = runBlocking {
         val remote = queued("remote", parts = listOf(FilePart(FileAttachment(name = "other.pdf"))))
         assertFalse(remote.canSendQueued(false, null))
@@ -332,6 +405,9 @@ class ChatQueueTest {
     @Test fun onlyDroppedTransportOrAnOverflowAfterAttachmentDispatchIsUncertain() {
         assertTrue(uncertainDelivery(DshTransportException("offline"), false))
         assertTrue(uncertainDelivery(DshCarrierLostException("lost"), true))
+        assertTrue(uncertainDelivery(DshProtocolException("truncated reply"), false))
+        assertTrue(uncertainDelivery(DshHttpException(504, "timeout"), false))
+        assertTrue(uncertainDelivery(DshClosedException(), false))
         val overflow = DshRemoteException("RESPONSE_TOO_LARGE", "large")
         assertTrue(uncertainDelivery(overflow, true))
         assertFalse(uncertainDelivery(overflow, false))

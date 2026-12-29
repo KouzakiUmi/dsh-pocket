@@ -132,6 +132,7 @@ internal class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded
 /** Immutable, in-memory originals for a prompt the phone itself sent. A removed file needs a fresh upload. */
 class QueuedChatAttachments internal constructor(internal val entries: List<ChatInputEntry>) {
     val attachments = entries.map { it.attachment }
+    val byteCount = entries.sumOf { it.loaded.byteCount }
     val images = entries.mapNotNull { (it.loaded as? LoadedChatImage)?.image }
     val files = entries.mapNotNull { entry ->
         val file = (entry.loaded as? LoadedChatFile)?.file ?: return@mapNotNull null
@@ -291,8 +292,19 @@ class ChatImageInput internal constructor(
     fun queuedAttachments(requestId: String, count: Int): QueuedChatAttachments? =
         queued[requestId]?.takeIf { !closed && it.size == count }?.let(::QueuedChatAttachments)
 
-    internal fun completedDraft(): QueuedChatAttachments? =
+    fun completedDraft(): QueuedChatAttachments? =
         if (closed || entries.isEmpty()) null else QueuedChatAttachments(entries)
+
+    internal fun saveQueued(media: ChatDraftMedia, key: String) {
+        media.saveQueue(key, queued.mapValues { (id, parts) -> QueuedChatAttachments(parts) to (id in seenQueued) })
+    }
+
+    internal fun restoreQueue(media: ChatDraftMedia, key: String) {
+        for ((id, row) in media.takeQueue(key)) {
+            retainQueued(id, row.first)
+            if (row.second) seenQueued += id
+        }
+    }
 
     fun restoreQueued(payload: QueuedChatAttachments): Boolean {
         if (closed || busy || entries.isNotEmpty() || cameraFile != null) return false
@@ -404,6 +416,9 @@ class ChatImageInput internal constructor(
  * request, in-flight read, submission receipt or remote upload reference. */
 class ChatDraftMedia : AutoCloseable {
     private val saved = linkedMapOf<String, QueuedChatAttachments>()
+    // Originals for the phone's own inbox items. Keep a separate tray-sized budget
+    // across all inactive conversations, and never save host upload receipts.
+    private val queues = linkedMapOf<String, Map<String, Pair<QueuedChatAttachments, Boolean>>>()
     private val forgotten = mutableSetOf<String>()
     private var closed = false
 
@@ -420,6 +435,17 @@ class ChatDraftMedia : AutoCloseable {
 
     internal fun take(key: String) = saved.remove(key)
 
+    internal fun saveQueue(key: String, rows: Map<String, Pair<QueuedChatAttachments, Boolean>>) {
+        queues.remove(key)
+        if (closed || rows.isEmpty() || key in forgotten) return
+        queues[key] = rows
+        while (queues.size > 30 || queues.values.sumOf { group ->
+                group.values.sumOf { it.first.byteCount.toLong() }
+            } > MaxChatImagesTotalBytes) queues.remove(queues.keys.first())
+    }
+
+    internal fun takeQueue(key: String) = queues.remove(key).orEmpty()
+
     fun move(from: String, to: String) {
         if (from != to) saved.remove(from)?.let { save(to, it) }
     }
@@ -427,11 +453,13 @@ class ChatDraftMedia : AutoCloseable {
     override fun close() {
         closed = true
         saved.clear()
+        queues.clear()
         forgotten.clear()
     }
 
     fun forget(key: String) {
         saved.remove(key)
+        queues.remove(key)
         forgotten += key
     }
 }
@@ -451,7 +479,10 @@ internal class ChatImageHolder : ViewModel() {
                 key = draftKey
                 return previous
             }
-            if (media === drafts) drafts?.save(key, previous.completedDraft())
+            if (media === drafts && drafts != null) {
+                drafts.save(key, previous.completedDraft())
+                previous.saveQueued(drafts, key)
+            }
             previous.close()
         }
         media = drafts
@@ -459,12 +490,18 @@ internal class ChatImageHolder : ViewModel() {
         return create().also { next ->
             input = next
             drafts?.take(key)?.let { next.restoreQueued(it) }
+            if (drafts != null) next.restoreQueue(drafts, key)
         }
     }
 
     override fun onCleared() {
         // A navigation entry may close before the Host editor does.
-        input?.let { media?.save(key, it.completedDraft()) }
+        input?.let { tray ->
+            media?.let { drafts ->
+                drafts.save(key, tray.completedDraft())
+                tray.saveQueued(drafts, key)
+            }
+        }
         input?.close()
         input = null
         media = null
