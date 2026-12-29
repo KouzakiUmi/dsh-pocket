@@ -99,6 +99,27 @@ function fixture(t, Hub, commands, run, peers) {
 
 const items = (...ids) => ids.map(id => ({ id, text: id, placement: 'followup' }));
 
+// A reconnect, a read-only lookup and a duplicate request must agree after each
+// transition, even though the initial promise already acknowledged the queue.
+async function checkReceipt(f, key, id, state, result, placement = 'followup') {
+  const replay = f.hub.attach(key, () => {});
+  replay.detach();
+  const receipt = ok(await f.call({ op: 'submission', key, clientMessageId: id, instanceId: replay.instanceId }));
+  assert.equal(receipt.state, state);
+  assert.equal(receipt.placement, placement);
+  assert.deepEqual(receipt.result, result);
+  assert.deepEqual(replay.submissions.filter(item => item.clientMessageId === id), [receipt]);
+  assert.deepEqual(replay.events.findLast(item => item.type === 'input.delivery' && item.clientMessageId === id), receipt);
+  const duplicate = await f.submit(key, id, placement);
+  if (state === 'unknown') {
+    assert.equal(receipt.error.code, 'submission-unknown');
+    assert.equal(duplicate.error.code, 'submission-unknown');
+  } else {
+    assert.equal(receipt.error, undefined);
+    assert.deepEqual(ok(duplicate), result);
+  }
+}
+
 for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRun], ['bridge', BridgeHub, bridgeCommands, bridgeRun]]) {
   test(`${name}: only a still waiting ACP input in the addressed instance can be withdrawn`, async t => {
     const f = fixture(t, Hub, commands, run);
@@ -136,6 +157,7 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
       { type: 'pending.changed', items: items('b') },
       { type: 'pending.changed', items: items('b', 'c') },
     ]);
+    await checkReceipt(f, key, 'b', 'accepted', { accepted: true, queued: true });
 
     session.finish();
     assert.deepEqual(session.submitted, ['a', 'b']);
@@ -145,11 +167,15 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.deepEqual(seen[claimedB], { type: 'pending.changed', items: items('c'), claimed: ['b'] });
     assert.equal(seen[claimedB + 1].type, 'user.message');
     assert.equal(seen[claimedB + 1].id, 'b');
+    await checkReceipt(f, key, 'b', 'accepted', { accepted: true });
+    assert.deepEqual(seen.filter(event => event.type === 'input.delivery' && event.clientMessageId === 'b')
+      .map(event => event.result?.queued), [undefined, true, undefined]);
 
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c']);
     assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], claimed: ['c'] });
+    await checkReceipt(f, key, 'c', 'accepted', { accepted: true }, 'steer');
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c']);
@@ -167,6 +193,7 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     session.finish();
     await tick();
     assert.deepEqual(pending().find(event => event.dropped), { type: 'pending.changed', items: items('c', 'd'), dropped: ['b'] });
+    await checkReceipt(f, key, 'b', 'refused', { accepted: false, reason: 'busy', dropped: true });
     // Nothing is sent again: the next one runs instead.
     assert.deepEqual(session.submitted, ['a', 'b', 'c']);
     // An exception does not prove d never ran: it is not held for sending again.
@@ -175,6 +202,13 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
     assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['d'] });
+    await checkReceipt(f, key, 'd', 'unknown');
+    // Only the exact top-level echo confirms a later delivery.
+    session.emit([{ type: 'user.message', id: 'other', text: 'd' },
+      { type: 'user.message', id: 'd', parentCallId: 'child', text: 'd' }]);
+    await checkReceipt(f, key, 'd', 'unknown');
+    session.emit([{ type: 'user.message', id: 'd', text: 'd' }]);
+    await checkReceipt(f, key, 'd', 'accepted', { accepted: true });
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
@@ -198,9 +232,86 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     const next = { instanceId: target.instanceId, turnToken: f.hub.liveSessions()[0].activeTurn.turnToken };
     assert.deepEqual(ok(await f.call({ op: 'cancel', key, target: next, cause: 'interrupt' })).stillQueued, []);
     assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['c'] });
+    await checkReceipt(f, key, 'c', 'refused', { accepted: false, dropped: true, reason: 'interrupted before delivery' });
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b']);
+  });
+
+  test(`${name}: non-definitive drain responses never allow a second dispatch`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session } = await f.open();
+    for (const id of ['a', 'b', 'c', 'd']) await f.submit(key, id);
+    const replies = [{ accepted: false }, {}, { accepted: true, dropped: true }];
+    session.submit = async input => {
+      session.submitted.push(input.text);
+      return replies.shift();
+    };
+    session.finish();
+    await tick();
+    for (const id of ['b', 'c', 'd']) await checkReceipt(f, key, id, 'unknown');
+    assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
+  });
+
+  test(`${name}: an immediate withdrawal wins before the original queue reply settles`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, view } = await f.open();
+    await f.submit(key, 'a', 'turn');
+    const witness = f.hub.attach(key, batch => {
+      if (batch.events?.some(event => event.type === 'pending.changed' && event.items.some(item => item.id === 'b'))) {
+        queueMicrotask(() => f.hub.withdrawQueued(key, view.instanceId, 'b'));
+      }
+    });
+    const result = { accepted: false, dropped: true, reason: 'withdrawn' };
+    assert.deepEqual(ok(await f.submit(key, 'b')), result);
+    witness.detach();
+    await checkReceipt(f, key, 'b', 'withdrawn', result);
+    session.finish();
+    await tick();
+    assert.deepEqual(session.submitted, ['a']);
+  });
+
+  test(`${name}: an exact claim outranks a lost drain response, a positive response can precede its echo`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, view, pending } = await f.open();
+    for (const id of ['a', 'b', 'c']) await f.submit(key, id);
+    const ready = Promise.withResolvers();
+    session.submit = async input => {
+      session.status = 'running';
+      session.submitted.push(input.text);
+      return input.text === 'b' ? ready.promise : { accepted: true };
+    };
+    session.finish();
+    assert.equal((await f.call({ op: 'withdraw-input', key, instanceId: view.instanceId, clientMessageId: 'b' })).error.code, 'not-pending');
+    session.emit([{ type: 'user.message', id: 'b', text: 'b' }]);
+    ready.reject(new Error('lost after claim'));
+    await tick();
+    await checkReceipt(f, key, 'b', 'accepted', { accepted: true });
+    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: items('c'), claimed: ['b'] });
+    session.finish();
+    await tick();
+    await checkReceipt(f, key, 'c', 'accepted', { accepted: true });
+    session.emit([{ type: 'user.message', id: 'c', text: 'c' }]);
+    assert.equal(pending().filter(event => event.claimed?.includes('c')).length, 1);
+    assert.deepEqual(session.submitted, ['a', 'b', 'c']);
+  });
+
+  test(`${name}: exit while draining distinguishes the uncertain head from never-started inputs`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, seen, pending } = await f.open();
+    for (const id of ['a', 'b', 'c']) await f.submit(key, id);
+    const ready = Promise.withResolvers();
+    session.submit = async () => ready.promise;
+    session.finish();
+    session.exit();
+    ready.resolve({ accepted: true });
+    await tick();
+    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['b'], dropped: ['c'] });
+    const receipt = id => seen.findLast(event => event.type === 'input.delivery' && event.clientMessageId === id);
+    assert.equal(receipt('b').state, 'unknown');
+    assert.equal(receipt('b').result, undefined);
+    assert.equal(receipt('c').state, 'refused');
+    assert.equal(receipt('c').result.dropped, true);
   });
 
   test(`${name}: halting a peer turn discards ACP input queued behind its bash command`, async t => {

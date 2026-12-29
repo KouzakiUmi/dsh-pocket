@@ -106,6 +106,12 @@ const peerMessagesOf = events => events.flatMap(event => {
 });
 /** A session's retained events, without what only feed readers are told. */
 const logOf = live => [...live.feed.entries.values()].map(([, event]) => event).filter(event => !event.type.startsWith('host.'));
+// A duplicate reads the latest receipt. Replaying the first promise after a
+// queue transition would acknowledge an input that may have been refused.
+const submissionResult = receipt => {
+  if (receipt.state === 'unknown') throw new AgentError(receipt.error.code, receipt.error.message);
+  return receipt.result;
+};
 const FOLLOW_GRACE_MS = 15_000; // from a session's view to its reader
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
 const TERMINAL_ACP_KEYS = new Set(TERMINAL_ACP.map(spec => spec.key));
@@ -1741,7 +1747,7 @@ export class AgentHub {
     const previous = live.submissions.get(input.clientMessageId);
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw new AgentError('input-id-conflict', 'clientMessageId already belongs to a different input');
-      return previous.promise;
+      return previous.receipt.state === 'received' ? previous.promise : submissionResult(previous.receipt);
     }
     // A malformed or oversized image is refused before the id is taken.
     const images = input.images === undefined ? [] : decodeImages(input.images, live.session.capabilities.images?.limits);
@@ -1753,9 +1759,12 @@ export class AgentHub {
     // Reserve the id before staging or invoking the backend, including synchronous callbacks.
     // Keep it for this live session even after the replay log is trimmed.
     entry.promise = Promise.resolve().then(() => this.#deliver(live, input, images, placement)).then(result => {
-      record(result.accepted ? 'accepted' : 'refused', { result });
-      return result;
+      // A listener can claim, interrupt or withdraw a newly published queue
+      // item before this promise settles. Never overwrite that newer receipt.
+      if (entry.receipt.state === 'received') record(result.accepted ? 'accepted' : 'refused', { result });
+      return submissionResult(entry.receipt);
     }, error => {
+      if (entry.receipt.state !== 'received') return submissionResult(entry.receipt);
       const failure = new AgentError('submission-unknown', String(error?.message ?? error));
       record('unknown', { error: { code: failure.code, message: failure.message } });
       throw failure;
@@ -1790,8 +1799,10 @@ export class AgentHub {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;
         live.queue.push({ input, staged, sent: false });
-        this.#publish(live, [this.#pending(live)]);
-        return { accepted: true, queued: true };
+        const result = { accepted: true, queued: true };
+        const receipt = this.#queueReceipt(live, input.clientMessageId, 'accepted', result);
+        this.#publish(live, [this.#pending(live), receipt]);
+        return result;
       }
       // ACP has no steering: with no turn left to join, it is the next turn.
       placement = 'followup';
@@ -1843,33 +1854,47 @@ export class AgentHub {
     return { type: 'pending.changed', items: live.queue.map(({ input }) => ({ id: input.clientMessageId, text: input.text, placement: 'followup' })), ...change };
   }
 
+  // Replace the receipt before publishing the matching queue change. Keep old
+  // log entries immutable and never carry queued:true into a later outcome.
+  #queueReceipt(live, clientMessageId, state, result) {
+    const entry = live.submissions.get(clientMessageId);
+    const detail = state === 'unknown'
+      ? { error: { code: 'submission-unknown', message: 'queued delivery was not confirmed' } }
+      : { result };
+    entry.fromQueue = true;
+    entry.receipt = { type: 'input.delivery', clientMessageId, placement: entry.receipt.placement, state, time: Date.now(), ...detail };
+    return entry.receipt;
+  }
+
   /** Once the session is idle and no cancellation is unsettled, the oldest waiting input runs as a turn. */
   #drain(live) {
     const next = live.queue[0];
     if (next === undefined || next.sent || live.cancellation || live.session.status !== 'idle' || this.#live.get(live.key) !== live) return;
     next.sent = true;
     const id = next.input.clientMessageId;
-    // It stays queued until its user.message is published (#receive claims it).
-    const leave = change => {
+    // The exact user.message normally claims it first (#receive). A delayed
+    // result must never override that proof or remove the next waiting input.
+    const leave = (change, state, result) => {
       const index = live.queue.indexOf(next);
-      if (index === -1) return;
+      if (index === -1) return false;
       live.queue.splice(index, 1);
-      this.#publish(live, [this.#pending(live, change)]);
+      this.#publish(live, [this.#pending(live, change), this.#queueReceipt(live, id, state, result)]);
+      return true;
     };
     // Like the native queues: a refusal proves it never ran, so the client keeps
     // it (dropped); an unknown delivery is not held for sending again (discarded).
-    this.#send(live, next.input, next.staged, 'turn').then(
-      result => {
-        if (!result.accepted) {
-          leave({ dropped: [id] });
-          this.#peers?.dropped(live.key, id, result.reason ?? 'it was refused');
-        }
-      },
-      error => {
-        leave({ discarded: [id] });
+    const uncertain = error => {
+      if (leave({ discarded: [id] }, 'unknown')) {
         this.#peers?.dropped(live.key, id, error?.message ?? 'the queued message could not be delivered');
-      },
-    ).finally(() => this.#drain(live));
+      }
+    };
+    this.#send(live, next.input, next.staged, 'turn').then(result => {
+      if (result.accepted === true && result.dropped !== true) {
+        leave({ claimed: [id] }, 'accepted', { accepted: true });
+      } else if (result.accepted === false && result.dropped === true) {
+        if (leave({ dropped: [id] }, 'refused', result)) this.#peers?.dropped(live.key, id, result.reason ?? 'it was refused');
+      } else uncertain();
+    }, uncertain).finally(() => this.#drain(live));
   }
 
   /** An interrupt drops the queue with the turn (Codex does the same); one already sent is the backend's now. */
@@ -1880,7 +1905,9 @@ export class AgentHub {
     // A failed removal leaves the files to the session's own cleanup at close.
     for (const { staged } of discarded) staged?.release().catch(() => {});
     const ids = discarded.map(({ input }) => input.clientMessageId);
-    this.#publish(live, [this.#pending(live, { discarded: ids })]);
+    const receipts = ids.map(id => this.#queueReceipt(live, id, 'refused',
+      { accepted: false, dropped: true, reason: 'interrupted before delivery' }));
+    this.#publish(live, [this.#pending(live, { discarded: ids }), ...receipts]);
     for (const id of ids) this.#peers?.dropped(live.key, id, 'interrupted before delivery');
   }
 
@@ -1910,8 +1937,7 @@ export class AgentHub {
     }
     const [item] = live.queue.splice(index, 1);
     const result = { accepted: false, dropped: true, reason: 'withdrawn' };
-    entry.promise = Promise.resolve(result);
-    entry.receipt = { ...entry.receipt, state: 'withdrawn', time: Date.now(), result };
+    this.#queueReceipt(live, clientMessageId, 'withdrawn', result);
     item.staged?.release().catch(() => {});
     this.#publish(live, [entry.receipt, this.#pending(live, { discarded: [clientMessageId] })]);
     this.#peers?.dropped(live.key, clientMessageId, 'withdrawn before delivery');
@@ -2372,18 +2398,38 @@ export class AgentHub {
     this.#updateMetadata(live, batch);
     this.#updateAsks(live, batch);
     live.cost.accept(batch);
-    const sent = live.queue[0]?.sent ? live.queue[0].input.clientMessageId : undefined;
-    if (sent !== undefined && batch.some(event => event.type === 'user.message' && event.id === sent)) {
-      // Claimed as its user row appears, as Claude claims an input when it starts.
-      live.queue.shift();
-      batch = batch.flatMap(event => (event.type === 'user.message' && event.id === sent ? [this.#pending(live, { claimed: [sent] }), event] : [event]));
+    if (kindOf(live.backendId) === 'acp' && batch.some(event => event.type === 'user.message')) {
+      batch = batch.flatMap(event => {
+        if (event.type !== 'user.message' || event.parentCallId != null) return [event];
+        const id = event.id;
+        const first = live.queue[0];
+        if (first?.sent && first.input.clientMessageId === id) {
+          live.queue.shift();
+          return [this.#queueReceipt(live, id, 'accepted', { accepted: true }), this.#pending(live, { claimed: [id] }), event];
+        }
+        // An exact echo can also arrive after the adapter lost its reply.
+        const entry = live.submissions.get(id);
+        if (entry?.fromQueue && entry.receipt.state === 'unknown') {
+          return [this.#queueReceipt(live, id, 'accepted', { accepted: true }), event];
+        }
+        return [event];
+      });
     }
     if (live.session.status === 'disposed' && live.queue.length > 0) {
-      // The agent is gone: nothing waiting ever ran, so the client keeps it.
-      const dropped = live.queue.map(({ input }) => input.clientMessageId);
+      // An input handed to the CLI may have run. Only unsent ones are safe to retry.
+      const dropped = [], discarded = [];
+      const receipts = live.queue.map(({ input: { clientMessageId: id }, sent }) => {
+        if (sent) {
+          discarded.push(id);
+          return this.#queueReceipt(live, id, 'unknown');
+        }
+        dropped.push(id);
+        return this.#queueReceipt(live, id, 'refused', { accepted: false, dropped: true, reason: 'session ended' });
+      });
       live.queue = [];
-      batch = [...batch, this.#pending(live, { dropped })];
-      for (const id of dropped) this.#peers?.dropped(live.key, id, 'its session ended');
+      const change = { ...(dropped.length ? { dropped } : {}), ...(discarded.length ? { discarded } : {}) };
+      batch = [...batch, this.#pending(live, change), ...receipts];
+      for (const id of [...dropped, ...discarded]) this.#peers?.dropped(live.key, id, 'its session ended');
     }
     if (live.claiming && batch.some(event => event.type === 'turn.start')) live.claiming = false;
     if (batch.length > 0) {
