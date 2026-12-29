@@ -69,12 +69,16 @@ class PocketPluginsTest {
 
     private fun directPins(version: String) = NAMES.filterNot { it == "playwright-core" }.associateWith { version }
 
-    private fun release(version: String, legacy: String = "1.0.0"): Triple<ByteArray, ByteArray, Map<String, Map<String, ByteArray>>> {
-        val files = NAMES.associateWith { packageFiles(version) }
-        fun pins(v: String) = NAMES.associateWith {
-            mapOf("version" to v, "sha256" to specFingerprint(packageFiles(v)))
+    private fun release(
+        version: String, legacy: String = "1.0.0", edits: Map<String, String> = emptyMap(),
+    ): Triple<ByteArray, ByteArray, Map<String, Map<String, ByteArray>>> {
+        val files = NAMES.associateWith { name ->
+            packageFiles(version, edits[name]?.let { mapOf("index.js" to it) }.orEmpty())
         }
-        val marker = Json.write(mapOf("schema" to 1L, "packages" to pins(version), "legacy" to pins(legacy))).toByteArray()
+        fun pins(v: String, current: Boolean = false) = NAMES.associateWith {
+            mapOf("version" to v, "sha256" to specFingerprint(if (current) files.getValue(it) else packageFiles(v)))
+        }
+        val marker = Json.write(mapOf("schema" to 1L, "packages" to pins(version, true), "legacy" to pins(legacy))).toByteArray()
         val entries = mutableListOf(".pocket-managed.json" to marker)
         for ((name, pkg) in files) for ((rel, data) in pkg) entries += "node_modules/$name/$rel" to data
         return Triple(profileZip(*entries.toTypedArray()).readBytes(), marker, files)
@@ -105,6 +109,22 @@ class PocketPluginsTest {
         PocketPlugins.upgrade(root, safe = false, open = { zip.inputStream() }, pid = { 4242 })
 
     private fun webDir(root: File) = File(root, "root/.dsh/profiles/web")
+
+    private inner class QuotaFixture {
+        val router = "dsh-unified-router"
+        val version = "0.10.20"
+        // Even a legacy baseline matching every byte is not permission to repair an unmarked package.
+        val original = release(version, version)
+        val replacement = release(version, version, mapOf(router to "patched"))
+        val repair = PocketPlugins.RouterQuotaRepair(
+            specFingerprint(original.third.getValue(router)), specFingerprint(replacement.third.getValue(router)),
+        )
+        fun seed() = temp.newFolder().also {
+            writeInstalled(webDir(it), original.third, directPins(version), original.second)
+        }
+        fun deliver(root: File, bytes: ByteArray = replacement.first) =
+            PocketPlugins.upgrade(root, false, { bytes.inputStream() }, pid = { 4242 }, quotaRepair = repair)
+    }
 
     // ---- existing seeding tests ----
 
@@ -248,6 +268,93 @@ class PocketPluginsTest {
         }
     }
 
+    @Test fun routerRepairIsExplicitOneWayAndPreservesConfigurationAndSiblingPackages() {
+        with(QuotaFixture()) {
+            val root = seed()
+            val web = webDir(root)
+            val profile = File(web, "package.json").readBytes()
+            assertEquals(PocketPlugins.Outcome.SKIPPED, upgrade(root, replacement.first).outcome)
+            // The real APK must also reject a matching version with unreviewed package hashes.
+            assertEquals(PocketPlugins.Outcome.SKIPPED, PocketPlugins.upgrade(root, false, { replacement.first.inputStream() },
+                pid = { 4242 }, quotaRepair = PocketPlugins.bundledQuotaRepair).outcome)
+            assertEquals(PocketPlugins.Outcome.UPDATED, deliver(root).outcome)
+            assertEquals(PocketPlugins.Outcome.CURRENT, deliver(root).outcome)
+            assertEquals(PocketPlugins.Outcome.SKIPPED, deliver(root, original.first).outcome)
+            assertArrayEquals(profile, File(web, "package.json").readBytes())
+            assertEquals("custom-user-patch\n", File(web, "cordis.patch.yml").readText())
+            assertArrayEquals(replacement.second, File(web, ".pocket-managed.json").readBytes())
+            for ((name, files) in replacement.third) {
+                assertEquals(specFingerprint(files), PocketPlugins.fingerprint(File(web, "node_modules/$name")))
+            }
+        }
+    }
+
+    @Test fun routerRepairRejectsUnmanagedEditedOrUnexpectedPackagesAndRechecksAfterStaging() {
+        with(QuotaFixture()) {
+            val changes = listOf<(File) -> Unit>(
+                { File(it, ".pocket-managed.json").delete() },
+                { File(it, "pnpm-lock.yaml").writeText("managed") },
+                { File(it, "node_modules/$router/index.js").writeText("edited") },
+                { File(it, "node_modules/$router/index.js").writeText("patched") },
+                { File(it, "node_modules/dsh-subusage/index.js").writeText("edited") },
+                { File(it, "package.json").apply { writeText(readText().replace(version, "^$version")) } },
+                { File(it, "package.json").apply { writeText(readText().replace("{\"dsh-", "{\"extra\":\"1\",\"dsh-")) } },
+            )
+            for (change in changes) {
+                val root = seed()
+                val web = webDir(root)
+                change(web)
+                val before = PocketPlugins.fingerprint(web)
+                assertEquals(PocketPlugins.Outcome.SKIPPED, deliver(root).outcome)
+                assertEquals(before, PocketPlugins.fingerprint(web))
+            }
+            val root = seed()
+            val web = webDir(root)
+            for (edits in listOf(mapOf(router to "different"), mapOf(router to "patched", "dsh-subusage" to "extra"))) {
+                assertEquals(PocketPlugins.Outcome.SKIPPED, deliver(root, release(version, version, edits).first).outcome)
+            }
+            val bad = profileZip(".pocket-managed.json" to replacement.second).readBytes()
+            assertEquals(PocketPlugins.Outcome.FAILED, deliver(root, bad).outcome)
+            var opens = 0
+            val raced = PocketPlugins.upgrade(root, false, {
+                if (++opens == 2) File(web, "node_modules/dsh-subusage/index.js").writeText("changed while staging")
+                replacement.first.inputStream()
+            }, pid = { 4242 }, quotaRepair = repair)
+            assertEquals(PocketPlugins.Outcome.SKIPPED, raced.outcome)
+            assertArrayEquals(original.second, File(web, ".pocket-managed.json").readBytes())
+            assertEquals(specFingerprint(original.third.getValue(router)), PocketPlugins.fingerprint(File(web, "node_modules/$router")))
+        }
+    }
+
+    @Test fun interruptedQuotaRepairRestoresMissingSourceOrCommitsOnlyWithTheOriginalBackup() {
+        with(QuotaFixture()) {
+            for (step in listOf("missing", "swapped", "edited")) {
+                val root = seed()
+                val web = webDir(root)
+                val backup = File(web, ".pocket-plugin-backup").apply { mkdir() }
+                File(backup, ".pocket-managed.json").writeBytes(replacement.second)
+                val live = File(web, "node_modules/$router")
+                Files.move(live.toPath(), File(backup, router).toPath())
+                if (step != "missing") {
+                    live.mkdir()
+                    replacement.third.getValue(router).forEach { (file, bytes) -> File(live, file).writeBytes(bytes) }
+                }
+                if (step == "edited") {
+                    File(backup, "$router/index.js").writeText("keep")
+                    assertEquals(PocketPlugins.Outcome.SKIPPED, deliver(root).outcome)
+                    assertEquals("keep", File(backup, "$router/index.js").readText())
+                    assertArrayEquals(original.second, File(web, ".pocket-managed.json").readBytes())
+                } else {
+                    val expected = if (step == "missing") PocketPlugins.Outcome.UPDATED else PocketPlugins.Outcome.ADOPTED
+                    assertEquals(expected, deliver(root).outcome)
+                    assertEquals(repair.target.sha256, PocketPlugins.fingerprint(live))
+                    assertFalse(backup.exists())
+                    assertEquals(PocketPlugins.Outcome.CURRENT, deliver(root).outcome)
+                }
+            }
+        }
+    }
+
     @Test fun olderApkNeverDowngradesEvenWhenTheManagedMarkerMatchesInstalledFiles() {
         val root = temp.newFolder()
         val (_, marker, files) = release("1.10.0")
@@ -366,6 +473,27 @@ class PocketPluginsTest {
         assertEquals(directPins("3.0.0") - "dsh-prompt-zh", updates("3.0.0"))
     }
 
+    @Test fun pnpmOnlyRecordsTheRegistryFingerprintWhenOfferingAnOlderProfileTheRepairedVersion() {
+        with(QuotaFixture()) {
+            val root = temp.newFolder()
+            val history = File(temp.newFolder(), "pins")
+            val web = webDir(root)
+            val old = release("0.10.19")
+            writeInstalled(web, old.third, directPins("0.10.19"), old.second)
+            File(web, "pnpm-lock.yaml").writeText("managed")
+            val published = PocketPlugins.bundledQuotaRepair
+            val marker = replacement.second.decodeToString().replace(repair.target.sha256, published.target.sha256)
+            val initial = PocketPlugins.fingerprint(web)
+            fun offers() = PocketPlugins.pnpmUpdates(root, history) { profile(".pocket-managed.json" to marker) }
+            assertEquals(version, offers()[router])
+            assertEquals(initial, PocketPlugins.fingerprint(web))
+            assertTrue("$router $version ${published.source.sha256}" in history.readLines())
+            assertFalse(history.readText().contains(published.target.sha256))
+            writeInstalled(web, original.third, directPins(version), original.second)
+            assertTrue(offers().isEmpty())
+        }
+    }
+
     @Test fun incompleteArchiveCannotPublishAnyReplacement() {
         val root = temp.newFolder()
         val web = webDir(root)
@@ -455,6 +583,25 @@ class PocketPluginsTest {
 
     // ---- real-archive interoperability (CI provides the built asset) ----
 
+    @Test fun realManagedRouterCanReceiveTheExactBundledRepairAcrossApkUpdates() {
+        val before = System.getenv("POCKET_TEST_PLUGINS_BEFORE") ?: run {
+            org.junit.Assume.assumeTrue("Requires the original offline profile archive", false)
+            return
+        }
+        val after = File(checkNotNull(System.getenv("POCKET_TEST_PLUGINS")))
+        val root = temp.newFolder()
+        assertTrue(PocketPlugins.installIfNew(root, false) { File(before).inputStream() })
+        val web = webDir(root)
+        val profile = File(web, "package.json").readBytes()
+        val result = PocketPlugins.upgrade(root, false, { after.inputStream() },
+            pid = { 4242 }, quotaRepair = PocketPlugins.bundledQuotaRepair)
+        assertEquals(result.toString(), PocketPlugins.Outcome.UPDATED, result.outcome)
+        assertArrayEquals(profile, File(web, "package.json").readBytes())
+        assertEquals(PocketPlugins.bundledQuotaRepair.target.sha256,
+            PocketPlugins.fingerprint(File(web, "node_modules/dsh-unified-router")))
+        assertEquals(PocketPlugins.Outcome.CURRENT, upgrade(root, after.readBytes()).outcome)
+    }
+
     @Test fun realArchiveFingerprintsMatchItsMarker() {
         val path = System.getenv("POCKET_TEST_PLUGINS")
         if (path == null) {
@@ -477,6 +624,8 @@ class PocketPluginsTest {
         assertNotNull("marker must parse", manifest)
         assertEquals(setOf("dsh-prompt-zh", "dsh-subusage", "dsh-unified-router", "playwright-core"),
             manifest!!.packages.keys)
+        val router = manifest.packages.getValue("dsh-unified-router")
+        if (router.version == "0.10.20") assertEquals(PocketPlugins.bundledQuotaRepair.target, router)
         for ((name, pin) in manifest.packages) {
             val dir = File(web, "node_modules/$name")
             assertTrue("$name installed", dir.isDirectory)

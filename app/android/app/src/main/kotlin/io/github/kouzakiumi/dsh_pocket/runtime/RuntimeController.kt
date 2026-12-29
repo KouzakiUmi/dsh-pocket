@@ -965,7 +965,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             } else {
                 // Plugin delivery is advisory. Retry interrupted updates on the next normal start.
                 val upgrade = runCatching {
-                    PocketPlugins.upgrade(installer.rootfs, safe, open = { app.assets.open(PocketPlugins.ASSET) })
+                    PocketPlugins.upgrade(installer.rootfs, safe, open = { app.assets.open(PocketPlugins.ASSET) },
+                        quotaRepair = PocketPlugins.bundledQuotaRepair)
                 }.getOrNull()
                 if (upgrade != null && upgrade.outcome !in setOf(
                         PocketPlugins.Outcome.CURRENT, PocketPlugins.Outcome.NO_PROFILE, PocketPlugins.Outcome.SAFE)) {
