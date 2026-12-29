@@ -232,8 +232,11 @@ fun ConversationPluginsPane(
                 }
             }
             val shared = extensions?.runtime?.takeIf { it.scope == scope && it.host.live() }
-            val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes)
-            val body: @Composable (ConversationPanelEntry) -> Unit = { panel -> NativeConversationPanel(panel, runtime) }
+            val recheck: () -> Unit = { if (host.live()) retry++ }
+            val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes, recheckPanels = recheck)
+            val body: @Composable (ConversationPanelEntry) -> Unit = { panel ->
+                NativeConversationPanel(panel, runtime, recheckPanels = recheck)
+            }
             when {
                 result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings) { if (host.live()) retry++ }
                 panes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -315,8 +318,11 @@ internal fun ConversationPluginDetails(
     content: @Composable (ConversationPanelEntry) -> Unit,
 ) {
     val single = panes.panels.size == 1 && panes.pages.isEmpty()
-    var selected by remember(panes) { mutableStateOf(if (single) panes.panels.first() else null) }
-    val panel = selected
+    var selected by remember { mutableStateOf(if (single) panes.panels.first() else null) }
+    val panel = if (single) panes.panels.first() else panes.panels.firstOrNull {
+        it.key == selected?.key && it.sessionScoped == selected?.sessionScoped
+    }
+    if (selected != null && panel == null) LaunchedEffect(selected) { selected = null }
     if (panel != null) {
         Column(Modifier.fillMaxSize()) {
             if (!single) {
@@ -468,15 +474,37 @@ private fun ConversationWebLinks(
     }
 }
 
+/** The initial hold spans the registration read, even when the live view has a different tree.
+ * A later lifecycle start needs no passive connection if the panel already has a data source. */
 @Composable
-internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: PluginRuntime, inline: Boolean = false) {
+private fun ObserveStaticPanel(runtime: PluginRuntime, feed: PanelFeed, recheckPanels: () -> Unit) {
+    val initiallyStatic = remember { feed == PanelFeed.Static }
+    if (!initiallyStatic) return
+    val recheck by rememberUpdatedState(recheckPanels.takeIf { feed == PanelFeed.Static })
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val mounted = { isActive && runtime.host.live() }
+            if (recheck != null && runtime.web.supportsPanelStream(runtime.scope.local, mounted) && mounted()) {
+                runtime.stream.observeCatalog(mounted) { recheck?.invoke() }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NativeConversationPanel(
+    panel: ConversationPanelEntry, runtime: PluginRuntime, inline: Boolean = false, recheckPanels: (() -> Unit)? = null,
+) {
     val scope = runtime.scope
     val s = runtime.strings
-    key(runtime, panel) {
+    // Registering a data handler does not replace the form or its unsubmitted edits.
+    key(runtime, panel.copy(live = false)) {
         val state = remember { PluginPanelState() }
         val read = state.generation
         var offline by remember(read) { mutableStateOf(false) }
         var model by remember { mutableStateOf<Pair<PluginDocument, ControlNode>?>(null, neverEqualPolicy()) }
+        var requestedLive by remember { mutableStateOf(false) }
         fun refresh() { if (runtime.host.live()) { offline = false; state.refresh() } }
         fun current() = runtime.host.live() && read == state.generation
         DisposableEffect(runtime, panel) {
@@ -487,11 +515,13 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
             if (state.failure != null) return@LaunchedEffect
             try {
                 runtime.host.verify()
+                val declaredLive = panel.live
                 val doc = runtime.web.pluginView(scope, panel, ::current)
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
                 if (state.loaded(read)) {
                     offline = false
+                    requestedLive = declaredLive
                     model = doc to tree
                 }
             } catch (cancel: CancellationException) {
@@ -500,10 +530,14 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 if (runtime.host.live()) state.fail(read, (failure as? PluginFailure)?.code ?: "offline")
             }
         }
+        val content = model
+        val feed = content?.first?.panelFeed(panel.live, requestedLive)
+        if (feed != null && recheckPanels != null && state.failure == null) {
+            ObserveStaticPanel(runtime, feed, recheckPanels)
+        }
         val container = if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         Column(container.padding(top = 4.dp, bottom = 16.dp)) {
             DshSettingsSection(modifier = Modifier.testTag(panel.key)) {
-                val content = model
                 val failure = state.failure
                 val tertiary = DshThemeTokens.colors.textTertiary
                 Row(
@@ -531,6 +565,7 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
                     val target = scope.target(panel)
+                    val doc = content.first
                     val drafts = remember {
                         val assets = runtime.web.pluginAssets(scope.local, panel.pkg) { jobs.isActive && runtime.host.live() }
                         PluginDrafts(content.first.data, s, jobs, assets, state) { action, gesture ->
@@ -551,11 +586,14 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                         onDispose { remove() }
                     }
                     val lifecycle = LocalLifecycleOwner.current.lifecycle
-                    LaunchedEffect(content, lifecycle, read, state.ready) {
+                    LaunchedEffect(content, lifecycle, read, state.ready, feed) {
                         if (!current() || !state.ready) return@LaunchedEffect
-                        val doc = content.first
+                        if (feed == PanelFeed.Refresh) {
+                            refresh()
+                            return@LaunchedEffect
+                        }
                         drafts.receive(doc.data)
-                        if (doc.live || panel.live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        if (feed == PanelFeed.Live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             if (!current()) return@repeatOnLifecycle
                             runtime.stream.watch(panel.pkg, panel.id, target, ::current, doc.data, doc.rev,
                                 onData = { offline = false; drafts.receive(it) },
@@ -568,7 +606,8 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                         for (code in content.first.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
                         PluginControl(content.second, drafts)
                         val channel = panel.micro
-                        if (channel != null && (runtime.openPanel == null || runtime.openPanel == panel)) {
+                        val opened = runtime.openPanel
+                        if (channel != null && (opened == null || opened.copy(live = panel.live) == panel)) {
                             var line by remember { mutableStateOf<String?>(null) }
                             LaunchedEffect(lifecycle, pluginSurfaceRevision.longValue) {
                                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
@@ -102,6 +103,19 @@ internal class PluginStream(
     fun hold(current: () -> Boolean, lost: () -> Unit): () -> Unit {
         val key = add(Watch(current, null, {}, {}, {}, lost))
         return { remove(key) }
+    }
+
+    /** Static panels need changed but have no data source to subscribe to yet.
+     * A welcome closes the gap before hello or during a disconnect. A changed
+     * frame already invalidates the directory, independently of this callback. */
+    suspend fun observeCatalog(current: () -> Boolean, onWelcome: () -> Unit) {
+        if (!current()) return
+        val release = hold(current) {}
+        try {
+            connection.filterNotNull().collect { if (current()) onWelcome() }
+        } finally {
+            release()
+        }
     }
 
     fun event(valid: () -> Boolean, lease: String, seq: Int, kind: String, reason: String?) {

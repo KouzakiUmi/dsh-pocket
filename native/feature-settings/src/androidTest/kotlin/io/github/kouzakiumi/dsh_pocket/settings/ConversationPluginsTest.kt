@@ -2,9 +2,12 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
@@ -19,7 +22,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -153,8 +159,36 @@ class ConversationPluginsTest {
         compose.runOnIdle { assertEquals(listOf(null, "tools", null), opens) }
     }
 
+    @Test fun aLiveDeclarationKeepsTheChosenDetailAndUnsubmittedInputUntilThePanelIsRemoved() {
+        val page = ConversationWebPage(TAB, "tools", "usage", "Usage")
+        val panes = mutableStateOf(ConversationPlugins(listOf(tab), pages = listOf(page)))
+        val tree = pluginTree(Json.parseToJsonElement("""{"v":2,"type":"form","submit":"save","children":[
+            {"type":"textField","label":"Name","bind":"data.name"}]}""").jsonObject, strings)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ConversationPluginDetails(panes.value.detail(), strings, {}) { panel ->
+                    val jobs = rememberCoroutineScope()
+                    val drafts = remember { PluginDrafts(JsonNull, strings, jobs) { _, _ -> error("unexpected submit") } }
+                    Column {
+                        Text(if (panel.live) "live view" else "static view")
+                        PluginControl(tree, drafts)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag(tab.key).performClick()
+        compose.onNodeWithText("static view").assertExists()
+        compose.onNodeWithTag("input:data.name").performTextInput("unsaved")
+        compose.runOnIdle { panes.value = panes.value.copy(panels = listOf(tab.copy(live = true)), revision = 42) }
+        compose.onNodeWithText("live view").assertExists()
+        compose.onNodeWithTag("input:data.name").assertTextContains("unsaved")
+        compose.runOnIdle { panes.value = panes.value.copy(panels = emptyList()) }
+        compose.onNodeWithTag("input:data.name").assertDoesNotExist()
+        compose.onNodeWithTag(page.key).assertExists()
+    }
+
     @Test fun detailWithSeveralPagesShowsRowsBeforeOpeningAScopedPanel() {
-        val page = ConversationWebPage("conversation.view", "tools", "usage", "Usage")
+        val page = ConversationWebPage(TAB, "tools", "usage", "Usage")
         compose.setContent {
             DshTheme(darkTheme = false) {
                 ConversationPluginDetails(ConversationPlugins(listOf(chat, tab), pages = listOf(page)).detail(),

@@ -37,6 +37,16 @@ internal data class PluginHandlers(
     val insert: (String) -> Unit, val command: (String) -> Unit, val open: (String) -> Unit,
 )
 
+/** A pushed panel retains its placement and scope while registrations change. */
+internal fun ConversationPlugins.openedPanel(
+    pkg: String, id: String, hasSession: Boolean, scoped: Boolean? = null,
+): ConversationPanelEntry? {
+    val panel = (panels + pluginPanels).firstOrNull {
+        it.pkg == pkg && it.id == id && (scoped == null || scoped == (hasSession && it.sessionScoped))
+    } ?: return null
+    return if (hasSession) panel else panel.copy(sessionScoped = false)
+}
+
 internal fun ConversationPlugins?.effectPanel(
     pkg: String, effect: PluginEffect, fallback: ConversationPanelEntry?, hasSession: Boolean = true,
 ): ConversationPanelEntry? {
@@ -80,8 +90,7 @@ internal class PluginRuntime(
     fun open(pkg: String, id: String) {
         val catalog = panes.value ?: return
         if (!host.live()) return
-        val panel = (catalog.panels + catalog.pluginPanels).firstOrNull { it.pkg == pkg && it.id == id }
-            ?.let { if (scope.session.isBlank()) it.copy(sessionScoped = false) else it }
+        val panel = catalog.openedPanel(pkg, id, scope.session.isNotBlank())
         if (panel == null) notice(strings.plugslotsIssueUnknownPage("panel:$id")) else openPanel = panel
     }
 
@@ -257,7 +266,7 @@ internal fun PluginPendingNotice(work: PluginPending, strings: L10n) {
 @Composable
 internal fun rememberPluginRuntime(
     host: PresetHost, scope: PaneScope, web: PluginWebHost, strings: L10n, panes: ConversationPlugins?,
-    handlers: PluginHandlers? = null,
+    handlers: PluginHandlers? = null, recheckPanels: (() -> Unit)? = null,
 ): PluginRuntime {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -301,12 +310,19 @@ internal fun rememberPluginRuntime(
             for (work in runtime.pending) key(work) { PluginPendingNotice(work, strings) }
         }
     }
-    runtime.openPanel?.let { panel ->
-        key(panel) {
+    runtime.openPanel?.let { opened ->
+        val panel = panes?.openedPanel(opened.pkg, opened.id, scope.session.isNotBlank(), opened.sessionScoped)
+        if (panel == null) {
+            LaunchedEffect(runtime, opened) { if (runtime.openPanel === opened) runtime.openPanel = null }
+            return@let
+        }
+        key(opened) {
             val close = { runtime.openPanel = null }
             if (panel.sheet) {
                 DshBottomSheet(onDismissRequest = close) {
-                    Box(Modifier.fillMaxWidth().fillMaxHeight(.86f).imePadding()) { NativeConversationPanel(panel, runtime) }
+                    Box(Modifier.fillMaxWidth().fillMaxHeight(.86f).imePadding()) {
+                        NativeConversationPanel(panel, runtime, recheckPanels = recheckPanels)
+                    }
                 }
             } else Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                 Surface(Modifier.fillMaxSize()) {
@@ -315,7 +331,7 @@ internal fun rememberPluginRuntime(
                             TextButton(onClick = close) { Text(strings.commonBack) }
                             Text(panel.title, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
                         }
-                        NativeConversationPanel(panel, runtime)
+                        NativeConversationPanel(panel, runtime, recheckPanels = recheckPanels)
                     }
                 }
             }
