@@ -123,6 +123,88 @@ class ProviderSettingsTest {
         }
     }
 
+    /** RC2 settings/describe uses references to a union of policies and a required route pair. */
+    private class AuxiliaryHost(private val providers: Host = Host()) : DshCarrier by providers {
+        val shared = "auxiliary-model"
+        val title = "$shared-session-title"
+        val writes = CopyOnWriteArrayList<JsonObject>()
+        var lastRead = 0
+            private set
+        private val revisions = mutableMapOf(shared to 0, title to 0)
+        private val saved = mutableMapOf<String, JsonObject>()
+        private val catalog = Json.parseToJsonElement("""{
+            "auxiliarySlots":[{"id":"session-title","settingsNs":"$title","label":{"en":"Session titles"},
+                "defaultModel":"auxiliary","defaultEffort":"lowest","notice":"sessionLog"}],
+            "auxiliaryAutomatic":"primary","default":{"provider":"lab-beta","model":"model-b"},
+            "routableProviders":["lab-alpha","lab-beta"],"failures":[],"groups":[
+                {"id":"lab-alpha","name":"Lab A","models":[{"id":"model-a","name":"Alpha",
+                    "reasoning":{"efforts":[{"id":"quick","name":"Quick"},{"id":"full","name":"Full"}]}}]},
+                {"id":"lab-beta","name":"Lab B","models":[{"id":"model-b","name":"Beta"}]}]
+        }""")
+
+        private fun section(ns: String): JsonObject {
+            val base = buildJsonObject { if (ns == shared) put("model", "automatic") }
+            val user = saved[ns] ?: JsonObject(emptyMap())
+            val policies = if (ns == shared) """
+                "4":{"type":"const","meta":{"required":true},"value":"automatic"},
+                "6":{"type":"union","meta":{"default":"automatic"},"list":[4,3]}
+            """ else """
+                "4":{"type":"const","meta":{"required":true},"value":"auxiliary"},
+                "5":{"type":"const","meta":{"required":true},"value":"primary"},
+                "6":{"type":"union","meta":{},"list":[4,5,3]}
+            """
+            val schema = Json.parseToJsonElement("""{"uid":8,"refs":{
+                "1":{"type":"string","meta":{"min":1,"required":true}},
+                "2":{"type":"string","meta":{"min":1,"required":true}},
+                "3":{"type":"object","meta":{"default":{}},"dict":{"provider":1,"model":2}},
+                $policies,
+                "7":{"type":"string","meta":{"min":1}},
+                "8":{"type":"object","meta":{"default":{}},"dict":{"model":6,"reasoningEffort":7}}
+            }}""")
+            return buildJsonObject {
+                put("ns", ns)
+                put("autoGenerate", false)
+                put("schema", schema)
+                put("base", base)
+                put("user", user)
+                put("value", JsonObject(base + user))
+                put("revision", revisions.getValue(ns))
+                put("applies", "live")
+                put("secrets", JsonArray(emptyList()))
+            }
+        }
+
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            val result = when (endpoint) {
+                "models/catalog" -> catalog
+                "settings/describe" -> buildJsonObject {
+                    lastRead = writes.size
+                    put("writable", true)
+                    putJsonArray("namespaces") {
+                        add(Json.parseToJsonElement("""{"ns":"llm-pi-ai","revision":1,"value":{"providers":{}}}"""))
+                        add(section(shared))
+                        add(section(title))
+                    }
+                }
+                "settings/mutate" -> {
+                    writes += args
+                    val ns = args.getValue("ns").jsonPrimitive.content
+                    val user = saved[ns].orEmpty().toMutableMap()
+                    for (item in args.getValue("ops").jsonArray) {
+                        val op = item.jsonObject
+                        val key = op.getValue("path").jsonArray.single().jsonPrimitive.content
+                        if (op["op"] == JsonPrimitive("unset")) user.remove(key) else user[key] = op.getValue("value")
+                    }
+                    saved[ns] = JsonObject(user)
+                    revisions[ns] = revisions.getValue(ns) + 1
+                    section(ns)
+                }
+                else -> return providers.call(endpoint, args, timeout)
+            }
+            return DshRpcResult.Ok(result)
+        }
+    }
+
     private fun show(host: Host) {
         compose.setContent { DshTheme(darkTheme = false) { ProviderSettings(host, strings) {} } }
     }
@@ -290,6 +372,68 @@ class ProviderSettingsTest {
             "provider":"custom-team","model":"m1","reasoningEffort":"high","rememberLastSelection":false
         }"""), host.defaults?.get("value"))
         compose.onNodeWithTag("provider-default").assertTextContains(strings.engineNewChatDefaultsFixed)
+    }
+
+    @Test fun auxiliaryUnionRoutesAndEffortReadBackAcrossProviderPageVisits() {
+        val host = AuxiliaryHost()
+        val confirmed = CopyOnWriteArrayList<Int>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ProviderSettings(host, strings, null, false, ProviderEntry.List, onAccount = null,
+                    onConfigurationChanged = { confirmed += host.lastRead }, onBack = {}, currentHost = { true })
+            }
+        }
+        fun open() {
+            await("provider-default")
+            row("provider-auxiliary").assertTextContains(strings.auxiliaryModels).performClick()
+            await("auxiliary-${host.shared}-false")
+        }
+        fun route(ns: String) = row("auxiliary-$ns-false").assertIsEnabled()
+        fun effort(ns: String) = row("auxiliary-$ns-true").assertIsEnabled()
+        fun choose(ns: String, revision: Int, tag: String, ops: String) {
+            val count = host.writes.size
+            if (tag.startsWith("engine-route-")) {
+                compose.onNodeWithTag("engine-route-list").performScrollToNode(hasTestTag(tag))
+            }
+            compose.onNodeWithTag(tag).assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { confirmed.size > count }
+            assertEquals(count + 1, host.writes.size)
+            assertEquals(count + 1, confirmed[count])
+            assertEquals(Json.parseToJsonElement("""{
+                "ns":"$ns","expectedRevision":$revision,"ops":[$ops]
+            }"""), host.writes.last())
+        }
+        fun model(value: String) = """{"op":"set","path":["model"],"value":$value},
+            {"op":"unset","path":["reasoningEffort"]}"""
+
+        open()
+        route(host.title).assertTextContains(strings.auxiliaryShared)
+        route(host.shared).assertTextContains(strings.auxiliaryAutomatic).performClick()
+        compose.onNodeWithTag("engine-route-policy-0").assertIsSelected()
+        compose.onNodeWithTag("engine-route-search").performTextInput("model-a")
+        compose.onNodeWithTag("engine-route-lab-beta-model-b").assertDoesNotExist()
+        choose(host.shared, 0, "engine-route-lab-alpha-model-a", model("""{"provider":"lab-alpha","model":"model-a"}"""))
+        route(host.shared).assertTextContains("Alpha")
+        effort(host.shared).performClick()
+        choose(host.shared, 1, "engine-effort-1", """{"op":"set","path":["reasoningEffort"],"value":"quick"}""")
+        route(host.title).performClick()
+        compose.onNodeWithTag("engine-route-policy-0").assertIsSelected()
+        choose(host.title, 0, "engine-route-policy-1", model("\"primary\""))
+
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        open()
+        route(host.shared).assertTextContains("Alpha")
+        effort(host.shared).assertTextContains("Quick")
+        route(host.title).assertTextContains(strings.auxiliaryPrimary).performClick()
+        compose.onNodeWithTag("engine-route-policy-1").assertIsSelected()
+        choose(host.title, 1, "engine-route-policy-0", model("\"auxiliary\""))
+        route(host.title).assertTextContains(strings.auxiliaryShared)
+        route(host.shared).performClick()
+        compose.onNodeWithTag("engine-route-lab-alpha-model-a").assertIsSelected()
+        choose(host.shared, 2, "engine-route-policy-0", model("\"automatic\""))
+        route(host.shared).assertTextContains(strings.auxiliaryAutomatic)
+        assertEquals(5, host.writes.size)
+        assertEquals(listOf(1, 2, 3, 4, 5), confirmed.toList())
     }
 
     @Test fun subscriptionSignOutNeedsExplicitConfirmationAndReadback() {
