@@ -212,6 +212,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var login: Job? = null
     private var monitor: Job? = null
     private var directoryTask: Job? = null
+    private var refreshQueued = false
     private var workspaceTask: Job? = null
     private var workspaceDeadline: Job? = null
     private var visible = false
@@ -781,6 +782,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         host?.let { it.view.drafts.save(NEW_DRAFT, it.newChat.field.text.toString(), null) }
         host?.firstSend?.cancel()
         retireWorkspace()
+        refreshQueued = false
         directoryTask?.cancel()
         workspaceTask?.cancel()
     }
@@ -1207,13 +1209,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    fun refresh() = directory { null }
+    fun refresh() {
+        if (directoryTask?.isActive == true) {
+            if (directoryHost != null) refreshQueued = true
+            return
+        }
+        directory { null }
+    }
 
     /** Coalesce the host feed without putting the open editor back into its loading state. */
     suspend fun refreshSessionRows(chat: Conversation, registration: SessionActions) {
         val source = directoryHost ?: return
         val before = directoryTask
-        if (!current(chat, registration) || before?.isActive == true) return
+        if (!current(chat, registration)) return
+        if (before?.isActive == true) {
+            refreshQueued = true
+            return
+        }
         val rows = try { source.directory.listSessions() }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { return }
@@ -1317,23 +1329,36 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun directory(delivery: ShellDelivery? = null, operation: suspend SessionDirectory.() -> String?) {
         val source = directoryHost ?: return
         if (directoryTask?.isActive == true) return
+        refreshQueued = false
         delivery?.creating = true
         delivery?.failure = false
         status = ChatHomeStatus.Loading
         val original = selection
-        directoryTask = launchDirectoryTask(source, onFailure = { status = ChatHomeStatus.Failed }) {
+        directoryTask = launchDirectoryTask(source, onFailure = {
+            refreshQueued = false
+            status = ChatHomeStatus.Failed
+        }) {
             val created = source.directory.operation()
             ensureActive()
             if (delivery != null) {
                 if (source !== directoryHost || inbox?.current !== delivery) return@launchDirectoryTask
                 delivery.createdId = checkNotNull(created)
             }
-            val all = source.directory.listSessions()
-            val rows = all.filterNot { it.isSubagent }
+            var all = source.directory.listSessions()
+            var rows = all.filterNot { it.isSubagent }
             ensureActive()
             if (source !== directoryHost) return@launchDirectoryTask
             hostSessions = all
             sessions = rows
+            while (refreshQueued && source === directoryHost) {
+                refreshQueued = false
+                all = source.directory.listSessions()
+                rows = all.filterNot { it.isSubagent }
+                ensureActive()
+                if (source !== directoryHost) return@launchDirectoryTask
+                hostSessions = all
+                sessions = rows
+            }
             status = ChatHomeStatus.Ready
             if (delivery != null) {
                 val entry = delivery.entry as? ShellEntry.Compose ?: return@launchDirectoryTask
