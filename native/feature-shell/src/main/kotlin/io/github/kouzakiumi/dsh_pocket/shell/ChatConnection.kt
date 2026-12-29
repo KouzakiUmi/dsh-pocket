@@ -117,10 +117,16 @@ internal class ChatConnection private constructor(
     }
 }
 
-internal class RemoteProfile(val kind: String, val id: String, val workingDirectory: String? = null) {
+internal class RemoteProfile(
+    val kind: String, val id: String, val workingDirectory: String? = null,
+    // Saved logins address the bookmark. Only per-target data uses this key.
+    val viewId: String = id,
+) {
     init {
         require(kind in setOf("ssh", "computer", "relay"))
         require(id.isNotBlank() && id.length <= 1024 && id == id.trim() && id.none(Char::isISOControl))
+        require(viewId == id || kind == "ssh" && viewId.startsWith("$id@") &&
+            viewId.substring(id.length + 1).matches(Regex("[a-f0-9]{64}")))
         require(kind != "computer" || id != "this")
         require(workingDirectory == null || (workingDirectory.isNotBlank() && workingDirectory.none(Char::isISOControl)))
     }

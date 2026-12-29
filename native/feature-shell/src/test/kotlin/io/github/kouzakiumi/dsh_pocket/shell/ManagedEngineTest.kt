@@ -490,6 +490,49 @@ class ManagedEngineTest {
         assertNull(other.takeChatRestore(rows, live))
     }
 
+    @Test fun sshBookmarkRetargetCannotRestoreTheOtherServersSameSessionOrFirstSendChoices(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val previous = RemoteProfile("ssh", "box")
+        val moved = RemoteProfile("ssh", "box", viewId = "box@" + "a".repeat(64))
+        val prefs = OnboardingPrefs(store)
+        prefs.rememberLogin(previous)
+        val first = ChatViewPrefs(store, "ssh", "box")
+        val original = PendingChatSetup("minimal", "read-only", ModelSelection("provider", "A1"))
+        assertTrue(first.saveSelection("same"))
+        assertTrue(first.saveDraft("same", "server A"))
+        assertTrue(first.saveDraft(NEW_DRAFT, "A unsent"))
+        assertTrue(first.saveWorkspace(WorkspacePrefs(selected = "project-a")))
+        assertTrue(store.putString("agent_backend.ssh.box", "codex"))
+        PendingChatSetups.load(store, "ssh", "box").put("same", original)
+        val rows = listOf(SessionSummary("same", Instant.EPOCH, running = false, blank = false, agentAvailable = true))
+        val registry = WorkspaceSnapshot(emptyList(), emptyList(), emptySet())
+
+        val other = ChatViewPersistence.remote(store, this, moved)
+        prefs.rememberLogin(moved)
+        assertEquals("box", prefs.previousRemote()?.id)
+        assertEquals("ssh:" + moved.viewId, other.hostId)
+        assertNull(other.takeChatRestore(rows, registry))
+        assertNull(other.drafts.take("same"))
+        assertNull(other.drafts.take(NEW_DRAFT))
+        assertNull(other.state.prefs.selected)
+        assertNull(other.engine.selected)
+        assertFalse(other.pendingSetup.contains("same"))
+        other.drafts.save("same", "server B", null)
+        val next = PendingChatSetup(model = ModelSelection("provider", "B1"))
+        other.pendingSetup.put("same", next)
+
+        val back = ChatViewPersistence.remote(store, this, previous)
+        assertEquals("same", back.takeChatRestore(rows, registry))
+        assertEquals("server A", back.drafts.take("same")?.text)
+        assertEquals("A unsent", back.drafts.take(NEW_DRAFT)?.text)
+        assertEquals("project-a", back.state.prefs.selected)
+        assertEquals("codex", back.engine.selected)
+        assertEquals(original, back.pendingSetup.get("same"))
+        val reopened = ChatViewPersistence.remote(store, this, moved)
+        assertEquals("server B", reopened.drafts.take("same")?.text)
+        assertEquals(next, reopened.pendingSetup.get("same"))
+    }
+
     @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {
         val store = FlutterSharedPrefsStore(app)
         for (kind in listOf("ssh", "relay", "computer")) {

@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 /** A single successful login. Owned by the shell after and only after it accepts the handoff. */
 interface SshForward {
     val id: String
+    val viewId: String
     val localPort: Int
     val remotePort: Int
     val cookie: String
@@ -153,6 +154,7 @@ private class LiveForward(
     private var listener: ServerSocket? = null
 
     override val id = host.id
+    override val viewId = host.viewId
     override val remotePort = endpoint.port
     override val workingDirectory = ManagedDsh.resolve(host.workingDirectory, endpoint.home)
     override val localPort: Int get() = checkNotNull(listener).localPort

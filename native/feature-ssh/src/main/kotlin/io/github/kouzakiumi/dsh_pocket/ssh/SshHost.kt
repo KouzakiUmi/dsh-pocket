@@ -1,9 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.ssh
 
+import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -39,6 +43,7 @@ internal data class SshHost(
     val launchCommand: String = DEFAULT_COMMAND,
     val workingDirectory: String? = null,
     val pin: HostPin? = null,
+    val viewOrigin: String? = null,
 ) {
     val address: String get() = "$user@" + (if (':' in host) "[$host]" else host) + if (port == 22) "" else ":$port"
 
@@ -59,6 +64,28 @@ internal data class SshHost(
     /** Display-only changes do not invalidate an authenticated connection. */
     fun sameConnection(other: SshHost) = copy(name = other.name) == other
 
+    // The original target keeps the legacy bookmark keys. Match the upstream
+    // view target, excluding trust pins so first trust cannot move a draft.
+    val viewTarget: String get() {
+        val target = buildJsonArray {
+            add(host)
+            add(port)
+            add(user)
+            add(if (attachOnly) "attachOnly" else "managed")
+            if (attachOnly) add(remotePort) else add(launchCommand.trim())
+            add(JsonNull)
+            add(JsonNull)
+        }
+        return MessageDigest.getInstance("SHA-256").digest(target.toString().toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    val viewId: String get() {
+        if (viewOrigin == null) return id
+        val target = viewTarget
+        return if (target == viewOrigin) id else "$id@$target"
+    }
+
     fun encode(existing: JsonObject? = null): JsonObject = buildJsonObject {
         existing?.forEach { (key, value) ->
             if (key !in OPTIONAL_FIELDS && key !in SECRET_FIELDS) put(key, value)
@@ -73,6 +100,7 @@ internal data class SshHost(
         put("remotePort", remotePort)
         put("compression", compression)
         put("launchCommand", launchCommand)
+        viewOrigin?.let { put("viewOrigin", it) }
         workingDirectory?.let { put("workingDirectory", it) }
         pin?.let {
             if (it.type.isNotEmpty()) put("hostKeyType", it.type)
@@ -81,7 +109,7 @@ internal data class SshHost(
     }
 
     companion object {
-        private val OPTIONAL_FIELDS = setOf("workingDirectory", "hostKeyType", "hostKeyFingerprint")
+        private val OPTIONAL_FIELDS = setOf("workingDirectory", "hostKeyType", "hostKeyFingerprint", "viewOrigin")
         fun newId() = "ssh-" + UUID.randomUUID().toString().replace("-", "").take(16)
 
         fun decode(raw: JsonObject): SshHost {
@@ -118,6 +146,7 @@ internal data class SshHost(
                 launchCommand = field("launchCommand")?.trim()?.ifEmpty { null } ?: DEFAULT_COMMAND,
                 workingDirectory = field("workingDirectory")?.trim()?.ifEmpty { null },
                 pin = fingerprint?.let { HostPin(type, it) },
+                viewOrigin = if ("viewOrigin" in raw) required("viewOrigin") else null,
             )
         }
     }
