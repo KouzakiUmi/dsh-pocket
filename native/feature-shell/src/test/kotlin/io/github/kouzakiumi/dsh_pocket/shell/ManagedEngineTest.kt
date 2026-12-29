@@ -23,7 +23,9 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -160,6 +162,39 @@ class ManagedEngineTest {
         send(remote, true)
         assertEquals("workspace-write", calls[calls.lastIndex - 1])
         assertFalse(store.contains(pref))
+    }
+
+    @Test fun aReportedModelRetiresOnlyItsOwnFirstSendChoiceBeforeReadback(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val picks = PendingChatSetups.load(store, "local", "model-login")
+        val owed = PendingChatSetup("minimal", "read-only", ModelSelection("fixture", "alt"))
+        picks.put("changed", owed)
+        picks.put("other", owed)
+        val secondLogin = PendingChatSetups.load(store, "local", "other-login")
+        secondLogin.put("changed", owed)
+
+        // The Host reported t1. Closing after a timeout must not reapply alt on send.
+        picks.retireModel("changed") { true }
+        val reopened = PendingChatSetups.load(store, "local", "model-login")
+        assertEquals(owed.copy(model = null), reopened.get("changed"))
+        assertEquals(owed, reopened.get("other"))
+        assertEquals(owed, PendingChatSetups.load(store, "local", "other-login").get("changed"))
+        val applied = mutableListOf<String>()
+        reopened.settle("changed", { true }, { applied.add(it) }, { applied.add(it) },
+            { fail("Must never apply the old model before sending") })
+        assertEquals(listOf("minimal", "read-only"), applied)
+
+        // The registration can retire while another draft is writing its preferences.
+        var current = true
+        viewPrefsLock.lock()
+        val cleanup = try {
+            launch(start = CoroutineStart.UNDISPATCHED) { reopened.retireModel("other") { current } }
+        } finally {
+            current = false
+            viewPrefsLock.unlock()
+        }
+        cleanup.join()
+        assertEquals(owed, PendingChatSetups.load(store, "local", "model-login").get("other"))
     }
 
     @Test fun onlyTheSameLoginCanSettleTheStillPendingSelection(): Unit = runBlocking {

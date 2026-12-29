@@ -71,9 +71,16 @@ internal class PendingChatSetups private constructor(
     fun contains(id: String) = key(id) in values
     fun get(id: String) = PendingChatSetup.decode(values[key(id)])
 
-    suspend fun put(id: String, next: PendingChatSetup) {
+    suspend fun retireModel(id: String, current: () -> Boolean) {
+        if (!current()) return
+        val owed = get(id)
+        if (owed.model != null) put(id, owed.copy(model = null)) { current() && get(id) == owed }
+    }
+
+    suspend fun put(id: String, next: PendingChatSetup, current: () -> Boolean = { true }) {
         val key = key(id)
         viewPrefsLock.withLock {
+            if (!current()) return
             val old = values[key]
             val records = withContext(NonCancellable + Dispatchers.IO) {
                 val all = (if (store == null) values else read(store)).toMutableMap()
