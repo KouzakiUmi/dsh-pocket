@@ -65,3 +65,18 @@
 - 3a04301581 → 9e1c03c041、12b32692ba、3984e6fe28 → da8d2f2790 和 68b9e48508、f08976e3b2 增加确认后的 [Codex 独立副本](agent-session-compatibility.md)。未做账号迁移、静默复制或跨账号历史删除。
 - a68025b44c → 389a76fd1a，4cb4aa58f9 → 5656cab7c7，6fcbbaee2a 在两套宿主接入 [Claude 与 AGY 用量查询](cli-account-quotas.md)。Windows Node 专项 111 项通过，2 项 Kiro 平台限定跳过。未使用真实付费账号。
 - 2.3.38 发布前实测。手机测试包在同一 DSH 旧会话里模拟 session/projections 延迟 12 秒。修改前目录转圈到回执回来，修改后首次截屏已经可以选择。侧栏选 Alternate，键盘选 Primary，依次只有两条 session/selectModel，并无 session/create 或 prompt。将目录置空后，点刷新即可恢复。电脑模拟器 Android 11 和 17 的 ChatModelSheetTest 各 9 项通过，含跨帧左滑、侧栏回读、目录刷新、首发验证和 Agent 命令入口的 smoke 各 5 项通过。CI 保持各分组和功能断言，Android 11 的分组总时限放宽到 40 分钟，上一次设置组实际耗时已接近 30 分钟。最终发布及真实账号验收另计。
+
+### 2.3.39 会话下一轮模型
+
+- 58fea8dc60 的 [2.3.38 CI](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52562183454) 十项全部通过，包括签名和两个附加作业。正式版 v2.3.38+12300022。工作树 pocket-model-stream 的 947ef40239 → ab59dbb5d1，e0bc611df4 接入原生会话、输入区、侧栏与详情。用同一个 session/follow 和 session/control 处理下一轮模型、显式清空和乱序通知，不为重进再开订阅。pocket-model-confirm 的 4a56454b73 → 2ed36d360f，c3241a9d71 区分明确返回的选择与旧主机省略的选择。
+- 在 Windows 使用带 Pocket 补丁的 DSH Core 0.4.0-rc.2、两个本地离线模拟供应商和 Android 17 测试机。先发 A1，再选 B1，打开新对话再回到旧会话。修复前手机仍显示 A1，实际请求已经到 B1。修复后从 B1 反向选 A2，重进后发送前显示 A2，下一条请求也到了 A2。
+- 隔离主机延迟 session/projections 12 秒。约 5 秒显示主机已接受、待确认，恢复后点刷新即显示 Alternate，主机只收到一次 session/selectModel。另测首发拒绝 Alternate，用户改选同名 Twins 中的 t1，主机明确接受，手机回读超时，关面板主动发送。修复前主机收到额外一次选择 Alternate，消息确实发到 Alternate。
+- d30d6e7f92 → 4e51d5d4bc，在输入区和侧栏收到主机明确选择后，只移除对应首发模型，不改权限或预设。确认回包不能覆盖更新的会话事件。7d8414bad4 在输入栏、侧栏、确认提示区分同渠道重名型号。
+
+- 修复后用相同的 Android 17 手机、模拟主机及输入操作复测。首发拒绝 alt，t1 返回回执后中断回读，关闭面板后草稿保留，用户点击发送，实际收到一次 prompt 对应 t1，没有回写 alt，也没有重复 create。Windows 运行 protocol、chat 和 shell 单测及 APK 构建成功。Android 11、17 电脑模拟器各 11 项选择器和 6 项会话流程通过。本地化、升级脚本 6 项及 git diff --check 通过。手机只做轻量检查，重型验证交给 CI。没有模拟用户真实账号或重放私人数据。
+
+### 12 月 30 日上游新增候选分支核查
+
+- 负责人为主代理。upstream/main 仍为 8d197d8a9f。upstream/fix/open-issues-20261227 从 41ff456887 推进到 35ddf827dd。候选提交横跨 Flutter、桌面、OHOS、插件 SDK 与桥接。Android 原生的目标分区、凭据提交和界面生命周期需独立接入，不能以合并 Flutter 页面替代。
+- swipe 核出同一 SSH 书签改目标时，旧主机草稿、工作区与首发设置可能按同 id 恢复，凭据原地写入在进程中断时缺少成组提交。回归要包含原目标与新目标有同名会话，改名和首次信任保留原视图。另核远程地址和备用凭据槽。此项与本机复现的模型问题独立。
+- theme 核出 Go 静态面板转实时后需重订阅、web/listProviders 需要独立保存搜索与抓取服务、composer.strip 新增 2–3 段以及有序音频队列。新音频需要 JS 和原生播放器同时支持取消和撤权，不能只套一端。UR 0.10.20 实包使用 quota 面板及网页设置，未用分段或连播。仅核对上述候选功能，尚未把整个候选分支列入发布。
