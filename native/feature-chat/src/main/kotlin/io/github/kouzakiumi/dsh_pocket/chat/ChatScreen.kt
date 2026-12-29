@@ -482,7 +482,15 @@ fun ChatScreen(
                         compactModel = callbacks.compactHeaderModel,
                         state = state,
                         strings = strings,
-                        onNavigateBack = callbacks.onNavigateBack,
+                        onNavigateBack = callbacks.onNavigateBack?.let { back ->
+                            {
+                                // Leaving a private chat must not leave its keyboard over
+                                // the Hive room or swallow the next system Back.
+                                focus.clearFocus(force = true)
+                                keyboard?.hide()
+                                back()
+                            }
+                        },
                         onOpenDrawer = callbacks.onOpenDrawer,
                         onNewChat = callbacks.onNewChat,
                     )

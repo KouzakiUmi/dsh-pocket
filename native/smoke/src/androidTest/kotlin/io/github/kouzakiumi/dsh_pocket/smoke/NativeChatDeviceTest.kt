@@ -1243,12 +1243,19 @@ class NativeChatDeviceTest {
             compose.onNodeWithText("private question", substring = true).assertExists()
             compose.onNodeWithText("private answer", substring = true).assertExists()
             node("hive-room-back").performClick()
-            node("hive-home").assertExists()
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            node("hive-home").assertIsDisplayed()
+            compose.waitUntil(10_000) { gone("hive-room-timeline") }
+            // The private draft previously focused the IME. Dispatch the navigation
+            // event to the activity once the room has actually left composition.
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { gone("hive-home") }
+            node("home-sidebar").assertIsDisplayed()
+            assertEquals("shared", take(selectedSessions))
+            // A freshly sent conversation can be below the fold on small screens.
+            node("home-list").performScrollToNode(hasTestTag("home-session-shared"))
             node("home-session-shared").assertIsSelected()
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
             compose.waitUntil(10_000) { gone("home-sidebar") }
-            assertEquals("shared", take(selectedSessions))
         }
     }
 
