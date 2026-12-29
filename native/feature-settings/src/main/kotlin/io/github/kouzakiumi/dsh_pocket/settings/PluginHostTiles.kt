@@ -39,12 +39,18 @@ internal data class PluginHostCatalog(
     val configs: List<PluginConfigEntrySummary> = emptyList(), val failure: PluginLoadFailure? = null,
     // Include installed bundles without a visible settings page. A panel count would under-report these.
     val installed: Int? = null,
+    val webRevision: String? = null,
 ) {
     val failed get() = failure != null
 
     /** Only a new host report can validate a Web seat. An unchanged boot needs manual retry. */
     fun afterProbe(boot: String?): PluginHostCatalog =
         if (!failed && boot != null && boot == plugins.probeBoot) copy(failure = PluginLoadFailure.Other) else this
+
+    fun embeddedSetting(id: String, seats: PluginSeats, strings: L10n): PluginIsland? {
+        val seam = rows(false, seats, strings, web = true).singleOrNull { it.id == id }?.seam ?: return null
+        return seam.spec.takeUnless { seam.webOnly || seats[it.slot, it.pkg] == "native" }
+    }
 
     fun rows(features: Boolean, seats: PluginSeats, s: L10n, web: Boolean): List<PluginHostRow> {
         val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
@@ -143,17 +149,53 @@ class PluginHostDirectory {
 
     internal fun publish(
         scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long, catalog: PluginHostCatalog,
+        detailOnly: Boolean = false,
     ) {
         if (revision != pluginSurfaceRevision.longValue) return
         // An unreported Web boot is provisional. Never let it outlive this entry in
         // the list, even when the user left before the offscreen probe completed.
         if (catalog.failed || catalog.plugins.probeBoot != null) {
             forget(scope, web, features, revision)
+        } else if (detailOnly) {
+            // Keep the complete directory only for unchanged registrations. A single page
+            // lacks the native forms and must never replace the settings list.
+            val previous = read(scope, web, features, revision)
+            if (previous?.copy(configs = emptyList()) != catalog) forget(scope, web, features, revision)
         } else entries[features] = Entry(scope, web, revision, catalog)
     }
 }
 
-private class PluginHostVisit(val catalog: PluginHostCatalog, val firstPage: PluginFirstPage? = null)
+internal class PluginHostVisit(
+    val catalog: PluginHostCatalog, val firstPage: PluginFirstPage? = null, val detailOnly: Boolean = false,
+)
+
+/** A known embedded setting cannot select a native config form. The directory can save a
+ * second bundle/schema scan, but only a fresh signed inventory can grant this visit. */
+internal suspend fun readLocalPluginSetting(
+    api: PluginSettingsGateway, web: PluginWebHost, locale: String, current: () -> Boolean,
+    bundles: List<PluginBundle>, installed: Int, previous: PluginHostCatalog?,
+    target: (PluginHostCatalog) -> PluginIsland?, resources: (PluginIsland) -> Pair<String, IslandAssets?>,
+): PluginHostVisit {
+    val configure = api.capabilities().canConfigure
+    val detailOnly = configure && previous != null && !previous.failed && previous.plugins.probeBoot == null &&
+        !previous.webRevision.isNullOrBlank() && previous.installed == installed &&
+        previous.bundles == bundles && target(previous) != null
+    var firstPage: PluginFirstPage? = null
+    var revision: String? = null
+    val (plugins, configs) = readPluginDeclarations(api, current, configure && !detailOnly) {
+        val (pages, prepared) = web.prepareLocalEntry(current, { inventory ->
+            val pages = conversationPluginsFrom(bundles, inventory, null, locale)
+            revision = inventory.field("currentRev")
+            pages to target(PluginHostCatalog(bundles, pages))
+        }, resources)
+        firstPage = prepared
+        pages
+    }
+    val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
+    val catalog = PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
+        failure, installed, revision)
+    return PluginHostVisit(catalog, firstPage?.takeUnless { catalog.failed }, detailOnly)
+}
 
 @Composable
 private fun pluginHostCatalog(
@@ -168,12 +210,12 @@ private fun pluginHostCatalog(
     }
     val state by key(revision, directory) { produceState(initial, host, retry) {
         if (initial != null && retry == 0) return@produceState
-        suspend fun publish(catalog: PluginHostCatalog, firstPage: PluginFirstPage? = null) {
+        suspend fun publish(catalog: PluginHostCatalog, firstPage: PluginFirstPage? = null, detailOnly: Boolean = false) {
             host.verify()
             if (revision != pluginSurfaceRevision.longValue) return
             val result = catalog.afterProbe(probed)
-            directory?.publish(scope, web, features, revision, result)
-            value = PluginHostVisit(result, firstPage?.takeUnless { result.failed })
+            directory?.publish(scope, web, features, revision, result, detailOnly)
+            value = PluginHostVisit(result, firstPage?.takeUnless { result.failed }, detailOnly)
         }
         try {
             host.verify()
@@ -182,36 +224,36 @@ private fun pluginHostCatalog(
             val bundles = installed.filter { it.canOpenInPane() }
             if (bundles.isEmpty()) {
                 publish(PluginHostCatalog(installed = installed.size))
-                return@produceState
-            }
-            var firstPage: PluginFirstPage? = null
-            val (plugins, configs) = readPluginDeclarations(api, host::live, !features && api.capabilities().canConfigure) {
-                host.verify()
-                when {
-                    web == null -> ConversationPlugins()
-                    !features && scope.local && target != null -> {
-                        fun active() = host.live() && revision == pluginSurfaceRevision.longValue
-                        val (pages, prepared) = web.prepareLocalEntry(::active, { inventory ->
-                            val pages = conversationPluginsFrom(bundles, inventory, null, scope.locale)
-                            pages to target(PluginHostCatalog(bundles, pages))
-                        }) { pluginBrowserResources(context, it) }
-                        firstPage = prepared
-                        pages
-                    }
-                    !features -> conversationPluginsFrom(bundles, web.pluginInventory(scope.local, host::live), null, scope.locale)
-                    else -> {
-                        val hidden = withContext(Dispatchers.IO) {
-                            val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
-                            hiddenConversationPanels(raw, scope.preferenceHost)
+            } else if (!features && scope.local && web != null && target != null) {
+                fun active() = host.live() && revision == pluginSurfaceRevision.longValue
+                val visit = readLocalPluginSetting(api, web, scope.locale, ::active, bundles, installed.size,
+                    directory?.read(scope, web, features, revision), target) { pluginBrowserResources(context, it) }
+                publish(visit.catalog, visit.firstPage, visit.detailOnly)
+            } else {
+                var webRevision: String? = null
+                val (plugins, configs) = readPluginDeclarations(api, host::live, !features && api.capabilities().canConfigure) {
+                    host.verify()
+                    when {
+                        web == null -> ConversationPlugins()
+                        !features -> {
+                            val inventory = web.pluginInventory(scope.local, host::live)
+                            webRevision = inventory?.field("currentRev")
+                            conversationPluginsFrom(bundles, inventory, null, scope.locale)
                         }
-                        val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, current = host::live)
-                        all.copy(panels = all.panels.filterNot { it.pkg in hidden })
+                        else -> {
+                            val hidden = withContext(Dispatchers.IO) {
+                                val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
+                                hiddenConversationPanels(raw, scope.preferenceHost)
+                            }
+                            val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, current = host::live)
+                            all.copy(panels = all.panels.filterNot { it.pkg in hidden })
+                        }
                     }
                 }
+                val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
+                publish(PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
+                    failure, installed.size, webRevision))
             }
-            val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
-            publish(PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
-                failure, installed.size), firstPage)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
@@ -321,17 +363,14 @@ fun PluginHostPageContent(
         return
     }
     val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
-    key(scope, web, page) {
+    val views = PluginWebHost.views
+    key(scope, web, page, seats, views) {
         val host = rememberPaneHost(carrier, current)
         var retry by remember { mutableIntStateOf(0) }
-        // A cached tile never grants access. Opening a form always validates current registration
-        // and the live host before publishing a replacement directory for the trip back.
-        val views = PluginWebHost.views
+        // A cached tile never grants access. Always recheck registration and the live host.
         val visit = pluginHostCatalog(host, scope, web, page.features, retry, directory, reuse = false) { snapshot ->
-            // Only a declared embedded Web setting. The complete catalogue below decides
-            // what can mount, including any native form preference or late seat change.
-            snapshot.rows(false, seats, strings, views != null).singleOrNull { it.id == page.id }
-                ?.seam?.takeUnless { it.webOnly || seats[it.spec.slot, it.spec.pkg] == "native" }?.spec
+            // A native preference must still look up current config forms for this package.
+            if (views == null) null else snapshot.embeddedSetting(page.id, seats, strings)
         }
         val catalog = visit?.catalog
         val firstPage = visit?.firstPage

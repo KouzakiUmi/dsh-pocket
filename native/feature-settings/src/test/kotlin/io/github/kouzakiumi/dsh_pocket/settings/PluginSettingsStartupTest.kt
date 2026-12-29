@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -90,6 +91,101 @@ class PluginSettingsStartupTest {
                 assertFalse(entriesFailed)
             }
             assertEquals(listOf(bundles, plugins, bundles, plugins), host.calls)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun embeddedSettingsKeepTheFullDirectoryButRecheckTheBundleAndBothGuardsOnEveryVisit(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=local"
+            val web = PluginWebHost(server.port, cookie)
+            var version = "1"
+            val host = Host { endpoint, _ ->
+                assertEquals(bundles, endpoint)
+                DshRpcResult.Ok(Json.parseToJsonElement("""[
+                    {"name":"tools","enabled":true,"installed":true,"version":"$version"},
+                    {"name":"search","enabled":true,"installed":true}
+                ]"""))
+            }
+            var scans = 0
+            val api = object : PluginSettingsGateway by CarrierPluginSettingsGateway(host) {
+                override fun capabilities() = PluginHostCapabilities(canListBundles = true, canConfigure = true)
+                override suspend fun listPluginConfig(): List<PluginConfigEntrySummary> {
+                    scans++
+                    return listOf("tools", "search").map { PluginConfigEntrySummary(it, it, configurable = true) }
+                }
+            }
+            val strings = L10n.forTag("en")
+            val scope = PaneScope(PresetOwnerKey(host), "", "en", true, "test", null)
+            val directory = PluginHostDirectory()
+            val revision = pluginSurfaceRevision.longValue
+            val id = "settings.section|tools|tools"
+            val slot = """{"v":1,"routeGuard":true,"currentRev":"r1","bootRev":"r1",
+                "slots":{"settings.section":[{"package":"tools","cell":"tools"}]}}"""
+            fun previous() = directory.read(scope, web, false, revision)
+            suspend fun visit(
+                inventory: String = slot, seats: PluginSeats = PluginSeats(), html: Boolean = true,
+            ): PluginHostVisit {
+                val before = server.requestCount
+                server.enqueue(MockResponse().setResponseCode(401))
+                server.enqueue(MockResponse().setBody(inventory))
+                if (html) server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+                val enabled = api.listBundles().filter { it.canOpenInPane() }
+                val result = readLocalPluginSetting(api, web, "en", { true }, enabled, enabled.size, previous(),
+                    { it.embeddedSetting(id, seats, strings) }) { "open" to null }
+                directory.publish(scope, web, false, revision, result.catalog, result.detailOnly)
+                assertEquals(before + if (html) 3 else 2, server.requestCount)
+                assertNull(server.takeRequest().getHeader("Cookie"))
+                assertEquals(cookie, server.takeRequest().getHeader("Cookie"))
+                if (html) assertEquals("/", server.takeRequest().path)
+                return result
+            }
+
+            val complete = visit().catalog
+            assertEquals(1, scans)
+            repeat(2) {
+                val loaded = visit()
+                assertTrue(loaded.detailOnly)
+                assertNotNull(loaded.firstPage)
+                assertTrue(loaded.catalog.configs.isEmpty())
+                assertSame(complete, previous())
+                val rows = complete.rows(false, PluginSeats(), strings, true)
+                assertEquals("search", rows.single { it.config != null }.pkg)
+            }
+            assertEquals(3, host.calls.size)
+            assertEquals(1, scans)
+            val before = server.requestCount
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setResponseCode(403))
+            val denial = runCatching {
+                readLocalPluginSetting(api, web, "en", { true }, complete.bundles, 2, previous(),
+                    { it.embeddedSetting(id, PluginSeats(), strings) }) { error("must not load resources") }
+            }.exceptionOrNull()
+            assertEquals(PluginLoadFailure.Forbidden, checkNotNull(denial).pluginLoadFailure())
+            assertEquals(before + 2, server.requestCount)
+            assertNull(server.takeRequest().getHeader("Cookie"))
+            assertEquals(cookie, server.takeRequest().getHeader("Cookie"))
+            assertEquals(1, scans)
+
+            val native = PluginSeats(mapOf(SETTINGS_SECTION to mapOf("tools" to "native")))
+            val form = visit(seats = native, html = false)
+            assertNull(form.firstPage)
+            assertEquals(2, scans)
+            assertEquals(2, form.catalog.rows(false, native, strings, true).count { it.config != null })
+            version = "2"
+            assertFalse(visit().detailOnly)
+            assertEquals(3, scans)
+            assertNotNull(visit(slot.replace("r1", "r2")).firstPage)
+            assertNull(previous())
+            assertFalse(visit().detailOnly)
+            assertNull(visit(slot.replace("tools", "removed"), html = false).firstPage)
+            assertNull(previous())
+            visit()
+            val refused = visit(slot.replace("true", "false"), html = false)
+            assertEquals(PluginLoadFailure.Unverified, refused.catalog.failure)
+            assertNull(refused.firstPage)
+            assertNull(previous())
         }
     }
 
