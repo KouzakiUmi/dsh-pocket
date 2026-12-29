@@ -75,9 +75,16 @@ class DshThemeAndComponentsTest {
             val layouts = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
-            assertFalse(text, layout.hasVisualOverflow)
+            // GetTextLayoutResult can lay out the paragraph at the parent's maximum
+            // width. Compare actual line extents with the visible node instead.
+            val visible = node.fetchSemanticsNode().boundsInRoot
+            assertTrue(text, (0 until layout.lineCount).all {
+                layout.getLineRight(it) - layout.getLineLeft(it) <= visible.width + 1f &&
+                    layout.getLineBottom(it) <= visible.height + 1f
+            })
+            assertTrue(text, layout.getLineEnd(layout.lineCount - 1) == text.length)
             assertTrue(text, (0 until layout.lineCount).none(layout::isLineEllipsized))
-            return node.fetchSemanticsNode().boundsInRoot
+            return visible
         }
         assertTrue(readableBounds("规划模型").bottom <= readableBounds("Planner").top)
         assertTrue(readableBounds("Planner").bottom < readableBounds(longValue).top)

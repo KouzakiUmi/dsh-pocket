@@ -314,9 +314,16 @@ class PluginControlsComposeTest {
             val results = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
             val result = results.single()
-            assertFalse(text, result.hasVisualOverflow)
+            // GetTextLayoutResult can lay out the paragraph at the parent's maximum
+            // width. Compare actual line extents with the visible node instead.
+            val visible = node.fetchSemanticsNode().boundsInRoot
+            assertTrue(text, (0 until result.lineCount).all {
+                result.getLineRight(it) - result.getLineLeft(it) <= visible.width + 1f &&
+                    result.getLineBottom(it) <= visible.height + 1f
+            })
+            assertTrue(text, result.getLineEnd(result.lineCount - 1) == text.length)
             assertTrue(text, (0 until result.lineCount).none(result::isLineEllipsized))
-            return node.fetchSemanticsNode().boundsInRoot
+            return visible
         }
         fun checkStacked() {
             val title = bounds("MiniMax")
@@ -377,7 +384,7 @@ class PluginControlsComposeTest {
             }
         }
         compose.onNodeWithText("1 个渠道有读数").assertIsDisplayed()
-        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction().performClick()
+        compose.onNodeWithText("Raccoon").assertIsDisplayed().assertHasClickAction().performClick()
         compose.runOnIdle {
             val request = sent.single()
             assertEquals("main-session", request.nested("scope").field("sessionId"))
@@ -395,12 +402,12 @@ class PluginControlsComposeTest {
             assertEquals(PluginSubscription.Update.Data, sub.receive(patch))
             drafts.receive(sub.data)
         }
-        compose.onNodeWithText("80.9%").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("剩余").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("80.9%").assertIsDisplayed()
+        compose.onNodeWithText("剩余").assertIsDisplayed()
         compose.onNodeWithText("59,103").assertIsDisplayed()
         compose.onNodeWithText("最早更新 11:42").assertDoesNotExist()
         for (label in listOf("重读快照", "复制摘要", "跟随当前模型", "全部渠道")) {
-            compose.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText(label).assertIsDisplayed().assertIsEnabled().performClick()
         }
         compose.runOnIdle {
             assertEquals(listOf("channel", "refresh", "copy", "follow", "overview"), sent.map { it.field("action") })
@@ -408,7 +415,7 @@ class PluginControlsComposeTest {
                 sub.receive(json("""{"t":"data","sub":"q","rev":"c","data":$overview}""")))
             drafts.receive(sub.data)
         }
-        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("Raccoon").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText("跟随当前模型").assertDoesNotExist()
     }
 

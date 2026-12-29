@@ -280,7 +280,10 @@ class ChatHomeShellTest {
             hasText("Codex") and hasAnyAncestor(hasTestTag(ChatHomeTags.engine("codex"))),
             useUnmergedTree = true,
         ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertTrue(!layouts.single().hasVisualOverflow)
+        val measured = layouts.single()
+        assertTrue(measured.lineCount == 1 && !measured.isLineEllipsized(0))
+        assertTrue(measured.getLineRight(0) - measured.getLineLeft(0) <= measured.size.width + 1f)
+        assertTrue(measured.getLineBottom(0) <= measured.size.height + 1f)
         compose.runOnIdle { chosen = null }
         fullyShown(null)
         compose.runOnIdle { chosen = "codex" }
