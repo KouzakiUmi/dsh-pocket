@@ -119,7 +119,10 @@ class NativeChatDeviceTest {
     private val draftSent = AtomicBoolean()
     private val failAfterCreate = AtomicBoolean()
 
-    private class ModelHost(val staleList: Boolean = false) {
+    private class ModelHost(val staleList: Boolean = false, val recoverFirstModel: Boolean = false) {
+        val rejectAlt = AtomicBoolean(recoverFirstModel)
+        val allowConfirmation = java.util.concurrent.CountDownLatch(if (recoverFirstModel) 1 else 0)
+        val modelAtPrompt = LinkedBlockingQueue<String>()
         // The directory can remain at the previous turn even after selectModel succeeds.
         fun entry(live: Boolean): JSONObject {
             val old = JSONObject().put("provider", "fixture").put("model", "p")
@@ -378,7 +381,14 @@ class NativeChatDeviceTest {
                             if (host.fail.get()) return MockResponse().setResponseCode(503)
                             JSONObject("""{"default":{"provider":"fixture","model":"p"},
                                 "groups":[{"id":"fixture","models":[{"id":"p","name":"First"},
-                                {"id":"alt","name":"Alternate $count"}]}]}""")
+                                {"id":"alt","name":"Alternate $count"}]}]}""").apply {
+                                if (host.recoverFirstModel) {
+                                    val group = getJSONArray("groups").getJSONObject(0).put("name", "Test One")
+                                    for (id in listOf("t1", "t2")) {
+                                        group.getJSONArray("models").put(JSONObject().put("id", id).put("name", "Twins"))
+                                    }
+                                }
+                            }
                         } ?: JSONObject("""{
                             "default":{"provider":"fixture","model":"p","reasoningEffort":"high"},
                             "groups":[{"id":"fixture","models":[{"id":"p","name":"DeepSeek-V4-Pro"}]}]
@@ -387,12 +397,21 @@ class NativeChatDeviceTest {
                             val host = models ?: return MockResponse().setResponseCode(404)
                             val pick = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                             host.writes.add(pick)
+                            if (pick.getString("model") == "alt" && host.rejectAlt.getAndSet(false)) {
+                                val refusal = JSONObject().put("ok", false)
+                                    .put("error", JSONObject().put("code", "session/model-unavailable"))
+                                return MockResponse().setBody(JSONObject().put("type", "server-response")
+                                    .put("rpcId", rpc.getString("rpcId")).put("result", refusal).toString())
+                            }
                             host.picks[pick.getString("sessionId")] = pick
                             JSONObject().put("selected", pick)
                         }
                         "/api/session/projections" -> {
                             val host = models ?: return MockResponse().setResponseCode(404)
                             val id = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request").getString("sessionId")
+                            if (host.picks[id]?.optString("model") == "t1") {
+                                host.allowConfirmation.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                            }
                             JSONObject().put("values", JSONObject().put("modelSelection", JSONObject().put("next", host.picks[id])))
                         }
                         "/api/deviceHub/list" -> {
@@ -454,6 +473,9 @@ class NativeChatDeviceTest {
                         "/api/session/prompt" -> {
                             val submitted = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                             if (submitted.optString("sessionId") == "shared") draftSent.set(true)
+                            models?.takeIf { it.recoverFirstModel }?.let { host ->
+                                host.modelAtPrompt.add(host.picks[submitted.getString("sessionId")]?.optString("model").orEmpty())
+                            }
                             prompts.add(submitted)
                             JSONObject()
                         }
@@ -774,6 +796,39 @@ class NativeChatDeviceTest {
             assertEquals("alt", selected.getString("model"))
             assertEquals("shared", take(prompts).getString("sessionId"))
             assertTrue(host.writes.isEmpty())
+        }
+    }
+
+    @Test fun rejectedFirstChoiceCannotOverwriteAnAcceptedTwinWhenReadbackTimesOut() {
+        val host = ModelHost(recoverFirstModel = true).also { models = it }
+        host.release.countDown()
+        withChatHost(1) { port ->
+            signIn(port)
+            node("directory-ready").assertExists()
+            openModels()
+            node("chat-model-row:fixture/alt").performClick()
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            node("composer-field").performTextReplacement("keep this draft")
+            enabledNode("composer-primary").performClick()
+            take(draftCreates)
+            assertEquals("alt", take(host.writes).getString("model"))
+            openModels()
+            assertTrue(prompts.isEmpty())
+            try {
+                node("chat-model-row:fixture/t1").performSemanticsAction(SemanticsActions.OnClick)
+                assertEquals("t1", take(host.writes).getString("model"))
+                node("chat-model-action-retry").assertExists()
+                compose.onNodeWithText("Test One · Twins (t1)", substring = true).assertExists()
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+                compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            } finally {
+                host.allowConfirmation.countDown()
+            }
+            node("composer-field").assert(hasText("keep this draft"))
+            enabledNode("composer-primary").performClick()
+            assertEquals("shared", take(prompts).getString("sessionId"))
+            assertEquals("t1", take(host.modelAtPrompt))
+            assertTrue(host.writes.isEmpty() && draftCreates.isEmpty())
         }
     }
 

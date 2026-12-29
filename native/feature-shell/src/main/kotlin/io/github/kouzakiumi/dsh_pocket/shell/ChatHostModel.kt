@@ -1036,19 +1036,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         } finally { chat.busy = false }
     }
 
-    /** The picker already checked the server's selection. A previously owed model must
-     * not silently replace it after the next send or restart. */
-    fun confirmedModel(chat: Conversation, selected: ModelSelection, strings: L10n) {
+    /** A reported write supersedes the first-send choice even if verification times out.
+     * Only the confirmed value may override the live model in the UI. */
+    fun modelReceipt(chat: Conversation, actions: SessionActions, strings: L10n, confirmed: ModelSelection? = null) {
         val source = host ?: return
-        if (!current(chat) || !source.current() || chat.busy) return
-        chat.chosenModel = selected
+        fun owns() = host === source && source.current() && current(chat, actions)
+        if (!owns()) return
+        chat.chosenModel = confirmed
         val pending = source.view.pendingSetup
         if (!pending.contains(chat.id)) return
+        // Even a delayed or failed preferences write cannot authorize the old choice
+        // on the next send from this conversation.
+        chat.firstModelSuperseded = true
+        if (chat.busy) return
         chat.busy = true
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val before = pending.get(chat.id)
-                if (before.model != null) pending.put(chat.id, before.copy(model = null))
+                pending.retireModel(chat.id, ::owns)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -1093,7 +1097,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                         finally { if (chat.permissionRequest === request) chat.permissionRequest = null }
                     }
                 },
-                model = { requested ->
+                model = applyModel@{ requested ->
+                    // settle() will still persist removal before allowing a prompt.
+                    if (chat.firstModelSuperseded) return@applyModel
                     failure = labels.stateChatModelSwitchFailed
                     val target = chat.chosenModel ?: requested
                     if (!matchesFirstModel(target, source.directory.readModelSelection(chat.id))) {
@@ -2314,6 +2320,7 @@ internal class Conversation private constructor(
     val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
     var inputKey = key
+    var firstModelSuperseded = false
     // An acknowledged selection may arrive before its event. Remember exactly which snapshot
     // it supersedes, without keeping a reference to an old host or session registration.
     private var confirmedSelection by mutableStateOf<ConfirmedModel?>(null, referentialEqualityPolicy())

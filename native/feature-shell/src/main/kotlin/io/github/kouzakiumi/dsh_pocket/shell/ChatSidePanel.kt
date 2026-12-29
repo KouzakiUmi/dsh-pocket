@@ -238,9 +238,9 @@ internal fun ConversationQuickPanel(
                         if (mounted() && !chat.busy) pick = true
                     })
                     if (pick && registration != null && !readOnly) ChatModelSheet(registration, s, initialSelection = selectedModel,
-                        onDismiss = { pick = false }, onSelected = {
-                            if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
-                        })
+                        onDismiss = { pick = false },
+                        onAccepted = { if (mounted()) model.modelReceipt(chat, it, s) },
+                        onSelected = { if (mounted()) model.modelReceipt(chat, registration, s, it) })
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         val skew = if (model.managedLocal) 0L else frame.progress.clockSkewMs

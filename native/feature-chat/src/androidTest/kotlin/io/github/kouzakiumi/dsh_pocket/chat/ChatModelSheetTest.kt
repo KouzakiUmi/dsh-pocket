@@ -341,6 +341,27 @@ class ChatModelSheetTest {
         assertEquals(listOf(applied), writes)
     }
 
+    @Test fun unconfirmedSwitchIdentifiesTheSpecificTwinInTheReceipt() {
+        val twins = ProviderGroup("fixture", "Test One", listOf(
+            ModelInfo("fixture", "t1", "Twins"), ModelInfo("fixture", "t2", "Twins"),
+        ))
+        val shown = catalog.copy(defaultSelection = null, groups = listOf(twins), failures = emptyList())
+        var id by mutableStateOf("t1")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val pending = ChatModelStep.Confirm(ModelSelection("fixture", id), acknowledged = true)
+                ChatModelSheetContent(ChatModelSheetState(
+                    ChatModelPhase.Ready(shown, null, ChatModelPhase.Projection.Failed),
+                    actionError = "", pendingRetry = pending,
+                ), en, {}, {}, {}, {}, {})
+            }
+        }
+        rule.onNodeWithText("Test One · Twins (t1)", substring = true).assertExists()
+        rule.runOnIdle { id = "t2" }
+        rule.onNodeWithText("Test One · Twins (t2)", substring = true).assertExists()
+        rule.onNodeWithText("Test One · Twins (t1)", substring = true).assertDoesNotExist()
+    }
+
     @Test fun refreshingCatalogRemainsVisibleButRefusesSelectionAndRetry() {
         val current = checkNotNull(catalog.defaultSelection)
         var readOnly by mutableStateOf(false)

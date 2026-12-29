@@ -117,12 +117,15 @@ fun ChatModelSheet(
     onSelected: (ModelSelection) -> Unit,
     modifier: Modifier = Modifier,
     initialSelection: ModelSelection? = null,
+    onAccepted: (SessionActions) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val catalogs = LocalChatModelCatalog.current
     val snapshot = catalogs?.state?.collectAsState()?.value
+    val currentOnAccepted by rememberUpdatedState(onAccepted)
     val controller = remember(actions, scope, catalogs) {
-        ChatModelSheetController(actions.modelGateway(), scope, catalogs, initialSelection)
+        ChatModelSheetController(actions.modelGateway(), scope, catalogs, initialSelection,
+            onAccepted = { currentOnAccepted(actions) })
     }
     val state by controller.state.collectAsState()
     val displayedRetry = state.pendingRetry
@@ -346,7 +349,7 @@ internal fun ChatModelSheetContent(
                     val effort = model?.efforts?.firstOrNull { it.id == applied.reasoningEffort }
                     val receipt = listOfNotNull(
                         group?.name ?: applied.provider,
-                        model?.name?.let(::shortModelName) ?: applied.model,
+                        remember(group, applied) { modelSelectionLabel(group, applied) },
                         effort?.let { resolveEffortLabel(it, strings) } ?: applied.reasoningEffort,
                     ).joinToString(" · ")
                     "${strings.sessionModelAccepted}\n$receipt"

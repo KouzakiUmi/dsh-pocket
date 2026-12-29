@@ -15,6 +15,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelSelectionResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionModelSnapshot
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Narrow RPC seam over [SessionActions.directory] so sheet logic is JVM-testable. */
 internal interface ChatModelGateway {
     val sessionId: String
+    val liveModel: SessionModelSnapshot? get() = null
     suspend fun listModels(): ModelCatalog
     suspend fun readModelSelection(): ModelSelection?
     suspend fun setModelResult(
@@ -45,6 +47,7 @@ internal interface ChatModelGateway {
 
 internal fun SessionActions.modelGateway(): ChatModelGateway = object : ChatModelGateway {
     override val sessionId: String get() = this@modelGateway.sessionId
+    override val liveModel get() = this@modelGateway.currentModel.value
 
     override suspend fun listModels(): ModelCatalog = directory.listModels()
 
@@ -137,10 +140,23 @@ internal fun pickerGroups(groups: List<ProviderGroup>): List<ProviderGroup> =
         if (models.isEmpty()) null else group.copy(models = models)
     }.distinctBy { it.id }
 
+/** Use the same short labels as model cards. Include IDs only for duplicates in this channel. */
+fun modelSelectionLabel(group: ProviderGroup?, selection: ModelSelection): String {
+    if (group == null || group.id != selection.provider) return shortModelName(selection.model)
+    val model = group.models.firstOrNull { isSameModel(selection, it) } ?: return shortModelName(selection.model)
+    val label = model.pickerLabel()
+    val duplicate = group.models.any {
+        it.provider == group.id && it.id != model.id && it.id.isNotBlank() && it.pickerLabel() == label
+    }
+    return if (duplicate) "$label (${model.id})" else label
+}
+
+private fun ModelInfo.pickerLabel() = shortModelName(name).trim().ifBlank { id }
+
 /** Match the two visible fields, never another channel, hidden provider keys or raw IDs. */
 internal class PickerModelIndex(group: ProviderGroup) {
     class Entry(val model: ModelInfo) {
-        val label = shortModelName(model.name).trim().ifBlank { model.id }
+        val label = model.pickerLabel()
         val description = model.description?.trim()?.takeIf { it.isNotEmpty() }
         private val nameKey = label.lowercase()
         private val detailKey = description?.lowercase()
@@ -208,6 +224,7 @@ internal class ChatModelSheetController(
     private val shared: ChatModelCatalog? = null,
     private val initialSelection: ModelSelection? = null,
     private val confirmationTimeoutMillis: Long = 5_000L,
+    private val onAccepted: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ChatModelSheetState())
     val state: StateFlow<ChatModelSheetState> = _state.asStateFlow()
@@ -386,22 +403,30 @@ internal class ChatModelSheetController(
                                 ModelDefaultSaveStatus.UNKNOWN, null -> it.defaultSaveFailed
                             })
                         }
-                        // Some older hosts acknowledge the command without reporting a model.
-                        // Only label the route as accepted when the Host identified it.
-                        val acknowledged = result.selectedReported
-                        ChatModelStep.Confirm(result.selected, acknowledged)
+                        // Only an explicit Host receipt can retire the first-send choice
+                        // before confirmation. A read-only retry never repeats this step.
+                        if (result.selectedReported) onAccepted()
+                        if (!current()) return@launch
+                        ChatModelStep.Confirm(result.selected, result.selectedReported)
                     }
                 }
+                val before = gateway.liveModel
                 val outcome = readConfirmation(confirmation.selection)
                 if (!current()) return@launch
+                // A different follow/control snapshot arrived while this read was in flight.
+                // Do not pin its older answer over the newer choice or an explicit clear.
+                val newer = gateway.liveModel?.takeIf { it !== before }
                 val confirmed = (outcome as? ChatModelApplyOutcome.Confirmed)?.selection
-                val actual = confirmed ?: (outcome as? ChatModelApplyOutcome.Mismatch)?.actual
+                    ?.takeIf { newer == null || isSameSelection(newer.selection, it) }
+                val actual = if (newer != null) newer.selection
+                    else confirmed ?: (outcome as? ChatModelApplyOutcome.Mismatch)?.actual
                 _state.update { state ->
                     val ready = state.phase as? ChatModelPhase.Ready
                     state.copy(
                         phase = ready?.copy(
                             currentSelection = actual,
-                            projection = if (actual == null) ChatModelPhase.Projection.Failed else ChatModelPhase.Projection.Read,
+                            projection = if (actual == null && newer == null) ChatModelPhase.Projection.Failed
+                                else ChatModelPhase.Projection.Read,
                         ) ?: state.phase,
                         selecting = null,
                         actionError = if (confirmed == null) "" else null,
