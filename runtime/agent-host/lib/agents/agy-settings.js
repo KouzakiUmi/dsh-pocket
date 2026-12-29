@@ -6,13 +6,15 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AgentError } from './errors.js';
 
-const MODEL_ID = /^[\w./:-]{1,256}$/;
+// /model writes labels as well as IDs. Never turn a saved "Gemini Neon (High)"
+// into a blank role in Pocket. This field is JSON data, never a shell argument.
+const MODEL_REF = /^[\p{L}\p{N}\p{M}_ ./():+\-]{1,256}$/u;
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 function validateModel(name, value) {
   if (value === undefined) return;
-  if (typeof value !== 'string' || (value !== '' && !MODEL_ID.test(value))) {
-    throw new AgentError('bad-request', `${name} must be a model id or empty string`);
+  if (typeof value !== 'string' || (value !== '' && (!value.trim() || !MODEL_REF.test(value)))) {
+    throw new AgentError('bad-request', `${name} must be a model label, id or empty string`);
   }
 }
 
@@ -20,8 +22,8 @@ function project(raw) {
   const orch = plainObject(raw?.orchestrator) ? raw.orchestrator : {};
   return {
     orchestrator: {
-      planner: typeof orch.planner === 'string' && MODEL_ID.test(orch.planner) ? orch.planner : '',
-      executor: typeof orch.executor === 'string' && MODEL_ID.test(orch.executor) ? orch.executor : '',
+      planner: orch.planner ?? '',
+      executor: orch.executor ?? '',
     },
     useG1Credits: typeof raw?.useG1Credits === 'boolean' ? raw.useG1Credits : false,
   };
@@ -103,6 +105,16 @@ export class AgySettings {
     }
     if (!plainObject(parsed)) {
       throw new AgentError('settings-unreadable', 'agy settings.json must contain a JSON object');
+    }
+    if ((parsed.orchestrator !== undefined && !plainObject(parsed.orchestrator)) ||
+        (parsed.useG1Credits !== undefined && typeof parsed.useG1Credits !== 'boolean')) {
+      throw new AgentError('settings-unreadable', 'unrecognized agy settings format');
+    }
+    for (const role of ['planner', 'executor']) {
+      const value = parsed.orchestrator?.[role];
+      if (value !== undefined && (typeof value !== 'string' || value.length > 256 || /[\u0000-\u001f\u007f]/.test(value))) {
+        throw new AgentError('settings-unreadable', 'unrecognized agy model reference');
+      }
     }
     return { data: parsed, mode: info.mode & 0o777 };
   }
