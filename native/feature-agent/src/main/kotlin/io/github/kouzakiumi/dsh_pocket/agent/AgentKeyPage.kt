@@ -24,18 +24,28 @@ import kotlinx.coroutines.*
 fun AgentKeyPage(
     channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean,
     defaults: AgentModeDefaults? = null, back: () -> Unit,
+) = AgentKeyPage(channel, backend, s, current, defaults, hostLabel = null, back = back)
+
+@Composable
+fun AgentKeyPage(
+    channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean,
+    defaults: AgentModeDefaults? = null, hostLabel: String?, back: () -> Unit,
 ) {
     // Do not reuse a dialog, draft or read result after navigation to another Host or backend.
-    key(channel, backend, defaults) {
+    key(AgentCredentialOwner(channel), backend, defaults) {
         val active by rememberUpdatedState(current)
-        AgentKeyList(channel, backend, s, defaults, current = { active() }, back = back)
+        if (active()) AgentKeyList(channel, backend, s, defaults, agentCredentialLabel(hostLabel), current = { active() }, back = back)
+        else DshSettingsScaffold(s.agentSettingsApi, onNavigateBack = back, backContentDescription = s.commonBack) {
+            item { DshSettingsRow(s.engineSettingsHostChanged) }
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentKeyList(
-    channel: AgentChannel, backend: String, s: L10n, defaults: AgentModeDefaults?, current: () -> Boolean, back: () -> Unit,
+    channel: AgentChannel, backend: String, s: L10n, defaults: AgentModeDefaults?, hostLabel: String?,
+    current: () -> Boolean, back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
@@ -57,21 +67,26 @@ private fun AgentKeyList(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var unsupported by remember { mutableStateOf(backend !in agentKeyBackends) }
-    fun act(reading: Boolean = false, change: suspend () -> AgentKeys) {
+    fun act(reading: Boolean = false, failedText: String = s.agentApiKeySwitchFailed(s.hostCardUnconfirmed),
+            change: suspend () -> AgentKeys) {
         if (!current() || busy || unsupported || !scope.isActive) return
         error = null
         busy = true
         scope.launch {
             try {
                 val result = change()
-                if (isActive && current()) snapshot = result
+                if (isActive && current()) {
+                    snapshot = result
+                    if (!reading) list.scrollToItem(0)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Exception) {
                 if (isActive && current()) {
                     unsupported = failed is DshRemoteException &&
                         failed.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported")
-                    error = if (reading) s.agentApiKeysLoadFailed else s.commonSaveFailedRetry
+                    snapshot = null
+                    error = if (reading) s.agentApiKeysLoadFailed else failedText
                 }
             } finally { busy = false }
         }
@@ -81,18 +96,29 @@ private fun AgentKeyList(
     BackHandler(onBack = ::leave)
     val keys = snapshot
     if (keys != null && editor) {
-        AgentKeyForm(store, keys, backend, editing, s, current = { current() && editor && snapshot === keys },
-            close = { editor = false }, saved = { snapshot = it; editor = false })
+        AgentKeyForm(store, keys, backend, editing, s, hostLabel,
+            current = { scope.isActive && current() && editor && snapshot === keys },
+            close = { editor = false },
+            unconfirmed = { reason ->
+                snapshot = null
+                error = reason
+                editor = false
+            },
+            saved = {
+                snapshot = it
+                editor = false
+                scope.launch { list.scrollToItem(0) }
+            })
         return
     }
     fun valid() = scope.isActive && current() && !busy && !editor && keys === snapshot
     val row = selected
     if (keys != null && row != null) {
         fun owns() = valid() && row === selected && keys.owns(row)
-        DshBottomSheet(title = row.name, subtitle = row.keyLabel, closeContentDescription = s.commonClose,
+        DshBottomSheet(title = row.displayName, subtitle = row.keyLabel, closeContentDescription = s.commonClose,
             onDismissRequest = { if (row === selected) selected = null }) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (!endpoint && keys.active != row.id) DshSettingsRow(s.agentApiKeysUses(row.name),
+                if (!endpoint && keys.active != row.id) DshSettingsRow(s.agentApiKeysUses(row.displayName),
                     Modifier.testTag("agent-key-use"), onClick = {
                         if (owns()) {
                             selected = null
@@ -113,7 +139,7 @@ private fun AgentKeyList(
                     }
                 })
                 val protocol = if (endpoint) row.api?.let { endpointProtocols[it] } else null
-                val details = listOfNotNull(protocol, row.endpointHost, row.model.takeIf { it.isNotBlank() })
+                val details = listOfNotNull(protocol, row.endpointHost, row.displayModel.takeIf { it.isNotBlank() })
                 if (details.isNotEmpty()) Text(details.joinToString("\n"),
                     Modifier.padding(16.dp).testTag("agent-key-details"), style = MaterialTheme.typography.bodyMedium)
             }
@@ -121,32 +147,53 @@ private fun AgentKeyList(
     }
     val deleting = remove
     if (keys != null && deleting != null) DshConfirmDialog(
-        title = s.agentApiKeyRemoveTitle(deleting.name), message = s.agentApiKeyRemoveBody,
+        title = s.agentApiKeyRemoveTitle(deleting.displayName), message = s.agentApiKeyRemoveBody,
         confirmLabel = s.commonDelete, dismissLabel = s.commonCancel, destructive = true,
         onDismiss = { remove = null }, onConfirm = {
             if (valid() && remove === deleting && keys.owns(deleting)) {
                 remove = null
-                act { store.remove(keys, deleting) }
+                act(failedText = s.agentHostChangeFailed(s.hostCardUnconfirmed)) { store.remove(keys, deleting) }
             }
         })
     DshSettingsScaffold(if (endpoint) s.agentEndpointsTitle else s.agentSettingsApi, onNavigateBack = ::leave,
-        backContentDescription = s.commonBack, listState = list) {
+        backContentDescription = s.commonBack, listState = list, actions = {
+            if (!unsupported && keys != null) TextButton({
+                if (valid() && selected == null && remove == null) act(reading = true) { store.load() }
+            }, enabled = !busy, modifier = Modifier.testTag("agent-key-refresh")) { Text(s.pluginsRefresh) }
+        }) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (unsupported) {
             item { DshSettingsRow(backendName, subtitle = s.agentApiKeysUnsupported) }
             return@DshSettingsScaffold
         }
-        error?.let { failure -> item { DshSettingsRow(s.commonRetry, subtitle = failure,
-            enabled = !busy, onClick = { if (valid()) refresh++ }) } }
+        error?.let { failure -> item { DshSettingsRow(s.commonRetry, Modifier.testTag("agent-key-retry"),
+            subtitle = failure, danger = true, enabled = !busy, onClick = { if (valid()) refresh++ }) } }
         if (keys != null) {
             item {
                 val summary = when {
                     endpoint -> s.agentEndpointsHint
-                    keys.active == null -> s.agentSignInBackToAccountHint(backendName)
-                    else -> keys.activeRow?.let { s.agentApiKeysUses(it.name) } ?: s.agentApiKeysLoadFailed
+                    keys.active == null -> s.agentApiKeysUses(s.cliDefaultCredentials)
+                    else -> keys.activeRow?.let { s.agentApiKeysUses(it.displayName) } ?: s.agentApiKeysLoadFailed
                 }
-                DshSettingsRow(backendName, Modifier.testTag("agent-key-summary"), subtitle = summary,
-                    leading = { AgentMark(backend, backendName) })
+                DshSettingsSection(title = hostLabel?.takeIf { it.isNotBlank() }?.let { "${s.remoteHost} · $it" },
+                    footer = if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly) {
+                    DshSettingsRow(backendName, Modifier.testTag("agent-key-summary"), subtitle = summary,
+                        leading = { AgentMark(backend, backendName) })
+                    if (!endpoint) {
+                        keys.activeRow?.let { row ->
+                            Text(listOfNotNull(row.endpointHost, row.keyLabel).joinToString(" · "),
+                                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).testTag("agent-key-destination"),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        DshSettingsDivider()
+                        val account = keys.active == null
+                        DshSettingsRow(if (account) s.cliDefaultCredentials else s.agentSignInBackToAccount,
+                            Modifier.testTag("agent-key-account").semantics { this.selected = account },
+                            subtitle = if (account) null else s.agentApiKeysUses(s.cliDefaultCredentials),
+                            value = "✓".takeIf { account }, enabled = !busy,
+                            onClick = if (account) null else ({ if (valid()) act { store.use(keys, null) } }))
+                    }
+                }
             }
             item {
                 DshSettingsSection(
@@ -155,13 +202,12 @@ private fun AgentKeyList(
                         endpoint -> s.agentEndpointsSaved
                         else -> s.agentApiKeysSaved
                     },
-                    footer = if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly,
                 ) {
                     keys.rows.forEachIndexed { index, key ->
                         val checked = !endpoint && key === keys.activeRow
                         val protocol = if (endpoint) key.api?.let { endpointProtocols[it] } else null
-                        DshSettingsRow(key.name, Modifier.testTag("agent-key-$index").semantics { this.selected = checked },
-                            subtitle = listOfNotNull(protocol, key.detail).joinToString(" · "),
+                        DshSettingsRow(key.displayName, Modifier.testTag("agent-key-$index").semantics { this.selected = checked },
+                            subtitle = listOfNotNull(protocol, key.endpointHost, key.detail).joinToString(" · "),
                             enabled = !busy && keys.owns(key), value = "✓".takeIf { checked },
                             onClick = { if (valid() && keys.owns(key)) selected = key })
                         DshSettingsDivider()
@@ -180,13 +226,6 @@ private fun AgentKeyList(
                         })
                 }
             }
-            if (!endpoint && keys.active != null) item {
-                DshSettingsSection {
-                    DshSettingsRow(s.agentSignInBackToAccount, Modifier.testTag("agent-key-account"),
-                        subtitle = s.agentSignInBackToAccountHint(backendName), enabled = !busy,
-                        onClick = { if (valid()) act { store.use(keys, null) } })
-                }
-            }
         }
     }
 }
@@ -194,49 +233,59 @@ private fun AgentKeyList(
 @Composable
 private fun AgentKeyForm(
     store: AgentKeyStore, keys: AgentKeys, backend: String, existing: AgentKeyRow?, s: L10n,
-    current: () -> Boolean, close: () -> Unit, saved: (AgentKeys) -> Unit,
+    hostLabel: String?, current: () -> Boolean, close: () -> Unit, unconfirmed: (String) -> Unit, saved: (AgentKeys) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val presets = remember { agentKeyPresets(backend) }
     val endpoint = backend == "acp:pi"
     val keyOnly = backend == "acp:agy"
     val initial = remember { presets.initialPreset(existing) }
+    val initialLabel = remember { existing?.displayName ?: keys.newName(initial) }
     val fieldShape = DshThemeTokens.style.cardShape()
     var preset by remember { mutableStateOf(initial) }
-    var label by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var label by remember { mutableStateOf(initialLabel) }
     var url by remember { mutableStateOf(existing?.url ?: preset?.url.orEmpty()) }
-    var model by remember { mutableStateOf(existing?.model ?: preset?.model.orEmpty()) }
+    var changingUrl by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf(existing?.displayModel ?: preset?.model.orEmpty()) }
     var api by remember { mutableStateOf(existing?.api ?: endpointProtocols.keys.first()) }
     var secret by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
+    var replace by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val name = agentKeyName(preset?.name ?: label, url, keyOnly)
-    val replaced = keys.rows.firstOrNull { it.name == name }?.tail
+    val name = agentKeyName(label, url, keyOnly)
+    val invalidName = remember(name) { name.isNotEmpty() && !keys.canSave(name, existing) }
+    val destination = remember(url) { agentEndpointHost(url) }
     val title = when {
         endpoint -> if (existing == null) s.agentEndpointsAdd else s.agentEndpointsEdit
         else -> if (existing == null) s.agentApiKeysAdd else s.agentApiKeysEdit
     }
     fun back() {
         if (saving) return
-        if (secret.isNotEmpty() || preset !== initial || label != existing?.name.orEmpty() ||
-            url != (existing?.url ?: initial?.url.orEmpty()) || model != (existing?.model ?: initial?.model.orEmpty()) ||
+        if (secret.isNotEmpty() || preset !== initial || label != initialLabel ||
+            url != (existing?.url ?: initial?.url.orEmpty()) || model != (existing?.displayModel ?: initial?.model.orEmpty()) ||
             api != (existing?.api ?: endpointProtocols.keys.first())
         ) discard = true else close()
     }
-    fun save() {
-        if (!current() || saving || discard) return
+    fun save(confirmed: Boolean = false) {
+        if (!current() || saving || discard || !scope.isActive || confirmed != replace) return
+        replace = false
         error = when {
             secret.isBlank() -> s.agentApiKeyMissing
-            !keyOnly && url.isBlank() -> s.agentApiKeyUrlInvalid
+            !keyOnly && destination == null -> s.agentApiKeyUrlInvalid
+            name.isBlank() || invalidName -> s.keyNameConflict
             endpoint && model.split(',').none { it.isNotBlank() } -> s.agentEndpointModelsMissing
             else -> null
         }
         if (error != null) return
+        if (existing != null && !confirmed) {
+            replace = true
+            return
+        }
         saving = true
         scope.launch {
             try {
-                val result = store.save(keys, name, url, secret, model, api)
+                val result = store.save(keys, name, url, secret, model, api, existing)
                 secret = ""
                 if (isActive && current()) saved(result)
             } catch (cancelled: CancellationException) {
@@ -244,31 +293,50 @@ private fun AgentKeyForm(
             } catch (failure: ProviderFailure) {
                 error = if (failure.issue in setOf(ProviderIssue.UrlInvalid, ProviderIssue.UrlRequired, ProviderIssue.UrlSuffix))
                     s.agentApiKeyUrlInvalid else s.agentApiKeyInvalid
-            } catch (_: Exception) {
-                error = s.commonSaveFailedRetry
+            } catch (failure: Exception) {
+                secret = ""
+                if (isActive && current()) unconfirmed(when ((failure as? DshRemoteException)?.code) {
+                    "agent-backends/api-key-invalid" -> s.agentApiKeyInvalid
+                    "agent-backends/api-key-url-invalid" -> s.agentApiKeyUrlInvalid
+                    "agent-backends/unknown-op", "agent-backends/unsupported" -> s.agentApiKeysUnsupported
+                    else -> s.agentApiKeySaveFailed(s.hostCardUnconfirmed)
+                })
             } finally { saving = false }
         }
     }
     BackHandler(onBack = ::back)
+    if (replace && existing != null) DshConfirmDialog(
+        title = existing.displayName,
+        message = listOfNotNull(s.agentApiKeyReplaces(existing.keyLabel), hostLabel, destination,
+            if (endpoint) s.agentEndpointsNote else s.agentApiKeyNewChatsOnly).joinToString("\n"),
+        confirmLabel = s.commonSave, dismissLabel = s.commonCancel, destructive = true,
+        confirmModifier = Modifier.testTag("agent-key-confirm-replace"),
+        onConfirm = { save(confirmed = true) }, onDismiss = { replace = false },
+    )
     if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text(s.pluginConfigUnsaved) },
         shape = DshThemeTokens.style.groupShape(),
         confirmButton = { TextButton({ secret = ""; close() }) { Text(s.pluginConfigDiscard) } },
         dismissButton = { TextButton({ discard = false }) { Text(s.commonCancel) } })
     DshSettingsScaffold(title, onNavigateBack = ::back, backContentDescription = s.commonBack,
         listModifier = Modifier.testTag("agent-key-form"), actions = {
-        TextButton(::save, enabled = !saving) { Text(if (saving) s.agentApiKeySaving else s.commonSave) }
+        TextButton({ save() }, enabled = !saving && !invalidName, modifier = Modifier.testTag("agent-key-save")) {
+            Text(if (saving) s.agentApiKeySaving else s.commonSave)
+        }
     }, bottomBar = {
-        error?.let { reason ->
+        (if (invalidName) s.keyNameConflict else error)?.let { reason ->
             Text(reason, Modifier.navigationBarsPadding().imePadding().padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
     }) {
         if (saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        hostLabel?.takeIf { it.isNotBlank() }?.let { host ->
+            item { DshSettingsRow(s.remoteHost, subtitle = host) }
+        }
         if (endpoint) {
             item {
                 DshSettingsSection(title = s.engineProviderBasicInfo) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth().testTag("agent-key-name"),
-                            enabled = !saving, shape = fieldShape,
+                        OutlinedTextField(label, { label = it; error = null }, Modifier.fillMaxWidth().testTag("agent-key-name"),
+                            enabled = !saving, readOnly = existing != null, isError = invalidName, shape = fieldShape,
                             label = { Text(s.agentEndpointName) }, singleLine = true)
                     }
                 }
@@ -282,7 +350,7 @@ private fun AgentKeyForm(
                     }
                 }
             }
-        } else if (!keyOnly) item {
+        } else if (!keyOnly && existing == null) item {
             DshSettingsSection(title = s.agentApiKeyProvider) {
                 val options = presets + listOf(null)
                 options.forEachIndexed { index, option ->
@@ -297,8 +365,10 @@ private fun AgentKeyForm(
                         onClick = {
                             if (preset !== option && !saving) {
                                 preset = option
-                                url = if (option === initial && existing != null) existing.url else option?.url.orEmpty()
-                                model = if (option === initial && existing != null) existing.model else option?.model.orEmpty()
+                                label = keys.newName(option)
+                                changingUrl = false
+                                url = option?.url.orEmpty()
+                                model = option?.model.orEmpty()
                                 secret = ""
                                 error = null
                             }
@@ -309,17 +379,35 @@ private fun AgentKeyForm(
         item {
             DshSettingsSection(title = s.engineProviderConnection) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!endpoint && !keyOnly && preset == null) OutlinedTextField(label, { label = it },
+                    if (!endpoint) OutlinedTextField(label, { label = it; error = null },
                         Modifier.fillMaxWidth().testTag("agent-key-name"), enabled = !saving, singleLine = true,
-                        shape = fieldShape, label = { Text(s.commonName) })
-                    if (!keyOnly) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().testTag("agent-key-url"),
-                        shape = fieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        label = { Text("Base URL") }, enabled = !saving, readOnly = preset != null, singleLine = true)
-                    OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth().testTag("agent-key-secret"),
+                        readOnly = existing != null, isError = invalidName, shape = fieldShape, label = { Text(s.commonName) })
+                    if (!keyOnly) {
+                        if (preset == null && (existing == null || changingUrl)) {
+                            OutlinedTextField(url, {
+                                if (url != it) secret = ""
+                                url = it
+                                error = null
+                            }, Modifier.fillMaxWidth().testTag("agent-key-url"),
+                                shape = fieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation(), label = { Text("Base URL") },
+                                supportingText = { destination?.let { Text(it) } }, enabled = !saving, singleLine = true)
+                        } else DshSettingsRow("Base URL", Modifier.testTag("agent-key-url"),
+                            subtitle = destination ?: s.agentApiKeyUrlInvalid, enabled = !saving,
+                            value = s.commonEdit.takeIf { preset == null },
+                            onClick = if (preset != null) null else ({
+                                changingUrl = true
+                                url = ""
+                                secret = ""
+                                error = null
+                            }))
+                    }
+                    OutlinedTextField(secret, { secret = it; error = null }, Modifier.fillMaxWidth().testTag("agent-key-secret"),
                         enabled = !saving, singleLine = true, shape = fieldShape, label = { Text("API Key") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = PasswordVisualTransformation(), supportingText = {
-                            Text(replaced?.let { s.agentApiKeyReplaces("…$it") } ?: if (keyOnly) s.agentApiKeyGeminiHelper else s.agentApiKeyStaysOnHost)
+                            Text(existing?.let { s.agentApiKeyReplaces(it.keyLabel) }
+                                ?: if (keyOnly) s.agentApiKeyGeminiHelper else s.agentApiKeyStaysOnHost)
                         })
                     if (!keyOnly) OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth().testTag("agent-key-model"),
                         label = { Text(if (endpoint) s.agentEndpointModels else s.agentApiKeyModel) },
@@ -332,3 +420,23 @@ private fun AgentKeyForm(
         }
     }
 }
+
+private val L10n.keyNameConflict: String
+    get() = when (locale) {
+        L10nLocale.Zh -> "名称不可用或与已有配置冲突。请用不同的名称添加，或直接编辑已有配置。"
+        L10nLocale.En -> "This name is unavailable or conflicts with an existing entry. Add a different name or edit the saved entry."
+        L10nLocale.Ja -> "この名前は使用できないか、既存の設定と重複しています。別の名前で追加するか、既存の設定を編集してください。"
+        L10nLocale.Ko -> "사용할 수 없거나 기존 항목과 충돌하는 이름입니다. 다른 이름으로 추가하거나 기존 항목을 편집하세요."
+        L10nLocale.Ru -> "Имя недоступно или совпадает с уже сохранённым. Укажите другое имя или измените существующую запись."
+        L10nLocale.Es -> "El nombre no está disponible o coincide con otra entrada. Usa otro nombre o edita la entrada existente."
+    }
+
+private val L10n.cliDefaultCredentials: String
+    get() = when (locale) {
+        L10nLocale.Zh -> "CLI 的账号或环境配置"
+        L10nLocale.En -> "CLI sign-in or environment settings"
+        L10nLocale.Ja -> "CLI のアカウントまたは環境設定"
+        L10nLocale.Ko -> "CLI 계정 또는 환경 설정"
+        L10nLocale.Ru -> "Аккаунт CLI или настройки среды"
+        L10nLocale.Es -> "Cuenta o entorno de la CLI"
+    }

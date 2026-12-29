@@ -12,13 +12,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.JsonObject
 
 @Composable
 fun AgentSignInPage(
@@ -27,9 +27,11 @@ fun AgentSignInPage(
     channelLabel: (@Composable (AgentChannel, String) -> String?)? = null, back: () -> Unit,
     onChoose: (() -> Unit)? = null,
     defaults: AgentModeDefaults? = null,
+    hostLabel: String? = null,
 ) {
-    key(carrier, backend.id, onChoose != null, defaults) {
-        AgentSignInContent(carrier, backend, s, local, current, onTerminal, onChannels, channelLabel, back, onChoose, defaults)
+    key(AgentCredentialOwner(carrier), backend.id, onChoose != null, defaults) {
+        AgentSignInContent(carrier, backend, s, local, current, onTerminal, onChannels, channelLabel, back, onChoose,
+            defaults, agentCredentialLabel(hostLabel) ?: if (local) s.remoteThisPhoneDsh else s.remoteHostFallback)
     }
 }
 
@@ -39,7 +41,7 @@ private fun AgentSignInContent(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
     onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?,
     channelLabel: (@Composable (AgentChannel, String) -> String?)?, back: () -> Unit, onChoose: (() -> Unit)?,
-    defaults: AgentModeDefaults?,
+    defaults: AgentModeDefaults?, hostLabel: String,
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
@@ -60,6 +62,7 @@ private fun AgentSignInContent(
     var checking by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
+    var ignorePriorAccount by remember { mutableStateOf(false) }
     var choice by remember { mutableStateOf<AgentProvider?>(null) }
     var signedIn by remember { mutableStateOf(false) }
     var terminalOnly by remember { mutableStateOf(false) }
@@ -69,6 +72,10 @@ private fun AgentSignInContent(
     var refresh by remember { mutableIntStateOf(0) }
     var keys by remember { mutableStateOf<AgentWorkId?>(null) }
     var checkKey by remember { mutableStateOf(false) }
+    var chooseAfterKey by remember { mutableStateOf(false) }
+    var keyActive by remember(backend.apiKey) { mutableStateOf(backend.apiKey != null) }
+    var keyName by remember(backend.apiKey) { mutableStateOf(agentCredentialLabel((backend.apiKey as? JsonObject)?.text("name"))) }
+    var keyReadFailed by remember { mutableStateOf(false) }
     var providerDone by remember { mutableStateOf<AgentWorkId?>(null) }
     val select by rememberUpdatedState(onChoose)
     var consumed by remember { mutableStateOf(false) }
@@ -122,7 +129,7 @@ private fun AgentSignInContent(
                     providerDone = attempt
                     refresh++
                 }
-                "cancelled" -> Unit
+                "cancelled" -> if (ignorePriorAccount) refresh++
                 else -> error = if (result.state == "timed-out" || result.data.text("error") == "auth-expired")
                     s.agentLoginExpired else s.agentLoginFailed
             }
@@ -136,6 +143,12 @@ private fun AgentSignInContent(
         opened = null
         busy = true
         signedIn = false
+        if (force) {
+            // Device login can sign out the previous account before showing its first prompt.
+            // Never restore the old detection result if this replacement fails or is cancelled.
+            ignorePriorAccount = true
+            status = null
+        }
         error = null
         scope.launch {
             try {
@@ -163,7 +176,10 @@ private fun AgentSignInContent(
         code = ""
         busy = true
         scope.launch {
-            try { client.cancel() } finally { busy = false }
+            try { client.cancel() } finally {
+                busy = false
+                if (ignorePriorAccount && client.active()) refresh++
+            }
         }
     }
     fun submit(expected: AgentLogin, answer: String = code) {
@@ -195,15 +211,21 @@ private fun AgentSignInContent(
         providerDone = null
         if (checkKey) {
             checkKey = false
+            val completeChoice = chooseAfterKey
+            chooseAfterKey = false
             // Returning from the editor only counts if the same Host now reports an active key.
-            val activeKey = try {
-                AgentKeyStore(channel, backend.id) { client.active() && attempt === shown }.load().hasActiveKey()
+            val roster = try {
+                AgentKeyStore(channel, backend.id) { client.active() && attempt === shown }.load()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                false
+                null
             }
-            if (activeKey) {
+            if (!client.active() || attempt !== shown) return@LaunchedEffect
+            keyReadFailed = roster == null
+            keyActive = roster?.hasActiveKey() == true
+            keyName = roster?.activeRow?.displayName
+            if (keyActive && completeChoice && select != null) {
                 checking = false
                 choose(shown)
                 return@LaunchedEffect
@@ -249,10 +271,10 @@ private fun AgentSignInContent(
         }
     }
     val view = status
-    val accountAuth = agentKnownAccountAuth(
+    val accountAuth = if (ignorePriorAccount) view?.account else agentKnownAccountAuth(
         backend,
         checked = view?.account,
-        keyActive = backend.apiKey != null || backend.activeChannel != null,
+        keyActive = keyActive || keyReadFailed || backend.activeChannel != null,
         justSignedIn = signedIn,
     )
     val authenticated = signedIn || accountAuth == "ok"
@@ -268,10 +290,12 @@ private fun AgentSignInContent(
     BackHandler(onBack = back)
     val editor = keys
     if (editor != null) {
-        AgentKeyPage(channel, backend.id, s, current = { keys === editor && client.active() }, defaults = defaults) {
+        AgentKeyPage(channel, backend.id, s, current = { keys === editor && client.active() },
+            defaults = defaults, hostLabel = hostLabel) {
             if (keys === editor && client.active()) {
                 keys = null
-                checkKey = select != null && backend.id != "acp:pi"
+                checkKey = backend.id != "acp:pi"
+                chooseAfterKey = checkKey && select != null
                 status = null
                 checking = true
                 refresh++
@@ -284,8 +308,9 @@ private fun AgentSignInContent(
     } else null
     if (switch && view != null) DshConfirmDialog(
         title = s.agentSignInSwitchTitle,
-        message = s.agentSignInSwitchBody(backend.label),
+        message = "$hostLabel\n\n" + s.agentSignInSwitchBody(backend.label),
         confirmLabel = s.agentSignInSwitchConfirm,
+        confirmModifier = Modifier.testTag("agent-login-switch-confirm"),
         dismissLabel = s.commonCancel,
         onConfirm = {
             if (switch) {
@@ -305,12 +330,14 @@ private fun AgentSignInContent(
                     attempt = AgentWorkId()
                     status = null
                     signedIn = false
+                    checkKey = backend.id in agentKeyBackends && backend.id != "acp:pi" && route == null
                     checking = true
                     refresh++
                 }
             }, enabled = available) { Text(s.pluginsRefresh) }
         }) {
         if (busy || checking) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item { DshSettingsRow(s.remoteHost, Modifier.testTag("agent-login-host"), subtitle = hostLabel) }
         if (backend.id == "acp:pi" && view != null && waiting == null) item {
             AgentProviderPicker(view, s, available, connect = { provider, type ->
                 start(view, false, provider, type)
@@ -331,7 +358,8 @@ private fun AgentSignInContent(
             }, endpoints = { if (status === view) openKeys() })
         }
         if (backend.id != "acp:pi") item {
-            DshSettingsSection(title = s.agentSignInMethods) {
+            DshSettingsSection(title = s.agentSignInMethods,
+                footer = if (route == null && keyActive) s.agentApiKeyNewChatsOnly else null) {
                 val hint = when {
                     checking -> s.agentLoginChecking
                     authenticated -> s.agentLoginSignedIn(backend.label)
@@ -379,11 +407,13 @@ private fun AgentSignInContent(
                         "acp:agy" -> s.agentApiKeyUseGemini
                         else -> s.agentApiKeyUse
                     }
-                    DshSettingsRow(title, Modifier.testTag("agent-login-keys"), subtitle = when (backend.id) {
-                        "acp:agy" -> s.agentApiKeyGeminiHint
-                        "claude" -> s.agentApiKeyClaudeHint
+                    DshSettingsRow(title, Modifier.testTag("agent-login-keys"), subtitle = when {
+                        keyReadFailed -> s.agentApiKeysLoadFailed
+                        keyActive -> keyName?.let { s.agentApiKeysUses(it) } ?: s.agentAccountViaKey
+                        backend.id == "acp:agy" -> s.agentApiKeyGeminiHint
+                        backend.id == "claude" -> s.agentApiKeyClaudeHint
                         else -> s.agentApiKeyCodexHint
-                    }, enabled = available, onClick = ::openKeys)
+                    }, value = s.channelCurrent.takeIf { keyActive }, enabled = available, onClick = ::openKeys)
                 }
             }
         }
@@ -417,7 +447,7 @@ private fun AgentSignInContent(
                         if (job === waiting && client.active()) runCatching { uris.openUri(page) }
                     })
                     if (backend.id == "acp:kiro") {
-                        DshSettingsRow(s.commonCopy, subtitle = page, onClick = {
+                        DshSettingsRow(s.commonCopy, subtitle = agentEndpointHost(page), onClick = {
                             if (job === waiting && client.active()) clipboard.setText(AnnotatedString(page))
                         })
                     }
@@ -433,8 +463,8 @@ private fun AgentSignInContent(
                     val plainCallback = backend.id == "acp:kiro" && waiting.paste
                     OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .testTag("agent-login-code"), enabled = !busy, singleLine = true,
-                        visualTransformation = if (plainCallback) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = if (plainCallback) KeyboardType.Uri else KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         placeholder = { Text(if (plainCallback) "http://localhost:…/oauth/callback?code=…" else s.agentAuthInputHint) })
                     DshSettingsRow(s.agentAuthSubmit, enabled = !busy && code.isNotBlank(), onClick = { submit(waiting) })
                 }
