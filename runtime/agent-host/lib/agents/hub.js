@@ -1740,8 +1740,8 @@ export class AgentHub {
     return { ...settings, phone: this.#phone };
   }
 
-  async submit(key, input, placement = 'turn') {
-    const live = this.#require(key);
+  async submit(key, input, placement = 'turn', instanceId) {
+    const live = this.#require(key, instanceId);
     live.lastActive = Date.now();
     const fingerprint = createHash('sha256').update(JSON.stringify([placement, input.text, input.images])).digest('hex');
     const previous = live.submissions.get(input.clientMessageId);
@@ -1918,8 +1918,7 @@ export class AgentHub {
   }
 
   submission(key, clientMessageId, instanceId) {
-    const live = this.#require(key);
-    if (instanceId !== undefined && live.instanceId !== instanceId) throw new AgentError('not-live', 'session changed');
+    const live = this.#require(key, instanceId);
     return live.submissions.get(clientMessageId)?.receipt ?? null;
   }
 
@@ -2209,8 +2208,8 @@ export class AgentHub {
   }
 
   /** A file from the App, into the session's folder (file-upload.js). */
-  putFile(key, chunk) {
-    const live = this.#require(key);
+  putFile(key, chunk, instanceId) {
+    const live = this.#require(key, instanceId);
     return (live.uploads ??= new FileUploads(live.session.cwd)).put(chunk);
   }
 
@@ -2935,9 +2934,11 @@ export class AgentHub {
     };
   }
 
-  #require(key) {
+  #require(key, instanceId) {
     const live = this.#live.get(key);
     if (live === undefined) throw new AgentError('not-live', 'this session is no longer running on the host');
+    // A resume can reuse the key. Only a missing field opts into legacy key-only admission.
+    if (instanceId !== undefined && live.instanceId !== instanceId) throw new AgentError('not-live', 'session changed');
     return live;
   }
 

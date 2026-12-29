@@ -1,7 +1,7 @@
 // Attachment replacement and channel closure must not lose or retain listeners.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -56,7 +56,7 @@ function fixture(t, { Hub = AgentHub, channel = serve } = {}) {
   t.after(async () => { await hub.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
   const socket = new Socket();
   channel(socket, hub);
-  return { hub, socket, sessions, backend };
+  return { hub, socket, sessions, backend, dataRoot };
 }
 
 // Observe the public attachment release, without relying on garbage collection.
@@ -237,6 +237,55 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       assert.equal(calls, attempt);
     }
     assert.doesNotMatch(JSON.stringify(socket.sent), /private/);
+  });
+
+  test(name + ' a reopened key rejects late submits before taking or looking up a message id', async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const target = { kind: 'resume', sessionId: 'same', cwd: '/w' };
+    const key = await hub.start({ backendId: 'codex', target });
+    const old = await hub.view(key);
+    const input = { text: 'private', clientMessageId: 'request' };
+    const request = { op: 'submit', key, input };
+    await hub.close(key);
+    assert.equal(await hub.start({ backendId: 'codex', target }), key);
+    const { instanceId } = await hub.view(key);
+    assert.notEqual(instanceId, old.instanceId);
+    const received = [];
+    sessions[1].submit = async input => { received.push(input); return { accepted: true }; };
+    for (const stale of [old.instanceId, null, '']) {
+      assert.equal((await socket.request({ ...request, id: 1, instanceId: stale })).error?.code, 'not-live');
+    }
+    assert.deepEqual(received, []);
+    assert.equal(hub.submission(key, input.clientMessageId, instanceId), null);
+    assert.equal((await socket.request({ ...request, id: 2, instanceId })).result.accepted, true);
+    assert.equal((await socket.request({ ...request, id: 3, instanceId: old.instanceId })).error?.code, 'not-live');
+    // Older clients omit the field. Their retry still uses the current receipt.
+    assert.equal((await socket.request({ ...request, id: 4 })).result.accepted, true);
+    assert.deepEqual(received, [input]);
+  });
+
+  test(name + ' a reopened key checks the instance before writing each file chunk', async t => {
+    const { hub, socket, dataRoot } = fixture(t, implementation);
+    const cwd = join(dataRoot, 'project');
+    const target = { kind: 'resume', sessionId: 'same', cwd };
+    const key = await hub.start({ backendId: 'codex', target });
+    const old = await hub.view(key);
+    await hub.close(key);
+    assert.equal(await hub.start({ backendId: 'codex', target }), key);
+    const { instanceId } = await hub.view(key);
+    const put = (id, text, options) => socket.request({
+      id, key, op: 'put-file', name: 'notes.txt', data: Buffer.from(text).toString('base64'), ...options,
+    });
+    for (const stale of [old.instanceId, null, '']) {
+      assert.equal((await put(1, 'private', { instanceId: stale })).error?.code, 'not-live');
+    }
+    assert.equal(existsSync(join(cwd, '.dsh-go')), false);
+    const { upload } = (await put(2, 'start', { instanceId, more: true })).result;
+    assert.ok(upload);
+    assert.equal((await put(3, 'private', { upload, instanceId: old.instanceId })).error?.code, 'not-live');
+    const { path } = (await put(4, 'end', { upload, instanceId })).result;
+    assert.equal(readFileSync(path, 'utf8'), 'startend');
+    assert.equal(readFileSync((await put(5, 'legacy')).result.path, 'utf8'), 'legacy');
   });
 
   test(name + ' guarded recovery only resumes the last retired instance in its original folder', async t => {

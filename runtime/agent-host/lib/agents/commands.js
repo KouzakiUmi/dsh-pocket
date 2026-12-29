@@ -382,7 +382,8 @@ export function createAgentCommands(hub, {
       if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
       const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
       const images = message.input.images;
-      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId, ...(images === undefined ? {} : { images }) }, placement);
+      const input = { text, clientMessageId, ...(images === undefined ? {} : { images }) };
+      return hub.submit(str(message.key, 1024) ?? '', input, placement, message.instanceId);
     },
     async cancel(message) {
       return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));
@@ -502,7 +503,8 @@ export function createAgentCommands(hub, {
     async 'put-file'(message) {
       const name = str(message.name, 1024), data = str(message.data, MAX_MESSAGE);
       if (!name || data === undefined) throw bad('name and data are required');
-      return hub.putFile(str(message.key, 1024) ?? '', { name, data, upload: str(message.upload, 64), more: message.more === true });
+      const chunk = { name, data, upload: str(message.upload, 64), more: message.more === true };
+      return hub.putFile(str(message.key, 1024) ?? '', chunk, message.instanceId);
     },
   };
 }
