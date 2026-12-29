@@ -1,16 +1,21 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,8 +32,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,6 +51,44 @@ class DshThemeAndComponentsTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Test
+    fun narrowSettingsRowStacksOnlyLongValuesAndKeepsLabelsReadableAtLargeFontScale() {
+        val longValue = "Gemini Pro · High"
+        var value by mutableStateOf(longValue)
+        var clicks = 0
+        rule.setContent {
+            DshTheme(darkTheme = true, themePack = ThemePack.PAPER) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.8f)) {
+                    Column(Modifier.width(272.dp)) {
+                        DshSettingsRow(
+                            "规划模型", Modifier.testTag("model"), subtitle = "Planner",
+                            leading = { Text("A") }, value = value, onClick = { clicks++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        fun readableBounds(text: String): Rect {
+            val node = rule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse(text, layout.hasVisualOverflow)
+            assertTrue(text, (0 until layout.lineCount).none(layout::isLineEllipsized))
+            return node.fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(readableBounds("规划模型").bottom <= readableBounds("Planner").top)
+        assertTrue(readableBounds("Planner").bottom < readableBounds(longValue).top)
+        rule.onNodeWithTag("model").performClick()
+        rule.runOnIdle {
+            assertEquals(1, clicks)
+            value = "OK"
+        }
+        assertTrue(readableBounds("规划模型").right < readableBounds("OK").left)
+        assertTrue(readableBounds("OK").top < readableBounds("Planner").bottom)
+    }
 
     @Test
     fun darkThemeSettingsSectionProvidesOnSurfaceContentColor() {

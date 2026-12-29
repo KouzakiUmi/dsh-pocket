@@ -33,7 +33,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -49,6 +51,8 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -235,6 +239,56 @@ class ChatHomeShellTest {
         tag(ChatHomeTags.EngineManage).performClick()
         compose.waitForIdle()
         org.junit.Assert.assertEquals(listOf("manage"), eventsList)
+    }
+
+    @Test fun selectedEngineFollowsChangesInBothDirectionsButManualScrollingSurvivesStatusUpdates() {
+        var chosen by mutableStateOf<String?>("codex")
+        var busy by mutableStateOf(false)
+        val options = listOf(
+            ChatEngineOption(null, "dsh", "DSH"),
+            ChatEngineOption("claude", "claude", "Claude"),
+            ChatEngineOption("acp:pi", "acp:pi", "Pi"),
+            ChatEngineOption("acp:agy", "acp:agy", "Antigravity"),
+            ChatEngineOption("codex", "codex", "Codex"),
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(LocalDensity.current.density, 1.9f),
+                        LocalChatPreferences provides ChatPreferences(animations = false),
+                    ) {
+                        ChatHomeShell(
+                            sessions = sessions, labels = labels, onOpenSession = {}, onNewSession = {},
+                            onOpenSettings = {}, engineOptions = options, engineChosenId = chosen,
+                            engineTones = if (busy) mapOf("codex" to ChatEngineTone.Busy) else emptyMap(),
+                            onManageEngines = {}, onSelectEngine = { chosen = it },
+                        ) { open -> Button(open, Modifier.testTag("menu")) { Text("menu") } }
+                    }
+                }
+            }
+        }
+        tag("menu").performClick()
+        fun fullyShown(id: String?) {
+            val chip = tag(ChatHomeTags.engine(id)).assertIsDisplayed().assertIsSelected().fetchSemanticsNode()
+            assertEquals(chip.size.width.toFloat(), chip.boundsInRoot.width, 2f)
+            assertTrue(chip.boundsInRoot.right <= tag(ChatHomeTags.EngineManage).fetchSemanticsNode().boundsInRoot.left + 1f)
+        }
+        fullyShown("codex")
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(
+            hasText("Codex") and hasAnyAncestor(hasTestTag(ChatHomeTags.engine("codex"))),
+            useUnmergedTree = true,
+        ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(!layouts.single().hasVisualOverflow)
+        compose.runOnIdle { chosen = null }
+        fullyShown(null)
+        compose.runOnIdle { chosen = "codex" }
+        fullyShown("codex")
+        tag(ChatHomeTags.engine(null)).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { busy = true }
+        tag(ChatHomeTags.engine(null)).assertIsDisplayed()
+        tag(ChatHomeTags.engine("codex")).assertIsNotDisplayed()
     }
 
     @Test fun cachedSignInMissingStillSwitchesInTheCompactDrawer() {
