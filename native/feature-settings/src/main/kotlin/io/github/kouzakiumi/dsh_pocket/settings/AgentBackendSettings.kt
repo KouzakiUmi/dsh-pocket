@@ -191,8 +191,9 @@ internal fun AgentBackendSettings(
     }
     val command = manualAgentInstall(id)
     fun maintain(action: AgentMaintenance, confirmed: Boolean = false) {
-        if (owns() && controller.state.value.authentication == null) controller.maintain(backend, state.detection, action, confirmed) {
-            active() && controller.state.value.authentication == null
+        if (!scope.isActive || !owns() || controller.state.value.authentication != null) return
+        controller.maintain(backend, state.detection, action, confirmed) {
+            scope.isActive && active() && controller.state.value.authentication == null
         }
     }
     val pending = confirmation

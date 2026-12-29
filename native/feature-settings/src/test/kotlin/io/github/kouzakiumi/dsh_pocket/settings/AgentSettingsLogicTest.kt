@@ -214,6 +214,7 @@ class AgentSettingsLogicTest {
         }).supports(action))
 
         host.backend = "acp:agy"
+        host.live["claude/1"] = "idle"
         val controller = controller()
         controller.select(host.backend)
         fun verify(page: AgentSettingsState, confirm: Boolean = true, current: Boolean = true) {
@@ -232,33 +233,60 @@ class AgentSettingsLogicTest {
         val readback = CompletableDeferred<Unit>()
         host.listGate = readback
         host.verifyInstall = {
-            host.managed = true
+            host.listReply = managedAgySnapshot()
             buildJsonObject { put("ok", true) }
         }
         val fresh = controller.state.value
         verify(fresh)
         verify(fresh)
-        assertTrue(controller.state.value.refreshing)
+        assertEquals(AgentMaintenance.VerifyInstall, controller.state.value.maintenance)
+        assertTrue(!controller.state.value.refreshing)
         assertNull(controller.state.value.outcome)
         assertEquals(buildJsonObject { put("backend", "acp:agy"); put("confirm", true) },
             host.calls.single { it.first == "verify-install" }.second)
-        assertEquals("true", host.calls.last { it.first == "list" }.second["refresh"]?.jsonPrimitive?.content)
+        assertEquals(cachedList, host.calls.last { it.first == "list" }.second)
         readback.complete(Unit)
-        assertEquals(AgentMaintenanceResult.Verified, controller.state.value.outcome)
-        assertTrue(controller.state.value.backends.first().canUninstall)
+        val managed = fresh.backends.first().copy(canUninstall = true, canVerifyInstall = false)
+        assertEquals(fresh.copy(outcome = AgentMaintenanceResult.Verified, backends = listOf(managed, fresh.backends.last())),
+            controller.state.value)
         verify(controller.state.value)
         controller.load(refresh = true)
         assertNull(controller.state.value.outcome)
         assertEquals(1, host.calls.count { it.first == "verify-install" })
     }
 
+    private val cachedList = buildJsonObject {
+        put("lang", "en")
+        put("refresh", false)
+        putJsonArray("only") { }
+    }
+
+    // Deliberately omit other agents and live sessions and change auth. Only management flags may be merged.
+    private fun managedAgySnapshot(installed: Boolean = true, unknown: Boolean = false, count: Int = 1) = buildJsonObject {
+        putJsonArray("backends") {
+            repeat(count) {
+                addJsonObject {
+                    put("id", "acp:agy")
+                    put("installed", installed)
+                    put("unknown", unknown)
+                    put("auth", "missing")
+                    put("canUninstall", true)
+                }
+            }
+        }
+    }
+
     @Test
     fun verificationNeverAssumesOwnershipFromASingleReplyOrRetriesTheWrite() {
         host.backend = "acp:agy"
         host.canVerifyInstall = true
-        fun checkResult(expected: AgentMaintenanceResult = AgentMaintenanceResult.VerifyFailed, reply: () -> JsonElement?) {
+        fun checkResult(
+            expected: AgentMaintenanceResult = AgentMaintenanceResult.VerifyFailed,
+            reply: () -> JsonElement?,
+        ) {
             host.managed = false
             host.listError = null
+            host.listReply = null
             host.verifyInstall = reply
             val controller = controller()
             controller.select(host.backend)
@@ -266,9 +294,24 @@ class AgentSettingsLogicTest {
             host.calls.clear()
             controller.maintain(page.backends.first(), page.detection, AgentMaintenance.VerifyInstall, true) { true }
             assertEquals(listOf("verify-install", "list"), host.calls.map { it.first })
+            assertEquals(cachedList, host.calls.last().second)
             assertEquals(expected, controller.state.value.outcome)
+            assertEquals(page.detection, controller.state.value.detection)
+            assertEquals(host.managed, controller.state.value.backends.first().canUninstall)
+            assertNull(controller.state.value.maintenance)
+            assertNull(controller.state.value.loadError)
+            host.listError = null
+            host.listReply = null
+            controller.load(refresh = true)
+            assertTrue(controller.state.value.detection > page.detection)
+            assertNull(controller.state.value.outcome)
+            assertEquals(1, host.calls.count { it.first == "verify-install" })
         }
-        checkResult { buildJsonObject { put("ok", true) } } // Still unmanaged on re-detection.
+        checkResult { buildJsonObject { put("ok", true) } } // Still unmanaged on readback.
+        for (invalid in listOf(managedAgySnapshot(installed = false), managedAgySnapshot(unknown = true),
+            managedAgySnapshot(count = 0), managedAgySnapshot(count = 2))) {
+            checkResult { host.listReply = invalid; buildJsonObject { put("ok", true) } }
+        }
         checkResult {
             host.listError = DshTransportException("offline")
             buildJsonObject { put("ok", true) }
@@ -279,6 +322,24 @@ class AgentSettingsLogicTest {
         checkResult { host.managed = true; throw DshTransportException("reply lost") }
         checkResult { throw DshRemoteException("agent-backends/unmanaged-installation", "different binary") }
         checkResult(AgentMaintenanceResult.InUse) { throw DshRemoteException("agent-backends/agent-in-use", "busy") }
+    }
+
+    @Test
+    fun lateVerificationReadbackCannotChangeAReopenedAgyDetail() {
+        host.backend = "acp:agy"
+        host.canVerifyInstall = true
+        val controller = controller()
+        controller.select(host.backend)
+        val page = controller.state.value
+        val readback = CompletableDeferred<Unit>()
+        host.listGate = readback
+        host.verifyInstall = { host.managed = true; buildJsonObject { put("ok", true) } }
+        controller.maintain(page.backends.first(), page.detection, AgentMaintenance.VerifyInstall, true) { true }
+        assertEquals(cachedList, host.calls.last().second)
+        controller.select(null)
+        controller.select(host.backend)
+        readback.complete(Unit)
+        assertEquals(page, controller.state.value)
     }
 
     @Test
@@ -554,6 +615,7 @@ private class FakeAgentHost : AgentChannel {
     var codexContext: Boolean? = false
     private var docsBudget: Int? = null
     var listError: Exception? = null
+    var listReply: JsonObject? = null
     var listGate: CompletableDeferred<Unit>? = null
     var closeError: Exception? = null
     var closeRemoves = false
@@ -582,7 +644,7 @@ private class FakeAgentHost : AgentChannel {
             "list" -> {
                 listError?.let { throw it }
                 // The reply is what the Host held when the request arrived.
-                val reply = snapshot()
+                val reply = listReply ?: snapshot()
                 listGate?.await()
                 reply
             }

@@ -482,19 +482,25 @@ class AgentSettingsTest {
         }
         tap(AgentSettingsTags.backend(host.backend))
         await("agent-settings-detect")
+        rule.waitUntil(5_000) { host.ops("agy-models").isNotEmpty() }
         rule.onNodeWithText("1.6.5 · ${strings.agentSignInAccount}").assertExists()
         rule.onNodeWithText(strings.agentUninstallUnmanaged).assertDoesNotExist()
         rule.onNodeWithTag("agent-settings-uninstall").assertDoesNotExist()
         rule.onNodeWithTag("agent-settings-verify-install").assertDoesNotExist()
 
         host.canVerifyInstall = true
+        val initialModels = host.ops("agy-models").size
         tap("agent-settings-detect")
         awaitRow("agent-settings-verify-install", strings.agentVerifyInstallTitle)
+        rule.waitUntil(5_000) { host.ops("agy-models").size > initialModels }
         tap("agent-settings-verify-install")
         rule.onNodeWithText(strings.agentVerifyInstallBody).assertExists()
         rule.onNodeWithTag("agent-verify-install-cancel").performClick()
         assertTrue(host.ops("verify-install").isEmpty())
         tap("agent-settings-verify-install")
+        val lists = host.ops("list").size
+        val models = host.ops("agy-models").size
+        val settings = host.ops("agy-settings").size
         rule.onNodeWithTag("agent-verify-install-confirm").performClick()
         await("agent-maintenance-result")
         rule.onNodeWithText(strings.agentVerifyInstallDone).assertExists()
@@ -505,10 +511,19 @@ class AgentSettingsTest {
             put("backend", "acp:agy")
             put("confirm", true)
         }, host.ops("verify-install").single())
-        assertEquals("true", host.ops("list").last()["refresh"]?.jsonPrimitive?.content)
+        assertEquals(lists + 1, host.ops("list").size)
+        assertEquals(buildJsonObject {
+            put("op", "list")
+            put("lang", "zh")
+            put("refresh", false)
+            putJsonArray("only") { }
+        }, host.ops("list").last())
+        assertEquals(models, host.ops("agy-models").size)
+        assertEquals(settings, host.ops("agy-settings").size)
         assertTrue(host.ops("uninstall").isEmpty() && host.ops("install").isEmpty() && host.ops("login").isEmpty())
         tap("agent-settings-detect")
-        rule.waitUntil(5_000) { count("agent-maintenance-result") == 0 }
+        rule.waitUntil(5_000) { count("agent-maintenance-result") == 0 && host.ops("agy-models").size > models }
+        assertEquals("true", host.ops("list").last()["refresh"]?.jsonPrimitive?.content)
         assertEquals(1, host.ops("verify-install").size)
     }
 

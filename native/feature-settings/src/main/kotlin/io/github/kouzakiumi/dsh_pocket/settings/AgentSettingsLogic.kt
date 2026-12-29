@@ -161,6 +161,7 @@ internal class AgentSettingsController(
     val state: StateFlow<AgentSettingsState> = mutableState.asStateFlow()
 
     private var listGeneration = 0
+    private var detailGeneration = 0
     private var liveVersion = 0
     private var limitsGeneration = 0
     private var agySettingsGeneration = 0
@@ -200,6 +201,7 @@ internal class AgentSettingsController(
     }
 
     fun select(id: String?) {
+        detailGeneration++
         mutableState.update { it.copy(detail = id, authentication = null, outcome = null, notice = null) }
     }
 
@@ -224,7 +226,8 @@ internal class AgentSettingsController(
     ) {
         val removing = action == AgentMaintenance.Uninstall
         val verifying = action == AgentMaintenance.VerifyInstall
-        fun owns() = scope.isActive && current() && state.value.let {
+        val visit = detailGeneration
+        fun owns() = scope.isActive && visit == detailGeneration && current() && state.value.let {
             it.detail == item.id && it.owns(item, revision) && it.toggling == null && it.saving == null
         }
         if ((removing || verifying) && !confirmed) return
@@ -268,27 +271,42 @@ internal class AgentSettingsController(
             } catch (_: Exception) {
                 failure
             }
+            val management = if (verifying && owns()) readManagement(item.id) else null
             if (!isActive) return@launch
             val visible = owns()
-            // A positive acknowledgement alone does not establish ownership of the current binary.
-            val verifyId = item.id.takeIf { result == AgentMaintenanceResult.Verified }
-            mutableState.update { it.copy(maintenance = null, outcome = result.takeIf { visible && verifyId == null }) }
-            if (visible) loadBackends(refresh = true, verifyId = verifyId)
+            mutableState.update { page ->
+                val outcome = when {
+                    !visible -> null
+                    result == AgentMaintenanceResult.Verified && management?.canUninstall != true ->
+                        AgentMaintenanceResult.VerifyFailed
+                    else -> result
+                }
+                val rows = if (!visible || management == null) page.backends else page.backends.map {
+                    if (it !== item) it else item.copy(
+                        canUninstall = management.canUninstall,
+                        canVerifyInstall = management.canVerifyInstall,
+                    )
+                }
+                page.copy(maintenance = null, outcome = outcome, backends = rows)
+            }
+            if (visible && !verifying) loadBackends(refresh = true)
         }
     }
 
-    private fun loadBackends(
-        refresh: Boolean, checkAvailability: Boolean = false, only: List<String>? = null, verifyId: String? = null,
-    ) {
+    // An empty selection rechecks management capabilities without executing any CLI. Keep
+    // the detection revision stable so the detail page does not query AGY models again.
+    private suspend fun readManagement(id: String): AgentBackendInfo? = try {
+        operations.list(lang, only = emptyList()).backends.singleOrNull { it.id == id }
+            ?.takeIf { it.installed && !it.unchecked }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun loadBackends(refresh: Boolean, checkAvailability: Boolean = false, only: List<String>? = null) {
         val generation = ++listGeneration
         val liveAt = liveVersion
-        fun AgentSettingsState.readbackOutcome(rows: List<AgentBackendInfo> = emptyList()): AgentMaintenanceResult? {
-            if (verifyId == null || detail != verifyId) return outcome
-            val agent = rows.singleOrNull { it.id == verifyId }
-            return if (agent != null && agent.installed && !agent.unchecked && agent.canUninstall) {
-                AgentMaintenanceResult.Verified
-            } else AgentMaintenanceResult.VerifyFailed
-        }
         mutableState.update {
             it.copy(
                 phase = if (it.phase == AgentSettingsPhase.Ready) it.phase else AgentSettingsPhase.Loading,
@@ -305,7 +323,6 @@ internal class AgentSettingsController(
                         phase = AgentSettingsPhase.Ready,
                         refreshing = false,
                         backends = snapshot.backends,
-                        outcome = it.readbackOutcome(snapshot.backends),
                         detection = generation,
                         disabled = if (checkAvailability) disabled else it.disabled,
                         authentication = null,
@@ -325,7 +342,6 @@ internal class AgentSettingsController(
                             else -> AgentSettingsPhase.Failed
                         },
                         refreshing = false,
-                        outcome = it.readbackOutcome(),
                         loadError = error.message.orEmpty(),
                     )
                 }
