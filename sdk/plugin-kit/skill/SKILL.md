@@ -42,7 +42,9 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
 
 ## 宿主版本
 
-模板的 `engines.dsh` 同时声明旧 0.2.x 和 `>=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`。先运行 `dsh --version` 确认目标；只用本技能的原生 `ctx.dshGo` 接口无需改协议版本。若还要控制引擎 Agent / 会话，0.3 起用官方 `ctx.agents` 与 `SessionData` 类型，不照抄旧 `agentLoop` 工厂或 projection 私有状态；这些能力不由本技能的测试宿主模拟，须按目标宿主验证。网页设置的 `settings.plugins.tab` 已删除，网页扩展按官方技能使用 `settings.section`。不要因为 `--load` 通过就声称整个宿主兼容。
+先运行 `dsh --version` 确认目标。模板的 `engines.dsh` 保留旧 0.2.x 范围，`>=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0` 同时覆盖 0.3.x、0.4.0-rc.1 和 0.4.0-rc.2。只使用原生 `ctx.dshGo` 接口时可沿用协议 v1。网页设置使用 `settings.section`，新主机已移除 `settings.plugins.tab`。
+
+如果还要操作引擎 Agent 或会话，从 0.3 起请使用目标版本公开的 `ctx.agents` 与 `SessionData` 类型。测试宿主不模拟这些服务，`--load` 通过后仍须在目标宿主验证。避免依赖旧 `agentLoop` 工厂或 projection 私有状态。
 
 ## 步骤
 

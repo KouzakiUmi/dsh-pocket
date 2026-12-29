@@ -12,6 +12,8 @@ import {createPluginConfig} from '../bridge/dsh-go-bridge/lib/plugin-config.js';
 
 assert(process.env.DSH_PREFIX, 'DSH_PREFIX must name a prepared runtime');
 const modules = join(resolve(process.env.DSH_PREFIX), 'node_modules');
+const {version: hostVersion} = JSON.parse(await readFile(join(modules, '@deepseek-ai/dsh-app-boot/package.json')));
+assert(['0.4.0-rc.1', '0.4.0-rc.2'].includes(hostVersion), 'expected a Pocket 0.4 release candidate');
 const moduleFile = name => pathToFileURL(join(modules, '@deepseek-ai', name, 'lib/index.js'));
 const {boot, loadProfileDirectory, createRuntimeResolution, PluginPackages, readProfilePatches} =
   await import(moduleFile('dsh-app-boot'));
@@ -38,8 +40,8 @@ async function fixture(t) {
   const schema = "import z from '@deepseek-ai/schemastery';\nexport const Config=z.object({count:z.number().default(1)});\nexport function apply(){}\n";
   await save(join(install, 'package.json'), {name: 'fixture-host', version: '1.0.0', type: 'module',
     exports: {'.': './index.js', './package.json': './package.json'},
-    dependencies: {'@deepseek-ai/dsh-config-editor': '0.4.0-rc.1',
-      '@deepseek-ai/dsh-plugin-manager': '0.4.0-rc.1', '@deepseek-ai/dsh-hmr': '0.4.0-rc.1',
+    dependencies: {'@deepseek-ai/dsh-config-editor': hostVersion,
+      '@deepseek-ai/dsh-plugin-manager': hostVersion, '@deepseek-ai/dsh-hmr': hostVersion,
       '@deepseek-ai/cordis-plugin-timer': '1.4.0'},
     dsh: {bundle: {patch: 'cordis.patch.json'}}});
   await writeFile(join(install, 'index.js'), "export const name='fixture-core';\n" + schema);
