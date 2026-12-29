@@ -1278,6 +1278,17 @@ export class AgentHub {
     return (await this.#acquire(options)).key;
   }
 
+  /** Explicit recovery after an attachment reports not-live. Never borrow a replacement process. */
+  async resumeRetired({ backendId, instanceId, target, locale }) {
+    const owner = this.#catalogOwner(backendId);
+    const { key, created } = await this.#acquire({ backendId, target, locale, retired: { instanceId, owner } });
+    owner.check();
+    if (!created || this.#live.get(key) !== created) throw new AgentError('session-changed', 'session changed during resume');
+    const view = await this.view(key);
+    owner.check();
+    return view;
+  }
+
   // Keep a reference to the exact session created by this call. A backend
   // may resolve a create to an existing key, which must not be reconfigured.
   async #acquire(options, configurePi = false) {
@@ -1301,9 +1312,19 @@ export class AgentHub {
     }
   }
 
-  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey }, configurePi) {
+  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
+    if (retired) {
+      // Inside the same ordering barrier as publication: a list followed by open
+      // could silently attach to someone else's replacement for the same key.
+      retired.owner.check();
+      const last = this.#closedLogs.get(requestedKey);
+      if (!last || last.backendId !== backendId || !retired.instanceId || this.#live.has(requestedKey) ||
+          last.instanceId !== retired.instanceId || !target.cwd || last.cwd !== target.cwd) {
+        throw new AgentError('session-changed', 'cannot verify the closed session instance');
+      }
+    }
     if (this.#live.has(requestedKey)) {
       if (mode) await this.#applyStartMode(requestedKey, mode, true);
       return { key: requestedKey };
@@ -1313,6 +1334,7 @@ export class AgentHub {
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
+      retired?.owner.check();
       if (this.#closing.size > 0) {
         await Promise.all(this.#closing);
         continue;
@@ -1349,9 +1371,18 @@ export class AgentHub {
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
     const servers = lent ? [...own ?? [], lent.server] : own;
     let session;
-    try { session = await backend.open(target, this.#host(backendId, cwd, locale, servers)); }
+    try {
+      retired?.owner.check();
+      session = await backend.open(target, this.#host(backendId, cwd, locale, servers));
+    }
     catch (error) { lent?.end(); throw error; }
     const key = `${backendId}/${session.ref.sessionId}`;
+    if (retired && (key !== requestedKey || this.#live.has(key) || session.cwd !== target.cwd ||
+        (session.ref.backendId && session.ref.backendId !== backendId) || !retired.owner.current())) {
+      lent?.end();
+      await session.dispose().catch(() => {});
+      throw new AgentError('session-changed', 'session changed during resume');
+    }
     lent?.bind(key);
     if (this.#live.has(key)) {
       lent?.end();
@@ -1382,6 +1413,7 @@ export class AgentHub {
       history = await session.history();
       // A direct chat may reopen before persisted seats finish loading.
       if (requestedKey === key && this.#peers) await this.#peers.rooms.ready;
+      retired?.owner.check();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
       live.unsubscribe?.();
@@ -2594,7 +2626,10 @@ export class AgentHub {
   /** The last thing a session's clients hear. */
   #end(live, reason, { park = false } = {}) {
     this.#closedLogs.delete(live.key);
-    this.#closedLogs.set(live.key, { cwd: live.session.cwd, messages: peerMessagesOf(logOf(live)).slice(-CLOSED_LOG_MESSAGES) });
+    this.#closedLogs.set(live.key, {
+      backendId: live.backendId, instanceId: live.instanceId, cwd: live.session.cwd,
+      messages: peerMessagesOf(logOf(live)).slice(-CLOSED_LOG_MESSAGES),
+    });
     if (this.#closedLogs.size > CLOSED_LOGS) this.#closedLogs.delete(this.#closedLogs.keys().next().value);
     live.lent?.end();
     if (park) this.#peers?.parked(live.key); else this.#peers?.gone(live.key);

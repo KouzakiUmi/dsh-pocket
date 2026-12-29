@@ -284,6 +284,31 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun retiredResumeUsesADistinctCommandAndWatchesOnlyItsConfirmedInstance(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val identity = """{"key":"agy/s","backendId":"agy","sessionId":"s","cwd":"/work","instanceId":"new"}"""
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(Json.parseToJsonElement(identity))) }
+        try {
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { AgentOperations(channel).resumeRetired("agy", "s", "/work", "old") }.exceptionOrNull()
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            val request = carrier.calls.single().args.getValue("request").jsonObject
+            assertEquals("resume-retired", request.string("op"))
+            assertEquals("old", request.string("instanceId"))
+            assertEquals(JsonPrimitive(true), request["feed"])
+            assertEquals("resume", request.getValue("target").jsonObject.string("kind"))
+            carrier.link.emit(stream.id, Json.parseToJsonElement(identity.replace("new", "replacement")).jsonObject)
+            val failure = result.await() as AgentWatchException
+            assertEquals("new", failure.opened.instanceId)
+            assertTrue(failure.cause is DshProtocolException)
+            assertEquals(1, carrier.calls.size)
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 30_000) fun shippingBridgeReplaysOverFourMiBAndThenDeliversTheLiveDelta(): Unit = runBlocking {
         val fixture = "runtime/tests/fixtures/native-agent-replay.mjs"
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }

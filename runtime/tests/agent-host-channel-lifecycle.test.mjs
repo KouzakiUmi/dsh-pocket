@@ -56,7 +56,7 @@ function fixture(t, { Hub = AgentHub, channel = serve } = {}) {
   t.after(async () => { await hub.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
   const socket = new Socket();
   channel(socket, hub);
-  return { hub, socket, sessions };
+  return { hub, socket, sessions, backend };
 }
 
 // Observe the public attachment release, without relying on garbage collection.
@@ -159,6 +159,66 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     ['hub.js', 'routes.js', 'watch.js', 'commands.js'].map(file => import(new URL(path + file, import.meta.url))),
   );
   const implementation = { Hub, channel, watchAgent, createAgentCommands };
+  test(name + ' guarded recovery only resumes the last retired instance in its original folder', async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const { sessionId, instanceId } = await hub.view(key);
+    const target = { kind: 'resume', sessionId, cwd: '/w' };
+    const request = { op: 'resume-retired', backend: 'codex', feed: true, instanceId, target };
+    assert.equal((await socket.request({ ...request, id: 1 })).error.code, 'session-changed');
+    await hub.close(key);
+    await assert.rejects(watchAgent(hub, key).next(), { code: 'not-live', isDSHRemoteError: true });
+    for (const change of [
+      { target: { kind: 'create', cwd: '/w' } }, { target: { ...target, cwd: '' } },
+      { instanceId: '' }, { feed: false },
+    ]) assert.equal((await socket.request({ ...request, id: 2, ...change })).error.code, 'bad-request');
+    for (const change of [
+      { target: { ...target, cwd: '/elsewhere' } }, { target: { ...target, sessionId: 'unknown' } },
+      { instanceId: 'older' }, { backend: 'claude' },
+    ]) assert.equal((await socket.request({ ...request, id: 3, ...change })).error.code, 'session-changed');
+    assert.equal(sessions.length, 1);
+    const [first, duplicate] = await Promise.all([4, 5].map(id => socket.request({ ...request, id })));
+    assert.equal(first.result.key, key);
+    assert.equal(first.result.cwd, target.cwd);
+    assert.notEqual(first.result.instanceId, instanceId);
+    assert.equal(duplicate.error.code, 'session-changed');
+    assert.equal((await hub.view(key)).instanceId, first.result.instanceId);
+    await hub.close(key);
+    assert.equal((await socket.request({ ...request, id: 6 })).error.code, 'session-changed');
+    assert.equal(sessions.length, 2);
+  });
+
+  test(name + ' a retired resume rejects a CLI fallback or a credential change during load', async t => {
+    const { hub, socket, sessions, backend } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const { sessionId, instanceId } = await hub.view(key);
+    await hub.close(key);
+    const target = { kind: 'resume', sessionId, cwd: '/w' };
+    const request = { op: 'resume-retired', backend: 'codex', feed: true, instanceId, target };
+    const open = backend.open;
+    backend.open = async input => {
+      assert.deepEqual(input, target);
+      return open({ ...input, sessionId: 'fallback' });
+    };
+    assert.equal((await socket.request({ ...request, id: 1 })).error.code, 'session-changed');
+    assert.equal(sessions[1].status, 'disposed');
+    await assert.rejects(hub.view('codex/fallback'), { code: 'not-live' });
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    backend.open = async input => {
+      const session = await open(input);
+      session.history = () => { entered.resolve(); return release.promise; };
+      return session;
+    };
+    const pending = socket.request({ ...request, id: 2 });
+    await entered.promise;
+    // The fake backend has no key store. Even a partially failed key change
+    // must invalidate the in-flight recovery, just as it invalidates catalogs.
+    await hub.useApiKey('codex', 'missing').catch(() => {});
+    release.resolve([]);
+    assert.equal((await pending).error.code, 'catalog-stale');
+    assert.equal(sessions[2].status, 'disposed');
+    await assert.rejects(hub.view(key), { code: 'not-live' });
+  });
   test(name + ' socket and watch replay a single large Unicode tool result without splitting characters', async t => {
     const { hub, socket, sessions } = fixture(t, implementation);
     const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
