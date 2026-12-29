@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -88,6 +89,7 @@ class McpSettingsTest {
         rule.onNodeWithTag("mcp-host-add").assertDoesNotExist()
         rule.onNodeWithTag("mcp-host-docs").performClick()
         rule.onNodeWithTag("mcp-host-form").assertIsDisplayed()
+        rule.onNodeWithTag("mcp-host-enabled").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithTag("mcp-host-save").assertDoesNotExist()
         rule.onNodeWithTag("mcp-host-delete").assertDoesNotExist()
     }

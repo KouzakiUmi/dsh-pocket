@@ -28,6 +28,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import kotlin.math.abs
@@ -141,7 +142,7 @@ private fun ConversationSummary(chat: Conversation, strings: L10n) {
         if (actions != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(strings.chatAllowSessionBypass, Modifier.weight(1f))
-                Switch(checked = chat.grant != null, modifier = Modifier.testTag("chat-auto-approve"),
+                DshSwitch(checked = chat.grant != null, modifier = Modifier.testTag("chat-auto-approve"),
                     onCheckedChange = { if (it) confirm = true else chat.grant = null })
             }
             if (confirm) DshHoldToConfirmDialog(
