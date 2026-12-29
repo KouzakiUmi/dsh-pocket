@@ -103,7 +103,9 @@ private fun AgentPanelContent(
     var selected by pane
     val active = selected.takeIf { choice -> panes.any { it.first == choice } } ?: AgentPane.Info
     if (selected != active) SideEffect { selected = active }
-    val links = if (full) emptyList() else actions.quickLinks
+    // Tapping the title must also reach the menu on wide layouts, with swipe disabled,
+    // and when a scrollable code block occupies the entire reading area.
+    val links = if (actions.sessionNavigation) actions.quickLinks else emptyList()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
@@ -128,10 +130,10 @@ private fun AgentPanelContent(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!full) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
+            if (actions.sessionNavigation) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
                 ChatGlyph(0xe0ae, strings.agentBackendHistory)
             }
-            if (!full && started) IconButton({ command { actions.onNew(chat.backendId) } }, Modifier.testTag("agent-pane-new-chat"),
+            if (actions.sessionNavigation && started) IconButton({ command { actions.onNew(chat.backendId) } }, Modifier.testTag("agent-pane-new-chat"),
                 enabled = !chat.configuring && !chat.stopping && !chat.sending && chat.connection == AgentConnection.Connected) {
                 ChatGlyph(0xe03f, strings.commonNewChat)
             }

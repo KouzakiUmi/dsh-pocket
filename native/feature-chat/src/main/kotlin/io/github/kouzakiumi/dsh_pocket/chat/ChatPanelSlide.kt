@@ -86,21 +86,20 @@ class ChatPanelSlide internal constructor(
                 val tracker = VelocityTracker()
                 tracker.addPosition(first.uptimeMillis, first.position)
                 var dragging = false
+                var released = false
                 var previous = first.position.x
                 try {
                     while (true) {
                         // Children (code panes, selections, lists and chips) have first refusal.
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.singleOrNull()
-                        if (change == null || change.id != first.id || change.isConsumed) {
-                            if (dragging) settle(opened)
-                            break
-                        }
+                        if (change == null || change.id != first.id || change.isConsumed) break
                         tracker.addPosition(change.uptimeMillis, change.position)
                         if (!change.pressed) {
                             if (dragging) {
                                 val speed = direction * tracker.calculateVelocity().x
                                 val dp = speed / density
+                                released = true
                                 settle(chatPanelTarget(fraction, dp), if (abs(dp) >= 50f) speed / extent else 0f)
                                 change.consume()
                             }
@@ -109,9 +108,11 @@ class ChatPanelSlide internal constructor(
                         if (!dragging) {
                             val delta = change.position - first.position
                             val slop = viewConfiguration.touchSlop
-                            if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x) * .6f) break
+                            // Do not discard a horizontal thumb stroke for a little vertical
+                            // drift before the list even reaches its own touch slop.
+                            if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x)) break
                             if (abs(delta.x) <= slop) continue
-                            if (abs(delta.y) > abs(delta.x) * .6f || (delta.x * direction < 0 && !visible)) break
+                            if (delta.x * direction < 0 && !visible) break
                             dragging = true
                             if (overlay) overlayDragging = true
                             motion?.cancel()
@@ -122,6 +123,8 @@ class ChatPanelSlide internal constructor(
                         change.consume()
                     }
                 } finally {
+                    // System Back, a second pointer or a cancelled gesture has no fling.
+                    if (dragging && !released) settle(opened)
                     if (overlay && dragging) overlayDragging = false
                 }
             }

@@ -16,12 +16,15 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
@@ -1254,7 +1257,8 @@ class AgentScreenTest {
                     ChatHomeShell(emptyList(), ChatHomeLabels.from(strings), onOpenSession = {},
                         onNewSession = {}, onOpenSettings = {}, engineChosenId = "claude") { open ->
                         AgentScreen(state, strings, AgentScreenActions(AgentControlActions(),
-                            host.controller.activity, onOpenDrawer = open, quickPanelEnabled = false))
+                            host.controller.activity, onOpenDrawer = open, quickPanelEnabled = false,
+                            onHistory = { events += "history:$it" }))
                     }
                 }
             }
@@ -1279,7 +1283,8 @@ class AgentScreenTest {
         details.assertDoesNotExist()
         title.performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("agent-pane-info").assertIsSelected()
-        compose.onNodeWithTag("agent-pane-close").performClick()
+        compose.onNodeWithTag("agent-pane-history").performClick()
+        assertEquals(listOf("history:claude"), recorded())
         details.assertDoesNotExist()
     }
 
@@ -1305,6 +1310,104 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-pane-progress").assertDoesNotExist()
         compose.onNodeWithTag("agent-pane-close").performClick()
         compose.onNodeWithTag(AgentTags.Details).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun loadedAgentRecognizesAnAngledStartAndLeavesVerticalScrollAndCancelledDragsAlone() {
+        val log = AgentTimelineSnapshot(items = List(42) { i ->
+            UserChatItem(seq = i + 1, time = i.toLong(), text = "message $i", images = emptyList(), files = emptyList())
+        })
+        state = AgentUiState(chat = chat(log).copy(initialDraft = "unsent"))
+        var slop = 0f
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 800.dp))) {
+                DshTheme(darkTheme = false) {
+                    slop = LocalViewConfiguration.current.touchSlop
+                    CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(animations = false)) {
+                        ChatHomeShell(emptyList(), ChatHomeLabels.from(strings), onOpenSession = {},
+                            onNewSession = {}, onOpenSettings = {}, engineChosenId = "claude") { open ->
+                            AgentScreen(state, strings, AgentScreenActions(AgentControlActions(),
+                                host.controller.activity, onOpenDrawer = open))
+                        }
+                    }
+                }
+            }
+        }
+        val list = compose.onNodeWithTag("chat_timeline")
+        val panel = compose.onNodeWithTag("agent-quick-panel")
+        val drawer = compose.onNodeWithTag("home-sidebar")
+        list.performScrollToIndex(16)
+        val vertical = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val before = compose.runOnIdle { vertical.value() }
+        list.performTouchInput {
+            swipe(Offset(width * .55f, height * .30f), Offset(width * .46f, height * .62f), durationMillis = 350L)
+        }
+        compose.runOnIdle { assertTrue(vertical.value() < before) }
+        panel.assertDoesNotExist()
+        drawer.assertDoesNotExist()
+        list.performTouchInput {
+            down(Offset(width * .8f, height * .43f))
+            moveTo(Offset(width * .2f, height * .43f))
+            cancel()
+        }
+        panel.assertDoesNotExist()
+        list.performTouchInput {
+            val start = Offset(width * .8f, height * .43f)
+            down(start)
+            // X passes touch slop, Y does not. The first sample used to veto the entire drag.
+            moveTo(start + Offset(-1.1f * slop, .8f * slop))
+            moveTo(Offset(width * .48f, height * .46f))
+            moveTo(Offset(width * .15f, height * .47f))
+            up()
+        }
+        panel.assertIsDisplayed()
+        drawer.assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-new-chat").assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-close").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("unsent")
+        list.performTouchInput {
+            val start = Offset(width * .18f, height * .43f)
+            down(start)
+            moveTo(start + Offset(1.1f * slop, -.8f * slop))
+            moveTo(Offset(width * .86f, height * .41f))
+            up()
+        }
+        drawer.assertIsDisplayed()
+        panel.assertDoesNotExist()
+    }
+
+    @Test fun wideCodeKeepsHorizontalScrollingAndTheTitleStillReachesTheAgentMenu() {
+        val code = "```kotlin\n" + "val result = " + "item + ".repeat(100) + "0\n```"
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", code, "", seq = 1)))
+        state = AgentUiState(chat = chat(log))
+        var allowNavigation by mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    sessionNavigation = allowNavigation,
+                    quickLinks = listOf(AgentQuickLink("settings", "Settings", 0xe003) { events += "settings" })))
+            }
+        }
+        val codePan = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
+            hasAnyAncestor(hasTestTag("markdown_code_block")), useUnmergedTree = true)
+        codePan.assertIsDisplayed().performTouchInput {
+            swipe(Offset(width * .84f, height * .5f), Offset(width * .16f, height * .5f), durationMillis = 300L)
+        }
+        val horizontal = codePan.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        compose.runOnIdle { assertTrue(horizontal.value() > 0f) }
+        compose.onNodeWithTag("agent-quick-panel").assertDoesNotExist()
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag("agent-pane-history").assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-new-chat").assertIsDisplayed()
+        compose.onNodeWithTag("agent-link-settings").performClick()
+        assertEquals(listOf("settings"), recorded())
+        compose.onNodeWithTag(AgentTags.Details).assertDoesNotExist()
+        compose.runOnIdle { allowNavigation = false }
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag(AgentTags.Details).assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-history").assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-new-chat").assertDoesNotExist()
+        compose.onNodeWithTag("agent-link-settings").assertDoesNotExist()
     }
 
     @OptIn(ExperimentalTestApi::class)

@@ -207,6 +207,8 @@ data class AgentScreenActions(
     val replyReader: (@Composable (Any, () -> Boolean) -> AgentReplyReader)? = null,
     val ownsReply: (AgentChat, AssistantChatItem) -> Boolean = { _, _ -> false },
     val onPickEngine: (() -> Unit)? = null,
+    /** A chat opened over a Hive room must stay on its assigned member. */
+    val sessionNavigation: Boolean = true,
     val quickPanelEnabled: Boolean = true,
     val quickLinks: List<AgentQuickLink> = emptyList(),
     val hostLabel: String? = null,
@@ -805,7 +807,7 @@ private fun BoxWithConstraintsScope.ChatPage(
 
     val turnLayout = rememberAgentTurnLayout(log.items, log.turns, log.running)
     val veiled = !welcome && turnLayout.items.isNotEmpty()
-    val slideEnabled = actions.quickPanelEnabled && page.history == null && chat.activity.panel == null &&
+    val slideEnabled = actions.sessionNavigation && actions.quickPanelEnabled && page.history == null && chat.activity.panel == null &&
         chat.activity.confirmation == null && !details && !controls && !picking && !pickingDirectory &&
         handoff == null && !choosingChannel && !reviewing && !goalEditor && sharing == null && inventory == null
     val slide = rememberChatPanelSlide(chat.activity.attachment, slideEnabled)
