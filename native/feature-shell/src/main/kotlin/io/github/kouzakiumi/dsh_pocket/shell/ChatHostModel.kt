@@ -140,7 +140,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         fun current(): Boolean = connection.current()
         val directory by lazy {
             check(connection.hasDsh)
-            SessionDirectory.from(carrier)
+            SessionDirectory.from(carrier) { check(current()) }
         }
         private fun newCatalog() = ChatModelCatalog(viewModelScope, current = {
             host === this && connection.hasDsh && current() && status != ChatHomeStatus.SignInRequired

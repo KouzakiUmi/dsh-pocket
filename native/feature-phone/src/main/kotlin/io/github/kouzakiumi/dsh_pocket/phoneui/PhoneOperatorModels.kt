@@ -105,9 +105,10 @@ class PhoneOperatorCatalog(
     }
 
     private suspend fun rpc(method: String, args: JsonObject = JsonObject(emptyMap())): JsonObject {
-        verify()
-        check(carrier.allowsEndpoint(method))
-        val response = carrier.call(method, args, 10.seconds)
+        val response = carrier.callWithReadRecovery(method, args, 10.seconds) {
+            verify()
+            check(carrier.allowsEndpoint(method))
+        }
         verify()
         return (response as? DshRpcResult.Ok)?.value as? JsonObject ?: error("Operator catalog unavailable")
     }
@@ -115,7 +116,7 @@ class PhoneOperatorCatalog(
     private suspend fun resolve(only: String?): List<PhoneOperatorModel> {
         verify()
         val preferred = only?.let { Json.parseToJsonElement(it).jsonObject }
-        val directory = SessionDirectory.from(carrier)
+        val directory = SessionDirectory.from(carrier) { verify() }
         check(carrier.allowsEndpoint("session/projections") && directory.projections(session) != null)
         verify()
         check(carrier.allowsEndpoint("models/catalog"))

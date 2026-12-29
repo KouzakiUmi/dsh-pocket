@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.callWithReadRecovery
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
@@ -48,9 +49,10 @@ internal class EngineSettingsApi(
     }
 
     private suspend fun call(endpoint: String, arguments: JsonObject = JsonObject(emptyMap())): JsonElement? {
-        checkLive()
-        if (!carrier.allowsEndpoint(endpoint)) engineFailure(EngineIssue.Unsupported)
-        val result = carrier.call(endpoint, arguments)
+        val result = carrier.callWithReadRecovery(endpoint, arguments) {
+            checkLive()
+            if (!carrier.allowsEndpoint(endpoint)) engineFailure(EngineIssue.Unsupported)
+        }
         checkLive()
         return when (result) {
             is DshRpcResult.Error -> throw result.error
@@ -97,7 +99,7 @@ internal class EngineSettingsApi(
     suspend fun models(): ModelCatalog {
         checkLive()
         if (!carrier.allowsEndpoint("models/catalog")) engineFailure(EngineIssue.Models)
-        return SessionDirectory.from(carrier).listModels().also { checkLive() }
+        return SessionDirectory.from(carrier, ::checkLive).listModels().also { checkLive() }
     }
 
     fun shared(field: EngineField) = field.secret && local && field.credential == SHARED_MODEL_KEY

@@ -36,6 +36,7 @@ private class SettingsPeer : DshCarrier {
     var afterRead: (() -> Unit)? = null
     var afterMutation: (() -> Unit)? = null
     var offerModels = true
+    var afterModels: (() -> Unit)? = null
 
     override fun allowsEndpoint(endpoint: String) = endpoint !in restricted
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No conversation link")
@@ -111,7 +112,7 @@ private class SettingsPeer : DshCarrier {
             }
             "models/catalog" -> Json.parseToJsonElement(if (offerModels) {
                 """{"groups":[{"id":"p","models":[{"id":"m","name":"Model"}]}]}"""
-            } else """{"groups":[]}""")
+            } else """{"groups":[]}""").also { afterModels?.invoke() }
             else -> error("Unexpected endpoint $endpoint")
         }
         return DshRpcResult.Ok(reply)
@@ -136,6 +137,24 @@ class EngineSettingsLogicTest {
     private val api = EngineSettingsApi(peer, "en")
 
     private fun interrupted(endpoint: String) = DshTransportException(endpoint, java.io.EOFException())
+
+    @Test fun modelRetryRechecksBothTheLoginAndItsAdvertisedCapabilities(): Unit = runBlocking {
+        for (retire in listOf(true, false)) {
+            var requests = 0
+            var current = true
+            val carrier = SettingsPeer()
+            val api = EngineSettingsApi(carrier, "en") { current }
+            carrier.afterModels = {
+                requests++
+                if (retire) current = false else carrier.restricted = setOf("models/catalog")
+                throw interrupted("models/catalog")
+            }
+            val failure = runCatching { api.models() }.exceptionOrNull()
+            if (retire) assertEquals(EngineIssue.Host, (failure as? EngineFailure)?.issue)
+            else assertTrue(failure is DshCarrierRefusedException)
+            assertEquals(1, requests)
+        }
+    }
 
     @Test fun aTruncatedSettingsSnapshotIsReadAgainOnlyOnce(): Unit = runBlocking {
         var reads = 0

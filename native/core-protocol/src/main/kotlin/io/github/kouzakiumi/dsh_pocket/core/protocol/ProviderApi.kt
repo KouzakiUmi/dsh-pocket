@@ -170,11 +170,12 @@ class ProviderApi(
     internal suspend fun rpc(endpoint: String, args: JsonObject = JsonObject(emptyMap())): JsonElement? {
         currentCoroutineContext().ensureActive()
         val headers = endpoint == "llm/discoverModelsWithHeaders"
-        if (!carrier.allowsEndpoint(endpoint)) {
-            failProvider(if (headers) ProviderIssue.HeaderUnsupported else ProviderIssue.Unsupported)
-        }
         try {
-            val result = carrier.call(endpoint, args, 30.seconds)
+            val result = carrier.callWithReadRecovery(endpoint, args, 30.seconds) {
+                if (!carrier.allowsEndpoint(endpoint)) {
+                    failProvider(if (headers) ProviderIssue.HeaderUnsupported else ProviderIssue.Unsupported)
+                }
+            }
             // Some bridges finish even after their coroutine has been retired.
             currentCoroutineContext().ensureActive()
             return when (result) {

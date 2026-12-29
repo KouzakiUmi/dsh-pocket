@@ -583,7 +583,16 @@ internal class HttpUnary(
         // A 503 Retry-After response must never replay a write.
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
         val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
-        return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+        try {
+            return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+        } catch (failure: Exception) {
+            if (endpoint.recoversRead() && failure.isInterruptedRead()) {
+                // Parallel reads can leave several sockets that the host retires together.
+                // Evict only idle sockets of this login before the caller's single retry.
+                withContext(Dispatchers.IO) { client.connectionPool.evictAll() }
+            }
+            throw failure
+        }
     }
 
     suspend fun sessionRelease(enqueue: (Call, Callback) -> Unit): String? {
@@ -863,11 +872,13 @@ internal class HttpUnary(
     private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
         response.use {
             if (isWorkspaceFileEndpoint(endpoint)) return@use readWorkspaceFileResponse(it, rpcId, endpoint)
-            val body = it.body?.string().orEmpty()
             if (it.code != 200) {
+                // A truncated diagnostic body cannot turn a known HTTP refusal
+                // into a broken read that would be eligible for a second request.
+                val body = try { it.body?.string().orEmpty() } catch (_: java.io.IOException) { "" }
                 throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint), body)
             }
-            DshWire.decodeRpcResponse(body, rpcId, endpoint)
+            DshWire.decodeRpcResponse(it.body?.string().orEmpty(), rpcId, endpoint)
         }
 }
 

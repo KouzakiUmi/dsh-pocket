@@ -485,6 +485,33 @@ class SessionDirectoryTest {
         }
     }
 
+    @Test fun interruptedSessionListCanRecoverWithoutReplayingASessionChange(): Unit = runBlocking {
+        var requests = 0
+        val socket = java.net.SocketException("recvfrom failed: ECONNRESET (Connection reset by peer)")
+        val rpc = FakeRpc { _, _ ->
+            if (++requests != 2) throw DshTransportException("idle", socket)
+            json("""{"items":[]}""")
+        }
+        val directory = SessionDirectory(rpc)
+        assertTrue(directory.listSessions().isEmpty())
+        assertTrue(runCatching { directory.archiveSession("s") }.isFailure)
+        assertEquals(listOf("session/list", "session/list", "workspace/archiveSession"), rpc.endpoints)
+    }
+
+    @Test(timeout = 10_000) fun knownRejectionWithAnInterruptedBodyIsNeverRetried(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403).setBody("incomplete")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            server.enqueue(MockResponse().setResponseCode(500))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val error = runCatching { SessionDirectory.from(carrier).listModels() }.exceptionOrNull()
+                assertEquals(403, (error as? DshHttpException)?.statusCode)
+                assertEquals(1, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
     @Test
     fun onlyInterruptedCatalogReadsMayRetryAndNeverMoreThanOnce(): Unit = runBlocking {
         val interrupted = DshTransportException("models/catalog", IOException("unexpected end of stream on /127.0.0.1:3080"))

@@ -7,6 +7,7 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.net.SocketException
 import java.time.Instant
+import kotlin.time.Duration
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
@@ -119,15 +120,38 @@ data class SessionSearchPage(
 
 // OkHttp can discover a pooled socket was closed only after writing the request. A
 // header EOF is wrapped by HttpUnary, a truncated body can escape directly from body.string().
-private fun Exception.isInterruptedCatalogRead(): Boolean {
+internal fun Exception.isInterruptedRead(): Boolean {
     // Coroutine stack-trace recovery may copy a transport exception, retaining the
     // original as its cause. Only unwrap transport copies, never a refusal or cancellation.
     var failure: Throwable = this
     while (failure is DshTransportException) failure = failure.cause ?: return false
     return failure is EOFException || failure is IOException && (
         failure.message?.startsWith("unexpected end of stream", ignoreCase = true) == true ||
-            failure is SocketException && failure.message in setOf("Connection reset", "Broken pipe")
+            failure is SocketException && listOf("Connection reset", "Broken pipe", "ECONNRESET", "EPIPE")
+                .any { failure.message.orEmpty().contains(it, ignoreCase = true) }
     )
+}
+
+/** Retry only a broken, idempotent read. A retry re-enters the same registration
+ * with a fresh RPC id. Never rerun a whole form load, mutation or send. */
+private suspend inline fun <T> recoverRead(endpoint: String, call: () -> T): T {
+    currentCoroutineContext().ensureActive()
+    return try {
+        call()
+    } catch (failure: Exception) {
+        if (!endpoint.recoversRead() || !failure.isInterruptedRead()) throw failure
+        currentCoroutineContext().ensureActive()
+        call()
+    }
+}
+
+internal fun String.recoversRead() = this == "models/catalog" || this == "settings/describe" || this == "session/list"
+
+suspend fun DshCarrier.callWithReadRecovery(
+    endpoint: String, args: JsonObject, timeout: Duration? = null, verify: suspend () -> Unit,
+): DshRpcResult = recoverRead(endpoint) {
+    verify()
+    call(endpoint, args, timeout)
 }
 
 /** One selectable reasoning effort of a model. */
@@ -303,12 +327,8 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
 
     /** `session/list`: every stored session, newest first, including archived and subagent rows. */
     suspend fun listSessions(): List<SessionSummary> {
-        val result = callObject(
-            ENDPOINT_SESSION_LIST,
-            buildJsonObject {
-                putJsonObject("_request") {}
-            },
-        )
+        val args = buildJsonObject { putJsonObject("_request") {} }
+        val result = recoverRead(ENDPOINT_SESSION_LIST) { callObject(ENDPOINT_SESSION_LIST, args) }
         val items = result["items"] as? JsonArray
             ?: throw DshProtocolException("$ENDPOINT_SESSION_LIST returned no items array")
         return items.mapIndexed { index, item ->
@@ -448,15 +468,7 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
     /** `models/catalog` on the current endpoint. There is no automatic legacy fallback here. */
     suspend fun listModels(): ModelCatalog {
         val args = JsonObject(emptyMap())
-        val result = try {
-            rpc.call(ENDPOINT_MODELS_CATALOG, args)
-        } catch (failure: Exception) {
-            // Only this idempotent read may reconnect once. Re-enter the RPC to recheck the
-            // original registration and allocate a fresh RPC id. Never replay selectModel.
-            if (!failure.isInterruptedCatalogRead()) throw failure
-            currentCoroutineContext().ensureActive()
-            rpc.call(ENDPOINT_MODELS_CATALOG, args)
-        }
+        val result = recoverRead(ENDPOINT_MODELS_CATALOG) { rpc.call(ENDPOINT_MODELS_CATALOG, args) }
         if (result !is JsonObject) {
             throw DshProtocolException("$ENDPOINT_MODELS_CATALOG returned a non-object result")
         }
@@ -617,7 +629,11 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
 
     companion object {
         /** Directory operations before a session has been selected. Never opens a follow. */
-        fun from(carrier: DshCarrier) = SessionDirectory(SessionRpc { endpoint, args ->
+        fun from(carrier: DshCarrier, verifyRead: suspend () -> Unit = {}) = SessionDirectory(SessionRpc { endpoint, args ->
+            if (endpoint.recoversRead()) {
+                verifyRead()
+                if (!carrier.allowsEndpoint(endpoint)) throw DshCarrierRefusedException("unsupported", endpoint)
+            }
             when (val result = carrier.call(endpoint, args)) {
                 is DshRpcResult.Ok -> result.value
                 is DshRpcResult.Error -> throw result.error

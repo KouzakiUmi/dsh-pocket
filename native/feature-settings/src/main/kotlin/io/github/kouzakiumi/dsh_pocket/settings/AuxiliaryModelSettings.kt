@@ -13,7 +13,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
@@ -62,8 +61,9 @@ private fun AuxiliaryView.checkSelection(fresh: ModelCatalog, ns: String, level:
 }
 
 private suspend fun loadAuxiliary(carrier: DshCarrier, locale: String, current: () -> Boolean): AuxiliaryView {
-    if (!current()) engineFailure(EngineIssue.Host)
-    val catalog = SessionDirectory.from(carrier).listModels()
+    val catalog = SessionDirectory.from(carrier) {
+        if (!current()) engineFailure(EngineIssue.Host)
+    }.listModels()
     val slots = catalog.auxiliarySlots ?: engineFailure(EngineIssue.Malformed)
     val api = EngineSettingsApi(carrier, locale, scoped = slots.map { it.settingsNs }.toSet() + SHARED, current = current)
     val settings = api.load()
@@ -87,13 +87,7 @@ internal fun AuxiliaryModelSettings(
     LaunchedEffect(carrier, reload) {
         try {
             error = null
-            view = try {
-                loadAuxiliary(carrier, s.locale.tag) { owns() }
-            } catch (_: DshTransportException) {
-                // A just-started engine can close the first connection. Repeat only reads.
-                delay(250)
-                loadAuxiliary(carrier, s.locale.tag) { owns() }
-            }
+            view = loadAuxiliary(carrier, s.locale.tag) { owns() }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: EngineFailure) {

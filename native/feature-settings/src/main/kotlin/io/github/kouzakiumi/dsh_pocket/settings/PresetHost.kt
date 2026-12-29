@@ -59,9 +59,10 @@ internal class PresetHost(val carrier: DshCarrier, private val current: () -> Bo
     suspend fun request(
         endpoint: String, args: JsonObject = JsonObject(emptyMap()), timeout: Duration? = null,
     ): JsonElement? {
-        verify()
-        if (!allows(endpoint)) presetFail(PresetIssue.Unavailable)
-        val reply = carrier.call(endpoint, args, timeout)
+        val reply = carrier.callWithReadRecovery(endpoint, args, timeout) {
+            verify()
+            if (!allows(endpoint)) presetFail(PresetIssue.Unavailable)
+        }
         verify()
         return when (reply) {
             is DshRpcResult.Ok -> reply.value
