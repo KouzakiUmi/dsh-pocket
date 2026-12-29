@@ -1,11 +1,13 @@
 // test_pocket_plugins.py verifies both package fingerprints before starting Node.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { NativeCore } from '../runtime/bridge/dsh-go-bridge/lib/native/core.js';
 import { LIMITS } from '../runtime/bridge/dsh-go-bridge/lib/native/limits.js';
+import { createNativeRoutes } from '../runtime/bridge/dsh-go-bridge/lib/native/routes.js';
 import { normalizeScope } from '../runtime/bridge/dsh-go-bridge/lib/native/util.js';
 
 const dir = process.argv[2];
@@ -32,7 +34,7 @@ function mount(t, read, { plugin = patched, entries = {} } = {}) {
       return read(request.sessionId);
     } },
   };
-  let event, actions;
+  let event, actions, routes;
   const scope = {
     fiber: { parent: { fiber: entry.fiber } },
     effect(install) { cleanups.push(install()); },
@@ -48,7 +50,7 @@ function mount(t, read, { plugin = patched, entries = {} } = {}) {
     core.service.panel.call({ ctx: scope }, id, def);
   } };
   plugin.registerGoQuota(ctx, { snapshotFile: 'unused', load: async () => ({ version: 1, entries }) });
-  const dispose = () => { for (const cleanup of cleanups.splice(0).reverse()) cleanup?.(); core.dispose(); };
+  const dispose = () => { routes?.dispose(); for (const cleanup of cleanups.splice(0).reverse()) cleanup?.(); core.dispose(); };
   t.after(dispose);
   function open(sessionId, locale = 'zh-CN') {
     const target = sessionId ? { sessionId } : {};
@@ -58,6 +60,21 @@ function mount(t, read, { plugin = patched, entries = {} } = {}) {
       feed,
       data: () => feed.pending?.value ?? feed.data,
       tap: (name, value) => actions[name](target, { value }),
+      // A successful data update can still carry an unwanted bad-effect notice.
+      // Exercise the same invoke result normalization that Android receives.
+      async navigate(action, value) {
+        routes ??= createNativeRoutes(core);
+        const body = { v: 1, pkg: 'dsh-unified-router', id: 'quota', surface: 'panel',
+          scope: target, locale, userGesture: true, action, value };
+        const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+        req.method = 'POST';
+        req.headers = { 'content-type': 'application/json' };
+        let status, response;
+        const res = { writeHead(code) { status = code; }, end(text) { response = JSON.parse(text); } };
+        await routes.handle(req, res, '/dsh-go/v1/invoke');
+        assert.equal(status, 200);
+        assert.deepEqual(response, { v: 1, effects: [], issues: [] });
+      },
       close: () => feed.stop(),
     };
   }
@@ -176,11 +193,11 @@ test('a manually opened channel stays pinned through model changes until follow 
   const { open, event } = mount(t, () => projection(teleai), { entries });
   const panel = open('browsing');
   await flush();
-  panel.tap('overview');
+  await panel.navigate('overview');
   const list = panel.data().body.find(node => node.type === 'list');
   const action = list?.items.find(row => row.action?.args?.provider === 'bailu')?.action;
   assert.equal(action?.id, 'channel');
-  panel.tap(action.id, action.args);
+  await panel.navigate(action.id, action.args);
   for (const data of [bailu, teleai]) {
     const chosen = { type: 'model/selection', data };
     event({ id: 'browsing', snapshotEvents: () => [chosen] }, chosen);
@@ -188,7 +205,7 @@ test('a manually opened channel stays pinned through model changes until follow 
     assert.doesNotMatch(panel.data().caption, /demo-/);
     assert.ok(panel.data().actions.some(a => a.action === 'follow'));
   }
-  panel.tap('follow');
+  await panel.navigate('follow');
   assert.match(panel.data().caption, /demo-b/);
 });
 
