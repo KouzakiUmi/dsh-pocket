@@ -37,7 +37,7 @@ object DshPalette {
 
     val ink = Color(0xFF1E232E.toInt())
     val inkMuted = Color(0xFF4F5562.toInt())
-    val inkFaint = Color(0xFF646974.toInt())
+    val inkFaint = Color(0xFF5F646F.toInt())
     val inkGhost = Color(0xFFA1A5AC.toInt())
     val outlineLight = Color(0xFF7E838D.toInt())
     val ruleLight = Color(0xFFDCE0E8.toInt())
@@ -55,7 +55,7 @@ object DshPalette {
 
     val paper = Color(0xFFE6E9F0.toInt())
     val paperMuted = Color(0xFFB6BBC5.toInt())
-    val paperFaint = Color(0xFF9A9EA9.toInt())
+    val paperFaint = Color(0xFFA1A5B0.toInt())
     val paperGhost = Color(0xFF656971.toInt())
     val outlineDark = Color(0xFF737781.toInt())
     val ruleDark = Color(0xFF343841.toInt())
@@ -695,7 +695,7 @@ data class DshColors(
         }
 
         val LIGHT = DshColors(
-            textTertiary = Color(0xFF646974.toInt()),
+            textTertiary = DshPalette.inkFaint,
             textDisabled = Color(0xFFA1A5AC.toInt()),
             success = Color(0xFF337250.toInt()),
             onSuccess = Color(0xFFF7FBF9.toInt()),
@@ -783,7 +783,7 @@ data class DshColors(
         )
 
         val DARK = DshColors(
-            textTertiary = Color(0xFF9A9EA9.toInt()),
+            textTertiary = DshPalette.paperFaint,
             textDisabled = Color(0xFF656971.toInt()),
             success = Color(0xFF8BCCA6.toInt()),
             onSuccess = Color(0xFF0C2518.toInt()),

@@ -87,6 +87,50 @@ class PaletteAndFontsTest {
     }
 
     @Test
+    fun builtInCaptionsLinksAndCodeTokensStayReadableWithoutChangingCustomInk() {
+        for (pack in ThemePack.BUILT_INS + listOf(null)) {
+            val accent = pack?.let { DshAccent.fromThemePack(it) } ?: DshAccent.MIST
+            for (dark in listOf(false, true)) {
+                val colors = applyThemePackColors(DshColors.forAccent(dark, accent), pack, dark)
+                val surface = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+                val surfaces = applyThemePackSurfaces(surface, pack, dark, blurEnabled = true)
+                val style = DshThemeStyle.build(pack, dark)
+                val mode = "${pack?.id ?: "mist"} dark=$dark"
+                fun readable(ink: Color, fill: Color) {
+                    assertTrue("$mode $ink over $fill", contrastRatio(ink, fill) >= 4.5)
+                }
+                for (background in listOf(surfaces.backdropTop, surfaces.backdropBottom)) {
+                    readable(colors.textTertiary, background)
+                    style.composerFill?.let { readable(colors.textTertiary, it.compositeOver(background)) }
+                    val reply = style.assistantBubble?.compositeOver(background) ?: background
+                    readable(colors.textTertiary, reply)
+                    style.link?.let { readable(it, reply) }
+                }
+                if (pack == null) {
+                    readable(colors.textTertiary, if (dark) DshPalette.nightHighest else DshPalette.mistHighest)
+                }
+                readable(colors.textTertiary, colors.codeWellHeader)
+                readable(colors.textTertiary, colors.codeWellBg)
+                val base = MistSyntaxPalette.forBrightness(dark)
+                val syntax = style.syntax
+                for (ink in listOf(syntax?.comment ?: base.comment, syntax?.keyword ?: base.keyword,
+                    syntax?.number ?: base.number, syntax?.string ?: base.string, syntax?.function ?: base.function,
+                    syntax?.type ?: base.type, base.attribute, base.meta)) {
+                    readable(ink, colors.codeWellBg)
+                }
+            }
+        }
+        val customInk = 0xFFB5ACC7.toInt()
+        val custom = ThemePack("custom", "Custom", palette = ThemePaletteSpec(light = ThemeColorOverrides(
+            textTertiary = customInk, link = customInk, syntaxComment = customInk,
+        )))
+        assertEquals(Color(customInk), applyThemePackColors(DshColors.LIGHT, custom, false).textTertiary)
+        val style = DshThemeStyle.build(custom, false)
+        assertEquals(Color(customInk), style.link)
+        assertEquals(Color(customInk), style.syntax?.comment)
+    }
+
+    @Test
     fun builtInThemePacksMaintainReadableContrastInLightAndDark() {
         for (pack in ThemePack.BUILT_INS) {
             val accent = DshAccent.fromThemePack(pack)
