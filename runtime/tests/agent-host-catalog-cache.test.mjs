@@ -51,7 +51,7 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     import(new URL(`${path}lib/agents/commands.js`, import.meta.url)),
     import(new URL(`${path}lib/vendor/agent-backends/agent-backends.mjs`, import.meta.url)),
   ]);
-  function fixture(t) {
+  function fixture(t, { presets = [], createAcpBackend } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'catalog-cache-'));
     const savedPiDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = join(root, 'pi');
@@ -68,8 +68,8 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     };
     const store = { read: key => tokens.get(key), write: (key, value) => tokens.set(key, value), erase: key => tokens.delete(key) };
     const hub = new AgentHub({ dataRoot: root, load: async () => ({ ...vendor,
-      claudeBackend: backend('claude'), codexBackend: backend('codex'), ACP_PRESETS: [],
-      createAcpBackend: spec => backend(`acp:${spec.key}`),
+      claudeBackend: backend('claude'), codexBackend: backend('codex'), ACP_PRESETS: presets,
+      createAcpBackend: createAcpBackend ?? (spec => backend(`acp:${spec.key}`)),
       fileChannelTokens: () => store,
     }) });
     const connect = () => { const socket = new Socket(); sockets.push(socket); serve(socket, hub); return socket; };
@@ -335,6 +335,121 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.deepEqual(ids(await unrelated), ['unrelated']);
     f.setLabel('current');
     assert.deepEqual(ids(await request(socket, { cached: true })), ['current:codex:*']);
+  });
+
+  test(`${name}: Qwen catalog after a channel change uses matching launch arguments and environment without session/new`, async t => {
+    // Use the real vendored catalog and Pocket's env proxy. Only initialize/list are permitted.
+    const peer = `
+      const rl = require('node:readline').createInterface({input:process.stdin});
+      rl.on('line', line => {
+        const {method,id} = JSON.parse(line);
+        const arg = name => process.argv.includes(name) ? process.argv[process.argv.indexOf(name)+1] : 'none';
+        const sessionId = [process.env.QWEN_MODEL || 'none', arg('--model'), arg('--auth-type')].join(':');
+        const result = method === 'initialize'
+          ? {protocolVersion:1,agentCapabilities:{sessionCapabilities:{list:{}}}}
+          : method === 'session/list' ? {sessions:[{sessionId,cwd:process.cwd()}]} : undefined;
+        console.log(JSON.stringify({jsonrpc:'2.0',id,...(result ? {result} : {error:{code:-32601,message:method}})}));
+      });`;
+    const backend = 'acp:qwen';
+    const f = fixture(t, { presets: [{ key: 'qwen', label: 'Qwen', command: process.execPath,
+      args: ['-e', peer, '--'], env: { QWEN_MODEL: 'none' } }], createAcpBackend: vendor.createAcpBackend });
+    const socket = f.connect();
+    for (const model of ['first', 'second']) {
+      const saved = await f.hub.saveChannel({ name: model, endpoints: { openai: 'https://example.invalid/v1' },
+        key: 'fixture-only-qwen-00000000', models: [model], transport: 'direct' });
+      await f.hub.useChannel(saved.channel.id, backend, true);
+      if (model === 'first') await f.hub.list({ only: [backend] });
+      assert.deepEqual(ids(await request(socket, { backend, cached: true })), [`${model}:${model}:openai`]);
+    }
+    await f.hub.useChannel('second', backend, false);
+    assert.deepEqual(ids(await request(socket, { backend })), ['none:none:none']);
+    assert.deepEqual(f.hub.liveSessions(), []);
+  });
+
+  test(`${name}: same-env ACP login retires the old listing connection and shares the next probe`, async t => {
+    const peer = `
+      let loaded = false;
+      const rl = require('node:readline').createInterface({input:process.stdin});
+      rl.on('line', line => {
+        const {method,id} = JSON.parse(line);
+        const answer = result => console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+        if (method === 'initialize') return answer({protocolVersion:1,
+          agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}});
+        if (method === 'session/load') { loaded = true; return answer({}); }
+        if (method === 'session/list') return answer({sessions:[{sessionId:loaded?'old':'fresh',cwd:process.cwd()}]});
+        console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:method}}));
+      });`;
+    const backend = 'acp:fixture', entered = pending(), release = pending();
+    let probes = 0, opens = 0;
+    const f = fixture(t, { presets: [{ key: 'fixture', label: 'ACP', command: process.execPath, args: ['-e', peer] }],
+      createAcpBackend(spec) {
+        const agent = vendor.createAcpBackend(spec);
+        const { detect, open } = agent;
+        agent.detect = async host => { probes++; entered.resolve(); await release.promise; return detect(host); };
+        agent.open = async (...args) => {
+          opens++;
+          const session = await open(...args);
+          session.capabilities.auth = { login: async () => {} };
+          return session;
+        };
+        return agent;
+      } });
+    const socket = f.connect();
+    const key = await f.hub.start({ backendId: backend, target: { kind: 'resume', sessionId: 'old', cwd: process.cwd() } });
+    assert.deepEqual(ids(await request(socket, { backend })), ['old']);
+    await f.hub.auth(key, 'login');
+    const probing = f.hub.list({ only: [backend] });
+    await entered.promise;
+    const reading = request(socket, { backend, cached: true });
+    await turn();
+    release.resolve();
+    await probing;
+    assert.deepEqual(ids(await reading), ['fresh']);
+    assert.equal(probes, 1);
+    assert.equal(opens, 1);
+    assert.deepEqual(f.hub.liveSessions().map(item => item.key), [key]);
+  });
+
+  test(`${name}: the saved catalog never borrows a prompting ACP child for direct or cached reads`, { timeout: 10000 }, async t => {
+    const peer = `
+      let loaded = false, pending;
+      const rl = require('node:readline').createInterface({input:process.stdin});
+      rl.on('line', line => {
+        const {method,id} = JSON.parse(line);
+        const reply = (id, result) => console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+        if (method === 'initialize') return reply(id,{protocolVersion:1,
+          agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}});
+        if (method === 'session/load') { loaded = true; return reply(id,{}); }
+        if (method === 'session/prompt') { pending = id; return; }
+        if (method === 'session/cancel') { reply(pending,{stopReason:'cancelled'}); pending = undefined; return; }
+        if (method === 'session/list' && !pending)
+          return reply(id,{sessions:[{sessionId:loaded?'idle':'isolated',cwd:process.cwd()}]});
+        console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32001,message:'busy during prompt'}}));
+      });`;
+    let readers = 0;
+    const backend = 'acp:fixture', f = fixture(t, {
+      presets: [{ key: 'fixture', label: 'ACP', command: process.execPath, args: ['-e', peer] }],
+      createAcpBackend(spec) { readers++; return vendor.createAcpBackend(spec); },
+    });
+    const socket = f.connect();
+    const key = await f.hub.start({ backendId: backend, target: { kind: 'resume', sessionId: 'old', cwd: process.cwd() } });
+    assert.deepEqual(ids(await request(socket, { backend })), ['idle']);
+    assert.equal((await f.hub.submit(key, { text: 'held', clientMessageId: 'prompt' })).accepted, true);
+    assert.deepEqual(ids(await request(socket, { backend })), ['idle']);
+    assert.deepEqual(ids(await request(socket, { backend, cached: true })), ['idle']);
+    assert.equal(readers, 1);
+    const cold = { backend, cwd: process.cwd() };
+    for (const reply of await Promise.all([request(socket, cold), request(socket, { ...cold, cached: true })])) {
+      assert.deepEqual(ids(reply), ['isolated']);
+    }
+    assert.deepEqual(ids(await request(socket, cold)), ['isolated']);
+    assert.equal(readers, 2);
+    assert.deepEqual(notices(socket), []);
+    const live = f.hub.liveSessions().find(item => item.key === key);
+    assert.equal(live.status, 'running');
+    await f.hub.cancel(key, 'user', { instanceId: live.instanceId, turnToken: live.activeTurn.turnToken });
+    await until(() => f.hub.liveSessions().find(item => item.key === key)?.status === 'idle');
+    assert.deepEqual(ids(await request(socket, { ...cold, cached: true })), ['idle']);
   });
 
   test(`${name}: removing a custom backend prevents a late refresh notification`, async t => {
