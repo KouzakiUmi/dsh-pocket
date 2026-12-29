@@ -233,6 +233,12 @@ class ChatScreenStateTest {
         assertEquals(ChatBannerTone.Error, failed?.tone)
         assertEquals(ChatBannerAction.Retry, failed?.action)
         assertTrue(failed?.dismissible == true)
+        val rejected = ChatScreenState(modelSelectionFailed = true)
+        assertEquals(ChatBannerAction.SelectModel, chatScreenBanner(rejected, en)?.action)
+        assertEquals(ChatBannerAction.SignIn,
+            chatScreenBanner(rejected.copy(connection = ChatConnectionState.SignInRequired), en)?.action)
+        assertEquals(ChatBannerAction.Reconnect,
+            chatScreenBanner(rejected.copy(connection = ChatConnectionState.Disconnected), en)?.action)
     }
 
     @Test

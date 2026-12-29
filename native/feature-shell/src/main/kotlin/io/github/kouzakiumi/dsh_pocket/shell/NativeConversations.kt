@@ -2895,6 +2895,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
             else -> null
         },
+        modelSelectionFailed = chat.modelSelectionFailed,
         history = ChatHistoryState(frame.hasMore, chat.loading,
             oldestSeq = frame.oldestSeq.takeIf { chat.revealReply == null }),
         sendAllowed = !images.busy,
@@ -3281,7 +3282,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
             },
             onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
-            onDismissError = { model.error = null },
+            onSelectModel = {
+                if (model.selection === chat && actions != null && chat.owns(actions) && !chat.busy) chooseModel = true
+            },
+            onDismissError = {
+                if (model.error != null) model.error = null else chat.modelSelectionFailed = false
+            },
             onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
             onOpenDrawer = drawer, onNavigateBack = memberBack,
             onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },

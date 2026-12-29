@@ -42,7 +42,6 @@ import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceEngineModel
 import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCreateFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonContinue
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
@@ -1081,6 +1080,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         fun owns() = host === source && source.current() && current(chat, actions)
         if (!owns()) return
         chat.chosenModel = confirmed
+        chat.modelSelectionFailed = false
         if (accepted != null) chat.models.observe(actions.currentModel, actions.currentModel.value, accepted, pending = true)
         val pending = source.view.pendingSetup
         if (!pending.contains(chat.id)) return
@@ -1115,7 +1115,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         fun live() = source === host && current(chat, actions) && chat.draft == draft && actions.pending.value.isEmpty() &&
             chat.session.state.value.let { it.phase == NativeChatFrame.Phase.READY && !it.running } &&
             chat.id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == chat.id && it.isSubagent }
-        var failure = labels.viewNewChatModesFailed
+        var selectingModel = false
         return try {
             pending.settle(chat.id, ::live,
                 preset = { restoreNewChatPreset(source.carrier, chat.id, it, ::live) },
@@ -1139,19 +1139,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 model = applyModel@{ requested ->
                     // settle() will still persist removal before allowing a prompt.
                     if (chat.firstModelSuperseded) return@applyModel
-                    failure = labels.stateChatModelSwitchFailed
+                    selectingModel = true
                     val target = chat.chosenModel ?: requested
                     if (!matchesFirstModel(target, source.directory.readModelSelection(chat.id))) {
                         source.directory.applyFirstModel(chat.id, target, ::live)
                     }
                     check(live())
                     chat.chosenModel = target
+                    chat.modelSelectionFailed = false
+                    selectingModel = false
                 })
             live()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (current(chat, actions)) error = failure
+            if (current(chat, actions)) {
+                if (selectingModel) chat.modelSelectionFailed = true else error = labels.viewNewChatModesFailed
+            }
             false
         }
     }
@@ -2403,6 +2407,7 @@ internal class Conversation private constructor(
     val shelf = drafts?.shelf ?: ChatDraftShelf()
     var inputKey = key
     var firstModelSuperseded = false
+    var modelSelectionFailed by mutableStateOf(false)
     val models = ConversationModels()
     var chosenModel: ModelSelection?
         get() = models.chosen

@@ -91,6 +91,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelSelect
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatViewChatDetails
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.speechCallTile
@@ -198,6 +199,7 @@ data class ChatScreenCallbacks(
     val balanceBanner: (@Composable () -> Unit)? = null,
     val composerBanners: (@Composable () -> Unit)? = null,
     val onVisualReply: ((AssistantChatItem, String) -> Unit)? = null,
+    val onSelectModel: (() -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -209,6 +211,7 @@ object ChatScreenTags {
     const val NewChat = "chat-new-chat"
     const val StatusBanner = "chat-status-banner"
     const val StatusRetry = "chat-status-retry"
+    const val StatusSelectModel = "chat-status-select-model"
     const val StatusSignIn = "chat-status-sign-in"
     const val StatusDismiss = "chat-status-dismiss"
     const val HistoryHeader = "chat-history-header"
@@ -510,6 +513,7 @@ fun ChatScreen(
                                         ChatBannerAction.SignIn -> callbacks.onSignInAgain
                                         ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
                                         ChatBannerAction.Retry -> callbacks.onRetry
+                                        ChatBannerAction.SelectModel -> callbacks.onSelectModel
                                         null -> null
                                     },
                                     onDismiss = callbacks.onDismissError,
@@ -841,14 +845,18 @@ private fun ChatStatusBanner(
 
         // A press that began on Retry must not complete on a newly displayed Sign in button.
         if (onAction != null) key(banner.action) {
-            val signIn = banner.action == ChatBannerAction.SignIn
+            val (tag, label) = when (banner.action) {
+                ChatBannerAction.SignIn -> ChatScreenTags.StatusSignIn to strings.remoteSignInAgain
+                ChatBannerAction.SelectModel -> ChatScreenTags.StatusSelectModel to strings.viewModelSelect
+                else -> ChatScreenTags.StatusRetry to strings.commonRetry
+            }
             TextButton(
                 onClick = onAction,
                 contentPadding = PaddingValues(horizontal = DshSpace.sm, vertical = 0.dp),
-                modifier = Modifier.testTag(if (signIn) ChatScreenTags.StatusSignIn else ChatScreenTags.StatusRetry),
+                modifier = Modifier.testTag(tag),
             ) {
                 Text(
-                    text = if (signIn) strings.remoteSignInAgain else strings.commonRetry,
+                    text = label,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (banner.tone == ChatBannerTone.Error) colors.error else colors.primary,
                 )

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsFullText
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWrapLines
@@ -80,7 +81,7 @@ enum class ChatBannerTone {
     Error,
 }
 
-enum class ChatBannerAction { Retry, Reconnect, SignIn }
+enum class ChatBannerAction { Retry, Reconnect, SignIn, SelectModel }
 
 /** Resolved status banner derived purely from [ChatScreenState] and [L10n]. */
 data class ChatBannerModel(
@@ -125,6 +126,7 @@ data class ChatScreenState(
     val generatingMedia: Boolean = false,
     val visualReplyBlocked: Boolean = false,
     val backgroundTasks: List<NativeBackgroundTask> = emptyList(),
+    val modelSelectionFailed: Boolean = false,
 ) {
     /** Maps screen state to [ChatComposerStatus] using the same readiness rules as the composer. */
     fun composerStatus(): ChatComposerStatus = ChatComposerStatus(
@@ -205,6 +207,12 @@ fun chatScreenBanner(state: ChatScreenState, strings: L10n): ChatBannerModel? {
             tone = ChatBannerTone.Error,
             action = ChatBannerAction.Retry,
             dismissible = true,
+        )
+    }
+    if (state.modelSelectionFailed && state.connection == ChatConnectionState.Connected && state.sessionReady) {
+        return ChatBannerModel(
+            message = strings.stateChatModelSwitchFailed, tone = ChatBannerTone.Error,
+            action = ChatBannerAction.SelectModel.takeUnless { state.busy }, dismissible = true,
         )
     }
     return when (state.connection) {

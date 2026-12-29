@@ -841,7 +841,13 @@ class NativeChatDeviceTest {
             enabledNode("composer-primary").performClick()
             take(draftCreates)
             assertEquals("alt", take(host.writes).getString("model"))
-            openModels()
+            // Waiting for the host request alone races the transition to the new session.
+            // Reopen directly from the refusal, without relying on keyboard visibility.
+            enabledNode("chat-status-select-model").assertExists()
+            node("composer-field").assert(hasText("keep this draft"))
+            compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
+            enabledNode("chat-status-select-model").performSemanticsAction(SemanticsActions.OnClick)
+            node("chat-model-sheet").assertExists()
             assertTrue(prompts.isEmpty())
             try {
                 node("chat-model-row:fixture/t1").performSemanticsAction(SemanticsActions.OnClick)
@@ -853,6 +859,7 @@ class NativeChatDeviceTest {
             } finally {
                 host.allowConfirmation.countDown()
             }
+            compose.onNodeWithTag("chat-status-select-model").assertDoesNotExist()
             node("composer-field").assert(hasText("keep this draft"))
             enabledNode("composer-primary").performClick()
             assertEquals("shared", take(prompts).getString("sessionId"))
