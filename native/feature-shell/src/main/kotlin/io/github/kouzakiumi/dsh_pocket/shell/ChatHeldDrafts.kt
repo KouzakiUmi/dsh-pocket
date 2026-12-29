@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.QueuedChatAttachments
 import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
 import io.github.kouzakiumi.dsh_pocket.chat.withoutAppNotes
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.QueuedPrompt
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
@@ -54,10 +55,59 @@ internal class HeldPrompt(
     fun removed() { withdrawing = null }
 }
 
+/**
+ * A relay workspace upload becomes an ordinary text part with app-generated paths.
+ * Keep its exact wire representation separately from the user's original. No path parsing,
+ * payload bytes, thumbnails, URI grants or upload receipts belong in this index.
+ */
+internal class WorkspacePrompt(
+    val draft: ChatDraftSubmission,
+    val generation: MediaGeneration?,
+    val prompt: String,
+    private val ids: List<String>,
+    private val rendered: String,
+    private val wireParts: Int,
+) {
+    fun matches(item: QueuedPrompt) = item.message.source.isHuman && item.text == rendered &&
+        item.message.parts.count { it !is TextPart } == wireParts
+
+    fun attachments(id: String, images: ChatImageInput?) = images?.queuedAttachments(id, ids.size)
+        ?.takeIf { payload -> payload.attachments.map { it.id } == ids }
+}
+
 /** One authenticated login. Never evict a pending receipt or serialize attachments into preferences. */
 internal class ChatDraftShelf {
     private val rows = mutableStateMapOf<String, List<HeldPrompt>>()
     private val moved = mutableStateMapOf<String, List<QueueDelivery>>()
+    private val uploads = linkedMapOf<Pair<String, String>, WorkspacePrompt>()
+
+    fun rememberUpload(
+        session: String, attempt: Attempt, submission: ChatDraftSubmission, generation: MediaGeneration?,
+        rendered: String, wireParts: Int,
+    ) {
+        val key = session to attempt.requestId
+        uploads[key] = WorkspacePrompt(submission.copy(attachments = emptyList()), generation, attempt.text,
+            attempt.attachments, rendered, wireParts)
+        while (uploads.size > 30) uploads.remove(uploads.keys.first())
+    }
+
+    fun upload(session: String, item: QueuedPrompt): WorkspacePrompt? {
+        val id = item.requestId?.takeIf(String::isNotBlank) ?: return null
+        return uploads[session to id]?.takeIf { it.matches(item) }
+    }
+
+    fun discardUpload(session: String, requestId: String) { uploads.remove(session to requestId) }
+
+    fun deliveredUploads(session: String, items: List<ChatItem>, inbox: List<QueuedPrompt>) {
+        if (uploads.isEmpty()) return
+        val pending = inbox.mapNotNullTo(mutableSetOf()) { it.requestId }
+        for (item in items) {
+            if (item !is UserChatItem || item.sourceKind != "user") continue
+            val id = item.requestId ?: continue
+            if (id !in pending) discardUpload(session, id)
+        }
+    }
+
     operator fun get(session: String) = rows[session].orEmpty()
     fun recovery(session: String) = moved[session].orEmpty()
     fun recover(session: String, value: List<QueueDelivery>) {
@@ -100,6 +150,7 @@ internal class ChatDraftShelf {
     fun forget(session: String) {
         rows.remove(session)
         moved.remove(session)
+        uploads.keys.removeAll { it.first == session }
     }
 }
 
@@ -150,6 +201,7 @@ internal fun Conversation.acceptReceipt(
 internal fun Conversation.resolveHeld(
     items: List<ChatItem>, inbox: List<QueuedPrompt>, tray: ChatImageInput, editorText: String = draft,
 ): Boolean {
+    shelf.deliveredUploads(id, items, inbox)
     val proven = heldPrompts.filter { it.observed(items, inbox) }
     for (row in proven) {
         if (row.payload != null && row.attempt != null && inbox.any { it.requestId == row.attempt.requestId }) {
@@ -199,9 +251,11 @@ internal fun Conversation.restoreHeld(row: HeldPrompt, tray: ChatImageInput): Bo
     return true
 }
 
-internal fun QueuedPrompt.withdrawalDraft(originals: QueuedChatAttachments?): HeldPrompt? {
-    val parsed = restoreChatDraft(withoutAppNotes(text))
+internal fun QueuedPrompt.withdrawalDraft(
+    originals: QueuedChatAttachments?, workspace: WorkspacePrompt? = null,
+): HeldPrompt? {
+    val parsed = workspace?.draft ?: restoreChatDraft(withoutAppNotes(text))
     if (parsed.text.isEmpty() && parsed.quote == null && originals == null) return null
-    return HeldPrompt(parsed.copy(attachments = originals?.attachments.orEmpty()), originals,
+    return HeldPrompt(parsed.copy(attachments = originals?.attachments.orEmpty()), originals, workspace?.generation,
         imported = parsed.text.trimStart().startsWith("/"), withdrawing = this)
 }

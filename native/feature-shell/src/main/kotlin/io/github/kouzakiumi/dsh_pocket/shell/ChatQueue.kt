@@ -161,7 +161,8 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
         ChatPendingPromptHandlers(
             onSendNow = { id ->
                 val item = latestQueue.firstOrNull { it.id == id } ?: return@ChatPendingPromptHandlers
-                if (!chat.busy && !chat.stopping && item.canSendQueued(resume, latestImages)) {
+                if (!chat.busy && !chat.stopping &&
+                    item.canSendQueued(resume, latestImages, chat.shelf.upload(chat.id, item))) {
                     model.sendQueuedNow(chat, actions, item, latestImages, latestStrings, resume == true) {
                         canReturnPrompt(
                             chat.draft, quoteState.value ?: chat.restoredQuote,
@@ -199,7 +200,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                 text = withoutAppNotes(item.text),
                 attachments = item.attachmentNames(strings),
                 steering = item.steering,
-                canSendNow = item.canSendQueued(resume, images),
+                canSendNow = item.canSendQueued(resume, images, chat.shelf.upload(chat.id, item)),
             )
         }
         val recoverySources = recovery.map { row ->
@@ -259,15 +260,16 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     if (target != null) {
         val original = remember(target) { target.text }
         val count = target.message.parts.count { it is ImagePart || it is FilePart }
-        val originals = target.requestId?.let { images?.queuedAttachments(it, count) }
+        val workspace = chat.shelf.upload(chat.id, target)
+        val originals = target.localAttachments(images, workspace)
         var text by remember(target) { mutableStateOf(original) }
         AlertDialog(onDismissRequest = { selected = null },
             title = { Text(if (editing) strings.commonEdit else strings.chatWithdraw) },
             text = {
                 if (editing) OutlinedTextField(text, { text = it }, minLines = 2, maxLines = 8)
                 else Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(target.preview(strings))
-                    if (count > 0 && originals == null) Text(strings.chatWithdrawNoAttachment,
+                    Text(workspace?.let { target.withdrawalDraft(originals, it)?.preview } ?: target.preview(strings))
+                    if ((count > 0 || workspace != null) && originals == null) Text(strings.chatWithdrawNoAttachment,
                         color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -282,7 +284,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                             }
                         } else submit(target, strings.chatWithdrawFailed) {
                             selected = null
-                            val kept = target.withdrawalDraft(originals)
+                            val kept = target.withdrawalDraft(originals, workspace)
                             if (kept != null && !chat.shelf.add(chat.id, kept)) {
                                 model.error = strings.chatHoldFull
                                 return@submit
@@ -291,7 +293,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 actions.commands.removeQueueItem(target.id)
                             } catch (e: Exception) {
                                 if (kept != null && e !is kotlinx.coroutines.CancellationException &&
-                                    !uncertainDelivery(e, count > 0)) chat.shelf.remove(chat.id, kept)
+                                    !uncertainDelivery(e, count > 0 || originals != null)) chat.shelf.remove(chat.id, kept)
                                 if (e !is DshRemoteException || e.code != "session/queue-item-not-found") throw e
                                 if (model.selection === chat && chat.owns(actions)) model.error = strings.stateChatUndoTooLate
                                 return@submit
@@ -300,7 +302,10 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                             if (model.selection !== chat || !chat.owns(actions)) return@submit
                             val restored = kept != null && images != null && readyToRestore() &&
                                 chat.restoreHeld(kept, images)
-                            target.requestId?.let { images?.discardQueued(it) }
+                            target.requestId?.let {
+                                images?.discardQueued(it)
+                                chat.shelf.discardUpload(chat.id, it)
+                            }
                             Toast.makeText(context, if (restored) strings.chatWithdrawnEditable else strings.chatWithdrawn,
                                 Toast.LENGTH_SHORT).show()
                         }
@@ -333,8 +338,8 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                     Text(label(item), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     Text(remember(item, strings) { item.preview(strings) }, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        if (item.canSendQueued(resume, images)) TextButton(enabled = enabled,
-                            modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
+                        if (item.canSendQueued(resume, images, chat.shelf.upload(chat.id, item))) TextButton(
+                            enabled = enabled, modifier = Modifier.testTag("chat-queue-send-now-${item.id}"), onClick = {
                                 if (!showQueue) return@TextButton
                                 showQueue = false
                                 model.sendQueuedNow(chat, actions, item, images, strings, resume == true, ::readyToRestore)

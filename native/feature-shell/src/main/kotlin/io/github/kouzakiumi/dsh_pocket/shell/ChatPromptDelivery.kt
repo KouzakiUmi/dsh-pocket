@@ -87,22 +87,27 @@ internal class ChatPromptDelivery(
         }
     }
 
-    private suspend fun prompt(mode: PromptMode) {
+    private suspend fun prompt(mode: PromptMode, workspaceText: (String, Int) -> Unit) {
         val paths = staged.filter { it.workspace }.joinToString("\n") { "- ${JsonPrimitive(it.value)}" }
         val text = if (paths.isEmpty()) attempt.text else {
             val hint = attempt.workspaceHint ?: strings.stateWorkspaceFilesHint.also { attempt.workspaceHint = it }
             listOfNotNull(attempt.text.takeIf { it.isNotEmpty() }, "$hint\n$paths").joinToString("\n\n")
         }
         val ids = staged.filterNot { it.workspace }.map { it.value }
+        val pictures = if (attempt.imagesAsFiles) emptyList() else images
+        requireCurrent()
+        if (paths.isNotEmpty()) workspaceText(text, ids.size + pictures.size)
         withContext(Dispatchers.Default) {
             requireCurrent()
-            if (!observed()) send(text, if (attempt.imagesAsFiles) emptyList() else images, ids, attempt.requestId, mode)
+            if (!observed()) send(text, pictures, ids, attempt.requestId, mode)
         }
     }
 
-    suspend fun deliver(mode: PromptMode, retrying: Boolean): Boolean {
+    suspend fun deliver(
+        mode: PromptMode, retrying: Boolean, workspaceText: (String, Int) -> Unit = { _, _ -> },
+    ): Boolean {
         try {
-            prompt(mode)
+            prompt(mode, workspaceText)
         } catch (e: DshRemoteException) {
             requireCurrent()
             if (observed()) return attempt.imagesAsFiles
@@ -117,7 +122,7 @@ internal class ChatPromptDelivery(
             } catch (failure: Exception) {
                 throw PromptStageFailure(failure)
             }
-            prompt(mode)
+            prompt(mode, workspaceText)
         }
         return attempt.imagesAsFiles
     }

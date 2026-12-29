@@ -57,8 +57,10 @@ internal class QueueDelivery(
     val text: String = source.text,
     val attempt: Attempt = Attempt(text, payload?.attachments.orEmpty().map { it.id }),
     val mode: PromptMode = if (source.steering) PromptMode.STEER else PromptMode.QUEUE,
+    val workspace: WorkspacePrompt? = null,
 ) {
-    val display get() = withoutAppNotes(text)
+    val display get() = workspace?.draft?.let { withQuote(it.quote, it.text) } ?: withoutAppNotes(text)
+    val draft get() = workspace?.draft ?: restoreChatDraft(display)
     val preview get() = (payload?.attachments.orEmpty().map { it.name } + display).filter { it.isNotBlank() }.joinToString(" · ")
 
     fun delivered(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
@@ -76,7 +78,7 @@ internal class QueueDelivery(
             body.isEmpty() -> ""
             else -> leadingNotes.find(text)?.value.orEmpty() + body
         }
-        return QueueDelivery(source, payload, next, mode = PromptMode.QUEUE)
+        return QueueDelivery(source, payload, next, mode = PromptMode.QUEUE, workspace = workspace.takeIf { same })
     }
 
     private companion object {
@@ -84,24 +86,32 @@ internal class QueueDelivery(
     }
 }
 
-internal fun QueuedPrompt.canReissue(images: ChatImageInput?): Boolean {
+internal fun QueuedPrompt.localAttachments(images: ChatImageInput?, workspace: WorkspacePrompt?) =
+    requestId?.let { id ->
+        if (workspace == null) images?.queuedAttachments(id, message.parts.count { it !is TextPart })
+        else workspace.attachments(id, images)
+    }
+
+internal fun QueuedPrompt.canReissue(images: ChatImageInput?, workspace: WorkspacePrompt? = null): Boolean {
     if (!message.source.isHuman || id.isBlank() || message.parts.any { it !is TextPart && it !is FilePart && it !is ImagePart }) {
         return false
     }
     val count = message.parts.count { it !is TextPart }
-    if (count == 0) return withoutAppNotes(text).isNotBlank()
-    return requestId?.let { images?.queuedAttachments(it, count) } != null
+    if (count == 0 && workspace == null) return withoutAppNotes(text).isNotBlank()
+    return localAttachments(images, workspace) != null
 }
 
 /** Capture the selected item and only the replayable next-turn items behind it. Never take a second interjection. */
-internal fun queuePlan(queue: List<QueuedPrompt>, selected: QueuedPrompt, images: ChatImageInput?): List<QueueDelivery> {
+internal fun queuePlan(
+    queue: List<QueuedPrompt>, selected: QueuedPrompt, images: ChatImageInput?,
+    original: (QueuedPrompt) -> WorkspacePrompt? = { null },
+): List<QueueDelivery> {
     val at = queue.indexOf(selected)
-    if (at < 0 || !selected.canReissue(images)) return emptyList()
+    if (at < 0 || !selected.canReissue(images, original(selected))) return emptyList()
     return queue.drop(at).mapNotNull { item ->
-        if (item != selected && item.steering || !item.canReissue(images)) return@mapNotNull null
-        val count = item.message.parts.count { it !is TextPart }
-        val payload = item.requestId?.let { images?.queuedAttachments(it, count) }
-        if (count > 0 && payload == null) null else QueueDelivery(item, payload)
+        val workspace = original(item)
+        if (item != selected && item.steering || !item.canReissue(images, workspace)) return@mapNotNull null
+        QueueDelivery(item, item.localAttachments(images, workspace), workspace?.prompt ?: item.text, workspace = workspace)
     }
 }
 
@@ -119,9 +129,11 @@ internal suspend fun moveQueued(
     for (item in moved) deliver(item)
 }
 
-internal fun QueuedPrompt.canSendQueued(resume: Boolean?, images: ChatImageInput?) = when (resume) {
+internal fun QueuedPrompt.canSendQueued(
+    resume: Boolean?, images: ChatImageInput?, workspace: WorkspacePrompt? = null,
+) = when (resume) {
     true -> message.source.isHuman && id.isNotBlank()
-    false -> canReissue(images)
+    false -> canReissue(images, workspace)
     null -> false
 }
 
@@ -148,11 +160,11 @@ internal fun ChatHostModel.sendQueuedNow(
         if (!stopped && current()) error = strings.stateChatStopFailed
         return@updateQueue
     }
-    val plan = queuePlan(chat.session.state.value.inbox, selected, images)
+    val plan = queuePlan(chat.session.state.value.inbox, selected, images) { chat.shelf.upload(chat.id, it) }
     if (plan.isEmpty() || chat.queuedRecovery.any { it.source.id == selected.id }) return@updateQueue
     suspend fun takeOut(row: QueueDelivery): Boolean {
         if (!current() || chat.session.state.value.inbox.singleOrNull { it.id == row.source.id } != row.source) return false
-        val backup = row.source.withdrawalDraft(row.payload) ?: return false
+        val backup = row.source.withdrawalDraft(row.payload, row.workspace) ?: return false
         if (!chat.shelf.add(chat.id, backup)) {
             error = strings.chatHoldFull
             return false
@@ -174,7 +186,10 @@ internal fun ChatHostModel.sendQueuedNow(
             chat.shelf.remove(chat.id, backup)
             chat.queuedRecovery = chat.queuedRecovery + row
         }
-        row.source.requestId?.let { images?.discardQueued(it) }
+        row.source.requestId?.let {
+            images?.discardQueued(it)
+            chat.shelf.discardUpload(chat.id, it)
+        }
         return current()
     }
     suspend fun awaitIdle(): Boolean {
@@ -191,10 +206,11 @@ internal fun ChatHostModel.sendQueuedNow(
             if (!current()) return@moveQueued
             val delivered = putBack(chat, owner, row, images, strings)
             if (!delivered && current() && canRestore() && chat.draft.isEmpty() && chat.retry == null) {
-                val draft = restoreChatDraft(row.display)
+                val draft = row.draft
                 if (row.payload == null || images?.restoreQueued(row.payload) == true) {
                     chat.draft = draft.text
                     chat.restoredQuote = draft.quote
+                    chat.generation = row.workspace?.generation
                     chat.importedText = draft.text.takeIf { it.trimStart().startsWith("/") }
                     chat.draftVersion++
                     chat.queuedRecovery = chat.queuedRecovery - row
@@ -203,7 +219,7 @@ internal fun ChatHostModel.sendQueuedNow(
                         row.attempt.started(draft, original = true)
                         chat.retry = row.attempt
                         chat.trackPrompt(draft.copy(attachments = row.payload?.attachments.orEmpty()),
-                            row.payload, null, row.attempt)
+                            row.payload, row.workspace?.generation, row.attempt)
                     }
                     chat.saveDraft()
                 }
@@ -223,8 +239,8 @@ internal fun ChatHostModel.retryQueued(
         frame.inbox.any { it.id == failed.source.id }) return@updateQueue
     val next = failed.retry(edited) ?: return@updateQueue
     if (next !== failed && failed.attempt.submittedText != null) {
-        val draft = restoreChatDraft(failed.display).copy(attachments = failed.payload?.attachments.orEmpty())
-        if (!chat.trackPrompt(draft, failed.payload, null, failed.attempt)) {
+        val draft = failed.draft.copy(attachments = failed.payload?.attachments.orEmpty())
+        if (!chat.trackPrompt(draft, failed.payload, failed.workspace?.generation, failed.attempt)) {
             error = strings.chatHoldFull
             return@updateQueue
         }
@@ -267,7 +283,10 @@ private suspend fun ChatHostModel.putBack(
         attempt.started(ChatDraftSubmission(row.text, attachments = payload?.attachments.orEmpty()))
         chatView?.versions?.dispatch(chat.id, attempt.requestId)
         if (payload != null) images?.retainQueued(attempt.requestId, payload)
-        if (delivery.deliver(mode, retrying) && current()) error = strings.stateChatTextOnlyModel
+        val asFiles = delivery.deliver(mode, retrying) { rendered, parts ->
+            chat.shelf.rememberUpload(chat.id, attempt, row.draft, row.workspace?.generation, rendered, parts)
+        }
+        if (asFiles && current()) error = strings.stateChatTextOnlyModel
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
@@ -278,6 +297,7 @@ private suspend fun ChatHostModel.putBack(
                 attempt.rejected()
                 chatView?.versions?.reject(chat.id, attempt.requestId)
                 images?.discardQueued(attempt.requestId)
+                chat.shelf.discardUpload(chat.id, attempt.requestId)
             }
             error = when {
                 uncertain -> strings.chatTimelineReceiptUnknown

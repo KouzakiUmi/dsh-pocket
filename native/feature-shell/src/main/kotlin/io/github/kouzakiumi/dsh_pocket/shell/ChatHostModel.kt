@@ -1726,7 +1726,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (payload != null) tray?.retainQueued(attempt.requestId, payload)
             host?.view?.versions?.dispatch(chat.id, attempt.requestId)
             val asFiles = try {
-                delivery.deliver(mode, retrying)
+                delivery.deliver(mode, retrying) { rendered, parts ->
+                    chat.shelf.rememberUpload(chat.id, attempt, submission, generation, rendered, parts)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1738,6 +1740,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     chat.settlePrompt(attempt)
                     attempt.rejected()
                     tray?.discardQueued(attempt.requestId)
+                    chat.shelf.discardUpload(chat.id, attempt.requestId)
                     host?.view?.versions?.reject(chat.id, attempt.requestId)
                 }
                 if (e is DshRemoteException && e.code == "session/steer-unavailable") {

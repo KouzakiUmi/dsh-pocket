@@ -158,7 +158,8 @@ class ChatQueueTest {
         })
         val strings = L10n.forTag("en")
         var sent = 0
-        fun delivery(error: Exception) = ChatPromptDelivery(tunnel, "chat", Attempt("read", listOf("doc")),
+        val submitted = Attempt("read", listOf("doc"), "sent-workspace")
+        fun delivery(error: Exception) = ChatPromptDelivery(tunnel, "chat", submitted,
             listOf(ChatFileDraft("doc", "a.txt", byteArrayOf(1))), emptyList(), strings, { true }, { false },
             { _, _ -> throw error }) { text, _, receipts, _, _ ->
                 sent++
@@ -178,7 +179,25 @@ class ChatQueueTest {
         assertTrue(methods.isEmpty())
         val direct = delivery(missing(true))
         direct.prepare()
-        assertFalse(direct.deliver(PromptMode.QUEUE, false))
+        val shelf = ChatDraftShelf()
+        val draft = ChatDraftSubmission("  read  ")
+        assertFalse(direct.deliver(PromptMode.QUEUE, false) { rendered, count ->
+            assertEquals(0, count)
+            shelf.rememberUpload("chat", submitted, draft, null, rendered, count)
+        })
+        val source = queued("workspace", text = "read\n\n${strings.stateWorkspaceFilesHint}\n- \"./a (2).txt\"")
+        val workspace = checkNotNull(shelf.upload("chat", source))
+        assertEquals(draft, source.withdrawalDraft(null, workspace)?.draft)
+        assertNull(shelf.upload("other", source))
+        assertNull(shelf.upload("chat", queued("wrong", text = source.text)))
+        assertNull(shelf.upload("chat", queued("workspace", text = source.text + " (edited)")))
+        assertNull(shelf.upload("chat", queued("workspace", parts = listOf(TextPart(source.text),
+            FilePart(FileAttachment(name = "new.pdf"))))))
+        assertNull(ChatDraftShelf().upload("chat", source))
+        assertFalse(source.canReissue(null, workspace))
+        shelf.deliveredUploads("chat", listOf(UserChatItem(1, 0L, source.text, emptyList(), emptyList(),
+            submitted.requestId)), emptyList())
+        assertNull(shelf.upload("chat", source))
         assertEquals(1, sent)
         assertEquals(listOf("workspace.upload.open", "workspace.upload.chunk", "workspace.upload.commit"), methods)
     }
