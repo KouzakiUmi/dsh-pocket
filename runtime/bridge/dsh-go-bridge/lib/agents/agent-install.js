@@ -1,7 +1,7 @@
 // Only fixed built-in ids can install. Never run a Host hint or a remote
 // installer script. Installation does not log in or open a conversation.
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, createWriteStream, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, createWriteStream, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { installClaudeSdk } from './claude-sdk.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { installPackages, runManager } from './package-install.js';
-import { managedAgyFingerprint } from './agent-uninstall.js';
+import { managedAgyFingerprint, writeManagedAgyReceipt } from './agent-uninstall.js';
 
 const CODEX_VERSION = '0.179.0';
 const PI_VERSION = '1.10.0';
@@ -225,14 +225,7 @@ async function installAgy(dataRoot, { signal, onProgress }) {
         const fingerprint = managedAgyFingerprint();
         if (fingerprint) {
           mkdirSync(dataRoot, { recursive: true });
-          const record = join(dataRoot, 'pocket-managed-agy.json');
-          const stagedRecord = join(dataRoot, `.pocket-managed-agy-${process.pid}`);
-          try {
-            writeFileSync(stagedRecord, JSON.stringify(fingerprint), { flag: 'wx', mode: 0o600 });
-            renameSync(stagedRecord, record);
-          } finally {
-            rmSync(stagedRecord, { force: true });
-          }
+          writeManagedAgyReceipt(dataRoot, fingerprint);
         }
       } catch { /* A failed receipt means the executable remains unmanaged. */ }
     }

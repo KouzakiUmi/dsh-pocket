@@ -310,6 +310,10 @@ export function createAgentCommands(hub, {
       const backend = str(message.backend, 128) ?? '';
       return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
     },
+    async 'verify-install'(message) {
+      if (message.backend !== 'acp:agy' || message.confirm !== true) throw bad('Antigravity and explicit verification confirmation are required');
+      return hub.verifyInstall(message.backend);
+    },
     async uninstall(message) {
       const backend = str(message.backend, 128);
       if (!backend || message.confirm !== true) throw bad('backend and uninstall confirmation are required');

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { registerHooks } from 'node:module';
+import { existsSync, linkSync, lstatSync, readdirSync, renameSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installationOf } from '../bridge/dsh-go-bridge/lib/agents/agent-install.js';
 import { createAgentCommands } from '../bridge/dsh-go-bridge/lib/agents/commands.js';
@@ -222,3 +224,188 @@ test('Pi rejects unknown version, unexpected identity and symlink escapes in opt
   direct.pkg(primary.name, primary.version, 'different-name');
   assert.deepEqual(planManagedRemoval('acp:pi', spec, f.data, { root: f.root }), []);
 });
+
+const agyId = 'acp:agy';
+const verifyRequest = { op: 'verify-install', backend: agyId, confirm: true };
+
+// Load real Hub/list/command/receipt code. Only the guest identity and release pin
+// are synthetic. There is no test root, hash or file override on the runtime RPC.
+async function agyFixture(t, runtime) {
+  const f = fixture(t);
+  const binary = join(f.bin, 'agy');
+  const record = join(f.data, 'pocket-managed-agy.json');
+  const body = Buffer.alloc(300_000, 48);
+  const digest = createHash('sha256').update(body).digest('hex');
+  const dir = new URL('../' + runtime + '/lib/agents/', import.meta.url);
+  const hubURL = new URL('hub.js?proof-test', dir).href;
+  const proofURL = new URL('agent-uninstall.js?proof-test', dir).href;
+  const outside = await import(new URL('agent-uninstall.js', dir));
+  assert.equal(outside.pocketGuestRoot(), undefined);
+  assert.equal(outside.agyInstallCandidate(f.data, () => assert.fail('external host PATH access')), undefined);
+  const hook = registerHooks({
+    resolve(name, context, next) {
+      if (context.parentURL === hubURL && name === './agent-uninstall.js') return { url: proofURL, shortCircuit: true };
+      return next(name, context);
+    },
+    load(url, context, next) {
+      if (url !== proofURL) return next(url, context);
+      const source = readFileSync(new URL(url), 'utf8')
+        .replace('function pocketGuestRoot() {', () => 'function pocketGuestRoot() { return ' + JSON.stringify(f.root) + ';')
+        .replace("process.arch !== 'arm64'", 'false')
+        .replace('354112488', String(body.length))
+        .replace('1358e4e48e59cb27444b34ae3e3dd8748486100ec76d643b187adccd0d0147ab', digest);
+      return { format: 'module', source, shortCircuit: true };
+    },
+  });
+  let Hub, proof;
+  try {
+    Hub = (await import(hubURL)).AgentHub;
+    proof = await import(proofURL);
+  } finally { hook.deregister(); }
+  const { createAgentCommands, runAgentCommand } = await import(new URL('commands.js', dir));
+  const { AgentLogin } = await import(new URL('login.js', dir));
+  const { agyRelease } = await import(new URL('agent-install.js', dir));
+  const previous = agyRelease.platform;
+  const home = join(f.home, '.dsh');
+  const env = { PATH: f.bin, HOME: f.home, USERPROFILE: f.home, DSH_HOME: home };
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  agyRelease.platform = 'linux_arm64';
+  t.after(() => {
+    agyRelease.platform = previous;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  mkdirSync(f.data, { recursive: true });
+  writeFileSync(binary, body, { mode: 0o755 });
+  let login = false, probes = 0;
+  t.mock.method(AgentLogin.prototype, 'active', id => id === agyId && login);
+  t.mock.method(AgentLogin.prototype, 'auth', async () => ({ auth: 'ok' }));
+  const stub = id => ({ id, descriptor: { label: id }, async detect() {
+    probes++;
+    return { installed: true, version: '1.6.5' };
+  } });
+  const hub = new Hub({ dataRoot: f.data, agySettingsFile: join(f.home, 'settings.json'), load: async () => ({
+    claudeBackend: stub('claude'), codexBackend: stub('codex'),
+    ACP_PRESETS: [{ key: 'agy', label: 'Antigravity', command: 'agy', args: ['acp'] }],
+    createAcpBackend: spec => ({ ...stub('acp:' + spec.key), async open({ cwd }) {
+      return { cwd, ref: { sessionId: 'synthetic' }, subscribe() {}, async history() { return []; }, async dispose() {} };
+    } }),
+  }) });
+  t.after(() => hub.dispose());
+  const ops = createAgentCommands(hub);
+  const run = (payload = {}) => runAgentCommand(ops, { ...verifyRequest, ...payload });
+  const list = async () => (await hub.list({ only: [agyId], refresh: true })).find(row => row.id === agyId);
+  return { ...f, proof, hub, binary, record, body, list, run, busy: value => { login = value; }, probes: () => probes };
+}
+
+for (const runtime of ['agent-host', 'bridge/dsh-go-bridge']) {
+  test(runtime + ': only confirmed, exact, idle Antigravity recovery writes the original receipt', async t => {
+    const f = await agyFixture(t, runtime);
+    const creds = join(f.home, '.gemini', 'credentials');
+    f.write(creds, 'fixture');
+    const original = lstatSync(f.binary);
+    const row = await f.list();
+    assert.equal(row.canVerifyInstall, true);
+    assert.equal(row.canUninstall, undefined);
+    assert.equal((await f.list()).canVerifyInstall, true);
+    const probes = f.probes();
+    for (const payload of [{ backend: 'codex' }, { backend: undefined }, { confirm: undefined }, { confirm: 'true' }, { confirm: false }]) {
+      assert.equal((await f.run(payload)).error.code, 'bad-request');
+    }
+    const key = await f.hub.start({ backendId: agyId, target: { kind: 'create', cwd: f.home } });
+    assert.equal((await f.run()).error.code, 'agent-in-use');
+    assert.equal(f.hub.liveSessions().length, 1);
+    await f.hub.close(key);
+    f.busy(true);
+    assert.equal((await f.run()).error.code, 'agent-in-use');
+    f.busy(false);
+    assert.equal(existsSync(f.record), false);
+    const pending = f.run({ path: creds, dataRoot: f.home, hash: 'ignored' });
+    assert.equal((await f.run()).error.code, 'agent-in-use');
+    await assert.rejects(f.hub.uninstall(agyId), { code: 'agent-in-use' });
+    await assert.rejects(f.hub.authBackend(agyId, 'login'), { code: 'agent-in-use' });
+    assert.deepEqual(await pending, { ok: true, result: { ok: true } });
+    assert.equal(f.probes(), probes, 'verification must not probe or execute the CLI');
+    const proof = JSON.stringify([original.dev, original.ino, original.size, original.mtimeMs, original.ctimeMs]);
+    assert.equal(readFileSync(f.record, 'utf8'), proof);
+    assert.deepEqual(readFileSync(f.binary), f.body);
+    assert.equal(readFileSync(creds, 'utf8'), 'fixture');
+    const verified = await f.list();
+    assert.equal(verified.canUninstall, true);
+    assert.equal(verified.canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.equal(readFileSync(f.record, 'utf8'), proof);
+
+    // A replacement with identical bytes is no longer managed. It needs fresh consent.
+    const replacement = f.binary + '.next';
+    writeFileSync(replacement, f.body, { mode: 0o755 });
+    renameSync(replacement, f.binary);
+    assert.equal((await f.list()).canUninstall, undefined);
+    assert.equal(readFileSync(f.record, 'utf8'), proof);
+    assert.equal((await f.run()).ok, true);
+    const restored = readFileSync(f.record, 'utf8');
+    assert.notEqual(restored, proof);
+
+    // A copy advertising the same version and length must fail the real hash check.
+    const impostor = Buffer.alloc(f.body.length, 49);
+    f.write(f.binary, impostor);
+    assert.equal((await f.list()).canUninstall, undefined);
+    const failed = await f.run({ sha256: createHash('sha256').update(impostor).digest('hex'), size: impostor.length });
+    assert.equal(failed.error.code, 'unmanaged-installation');
+    assert.equal(readFileSync(f.record, 'utf8'), restored);
+    assert.deepEqual(readFileSync(f.binary), impostor);
+    f.write(f.binary, 'wrong size');
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.equal(readFileSync(f.record, 'utf8'), restored);
+    f.write(f.binary, f.body);
+
+    const shadow = join(f.home, 'bin');
+    mkdirSync(shadow);
+    writeFileSync(join(shadow, 'agy'), f.body, { mode: 0o755 });
+    process.env.PATH = [shadow, f.bin].join(delimiter);
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run({ path: f.binary })).error.code, 'unmanaged-installation');
+    process.env.PATH = f.bin;
+    const link = f.binary + '.link';
+    linkSync(f.binary, link);
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    rmSync(link);
+    assert.equal(readFileSync(f.record, 'utf8'), restored);
+    // Replacing the path after the descriptor check, or changing the old receipt
+    // while staging a new one, cannot authorize a different file.
+    for (const race of ['binary', 'record']) {
+      let reads = 0;
+      const verified = await f.proof.verifyAgyInstall(f.data, () => {
+        ++reads;
+        if (race === 'binary' && reads === 2) {
+          writeFileSync(replacement, f.body, { mode: 0o755 });
+          renameSync(replacement, f.binary);
+        }
+        if (race === 'record' && reads === 3) f.write(f.record, '[1,2,3,4,5]');
+        return f.proof.agyInstallCandidate(f.data, () => f.binary);
+      }, new AbortController().signal);
+      assert.equal(verified, false);
+      assert.equal(readFileSync(f.record, 'utf8'), race === 'binary' ? restored : '[1,2,3,4,5]');
+      assert.equal(readdirSync(f.data).some(name => name.startsWith('.pocket-managed-agy-')), false);
+    }
+    f.write(f.record, 'not an installation receipt');
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.equal(readFileSync(f.record, 'utf8'), 'not an installation receipt');
+    if (process.platform !== 'win32') {
+      rmSync(f.record);
+      symlinkSync(creds, f.record);
+      assert.equal((await f.run()).error.code, 'unmanaged-installation');
+      rmSync(f.record);
+      renameSync(f.binary, link);
+      symlinkSync(link, f.binary);
+      assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    }
+    assert.equal(readFileSync(creds, 'utf8'), 'fixture');
+  });
+}

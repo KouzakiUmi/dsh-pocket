@@ -35,7 +35,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
-import { planManagedRemoval, removeManagedPaths } from './agent-uninstall.js';
+import { agyInstallCandidate, planManagedRemoval, removeManagedPaths, verifyAgyInstall } from './agent-uninstall.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
@@ -253,6 +253,7 @@ export class AgentHub {
   #waitingRequesters = new Map(); // requesterKey -> count of in-flight slot waits (breaks mutual peer slot deadlock)
   #uncleaned = new Set(); // StagedImages of retired sessions whose removal failed
   #installing = new Map();
+  #verifyingAgy = false;
   // Keep the retry action when npm left a launcher without a working binary.
   #unverifiedLaunchers = new Set();
   #stopInstall = new AbortController();
@@ -552,8 +553,7 @@ export class AgentHub {
         // sign them in on the host instead (login.js).
         ...(backend.id === 'claude' || backend.id === 'acp:pi' || backend.id === 'acp:kiro' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
-        ...(!this.#installing.has(backend.id) && this.#managedRemoval(backend.id, module).length
-          ? { canUninstall: true } : {}),
+        ...this.#maintenanceOptions(backend.id, module, detection),
         // What new sessions run on instead of the account sign-in.
         ...(apiKey ? { apiKey } : {}),
         activeChannel,
@@ -1033,8 +1033,54 @@ export class AgentHub {
     }
   }
 
+  #agyCandidate() {
+    if (this.#specs.get('acp:agy')?.command !== 'agy') return;
+    return agyInstallCandidate(this.#dataRoot, commandPathOnPath);
+  }
+
+  #maintenanceOptions(id, module, detection) {
+    if (this.#installing.has(id) || (id === 'acp:agy' && this.#verifyingAgy)) return {};
+    if (this.#managedRemoval(id, module).length) return { canUninstall: true };
+    if (id === 'acp:agy' && detection?.installed === true) {
+      try {
+        if (this.#agyCandidate()) return { canVerifyInstall: true };
+      } catch { /* An unreadable proof or path does not qualify. */ }
+    }
+    return {};
+  }
+
+  #checkAgyVerification(id) {
+    if (id === 'acp:agy' && this.#verifyingAgy) {
+      throw new AgentError('agent-in-use', 'Antigravity installation verification is in progress');
+    }
+  }
+
+  /** A confirmed, local-only check of an existing program. Never run it or start an installer. */
+  async verifyInstall(id) {
+    if (id !== 'acp:agy') throw new AgentError('unmanaged-installation', 'unsupported installation');
+    this.#checkAgyVerification(id);
+    this.#verifyingAgy = true;
+    try {
+      // Use the preset from discovery. Re-probing here would execute the unverified CLI.
+      const verified = await this.#withOpening(() => verifyAgyInstall(this.#dataRoot, () => {
+        if (this.#disposed || this.#installing.has(id) || this.#liveCount(id) || this.#closing.size || this.#login.active(id)) {
+          throw new AgentError('agent-in-use', 'stop Antigravity sessions, sign-in or installation before verification');
+        }
+        return this.#agyCandidate();
+      }, this.#stopInstall.signal));
+      if (verified) return { ok: true };
+    } catch (error) {
+      if (error instanceof AgentError && error.code === 'agent-in-use') throw error;
+      // Do not expose host paths or file metadata over RPC.
+    } finally {
+      this.#verifyingAgy = false;
+    }
+    throw new AgentError('unmanaged-installation', 'the Antigravity installation could not be verified');
+  }
+
   /** Do not retire live sessions to remove an executable they might still use. */
-  uninstall(id) {
+  async uninstall(id) {
+    this.#checkAgyVerification(id);
     const step = this.#opening.then(async () => {
       const { module } = await this.#backends();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
@@ -1058,6 +1104,7 @@ export class AgentHub {
   /** Each backend owns one install job; joining callers share only that job's progress. */
   async install(backendId, onProgress) {
     const { module, backends } = await this.#backends();
+    this.#checkAgyVerification(backendId);
     const backend = backends.get(backendId);
     if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
@@ -2216,6 +2263,7 @@ export class AgentHub {
       if (action === 'login') this.#clearKiroOauth();
     }
     if (backend === 'acp:agy') {
+      if (action === 'login') this.#checkAgyVerification(backend);
       if (action === 'status' && loginId === undefined) return this.#readAgyOauth(true);
       if (action === 'login') this.#clearAgyOauth();
     }

@@ -1,5 +1,8 @@
 // Pocket's guest owns these paths; arbitrary Host/global CLI installs do not.
-import { lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync,
+  renameSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,16 +44,92 @@ function officialPackage(path, name, version) {
   return metadata.version === version;
 }
 
+function identity(file) {
+  return [file.dev, file.ino, file.size, file.mtimeMs, file.ctimeMs];
+}
+
 function fileFingerprint(path) {
   const file = stat(path);
   if (!file?.isFile() || realpathSync(path) !== path) return undefined;
-  return [file.dev, file.ino, file.size, file.mtimeMs, file.ctimeMs];
+  return identity(file);
 }
 
 export function managedAgyFingerprint() {
   const root = pocketGuestRoot();
   if (root === undefined) return undefined;
   return fileFingerprint(join(root, 'usr/local/bin/agy'));
+}
+
+/** Publish only Pocket's original exact-file receipt. Never edit the executable. */
+export function writeManagedAgyReceipt(dataRoot, fingerprint, stillCurrent = () => true) {
+  const staged = join(dataRoot, '.pocket-managed-agy-' + randomUUID());
+  const fd = openSync(staged, 'wx', 0o600);
+  let committed = false;
+  try {
+    let written;
+    try {
+      writeFileSync(fd, JSON.stringify(fingerprint));
+      written = identity(fstatSync(fd));
+    } finally { closeSync(fd); }
+    if (!stillCurrent() || JSON.stringify(fileFingerprint(staged)) !== JSON.stringify(written)) return false;
+    renameSync(staged, join(dataRoot, 'pocket-managed-agy.json'));
+    committed = true;
+    return true;
+  } finally {
+    if (!committed) rmSync(staged, { force: true });
+  }
+}
+
+// SHA-256 of the extracted "antigravity" executable, not of the tarball.
+// gs://antigravity-public/antigravity-cli/1.6.5-6320729260687360/linux-arm/cli_linux_arm64.tar.gz
+const AGY_ARM64 = { size: 354112488, sha256: '1358e4e48e59cb27444b34ae3e3dd8748486100ec76d643b187adccd0d0147ab' };
+
+/** Listing is metadata-only. A stale receipt must still be one of ours to replace it. */
+export function agyInstallCandidate(dataRoot, resolveCommand) {
+  const root = pocketGuestRoot();
+  if (root === undefined || process.arch !== 'arm64' || dataRoot !== join(root, 'root/.dsh/dsh-go/agents')) return;
+  const binary = join(root, 'usr/local/bin/agy');
+  if (resolveCommand('agy') !== binary || !realDirectory(dataRoot)) return;
+  const file = stat(binary);
+  if (!file?.isFile() || file.nlink !== 1 || file.size !== AGY_ARM64.size || realpathSync(binary) !== binary) return;
+  const fingerprint = identity(file);
+  const record = join(dataRoot, 'pocket-managed-agy.json');
+  const proof = stat(record);
+  if (!proof) return { binary, fingerprint };
+  if (!proof.isFile() || proof.nlink !== 1 || proof.size > 4096) return;
+  const raw = readFileSync(record, 'utf8');
+  const prior = JSON.parse(raw);
+  if (!Array.isArray(prior) || prior.length !== 5 || !prior.every(Number.isFinite) ||
+      JSON.stringify(prior) !== raw || JSON.stringify(fingerprint) === raw) return;
+  return { binary, fingerprint, previous: identity(proof), raw };
+}
+
+/** Hash a bounded, no-follow descriptor off the synchronous list path. Recheck both
+ * directory entries, PATH and session ownership just before publishing the receipt. */
+export async function verifyAgyInstall(dataRoot, candidate, signal) {
+  const start = candidate();
+  if (!start) return false;
+  const file = await open(start.binary, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const matches = info => info.isFile() && info.nlink === 1 &&
+      JSON.stringify(identity(info)) === JSON.stringify(start.fingerprint);
+    if (!matches(await file.stat())) return false;
+    const hash = createHash('sha256');
+    const chunk = Buffer.allocUnsafe(256 * 1024);
+    let remaining = AGY_ARM64.size;
+    while (remaining > 0) {
+      signal.throwIfAborted();
+      const { bytesRead } = await file.read(chunk, 0, Math.min(remaining, chunk.length));
+      if (!bytesRead) return false;
+      hash.update(chunk.subarray(0, bytesRead));
+      remaining -= bytesRead;
+    }
+    if (hash.digest('hex') !== AGY_ARM64.sha256 || !matches(await file.stat())) return false;
+  } finally {
+    await file.close();
+  }
+  const current = () => JSON.stringify(candidate()) === JSON.stringify(start);
+  return current() && writeManagedAgyReceipt(dataRoot, start.fingerprint, current);
 }
 
 /** READ-ONLY plan, computed again after confirmation. All paths are intrinsic, never from RPC. */
