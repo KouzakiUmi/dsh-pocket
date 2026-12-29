@@ -26,7 +26,8 @@ internal object PocketPlugins {
     private const val MARKER = ".pocket-managed.json"
     private val HEX = Regex("[0-9a-f]{64}")
     private val VERSION = Regex("(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}")
-    private val direct = setOf("dsh-prompt-zh", "dsh-subusage", "dsh-unified-router")
+    private const val ROUTER = "dsh-unified-router"
+    private val direct = setOf("dsh-prompt-zh", "dsh-subusage", ROUTER)
     private val managed = direct + "playwright-core"
 
     enum class Outcome {
@@ -91,6 +92,23 @@ internal object PocketPlugins {
 
     /** Parsed `.pocket-managed.json`: current release pins plus the adoption baseline. */
     class Manifest(val packages: Map<String, Pin>, val legacy: Map<String, Pin>)
+
+    /** The APK carries one reviewed fix for cold-session model lookup, with no upstream version
+     * bump. Never derive permission to replace same-version code from the profile or archive. */
+    internal val bundledQuotaRepair = RouterQuotaRepair(
+        original = "55d2451c748fc60aa8fc432d4781f3af0df47fdb17099eec2ee4a8d1c8c227ee",
+        patched = "6bb6d24076e46b3e8a1b56ea445f208c43581bee566eb672d4606aefb51c4adc",
+    )
+
+    internal class RouterQuotaRepair(original: String, patched: String) {
+        val source = Pin("0.10.20", original)
+        val target = Pin("0.10.20", patched)
+
+        fun matches(previous: Manifest?, next: Manifest, deps: Map<*, *>): Boolean =
+            previous != null && previous.packages[ROUTER] == source && next.packages[ROUTER] == target &&
+                previous.legacy == next.legacy && previous.packages - ROUTER == next.packages - ROUTER &&
+                deps == direct.associateWith { next.packages.getValue(it).version }
+    }
 
     /** Strict marker parse; any deviation means the document is not management proof. */
     internal fun parseManifest(text: String): Manifest? {
@@ -200,6 +218,7 @@ internal object PocketPlugins {
     private fun File.existsNoFollow() = Files.exists(toPath(), NOFOLLOW_LINKS)
     private fun File.regular() = Files.isRegularFile(toPath(), NOFOLLOW_LINKS)
     private fun File.directory() = Files.isDirectory(toPath(), NOFOLLOW_LINKS)
+    private fun File.marker() = if (regular() && length() < 65536) parseManifest(readText()) else null
 
     private fun profile(rootfs: File): File? {
         var dir = rootfs
@@ -236,7 +255,7 @@ internal object PocketPlugins {
         val profile = Json.parseStrict(pkg.readBytes().decodeToString(throwOnInvalidSequence = true), 32) as? Map<*, *>
         val deps = profile?.get("dependencies") as? Map<*, *> ?: return emptyMap()
         // Once pnpm applies an offered pin, the original seed marker stays unchanged.
-        // Keep previously offered APK hashes outside the guest so later APKs can
+        // Keep previously offered npm hashes outside the guest so later APKs can
         // recognise that exact installation, even after skipping several releases.
         val known = if (history != null && history.regular() && history.length() <= 65536) {
             runCatching { history.readLines().takeLast(300) }.getOrDefault(emptyList())
@@ -250,7 +269,9 @@ internal object PocketPlugins {
                 val hash = fingerprint(File(modules, name)) ?: continue
                 if (Pin(installed, hash) != old.getValue(name) && "$name $installed $hash" !in known) continue
                 put(name, next.version)
-                offered += "$name ${next.version} ${next.sha256}"
+                // pnpm installs the registry tarball, never the APK's offline repair.
+                val npm = if (name == ROUTER && next == bundledQuotaRepair.target) bundledQuotaRepair.source else next
+                offered += "$name ${npm.version} ${npm.sha256}"
             }
             if (history != null && offered.any { it !in known }) runCatching {
                 SafeMode.writeAtomic(history, (known + offered).distinct().takeLast(300).joinToString("\n", postfix = "\n"))
@@ -270,6 +291,7 @@ internal object PocketPlugins {
         open: () -> InputStream,
         busyConfig: String = "插件配置正被别的程序修改，稍后再试", // l10n:keep test default
         pid: () -> Int = { android.os.Process.myPid() },
+        quotaRepair: RouterQuotaRepair? = null,
     ): Result {
         if (safe) return Result(Outcome.SAFE, "safe mode never touches the regular profile")
         val web = profile(rootfs) ?: return Result(Outcome.NO_PROFILE, "no regular web profile")
@@ -284,17 +306,15 @@ internal object PocketPlugins {
         val installedMarker = File(web, MARKER)
         val skip = Result(Outcome.SKIPPED, "user-managed or unknown plugin state")
         if (userManaged(web)) return skip
-        fun marker() = if (installedMarker.regular() && installedMarker.length() < 65536)
-            parseManifest(installedMarker.readText()) else null
         val backup = File(web, ".pocket-plugin-backup")
-        if (!backup.existsNoFollow() && marker()?.packages == zipManifest.packages) {
+        if (!backup.existsNoFollow() && installedMarker.marker()?.packages == zipManifest.packages) {
             return Result(Outcome.CURRENT, "bundled plugins already at this release")
         }
         return try {
             LastKnownGood.withLock(pkgFile, busyConfig, pid) {
                 if (profile(rootfs) != web || userManaged(web) || !pkgFile.regular() || pkgFile.length() > 1048576)
                     return@withLock skip
-                var previous = marker()
+                var previous = installedMarker.marker()
                 if (installedMarker.existsNoFollow() && previous == null) return@withLock skip
                 val pkgText = pkgFile.readBytes().decodeToString(throwOnInvalidSequence = true)
                 val pkg = Json.parseStrict(pkgText, 32) as? Map<*, *> ?: return@withLock skip
@@ -302,11 +322,12 @@ internal object PocketPlugins {
                 if ("playwright-core" in deps || direct.any { it !in deps }) return@withLock skip
                 val modules = File(web, "node_modules")
                 if (backup.existsNoFollow()) {
-                    if (!recover(backup, modules, previous?.packages ?: zipManifest.legacy, deps)) return@withLock skip
-                    previous = marker()
+                    if (!recover(backup, modules, previous, zipManifest.legacy, deps, quotaRepair)) return@withLock skip
+                    previous = installedMarker.marker()
                     if (previous?.packages == zipManifest.packages) return@withLock Result(Outcome.ADOPTED, "recovered update")
                 }
                 val old = previous?.packages ?: zipManifest.legacy
+                val repairing = quotaRepair?.matches(previous, zipManifest, deps) == true
                 val replace = mutableListOf<String>()
                 for ((name, next) in zipManifest.packages) {
                     val before = old.getValue(name)
@@ -315,7 +336,9 @@ internal object PocketPlugins {
                     val atTarget = digest == next.sha256 && internalVersion(dir) == next.version
                     if (name in direct && deps[name] != before.version && !(atTarget && deps[name] == next.version))
                         return@withLock skip
-                    if (next != before && !newer(next.version, before.version)) return@withLock skip
+                    if (next != before && !newer(next.version, before.version)) {
+                        if (!repairing || name != ROUTER || digest != before.sha256) return@withLock skip
+                    }
                     if (!atTarget) {
                         if (digest != before.sha256 || internalVersion(dir) != before.version) return@withLock skip
                         replace.add(name)
@@ -331,7 +354,7 @@ internal object PocketPlugins {
                     SafeMode.writeAtomic(installedMarker, zipMarkerBytes.toString(Charsets.UTF_8))
                     return@withLock Result(Outcome.ADOPTED, "matched existing packages")
                 }
-                applyUpgrade(zipManifest, zipMarkerBytes, web, replace, old, pkgText, nextText, open)
+                applyUpgrade(zipManifest, zipMarkerBytes, web, replace, old, pkgText, nextText, open, repairing)
             }
         } catch (e: IllegalStateException) {
             Result(Outcome.LOCKED, e.message ?: "profile lock busy")
@@ -372,8 +395,10 @@ internal object PocketPlugins {
     /** Use the interrupted transaction's own target, not the APK now installed.
      * A complete set commits; a partial swap rolls back before replanning. */
     private fun recover(
-        backup: File, modules: File, old: Map<String, Pin>, deps: Map<*, *>,
+        backup: File, modules: File, previous: Manifest?, legacy: Map<String, Pin>, deps: Map<*, *>,
+        quotaRepair: RouterQuotaRepair?,
     ): Boolean {
+        val old = previous?.packages ?: legacy
         if (!backup.directory()) return false
         val proof = File(backup, MARKER)
         val names = backup.list()?.filterNot { it == MARKER } ?: return false
@@ -382,19 +407,24 @@ internal object PocketPlugins {
         if (!proof.existsNoFollow() && names.isEmpty()) return backup.delete()
         if (!proof.regular() || proof.length() > 65536) return false
         val text = proof.readText()
-        val target = parseManifest(text)?.packages
+        val journal = parseManifest(text)
         // A truncated legacy proof with no moved packages cannot own a live slot.
-        if (target == null) {
+        if (journal == null) {
             if (names.isNotEmpty()) return false
             return retireBackup(backup, preserve = true)
         }
+        val target = journal.packages
         val committed = direct.all { deps[it] == target.getValue(it).version } && managed.all {
             val dir = File(modules, it)
             val pin = target.getValue(it)
             fingerprint(dir) == pin.sha256 && internalVersion(dir) == pin.version
         }
         if (committed) {
-            if (target.any { (name, pin) -> pin != old.getValue(name) && !newer(pin.version, old.getValue(name).version) })
+            // A quota repair swaps only one directory. After its second rename the original
+            // package in the journal is still required as proof before committing the marker.
+            val repaired = quotaRepair?.matches(previous, journal, deps) == true && names == listOf(ROUTER) &&
+                fingerprint(File(backup, ROUTER)) == old.getValue(ROUTER).sha256
+            if (!repaired && target.any { (name, pin) -> pin != old.getValue(name) && !newer(pin.version, old.getValue(name).version) })
                 return false
             val preserve = names.any { fingerprint(File(backup, it)) != old.getValue(it).sha256 }
             SafeMode.writeAtomic(File(web, MARKER), text)
@@ -446,6 +476,7 @@ internal object PocketPlugins {
         pkgText: String,
         nextText: String,
         open: () -> InputStream,
+        repairing: Boolean,
     ): Result {
         val modules = File(web, "node_modules")
         val stage = Files.createTempDirectory(web.toPath(), ".pocket-stage-")
@@ -478,8 +509,10 @@ internal object PocketPlugins {
                     return Result(Outcome.FAILED, "archive content does not match its manifest for $name")
                 }
             }
+            val recheck = if (repairing) old.keys else needed
             if (userManaged(web) || !pkgFile.regular() || pkgFile.readText() != pkgText ||
-                needed.any { fingerprint(File(modules, it)) != old.getValue(it).sha256 })
+                recheck.any { fingerprint(File(modules, it)) != old.getValue(it).sha256 } ||
+                repairing && File(web, MARKER).marker()?.let { it.packages == old && it.legacy == zipManifest.legacy } != true)
                 return Result(Outcome.SKIPPED, "profile changed while staging")
             val journal = Files.createDirectory(stage.resolve("journal"))
             Files.newOutputStream(journal.resolve(MARKER), CREATE_NEW).use { it.write(zipMarkerBytes) }
@@ -514,7 +547,8 @@ internal object PocketPlugins {
             val preserve = moved.any { fingerprint(File(backup, it)) != old.getValue(it).sha256 }
             SafeMode.writeAtomic(File(web, MARKER), zipMarkerBytes.toString(Charsets.UTF_8))
             retireBackup(backup, preserve)
-            return Result(Outcome.UPDATED, "updated ${moved.joinToString(", ")}")
+            return Result(Outcome.UPDATED, if (repairing) "repaired $ROUTER@0.10.20 quota model lookup"
+                else "updated ${moved.joinToString(", ")}")
         } finally {
             stage.toFile().deleteRecursively()
         }
