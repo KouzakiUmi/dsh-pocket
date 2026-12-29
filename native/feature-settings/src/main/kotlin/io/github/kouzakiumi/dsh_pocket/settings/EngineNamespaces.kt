@@ -129,7 +129,13 @@ internal fun readEngineSections(
         if (scoped == null && !mediaOnly && !curated && ns !in setOf("cot-translation", "plugin-market") &&
             row["autoGenerate"] == JsonPrimitive(false)) continue
         val schema = row["schema"] as? JsonObject ?: continue
-        val root = EngineSchema(schema, locale).read()
+        val policies = when {
+            scoped == null -> emptySet()
+            ns == "auxiliary-model" -> setOf("automatic")
+            ns.startsWith("auxiliary-model-") -> setOf("auxiliary", "primary")
+            else -> emptySet()
+        }
+        val root = EngineSchema(schema, locale, policies).read()
         // A renamed media plugin must not also expose a generic editor for its key targets.
         if (mediaOnly != (mediaName || root.members["services"]?.mediaCatalog != null)) continue
         val value = row["value"] as? JsonObject ?: engineFailure(EngineIssue.Malformed)

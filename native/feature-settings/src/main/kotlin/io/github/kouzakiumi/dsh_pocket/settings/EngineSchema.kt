@@ -128,7 +128,7 @@ internal data class EngineSpec(
             (!required || value.content.isNotEmpty()) && within(value.content.length.toBigDecimal()) &&
             matches(value.content)
         EngineKind.Switch -> value is JsonPrimitive && !value.isString && value.booleanOrNull != null
-        EngineKind.Choice -> choices.any { sameEngineValue(it, value) }
+        EngineKind.Choice -> choices.any { sameEngineValue(it, value) } || inner?.accepts(value) == true
         EngineKind.Number -> value.number()?.let(::numeric) == true
         EngineKind.Flags -> value is JsonPrimitive && !value.isString && value.intOrNull != null
         EngineKind.Json -> true
@@ -180,7 +180,10 @@ internal fun validEngineKey(key: String) = key.isNotBlank() && key.none { it.isI
     key !in setOf("__proto__", "prototype", "constructor")
 
 /** Schemastery wire format. The graph is untrusted and may contain lazy cycles or aliases. */
-internal class EngineSchema(private val envelope: JsonObject, private val locale: String) {
+internal class EngineSchema(
+    private val envelope: JsonObject, private val locale: String,
+    private val auxiliaryPolicies: Set<String> = emptySet(),
+) {
     private val refs = envelope["refs"] as? JsonObject
     private var remaining = 4096
     private val unsupported = EngineSpec(EngineKind.Unsupported, disabled = true)
@@ -205,6 +208,7 @@ internal class EngineSchema(private val envelope: JsonObject, private val locale
         locked: Boolean,
         depth: Int,
         wrapper: JsonObject = JsonObject(emptyMap()),
+        auxiliaryModel: Boolean = false,
     ): EngineSpec {
         if (depth >= 32 || --remaining < 0) return unsupported
         val raw = node(address) ?: return unsupported
@@ -222,7 +226,7 @@ internal class EngineSchema(private val envelope: JsonObject, private val locale
             return EngineSpec(EngineKind.Hidden)
         }
         if (type in setOf("lazy", "transform")) {
-            val nested = resolve(raw["inner"], disabled, depth + 1, meta)
+            val nested = resolve(raw["inner"], disabled, depth + 1, meta, auxiliaryModel)
             // A wrapper must never erase a secret role on either side.
             if (metadata.engineText("role") == "secret") return nested.copy(kind = EngineKind.Secret, default = null)
             return nested
@@ -277,7 +281,8 @@ internal class EngineSchema(private val envelope: JsonObject, private val locale
                     }
                 } else {
                     (raw["dict"] as? JsonObject).orEmpty().filterKeys(::validEngineKey).forEach { (key, item) ->
-                        members[key] = child(item)
+                        members[key] = if (depth == 0 && key == "model" && auxiliaryPolicies.isNotEmpty())
+                            resolve(item, disabled, depth + 1, auxiliaryModel = true) else child(item)
                     }
                 }
                 spec.copy(members = members)
@@ -287,6 +292,27 @@ internal class EngineSchema(private val envelope: JsonObject, private val locale
                 if (nodes.any { (it["meta"] as? JsonObject)?.engineText("role") == "secret" }) return unsupported
                 val types = nodes.map { it.engineText("type") }
                 when {
+                    // DSH mixes the task policies with one exact provider/model object.
+                    // Keep the union atomic and opt in only from the dedicated scoped editor.
+                    auxiliaryModel && types.count { it == "object" } == 1 -> {
+                        if (nodes.any { n ->
+                                val m = n["meta"] as? JsonObject
+                                m?.engineBool("disabled") == true || m?.engineBool("hidden") == true || m?.get("role") != null
+                            }) return unsupported
+                        val fixed = types.indexOf("object")
+                        val route = child(options[fixed])
+                        val keys = setOf("provider", "model")
+                        if ((nodes[fixed]["dict"] as? JsonObject)?.keys != keys ||
+                            route.containsProtected || route.members.keys != keys ||
+                            route.members.values.any { it.kind != EngineKind.Text || !it.required || it.role != null }) return unsupported
+                        val policies = nodes.filterIndexed { index, _ -> index != fixed }.map {
+                            if (it.engineText("type") != "const" || it.engineText("value") !in auxiliaryPolicies) return unsupported
+                            it.getValue("value")
+                        }
+                        if (policies.toSet() != auxiliaryPolicies.map(::JsonPrimitive).toSet() ||
+                            policies.size != auxiliaryPolicies.size) return unsupported
+                        spec.copy(choices = policies, inner = route)
+                    }
                     types.all { it == "const" } -> {
                         val choices = nodes.mapNotNull { it["value"]?.takeUnless { v -> v is JsonNull } }
                         if (choices.isEmpty()) unsupported else spec.copy(choices = choices)

@@ -1,13 +1,18 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
@@ -20,6 +25,17 @@ internal fun auxiliaryEdits(level: Boolean, choice: JsonElement?): List<EngineCh
 
 private data class AuxiliaryView(val api: EngineSettingsApi, val catalog: ModelCatalog, val settings: EngineSnapshot)
 
+private suspend fun loadAuxiliary(carrier: DshCarrier, locale: String, current: () -> Boolean): AuxiliaryView {
+    if (!current()) engineFailure(EngineIssue.Host)
+    val catalog = SessionDirectory.from(carrier).listModels()
+    val slots = catalog.auxiliarySlots ?: engineFailure(EngineIssue.Malformed)
+    val api = EngineSettingsApi(carrier, locale, scoped = slots.map { it.settingsNs }.toSet() + SHARED, current = current)
+    val settings = api.load()
+    if (SHARED !in settings.sections) engineFailure(EngineIssue.Malformed)
+    return AuxiliaryView(api, catalog, settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AuxiliaryModelSettings(
     carrier: DshCarrier, s: L10n, current: () -> Boolean, back: () -> Unit, changed: () -> Unit,
@@ -28,36 +44,72 @@ internal fun AuxiliaryModelSettings(
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var view by remember { mutableStateOf<AuxiliaryView?>(null) }
-    var busy by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    LaunchedEffect(reload) {
+    LaunchedEffect(carrier, reload) {
         try {
-            busy = true
             error = null
-            check(owns())
-            val catalog = SessionDirectory.from(carrier).listModels()
-            val slots = checkNotNull(catalog.auxiliarySlots)
-            val api = EngineSettingsApi(carrier, s.locale.tag, scoped = slots.map { it.settingsNs }.toSet() + SHARED) { owns() }
-            val snapshot = api.load()
-            check(SHARED in snapshot.sections)
-            view = AuxiliaryView(api, catalog, snapshot)
+            view = try {
+                loadAuxiliary(carrier, s.locale.tag) { owns() }
+            } catch (_: DshTransportException) {
+                // A just-started engine can close the first connection. Repeat only reads.
+                delay(250)
+                loadAuxiliary(carrier, s.locale.tag) { owns() }
+            }
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (failure: EngineFailure) {
+            error = s.engineProblem(failure.issue)
         } catch (_: Exception) {
             error = s.engineSettingsReadFailed
-        } finally {
-            busy = false
         }
     }
 
+    fun refresh() {
+        if (saving == null && owns()) {
+            view = null
+            expanded = null
+            error = null
+            reload++
+        }
+    }
+    fun choose(shown: AuxiliaryView, key: Pair<String, Boolean>, value: JsonElement?, selected: JsonElement?) {
+        if (expanded != key || !owns() || view !== shown || saving != null) return
+        expanded = null
+        if (value == selected) return
+        val (ns, level) = key
+        saving = ns
+        scope.launch {
+            try {
+                if (shown.api.models() != shown.catalog) engineFailure(EngineIssue.Conflict)
+                val after = shown.api.save(shown.settings, ns, auxiliaryEdits(level, value))
+                view = shown.copy(settings = after)
+                changed()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: EngineFailure) {
+                error = when (failure.issue) {
+                    EngineIssue.Conflict, EngineIssue.Unconfirmed -> s.engineNewChatDefaultsUnconfirmed
+                    else -> s.engineProblem(failure.issue)
+                }
+            } catch (_: Exception) {
+                error = s.commonSaveFailed
+            } finally {
+                saving = null
+            }
+        }
+    }
+    if (view != null && error != null) {
+        AlertDialog(onDismissRequest = ::refresh, title = { Text(s.commonSaveFailed) },
+            text = { Text(error.orEmpty()) },
+            confirmButton = { TextButton(::refresh) { Text(s.engineAccountRefresh) } })
+    }
     DshSettingsScaffold(title = s.auxiliaryModels, onNavigateBack = back, backContentDescription = s.commonBack,
         modifier = Modifier.testTag("provider-auxiliary-settings")) {
-        if (busy) item { LinearProgressIndicator() }
-        if (error != null) item {
-            DshSettingsRow(s.commonRetry, subtitle = error, onClick = {
-                if (!busy && owns()) { view = null; expanded = null; reload++ }
-            })
+        if (view == null) item {
+            if (error == null) LinearProgressIndicator()
+            else DshSettingsRow(s.commonRetry, subtitle = error, onClick = ::refresh)
         }
         val shown = view ?: return@DshSettingsScaffold
         val catalog = shown.catalog
@@ -66,9 +118,6 @@ internal fun AuxiliaryModelSettings(
         val automatic = JsonPrimitive("automatic")
         val primary = JsonPrimitive("primary")
         val inherit = JsonPrimitive("auxiliary")
-        val routes = catalog.groups.flatMap { group -> group.models.map { model ->
-            buildJsonObject { put("provider", group.id); put("model", model.id) } to (model.name + " · " + group.name)
-        } }
         val tasks = listOf<AuxiliaryModelTask?>(null) + catalog.auxiliarySlots.orEmpty()
         for (task in tasks) {
             val ns = task?.settingsNs ?: SHARED
@@ -100,50 +149,67 @@ internal fun AuxiliaryModelSettings(
                 else -> null
             }
             val picked = section[EFFORT]?.value?.takeUnless { it is JsonNull }
-            val editable = section[EFFORT]?.let { shown.api.writable(settings, section, it) } == true
-            item(ns) { DshSettingsSection(title = title) {
-                if (notice != null) DshSettingsRow(notice)
-                for (level in listOf(false, true)) {
-                    if (level && efforts.isEmpty() && picked == null) continue
-                    val choices: List<Pair<JsonElement?, String>> = if (level) {
-                        listOf(null to listOfNotNull(s.commonDefault, inherited).joinToString(" · ")) +
-                            efforts.map { JsonPrimitive(it.id) to it.name }
-                    } else if (task == null) listOf(automatic to s.auxiliaryAutomatic) + routes
-                    else listOf(inherit to s.auxiliaryShared, primary to s.auxiliaryPrimary) + routes
-                    val selected = if (level) picked else saved
-                    val text = choices.firstOrNull { it.first == selected }?.second ?: s.engineNewChatDefaultsSelectionUnavailable
-                    val key = ns to level
-                    val enabled = editable && (level || section["model"]?.let {
-                        shown.api.writable(settings, section, it)
-                    } == true) && !busy && error == null
-                    DshSettingsRow(if (level) s.engineFieldReasoningEffort else text,
-                        subtitle = if (level) text else model?.name?.takeIf { saved is JsonPrimitive },
-                        modifier = Modifier.testTag("auxiliary-$ns-$level"), enabled = enabled,
-                        onClick = { expanded = if (expanded == key) null else key })
-                    if (expanded == key) for ((value, label) in choices) {
-                        DshSettingsRow(label, enabled = enabled && value != selected, onClick = {
-                            if (enabled && value != selected && expanded == key && owns() && view === shown && !busy) {
-                                expanded = null
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        check(shown.api.models() == catalog)
-                                        val after = shown.api.save(settings, ns, auxiliaryEdits(level, value))
-                                        view = shown.copy(settings = after)
-                                        changed()
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) {
-                                        error = s.commonSaveFailed
-                                    } finally {
-                                        busy = false
+            val field = section["model"]
+            val effort = section[EFFORT]
+            val editable = effort != null && shown.api.writable(settings, section, effort)
+            val modelEditable = editable && field != null && shown.api.writable(settings, section, field)
+            val policies: List<Pair<JsonElement?, String>> = if (task == null)
+                listOf(automatic to s.auxiliaryAutomatic)
+            else listOf(inherit to s.auxiliaryShared, primary to s.auxiliaryPrimary)
+            val policy = policies.firstOrNull { it.first == saved }?.second
+            val exact = (saved as? JsonObject)?.let { listOfNotNull(it.engineText("provider"), it.engineText("model")).joinToString(" / ") }
+            val group = catalog.groups.firstOrNull { it.id == model?.provider }
+            val problem = when {
+                section.locked -> s.engineFieldLocked
+                !modelEditable -> s.engineSettingsReadOnly
+                else -> null
+            }
+            val levels: List<Pair<JsonElement?, String>> = listOf(null to listOfNotNull(s.commonDefault, inherited).joinToString(" · ")) +
+                efforts.map { JsonPrimitive(it.id) to it.name }
+            val showEffort = efforts.isNotEmpty() || picked != null
+            item(ns) {
+                DshSettingsSection(title = title, footer = problem) {
+                    if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    val enabled = saving == null && error == null
+                    val routeKey = ns to false
+                    val levelKey = ns to true
+                    DshSettingsRow(
+                        policy ?: model?.name ?: exact ?: s.engineNewChatDefaultsSelectionUnavailable,
+                        subtitle = when {
+                            policy != null -> model?.name
+                            model == null -> s.engineNewChatDefaultsSelectionUnavailable
+                            else -> group?.name ?: model.provider
+                        },
+                        modifier = Modifier.testTag("auxiliary-$ns-false"), enabled = enabled && modelEditable,
+                        onClick = { expanded = routeKey },
+                    )
+                    if (showEffort) {
+                        val level = levels.firstOrNull { it.first == picked }?.second
+                        DshSettingsRow(s.engineFieldReasoningEffort,
+                            subtitle = level ?: listOfNotNull((picked as? JsonPrimitive)?.content,
+                                s.engineNewChatDefaultsSelectionUnavailable).joinToString(" · "),
+                            modifier = Modifier.testTag("auxiliary-$ns-true"), enabled = enabled && editable,
+                            onClick = { expanded = levelKey })
+                    }
+                    if (saving == ns) LinearProgressIndicator()
+                    if (expanded == routeKey) {
+                        EngineRoutePicker(s, title, catalog, saved, policies, { expanded = null }) {
+                            choose(shown, routeKey, it, saved)
+                        }
+                    } else if (expanded == levelKey) {
+                        DshBottomSheet({ expanded = null }, title = s.engineFieldReasoningEffort, subtitle = title) {
+                            LazyColumn {
+                                itemsIndexed(levels) { index, (value, name) ->
+                                    EngineChoiceRow(name, null, value == picked, "engine-effort-$index") {
+                                        choose(shown, levelKey, value, picked)
                                     }
                                 }
                             }
-                        })
+                        }
                     }
                 }
-            } }
+            }
         }
     }
 }
