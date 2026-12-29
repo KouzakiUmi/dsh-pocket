@@ -1037,6 +1037,23 @@ class AgentScreenTest {
         assertEquals(listOf("open-controls", "refresh"), recorded())
     }
 
+    @Test fun emptyCodexCatalogKeepsThePickerAndAllowsRetryOnTheSameAttachment() {
+        val pending = AgentSessionCapabilities(model = "m1", modelsDeclared = true,
+            modes = listOf(AgentOption("default", "Default")), mode = "default")
+        val shown = chat().copy(backendId = "codex", key = "codex/s1", capabilities = pending)
+        show(AgentUiState(chat = shown))
+        compose.onNodeWithTag(AgentControlTags.Open).performClick()
+        compose.onNodeWithTag(AgentControlTags.Models).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.RetryModels).performClick()
+        compose.runOnIdle { state = state.copy(chat = shown.copy(capabilities = pending.copy(
+            models = listOf(AgentOption("m1", "Current"), AgentOption("m2", "Next")),
+        ))) }
+        compose.onNodeWithTag(AgentControlTags.RetryModels).assertDoesNotExist()
+        compose.onNodeWithTag(AgentControlTags.model("m1")).assertIsSelected()
+        compose.onNodeWithTag(AgentControlTags.model("m2")).performClick()
+        assertEquals(listOf("open-controls", "refresh", "model:m2"), recorded())
+    }
+
     @Test fun modelQueryMatchesAnIdOutsideTheViewportAndEffortOnlyExpandsOnRequest() {
         val caps = AgentSessionCapabilities(
             models = (1..80).map { AgentOption("model-$it", "Option $it") }, model = "model-1",

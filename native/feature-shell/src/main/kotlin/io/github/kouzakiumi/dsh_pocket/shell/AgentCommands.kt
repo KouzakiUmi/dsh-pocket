@@ -14,6 +14,7 @@ import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
 import io.github.kouzakiumi.dsh_pocket.agent.hasSharedChannels
 import io.github.kouzakiumi.dsh_pocket.agent.hasContextInfo
 import io.github.kouzakiumi.dsh_pocket.agent.hasUsageInfo
+import io.github.kouzakiumi.dsh_pocket.agent.offersModelCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import kotlinx.coroutines.isActive
@@ -72,7 +73,7 @@ internal fun agentCommands(
     }
     val own = buildList {
         add("new")
-        if (caps.models.isNotEmpty() || caps.efforts.isNotEmpty() || acp && chat.key != null) add("model")
+        if (chat.offersModelCommand) add("model")
         if (caps.modes.isNotEmpty()) add(mode)
         if (chat.hasContextInfo) add("context")
         if (caps.goals) add("goal")
