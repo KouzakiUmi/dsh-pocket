@@ -233,6 +233,7 @@ export class AgentHub {
   #settings;
   #agySettings;
   #codexExtendedContext = false;
+  #codexLaunch = Object.freeze({});
   #sessionModes;
   #detected = new Map();
   #detecting = new Set();
@@ -463,6 +464,7 @@ export class AgentHub {
       cwd,
       mcpServers,
       codexExtendedContext: hub.#codexExtendedContext,
+      ...(backendId === 'codex' ? { codexLaunch: hub.#codexLaunch } : {}),
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
       dataDir: this.#dataDir(backendId),
@@ -1415,6 +1417,7 @@ export class AgentHub {
     this.#idleMs = settings.idleMinutes * 60_000;
     this.#maxLive = settings.maxLive;
     this.#codexExtendedContext = settings.codexExtendedContext === true;
+    this.#codexLaunch = settings.codexLaunch;
     if (this.#idleMs === 0) this.#reap();
     return { ...settings, phone: this.#phone };
   }

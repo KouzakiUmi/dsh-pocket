@@ -12,14 +12,15 @@
     "pocket-terminal-acp",
     "pocket-perch-models",
     "pocket-direct-codex-and-agy-oauth",
-    "pocket-codex-quota"
+    "pocket-codex-quota",
+    "pocket-codex-launch"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1198064,
-      "sha256": "c5bb3cbc5453e9208248680622c7945e3736b7f73e4bcb76a4682dfc26394723"
+      "bytes": 1198471,
+      "sha256": "aa593c7f04eba3367c91c4dffad1411457c7bf8afe0ffd096a44ebe5e36d7476"
     }
   }
 }

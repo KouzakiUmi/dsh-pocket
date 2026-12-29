@@ -70,7 +70,7 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   for (const phone of [false, true]) test(`${name}: settings expose ${phone ? 'phone' : 'computer'} defaults without loading a backend`, async t => {
     const f = fixture(t, AgentHub, commandOf, { phone });
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexExtendedContext: false, phone,
+      idleMinutes: phone ? 10 : 30, maxLive: phone ? 2 : 4, codexExtendedContext: false, codexLaunch: {}, phone,
     });
     assert.equal(f.loads(), 0);
   });
@@ -78,14 +78,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   test(`${name}: partial setting writes serialize and survive a new hub`, async t => {
     const f = fixture(t, AgentHub, commandOf);
     const [idle, limit] = await Promise.all([f.call({ idleMinutes: 5 }), f.call({ maxLive: 8 })]);
-    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexExtendedContext: false, phone: false });
-    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexExtendedContext: false, phone: false });
+    assert.deepEqual(value(idle), { idleMinutes: 5, maxLive: 4, codexExtendedContext: false, codexLaunch: {}, phone: false });
+    assert.deepEqual(value(limit), { idleMinutes: 5, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false });
     assert.deepEqual(value(await f.call({ idleMinutes: 60 })), {
-      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, phone: false,
+      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     await f.hub.dispose();
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, phone: false,
+      idleMinutes: 60, maxLive: 8, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     assert.equal(f.loads(), 0);
   });
@@ -100,10 +100,10 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       assert.equal((await f.call({ idleMinutes: 30, maxLive })).error?.code, 'bad-request');
     }
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, phone: false,
+      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     assert.deepEqual(value(await f.restart().call()), {
-      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, phone: false,
+      idleMinutes: 10, maxLive: 2, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
   });
 
@@ -115,7 +115,7 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       assert.equal(reply.error?.code, 'bad-request');
     }
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 3, codexExtendedContext: false, phone: false,
+      idleMinutes: 10, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     assert.equal(f.hosts.length, 0);
     const key = await open(f.hub);
@@ -123,11 +123,11 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(f.hosts[0].codexExtendedContext, false);
     value(await f.call({ codexExtendedContext: true }));
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 10, maxLive: 3, codexExtendedContext: true, phone: false,
+      idleMinutes: 10, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
     });
     value(await f.call({ idleMinutes: 30 }));
     assert.deepEqual(value(await f.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, phone: false,
+      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
     });
     await open(f.hub);
     assert.equal(f.hosts.length, 2);
@@ -135,14 +135,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     await f.hub.dispose();
     const next = f.restart();
     assert.deepEqual(value(await next.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, phone: false,
+      idleMinutes: 30, maxLive: 3, codexExtendedContext: true, codexLaunch: {}, phone: false,
     });
     await open(next.hub);
     assert.equal(f.hosts.length, 3);
     assert.equal(f.hosts[2].codexExtendedContext, true);
     value(await next.call({ codexExtendedContext: false }));
     assert.deepEqual(value(await next.call()), {
-      idleMinutes: 30, maxLive: 3, codexExtendedContext: false, phone: false,
+      idleMinutes: 30, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     assert.equal(key.startsWith('codex/'), true);
   });
@@ -153,7 +153,7 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     writeFileSync(join(f.root, 'session-settings.json'), JSON.stringify({ idleMinutes: 20, maxLive: 3 }));
     const migrated = f.restart();
     assert.deepEqual(value(await migrated.call()), {
-      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, phone: false,
+      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     await migrated.hub.dispose();
     writeFileSync(join(f.root, 'session-settings.json'), JSON.stringify({
@@ -161,13 +161,13 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     }));
     const coerced = f.restart();
     assert.deepEqual(value(await coerced.call()), {
-      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, phone: false,
+      idleMinutes: 20, maxLive: 3, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
     value(await coerced.call({ maxLive: 4 }));
     await coerced.hub.dispose();
     const reloaded = f.restart();
     assert.deepEqual(value(await reloaded.call()), {
-      idleMinutes: 20, maxLive: 4, codexExtendedContext: false, phone: false,
+      idleMinutes: 20, maxLive: 4, codexExtendedContext: false, codexLaunch: {}, phone: false,
     });
   });
 
@@ -290,6 +290,52 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
       mkdirSync(f.root);
     }
     assert.equal(value(await f.call({ maxLive: 1 })).maxLive, 1);
+  });
+
+  test(`${name}: Codex launch budgets are per host, independent and apply only when starting a new process`, async t => {
+    const f = fixture(t, AgentHub, commandOf);
+    const doc = { project_doc_max_bytes: 131072 }, tools = { tool_output_token_limit: 8192 };
+    const first = await open(f.hub);
+    assert.deepEqual(f.hosts[0].codexLaunch, {});
+    await Promise.all([f.call({ codexLaunch: doc }), f.call({ codexLaunch: tools })]);
+    assert.deepEqual(value(await f.call()).codexLaunch, { ...doc, ...tools });
+    assert.deepEqual(f.hosts[0].codexLaunch, {});
+    await f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: first.split('/')[1] } });
+    assert.equal(f.hosts.length, 1);
+    await open(f.hub);
+    assert.deepEqual(f.hosts[1].codexLaunch, { ...doc, ...tools });
+    value(await f.call({ maxLive: 6, codexExtendedContext: true }));
+    await f.hub.dispose();
+    const next = f.restart();
+    await open(next.hub);
+    assert.deepEqual(f.hosts[2].codexLaunch, { ...doc, ...tools });
+    assert.equal(f.hosts[2].codexExtendedContext, true);
+    const reset = key => next.call({ codexLaunch: { [key]: null } });
+    assert.deepEqual(value(await reset('project_doc_max_bytes')).codexLaunch, tools);
+    assert.deepEqual(value(await reset('tool_output_token_limit')).codexLaunch, {});
+    assert.deepEqual(f.hosts[2].codexLaunch, { ...doc, ...tools });
+    assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'session-settings.json'), 'utf8')).codexLaunch, {});
+  });
+
+  test(`${name}: Codex launch fields reject invalid updates atomically and omit untrusted file keys`, async t => {
+    const f = fixture(t, AgentHub, commandOf);
+    for (const codexLaunch of [null, [], 1, { sandbox: 'danger-full-access' }, { project_doc_max_bytes: 0 },
+        { project_doc_max_bytes: '131072' }, { project_doc_max_bytes: 1048577 }, { tool_output_token_limit: true },
+        { tool_output_token_limit: 512.5 }, { tool_output_token_limit: 65537 }, { tool_output_token_limit: 511 }]) {
+      assert.equal((await f.call({ maxLive: 8, codexLaunch })).error?.code, 'bad-request');
+    }
+    assert.equal(value(await f.call()).maxLive, 4);
+    for (const codexLaunch of [{ project_doc_max_bytes: 1024, tool_output_token_limit: 512 },
+        { project_doc_max_bytes: 1048576, tool_output_token_limit: 65536 }]) {
+      assert.deepEqual(value(await f.call({ codexLaunch })).codexLaunch, codexLaunch);
+    }
+    await f.hub.dispose();
+    writeFileSync(join(f.root, 'session-settings.json'), JSON.stringify({
+      idleMinutes: 20, maxLive: 3, codexLaunch: { project_doc_max_bytes: 68960, tool_output_token_limit: -1, approval_policy: 'never' },
+    }));
+    const next = f.restart();
+    await open(next.hub);
+    assert.deepEqual(f.hosts[0].codexLaunch, { project_doc_max_bytes: 68960 });
   });
 
   test(`${name}: agy-settings reads defaults, preserves unknown keys, clears fields and rejects invalid or symlinked files`, async t => {
