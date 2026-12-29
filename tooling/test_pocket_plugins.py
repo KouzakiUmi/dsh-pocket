@@ -1,11 +1,14 @@
 """Release guards for the upstream selector, frozen graph and offline update marker."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bundle_plugins as bundle
@@ -64,6 +67,44 @@ class PluginReleaseTests(unittest.TestCase):
         self.assertEqual(record['packages']['dsh-prompt-zh']['sha256'], expected.hexdigest())
         self.assertEqual(set(record['legacy']), bundle.PACKAGES)
         self.assertEqual(record['legacy'][self.name]['version'], '0.9.68')
+
+    def test_router_patch_is_version_and_integrity_bound(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            # A future plugin version is always packaged as published.
+            bundle.patch_router(work, {bundle.ROUTER: self.candidate('0.100.0')}, [])
+            pin = dict(self.base, version=bundle.ROUTER_VERSION, integrity='sha512-' + 'A' * 86 + '==')
+            with self.assertRaisesRegex(ValueError, 'integrity changed'):
+                bundle.patch_router(work, {bundle.ROUTER: pin}, [])
+            pin['integrity'] = bundle.ROUTER_INTEGRITY
+            with self.assertRaisesRegex(ValueError, 'unexpected upstream router package'):
+                bundle.patch_router(work, {bundle.ROUTER: pin}, [])
+
+    @unittest.skipUnless(os.environ.get('POCKET_TEST_PLUGINS'), 'requires the Android offline plugin archive')
+    def test_packaged_router(self):
+        # Only run the reviewed fixture. The rolling release selector may already
+        # have advanced beyond the version for which the patch is maintained.
+        with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(os.environ['POCKET_TEST_PLUGINS']) as z:
+            work = Path(temp)
+            pkg = json.loads(z.read(bundle.ROUTER + '/package.json'))
+            if pkg['version'] != bundle.ROUTER_VERSION:
+                self.skipTest('router version outside the Pocket patch')
+            files = [p for p in z.namelist() if p.startswith(bundle.ROUTER + '/')]
+            self.assertEqual(bundle.package_digest(bundle.ROUTER, files, z.read), bundle.ROUTER_PATCHED)
+            z.extractall(work, members=files)
+            module = work / bundle.QUOTA
+            expected = module.read_bytes()
+            diff = bundle.SOURCE / f'dsh-unified-router-{bundle.ROUTER_VERSION}.diff'
+            [(path, hunks)] = bundle.parse_unified_diff(diff.read_text(encoding='utf-8'))
+            self.assertEqual(path, bundle.QUOTA)
+            upstream_source = bundle.apply_hunks(expected.decode(), [(n, o) for o, n in reversed(hunks)], path)
+            module.write_bytes(upstream_source.encode())
+            pin = {'version': bundle.ROUTER_VERSION, 'integrity': bundle.ROUTER_INTEGRITY}
+            bundle.patch_router(work, {bundle.ROUTER: pin}, files)
+            self.assertEqual(module.read_bytes(), expected)
+            module.with_name('quota-original.js').write_bytes(upstream_source.encode())
+            subprocess.run(['node', Path(__file__).with_name('test_router_quota.mjs'), work / bundle.ROUTER],
+                           check=True, timeout=30)
 
     def test_runtime_uses_dsh_engine_before_peer_ranges_and_checks_target_node(self):
         with tempfile.TemporaryDirectory() as temp:

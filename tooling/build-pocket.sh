@@ -59,6 +59,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
   # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
   (
     export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
+    python3 -I tooling/test_pocket_plugins.py PluginReleaseTests.test_packaged_router
     bash native/gradlew -p app/android :app:testArm64DebugUnitTest \
       --tests '*RuntimeUpgradeIntegrationTest' --tests '*RuntimeUpgradeCompatibilityTest' --tests '*EngineUpgradeTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProfilePatchMigrationTest' \

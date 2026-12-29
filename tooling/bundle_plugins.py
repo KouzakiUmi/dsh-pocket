@@ -8,10 +8,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'runtime/lib'))
+from rtbuild import apply_hunks, parse_unified_diff  # noqa: E402
+
 SOURCE = ROOT / 'tooling/pocket-plugins'
 ASSET = ROOT / 'app/android/app/src/main/assets/dsh-pocket-plugins.zip'
 BASE_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
@@ -22,6 +26,17 @@ REGISTRY = 'https://registry.npmjs.org/'
 NPM = shutil.which('npm.cmd') or 'npm'
 NPM_FLAGS = ['--no-audit', '--no-fund', '--ignore-scripts', '--legacy-peer-deps', '--no-bin-links',
              '--registry=' + REGISTRY]
+
+# Only the pristine npm artifact in a disposable APK staging directory is patched.
+# Keep both folder fingerprints in sync with the managed PocketPlugins migration.
+ROUTER = 'node_modules/dsh-unified-router'
+QUOTA = ROUTER + '/lib/go-quota.js'
+ROUTER_VERSION = '0.10.20'
+ROUTER_INTEGRITY = 'sha512-huFAUjJr5629LF+UT3945vsrI86TGqbi2LJyRJubDoLyJ2g706oQ2hb+GJwgfg4ZIjDJUKhSwdyiwDo6n548Yw=='
+ROUTER_ORIGINAL = '55d2451c748fc60aa8fc432d4781f3af0df47fdb17099eec2ee4a8d1c8c227ee'
+ROUTER_PATCHED = '6bb6d24076e46b3e8a1b56ea445f208c43581bee566eb672d4606aefb51c4adc'
+QUOTA_ORIGINAL = 'bfa8b29cb7e3155a2c426219e2b26ce6095998d0dc37ba83da83446ef388edf3'
+QUOTA_PATCHED = 'b760635c8e8b6fbe2a8e4f2f744e5aef9e3b114741a901ac104ad14f14d09404'
 
 
 def check(condition, message):
@@ -60,14 +75,37 @@ def metadata(source=SOURCE):
     return manifest, lock
 
 
+def package_digest(directory, files, read):
+    prefix = directory + '/'
+    digest = hashlib.sha256()
+    for path in sorted(p for p in files if p.startswith(prefix)):
+        digest.update(path[len(prefix):].encode() + b'\0' + hashlib.sha256(read(path)).hexdigest().encode() + b'\n')
+    return digest.hexdigest()
+
+
+def patch_router(work, lock, files):
+    pin = lock[ROUTER]
+    if pin['version'] != ROUTER_VERSION:
+        return
+    check(pin['integrity'] == ROUTER_INTEGRITY, 'router npm integrity changed')
+    check(package_digest(ROUTER, files, lambda p: (work / p).read_bytes()) == ROUTER_ORIGINAL,
+          'unexpected upstream router package')
+    before = (work / QUOTA).read_bytes()
+    check(hashlib.sha256(before).hexdigest() == QUOTA_ORIGINAL, 'unexpected upstream quota module')
+    patch = SOURCE / f'dsh-unified-router-{ROUTER_VERSION}.diff'
+    changes = parse_unified_diff(patch.read_text(encoding='utf-8'))
+    check(len(changes) == 1 and changes[0][0] == QUOTA, 'unexpected router patch target')
+    after = apply_hunks(before.decode(), changes[0][1], QUOTA).encode()
+    check(hashlib.sha256(after).hexdigest() == QUOTA_PATCHED, 'unexpected patched quota module')
+    (work / QUOTA).write_bytes(after)
+    print(f'Applied {patch.name} to the offline profile')
+
+
 def managed_record(lock, files, read):
     packages = {}
     for name in sorted(PACKAGES):
-        prefix = 'node_modules/' + name + '/'
-        digest = hashlib.sha256()
-        for path in sorted(p for p in files if p.startswith(prefix)):
-            digest.update(path[len(prefix):].encode() + b'\0' + hashlib.sha256(read(path)).hexdigest().encode() + b'\n')
-        packages[name] = {'version': lock[prefix[:-1]]['version'], 'sha256': digest.hexdigest()}
+        directory = 'node_modules/' + name
+        packages[name] = {'version': lock[directory]['version'], 'sha256': package_digest(directory, files, read)}
     return {'schema': 1, 'packages': packages, 'legacy': json.loads((SOURCE / 'legacy-2.0.1.json').read_bytes())}
 
 
@@ -76,7 +114,12 @@ def verify(archive, source=SOURCE):
     with zipfile.ZipFile(archive) as bundle:
         files = bundle.namelist()
         check(files[0] == MARKER and len(set(files)) == len(files), 'invalid plugin index')
-        check(json.loads(bundle.read(MARKER)) == managed_record(lock, files, bundle.read), 'plugin fingerprint mismatch')
+        record = managed_record(lock, files, bundle.read)
+        check(json.loads(bundle.read(MARKER)) == record, 'plugin fingerprint mismatch')
+        if lock[ROUTER]['version'] == ROUTER_VERSION:
+            check(lock[ROUTER]['integrity'] == ROUTER_INTEGRITY and
+                  record['packages']['dsh-unified-router']['sha256'] == ROUTER_PATCHED and
+                  hashlib.sha256(bundle.read(QUOTA)).hexdigest() == QUOTA_PATCHED, 'router patch fingerprint mismatch')
         check(json.loads(bundle.read('package.json')) == manifest, 'wrong web profile')
         check(bundle.read('cordis.patch.yml').strip() == b'[]', 'non-empty initial user patch')
         check(b'autoInstallPeers: false' in bundle.read('pnpm-workspace.yaml'), 'Core peers must come from the engine')
@@ -119,6 +162,7 @@ def build(source=SOURCE):
                       f'unexpected plugin path: {path}')
                 if file.is_file():
                     files.append(path)
+        patch_router(work, lock, files)
         record = managed_record(lock, files, lambda path: (work / path).read_bytes())
         output = work / ASSET.name
         with zipfile.ZipFile(output, 'w') as bundle:
