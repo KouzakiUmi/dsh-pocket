@@ -88,7 +88,7 @@ class PluginSettingsTest {
                         @Composable { count -> Text(if (count == null) "Manage" else "Manage $count") }
                     } else null
                     val rows = if (catalog?.installed == 4) listOf(PluginHostRow("form", "Settings form")) else emptyList()
-                    PluginHostRows(en, catalog, rows, management, retry = { retries++ }) { opened.add(it) }
+                    PluginHostRows(en, catalog, rows, management, retry = { retries++ }) { opened.add(it.id) }
                 }
             }
         }

@@ -245,8 +245,15 @@ fun PluginSettings(
     } else if (web != null && views != null && selected != null && !safeMode) {
         val available = state.bundles.any { it.name == selected.spec.pkg && it.canOpenInPane() }
         PluginSeamPage(selected, preferenceHost, available, web, views, local, strings, current,
-            onBack = { seam = null },
-            onWeb = { if (it == PluginWebPlace.Plugins) island = selected.spec.pkg else webPlace = it })
+            onBack = { seam = null }, webSelected = selected.webOnly) { close ->
+            val target = selected.place
+            if (target == PluginWebPlace.Plugins) {
+                PluginWeb(web, views, selected.spec.pkg, local, strings, current) { close(); controller.load() }
+            } else {
+                AuthenticatedWeb(web, views, null, sessionId.takeIf { target.scoped }, local, strings, current,
+                    onClose = close, sidebar = target == PluginWebPlace.Sidebar, place = target)
+            }
+        }
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
             reload = controller::load, linked = linked, commandOnly = commandOnly) {

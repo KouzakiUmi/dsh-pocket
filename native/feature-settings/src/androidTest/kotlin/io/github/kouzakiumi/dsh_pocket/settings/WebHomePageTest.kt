@@ -84,6 +84,73 @@ class WebHomePageTest {
         compose.runOnIdle { assertEquals(1, web) }
     }
 
+    @Test fun closingManualWebRecoveryLeavesThePluginWithoutRetryingTheFailedIsland() {
+        val page = PluginSeam(PluginIsland(SETTINGS_SECTION, "tools", "options", null), "Tools")
+        val bridge = WebHomeBridge(true)
+        var showing by mutableStateOf(true)
+        var attempts = 0
+        var browsers = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                if (showing) PluginSeamDestination(page, s, true, null, { true }, { showing = false },
+                    webSelected = false, browser = { close ->
+                        LaunchedEffect(Unit) { browsers++ }
+                        WebPage(bridge, s, local = true, onBack = close) { Text("Web settings") }
+                    }) { failed ->
+                    LaunchedEffect(Unit) {
+                        attempts++
+                        failed(PluginLoadFailure.Other)
+                    }
+                } else Text("Plugin list")
+            }
+        }
+        compose.onNodeWithText(s.pluginsIslandFailed).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, attempts); assertEquals(0, browsers) }
+        compose.onNodeWithText(s.commonRetry).performScrollTo().performClick()
+        compose.onNodeWithText(s.commonOpenInWeb).performScrollTo().performClick()
+        compose.onNodeWithText("Web settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithText("Plugin list").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, attempts); assertEquals(1, browsers) }
+    }
+
+    @Test fun directWebNeedsBothTheClickedLabelAndCurrentAccessAndBackReturnsToTheList() {
+        val page = PluginSeam(PluginIsland(SETTINGS_SECTION, "tools", "options", null), "Tools", webOnly = true)
+        val bridge = WebHomeBridge(true)
+        lateinit var back: OnBackPressedDispatcher
+        var showing by mutableStateOf(true)
+        var selected by mutableStateOf(false)
+        var available by mutableStateOf(true)
+        var live by mutableStateOf(true)
+        var mode by mutableStateOf<String?>("web")
+        var browsers = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                if (showing) PluginSeamDestination(page, s, available, mode, { live }, { showing = false },
+                    webSelected = selected, browser = { close ->
+                        LaunchedEffect(Unit) { browsers++ }
+                        WebPage(bridge, s, local = true, onBack = close) { Text("Web settings") }
+                    }) { error("Web-only page started an embedded frame") }
+                else Text("Plugin list")
+            }
+        }
+        compose.onNodeWithText(s.commonOpenInWeb).assertExists()
+        compose.runOnIdle { selected = true; mode = "hidden" }
+        compose.onNodeWithText(s.catalogSeatGone).assertIsDisplayed()
+        compose.runOnIdle { mode = "web"; available = false }
+        compose.onNodeWithText(s.catalogSeatGone).assertIsDisplayed()
+        compose.runOnIdle { available = true; live = false }
+        compose.onNodeWithText(s.catalogSeatGone).assertIsDisplayed()
+        compose.runOnIdle { live = true; mode = null }
+        compose.onNodeWithText(s.commonOpenInWeb).assertExists()
+        compose.runOnIdle { assertEquals(0, browsers); mode = "web" }
+        compose.onNodeWithText("Web settings").assertIsDisplayed()
+        compose.runOnIdle { back.onBackPressed() }
+        compose.onNodeWithText("Plugin list").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, browsers) }
+    }
+
     @Test fun unsupportedProfilesOfferAnUpdateAndExplicitRetry() {
         var retries = 0
         compose.setContent {

@@ -141,21 +141,42 @@ internal fun PluginIslandViewport(title: String, strings: L10n, onBack: () -> Un
 @Composable
 internal fun PluginSeamPage(
     page: PluginSeam, owner: String?, available: Boolean, host: PluginWebHost, views: PluginWebViews,
-    local: Boolean, strings: L10n, live: () -> Boolean, onBack: () -> Unit, onWeb: (PluginWebPlace) -> Unit,
-    firstPage: PluginFirstPage? = null,
+    local: Boolean, strings: L10n, live: () -> Boolean, onBack: () -> Unit,
+    webSelected: Boolean, firstPage: PluginFirstPage? = null, browser: @Composable (() -> Unit) -> Unit,
 ) {
     val spec = page.spec
     val seats = LocalHostUiConfig.current.pluginSeats(owner)
     val mode = seats[spec.slot, spec.pkg]
-    BackHandler(onBack = onBack)
-    PluginIslandViewport(page.title, strings, onBack) {
-        var failure by remember(host, spec, mode) { mutableStateOf<PluginLoadFailure?>(null) }
+    key(host, spec, mode) {
+        PluginSeamDestination(page, strings, available, mode, live, onBack, webSelected, browser) { failed ->
+            PluginWebFrame(host, views, null, null, local, strings, live,
+                island = spec, onIslandFailure = failed, firstPage = firstPage)
+        }
+    }
+}
+
+@Composable
+internal fun PluginSeamDestination(
+    page: PluginSeam, strings: L10n, available: Boolean, mode: String?, live: () -> Boolean,
+    onBack: () -> Unit, webSelected: Boolean, browser: @Composable (() -> Unit) -> Unit,
+    embedded: @Composable ((PluginLoadFailure) -> Unit) -> Unit,
+) {
+    var failure by remember { mutableStateOf<PluginLoadFailure?>(null) }
+    var openWeb by remember { mutableStateOf(false) }
+    val allowed = available && mode != "hidden" && live()
+    // A Web-labelled row is an explicit choice only if it is still Web-only after revalidation.
+    // Closing the browser leaves this destination. Recreating the island would silently retry it.
+    val directWeb = webSelected && page.webOnly && (mode == "web" || page.spec.cell.isBlank())
+    val browsing = allowed && (openWeb || directWeb)
+    BackHandler(enabled = !browsing, onBack = onBack)
+    if (browsing) {
+        browser(onBack)
+    } else PluginIslandViewport(page.title, strings, onBack) {
         when {
-            !available || !live() || mode == "hidden" -> Text(strings.catalogSeatGone)
+            !allowed -> Text(strings.catalogSeatGone)
             failure != null || page.webOnly || mode == "web" -> PluginSeamRecovery(page.title, strings, failure,
-                retry = { if (live()) failure = null }, onWeb = { if (live()) onWeb(page.place) })
-            else -> PluginWebFrame(host, views, null, null, local, strings, live,
-                island = spec, onIslandFailure = { failure = it }, firstPage = firstPage)
+                retry = { if (live()) failure = null }, onWeb = { if (live()) openWeb = true })
+            else -> embedded { failure = it }
         }
     }
 }

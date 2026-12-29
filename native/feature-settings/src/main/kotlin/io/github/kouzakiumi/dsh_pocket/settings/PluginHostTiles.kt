@@ -22,10 +22,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Keep only the registration key. Recheck the plugin and its host when the destination mounts. */
+/** Keep the registration key and the clicked Web label. Recheck the plugin and host on entry. */
 class PluginHostPage internal constructor(
     internal val owner: PresetOwnerKey, internal val preferenceHost: String?, internal val features: Boolean,
-    internal val id: String,
+    internal val id: String, internal val webSelected: Boolean = false,
 )
 
 internal data class PluginHostRow(
@@ -318,9 +318,10 @@ fun PluginHostTiles(
                     probed = null
                     retry++
                 }
-            }) { id ->
+            }) { row ->
                 if (host.live() && revision == pluginSurfaceRevision.longValue)
-                    onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, id))
+                    onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, row.id,
+                        webSelected = row.seam?.webOnly == true))
             }
         }
     }
@@ -330,7 +331,7 @@ fun PluginHostTiles(
 @Composable
 internal fun PluginHostRows(
     strings: L10n, catalog: PluginHostCatalog?, rows: List<PluginHostRow>,
-    management: (@Composable (Int?) -> Unit)?, retry: () -> Unit, open: (String) -> Unit,
+    management: (@Composable (Int?) -> Unit)?, retry: () -> Unit, open: (PluginHostRow) -> Unit,
 ) {
     management?.invoke(catalog?.installed?.takeIf { it > 0 })
     val failed = catalog?.failed == true
@@ -344,7 +345,7 @@ internal fun PluginHostRows(
             if (management != null) DshSettingsDivider(indented = true)
             DshSettingsRow(row.title, Modifier.testTag("plugin-seat:" + row.id),
                 subtitle = row.subtitle, value = if (row.seam?.webOnly == true) strings.commonWeb else null,
-                leading = { PluginAvatar(row.pkg, row.title, row.icon) }, onClick = { open(row.id) })
+                leading = { PluginAvatar(row.pkg, row.title, row.icon) }, onClick = { open(row) })
         }
     }
     if (management != null) entries() else DshSettingsSection(title = strings.catalogPlugins) { entries() }
@@ -379,7 +380,6 @@ fun PluginHostPageContent(
                 ?.singleOrNull { it.id == page.id }
         }
         val seam = row?.seam
-        var browser by remember(seam) { mutableStateOf(false) }
         when {
             // Keep loading inside this branch. Returning from Compose's inline key
             // can leave a non-local return marker in the bytecode passed to D8.
@@ -388,10 +388,11 @@ fun PluginHostPageContent(
             }
             row?.config != null -> PluginHostForm(host, row.config, strings, onBack)
             seam != null && web != null && views != null -> {
-                if (browser) AuthenticatedWeb(web, views, null, null, local, strings, host::live,
-                    onClose = { browser = false }, landing = seam.spec)
-                else PluginSeamPage(seam, scope.preferenceHost, true, web, views, local, strings, host::live,
-                    onBack = onBack, onWeb = { browser = true }, firstPage = firstPage)
+                PluginSeamPage(seam, scope.preferenceHost, true, web, views, local, strings, host::live,
+                    onBack = onBack, webSelected = page.webSelected, firstPage = firstPage) { close ->
+                    AuthenticatedWeb(web, views, null, null, local, strings, host::live,
+                        onClose = close, landing = seam.spec)
+                }
             }
             row?.panel != null && web != null -> {
                 val runtime = rememberPluginRuntime(host, scope, web, strings, catalog.plugins)
