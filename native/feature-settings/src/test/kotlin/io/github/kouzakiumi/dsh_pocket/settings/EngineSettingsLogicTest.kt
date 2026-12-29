@@ -311,6 +311,80 @@ class EngineSettingsLogicTest {
         fails(EngineIssue.KeepModel) { modelChanges(after, choice, pending = false) }
     }
 
+    private fun subagentDefaults(modelMeta: String = "{}", secrets: String = "[]", base: EngineRoute? = null) {
+        val initial = buildJsonObject {
+            put("enabled", false)
+            put("allowedModels", JsonArray(emptyList()))
+            if (base != null) put("defaultModel", base.json())
+        }
+        peer.sections[SUBAGENT_MODELS] = Json.parseToJsonElement("""{
+            "ns":"$SUBAGENT_MODELS","revision":2,"value":$initial,"base":$initial,"user":{},"secrets":$secrets,
+            "schema":{"uid":1,"refs":{
+                "1":{"type":"object","dict":{"enabled":2,"allowedModels":3,"defaultModel":4}},
+                "2":{"type":"boolean"},"3":{"type":"array","inner":4},
+                "4":{"type":"object","dict":{"provider":5,"model":6}},
+                "5":{"type":"string","meta":{"min":1,"required":true}},"6":{"type":"string","meta":$modelMeta}
+            }}
+        }""").jsonObject
+    }
+
+    @Test fun subagentDefaultChangesOneWholeRouteAndClearsWithoutCatalogOrConsent(): Unit = runBlocking {
+        val ns = SUBAGENT_MODELS
+        assertNull(api.load().sections.getValue(ns)["defaultModel"])
+        subagentDefaults()
+        val data = api.load()
+        val section = data.sections.getValue(ns)
+        assertTrue(api.writable(data, section, checkNotNull(section["defaultModel"])))
+        assertNull(section.find(listOf("defaultModel", "provider")))
+        val target = EngineRoute("p", "m").json()
+        val changes = listOf(EngineChange("defaultModel", target))
+        fails(EngineIssue.Invalid) { api.save(data, ns, listOf(EngineChange("defaultModel",
+            buildJsonObject { put("provider", "p") }))) }
+        fails(EngineIssue.Invalid) { api.save(data, ns, listOf(
+            EngineChange(listOf("defaultModel", "model"), JsonPrimitive("m")))) }
+        peer.offerModels = false
+        fails(EngineIssue.UnavailableModel) { api.save(data, ns, changes) }
+        assertTrue(peer.mutations.isEmpty())
+        peer.offerModels = true
+        val saved = api.save(data, ns, changes)
+        val updated = saved.sections.getValue(ns)
+        assertEquals(target, updated["defaultModel"]?.user)
+        assertFalse(updated.enabled("enabled"))
+        assertTrue(updated.routes().isEmpty())
+        assertEquals(Json.parseToJsonElement("""[{"op":"set","path":["defaultModel"],"value":$target}]"""),
+            peer.mutations.single()["ops"])
+        peer.restricted = setOf("models/catalog")
+        val cleared = api.save(saved, ns, listOf(EngineChange("defaultModel", null)))
+        assertNull(cleared.sections.getValue(ns)["defaultModel"]?.value)
+        assertEquals(Json.parseToJsonElement("""[{"op":"unset","path":["defaultModel"]}]"""),
+            peer.mutations.last()["ops"])
+    }
+
+    @Test fun subagentDefaultRequiresExplicitPersistenceAndRejectsStaleOrProtectedFields(): Unit = runBlocking {
+        val ns = SUBAGENT_MODELS
+        val route = EngineRoute("p", "m")
+        val edits = listOf(EngineChange("defaultModel", route.json()))
+        subagentDefaults(base = route)
+        val before = api.load()
+        peer.ignoreWrite = true
+        fails(EngineIssue.Unconfirmed) { api.save(before, ns, edits) }
+        peer.ignoreWrite = false
+        peer.change(ns, "defaultModel", EngineRoute("other", "m").json())
+        fails(EngineIssue.Conflict) { api.save(before, ns, edits) }
+        val switched = api.save(api.load(), ns, edits)
+        assertEquals(route.json(), switched.sections.getValue(ns)["defaultModel"]?.user)
+        val restored = api.save(switched, ns, listOf(EngineChange("defaultModel", null)))
+        assertEquals(route.json(), restored.sections.getValue(ns)["defaultModel"]?.value)
+        assertNull(restored.sections.getValue(ns)["defaultModel"]?.user)
+        subagentDefaults(modelMeta = """{"disabled":true}""")
+        fails(EngineIssue.ReadOnly) { api.save(api.load(), ns, edits) }
+        subagentDefaults(modelMeta = """{"role":"secret"}""")
+        assertNull(api.load().sections.getValue(ns)["defaultModel"])
+        subagentDefaults(secrets = """[{"path":["defaultModel","provider"],"set":true}]""")
+        fails(EngineIssue.Conflict) { api.save(api.load(), ns, edits) }
+        assertEquals(3, peer.mutations.size)
+    }
+
     @Test fun credentialsAreWriteOnlyAndTargetsAreRecheckedBeforeSaving(): Unit = runBlocking {
         val ns = MESSAGES_SEARCH
         val field = listOf("apiKey")

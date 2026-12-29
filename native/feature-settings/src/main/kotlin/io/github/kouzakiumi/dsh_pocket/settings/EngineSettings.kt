@@ -189,7 +189,9 @@ fun EngineSettings(
         val page = state.page
         val models = data?.sections?.get(SUBAGENT_MODELS)
         val showModels = page == "subagent" && (models?.enabled("enabled") == true || state.pendingModels)
-        LaunchedEffect(showModels) { if (showModels) state.loadModels() }
+        val needsCatalog = showModels || page == "subagent" && data != null && models != null &&
+            models[SUBAGENT_DEFAULT_MODEL]?.let { state.api.writable(data, models, it) } == true
+        LaunchedEffect(needsCatalog) { if (needsCatalog) state.loadModels() }
         val back = { state.back(onBack) }
         BackHandler(onBack = back)
         DshSettingsScaffold(
@@ -199,7 +201,7 @@ fun EngineSettings(
             actions = {
                 TextButton({
                     state.load()
-                    if (showModels) state.loadModels()
+                    if (needsCatalog) state.loadModels()
                 }, Modifier.testTag("engine.refresh"), enabled = !state.busy) { Text(strings.pluginsRefresh) }
             },
             bottomBar = {
@@ -215,7 +217,7 @@ fun EngineSettings(
                 } else {
                     engineForm(strings, data, page, state, onProviders)
                     if (models != null && page == "subagent") {
-                        modelSettings(strings, data, models, state, showModels, onProviders)
+                        modelSettings(strings, data, models, state, showModels, needsCatalog, onProviders)
                     }
                 }
             }
@@ -466,7 +468,8 @@ private fun EngineRow(
 }
 
 private fun LazyListScope.modelSettings(
-    s: L10n, data: EngineSnapshot, section: EngineSection, state: EngineScreen, on: Boolean, providers: () -> Unit,
+    s: L10n, data: EngineSnapshot, section: EngineSection, state: EngineScreen,
+    on: Boolean, needsCatalog: Boolean, providers: () -> Unit,
 ) {
     val routes = runCatching { section.routes() }.getOrNull()
     val enabled = routes != null && listOf("enabled", "allowedModels").all { key ->
@@ -482,6 +485,9 @@ private fun LazyListScope.modelSettings(
                 else -> null
             },
         ) {
+            section[SUBAGENT_DEFAULT_MODEL]?.let { field ->
+                SubagentDefaultModel(s, data, section, field, state)
+            }
             DshSettingsSwitchRow(
                 s.engineSubagentAllowModelChoice, on, modifier = Modifier.testTag("engine.models.toggle"),
                 enabled = enabled,
@@ -493,17 +499,19 @@ private fun LazyListScope.modelSettings(
             )
         }
     }
-    if (!on || routes == null) return
+    if (!needsCatalog) return
     val offered = state.catalog?.models.orEmpty().map { EngineRoute(it.provider, it.id) }.toSet()
     if (state.loadingModels) item("catalog-progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-    if (state.modelError) item("catalog-retry") {
+    val retry = state.modelError || state.catalog?.failures?.isNotEmpty() == true
+    if (!state.loadingModels && retry) item("catalog-retry") {
         DshSettingsSection {
             DshSettingsRow(s.engineSubagentReadModelsFailed, value = s.commonRetry, onClick = state::loadModels)
         }
     }
-    if (!state.loadingModels && offered.isEmpty()) item("catalog-empty") {
+    if (!state.loadingModels && !retry && offered.isEmpty()) item("catalog-empty") {
         DshSettingsSection { DshSettingsRow(s.engineSubagentConnectModel, subtitle = s.engineSubagentNoModels, onClick = providers) }
     }
+    if (!on || routes == null) return
     for ((index, group) in state.catalog?.groups.orEmpty().withIndex()) {
         if (group.models.isEmpty()) continue
         item("provider:$index") {

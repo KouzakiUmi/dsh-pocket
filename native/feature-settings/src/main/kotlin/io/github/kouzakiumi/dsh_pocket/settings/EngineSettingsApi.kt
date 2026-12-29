@@ -149,7 +149,20 @@ internal class EngineSettingsApi(
             invalidEngine()
         }
         val before = snapshot.sections[ns] ?: engineFailure(EngineIssue.Conflict)
-        if (ns == SUBAGENT_MODELS) checkModels(before, edits)
+        val defaultRoute = ns == SUBAGENT_MODELS && edits.any { it.path.firstOrNull() == SUBAGENT_DEFAULT_MODEL }
+        if (defaultRoute) {
+            val edit = edits.singleOrNull()?.takeIf { it.path.size == 1 } ?: invalidEngine()
+            val field = before[SUBAGENT_DEFAULT_MODEL] ?: engineFailure(EngineIssue.Conflict)
+            if (before.locked) engineFailure(EngineIssue.Locked)
+            if (secret || !writable(snapshot, before, field)) engineFailure(EngineIssue.ReadOnly)
+            // The Host samples its default independently of permission to choose an explicit model.
+            edit.value?.let { value ->
+                val route = value.subagentRoute() ?: invalidEngine()
+                if (models().models.none { it.provider == route.provider && it.id == route.model }) {
+                    engineFailure(EngineIssue.UnavailableModel)
+                }
+            }
+        } else if (ns == SUBAGENT_MODELS) checkModels(before, edits)
         repeat(2) { attempt ->
             val fresh = describe()
             if (mediaOnly && (!snapshot.sameMediaTargets(fresh) || snapshot.credentials != fresh.credentials)) {
@@ -157,13 +170,14 @@ internal class EngineSettingsApi(
             }
             val fields = edits.map { target(snapshot, fresh, ns, it, secret) }
             val section = fresh.sections.getValue(ns)
-            if (scoped != null && section.revision != before.revision) engineFailure(EngineIssue.Conflict)
+            if ((scoped != null || defaultRoute) && section.revision != before.revision) engineFailure(EngineIssue.Conflict)
             if (ns == SUBAGENT_MODELS && before.fields.any { old ->
                     section.find(old.path)?.matches(old) != true
                 }) engineFailure(EngineIssue.Conflict)
             val operations = edits.mapIndexedNotNull { index, edit ->
                 val field = fields[index]
                 when {
+                    defaultRoute && sameEngineValue(edit.value, field.user) -> null
                     secret || ns == "web" || ns == SUBAGENT_MODELS || scoped != null && ns.startsWith("auxiliary-model") ||
                         mediaOnly && field.spec.kind == EngineKind.Json -> edit
                     edit.value == null || sameEngineValue(edit.value, field.inherited) ->
@@ -193,7 +207,8 @@ internal class EngineSettingsApi(
                 }
             } catch (error: DshRemoteException) {
                 when {
-                    error.code == "settings/conflict" && scoped == null && !secret && !mediaOnly && attempt == 0 -> return@repeat
+                    error.code == "settings/conflict" && scoped == null && !defaultRoute && !secret && !mediaOnly &&
+                        attempt == 0 -> return@repeat
                     error.code == "settings/conflict" -> engineFailure(EngineIssue.Conflict)
                     error.message.contains("overridden by a home patch", true) -> engineFailure(EngineIssue.Locked)
                     else -> engineFailure(EngineIssue.Rejected)
@@ -249,6 +264,9 @@ internal class EngineSettingsApi(
             val applied = when {
                 secret -> field.secret && field.credential == ref &&
                     (ref == null || ref in fresh.credentials) && fresh.configured(field) == (change.value != null)
+                previous.ns == SUBAGENT_MODELS && field.name == SUBAGENT_DEFAULT_MODEL ->
+                    !field.unbound && sameEngineValue(field.user, change.value) &&
+                        sameEngineValue(field.current, change.value ?: field.inherited)
                 change.value != null -> sameEngineValue(field.value, change.value)
                 else -> !field.modified && (field.inherited == null || sameEngineValue(field.value, field.inherited))
             }

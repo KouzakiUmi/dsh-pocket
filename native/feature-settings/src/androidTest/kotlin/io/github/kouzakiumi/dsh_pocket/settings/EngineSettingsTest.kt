@@ -131,6 +131,7 @@ class EngineSettingsTest {
     @Test fun subagentConsentAndFirstSelectionAreOneMutationAndTheLastModelStays() {
         show("subagent")
         tap("engine.models.toggle")
+        rule.onNodeWithTag("engine.models.default").assertDoesNotExist()
         rule.onNodeWithText(s.engineSubagentPickFirstModel).assertExists()
         assertTrue(first.writes.isEmpty())
         tap("engine.route.p.m")
@@ -140,6 +141,38 @@ class EngineSettingsTest {
         visible("engine.error")
         rule.onNodeWithText(s.engineSubagentKeepOneModel).assertExists()
         assertEquals(1, first.writes.size)
+    }
+
+    @Test fun subagentDefaultPickerWorksWithChoiceOffAndDoesNotFollowAHandoffToAnotherHost() {
+        first.hasDefault = true
+        show("subagent")
+        val field = "engine.models.default"
+        val follow = "engine-route-policy-0"
+        val model = "engine-route-p-m"
+        tap(field)
+        visible(follow)
+        rule.onNodeWithTag(follow).assertIsSelected()
+        rule.onNodeWithTag("engine-route-list").performScrollToNode(hasTestTag(model))
+        rule.onNodeWithTag(model).performClick()
+        visible("engine.saved")
+        assertEquals(EngineRoute("p", "m").json(), first.defaultRoute)
+        rule.onNodeWithTag("engine.models.toggle").assertIsOff()
+        tap(field)
+        visible(follow)
+        rule.onNodeWithTag(follow).assertIsNotSelected().performClick()
+        rule.waitUntil(5_000) { first.writes.size == 2 && first.defaultRoute == null }
+        visible("engine.saved")
+        rule.onNodeWithTag(field).assertTextContains(s.auxiliaryPrimary)
+        assertEquals("unset", first.writes.last().getValue("ops").jsonArray.single().jsonObject.engineText("op"))
+        tap(field)
+        visible(follow)
+        val next = EngineHost()
+        rule.runOnIdle { host.value = next }
+        visible("engine.models.toggle")
+        rule.onNodeWithTag(follow).assertDoesNotExist()
+        rule.onNodeWithTag(field).assertDoesNotExist()
+        assertTrue(next.writes.isEmpty())
+        assertEquals(2, first.writes.size)
     }
 
     @Test fun updatingWebProvidersTogetherAndRedirectingASharedLocalKey() {
@@ -290,6 +323,8 @@ private class EngineHost : DshCarrier {
     @Volatile var reject = false
     @Volatile var limit = 2
     private var allow = false
+    var hasDefault = false
+    @Volatile var defaultRoute: JsonElement? = null
     private var useApi = false
 
     private fun row(ns: String, dict: String, value: String, base: String = value): JsonObject =
@@ -314,9 +349,15 @@ private class EngineHost : DshCarrier {
                 """{"apiKeyEnv":"DEEPSEEK_API_KEY","apiKey":"untrusted detail"}""",
             ))
             val initial = """{"enabled":false,"allowedModels":[]}"""
-            add(row(SUBAGENT_MODELS, """{"enabled":{"type":"boolean"},"allowedModels":{"type":"array",
-                "inner":{"type":"object","dict":{"provider":{"type":"string"},"model":{"type":"string"}}}}}""",
-                if (allow) """{"enabled":true,"allowedModels":[{"provider":"p","model":"m"}]}""" else initial, initial))
+            val route = """{"type":"object","dict":{"provider":{"type":"string"},"model":{"type":"string"}}}"""
+            val extra = if (hasDefault) ""","defaultModel":$route""" else ""
+            val current = buildJsonObject {
+                put("enabled", allow)
+                putJsonArray("allowedModels") { if (allow) add(EngineRoute("p", "m").json()) }
+                defaultRoute?.let { put("defaultModel", it) }
+            }
+            add(row(SUBAGENT_MODELS, """{"enabled":{"type":"boolean"},
+                "allowedModels":{"type":"array","inner":$route}$extra}""", current.toString(), initial))
         }
     }
 
@@ -338,7 +379,12 @@ private class EngineHost : DshCarrier {
                 when (args.engineText("ns")) {
                     "agent-loop" -> limit = args.getValue("ops").jsonArray.single().jsonObject["value"]?.jsonPrimitive?.int ?: 2
                     "web" -> useApi = true
-                    SUBAGENT_MODELS -> allow = true
+                    SUBAGENT_MODELS -> {
+                        val op = args.getValue("ops").jsonArray.singleOrNull()?.jsonObject
+                        if (op != null && op["path"] == JsonArray(listOf(JsonPrimitive("defaultModel")))) {
+                            defaultRoute = op["value"]
+                        } else allow = true
+                    }
                     else -> error("Unexpected mutation")
                 }
                 JsonNull

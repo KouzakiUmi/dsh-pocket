@@ -158,6 +158,21 @@ internal fun readEngineSections(
                 val item = path + name
                 val folded = collapsed || spec.collapsed
                 val slot = slots[item]
+                if (ns == SUBAGENT_MODELS && path.isEmpty() && name == SUBAGENT_DEFAULT_MODEL) {
+                    // The Host accepts a complete route or an unset. Never expose its children as text fields.
+                    if (spec.kind != EngineKind.Group || spec.role != null || spec.required ||
+                        spec.members.keys != setOf("provider", "model") ||
+                        spec.members.values.any { it.kind != EngineKind.Text || it.role != null } ||
+                        slots.keys.any { it.first() == name }) continue
+                    val current = value[name]
+                    val inherited = base?.get(name)
+                    val saved = user?.get(name)
+                    if (listOfNotNull(current, inherited, saved).any { it.subagentRoute() == null }) continue
+                    fields.add(EngineField(item, spec, current, inherited, saved,
+                        unbound = base == null || user == null || current != (saved ?: inherited),
+                        group = heading, collapsed = folded))
+                    continue
+                }
                 if (spec.kind == EngineKind.Group && slot == null) {
                     collect(spec, item, spec.title ?: item.joinToString(" · "), collapsed || spec.collapsed)
                     continue
