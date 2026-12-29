@@ -45,7 +45,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -568,8 +567,9 @@ private fun ToolMessage(
                     if (!detail.isNullOrBlank()) {
                         Text("·", color = muted, style = MaterialTheme.typography.bodySmall)
                         Text(detail, Modifier.weight(1f), color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = if (output.code && !output.blocked) MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodySmall)
+                            style = if (output.code && !output.blocked)
+                                DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall)
+                            else MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (trail != null) Text(trail, Modifier.widthIn(max = 110.dp), maxLines = 1,
@@ -618,7 +618,7 @@ private fun ToolMessage(
                     BoundedMessage(arguments, labels) {
                         Text(
                             text = arguments,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -680,7 +680,7 @@ private fun ToolMessage(
                         Text(name, style = MaterialTheme.typography.labelMedium)
                         BoundedMessage(raw, labels) {
                             SelectionContainer {
-                                Text(raw, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                                Text(raw, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                             }
                         }
                     }

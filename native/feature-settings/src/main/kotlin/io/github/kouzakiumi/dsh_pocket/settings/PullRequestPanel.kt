@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -269,7 +268,8 @@ internal fun PullSignIn(
                 Surface(onClick = ::copy, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer) {
                     Text(code.code, Modifier.padding(vertical = 20.dp), textAlign = TextAlign.Center,
-                        fontFamily = FontFamily.Monospace, fontSize = 28.sp, letterSpacing = 4.sp)
+                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyLarge, applyScale = false),
+                        fontSize = 28.sp, lineHeight = 36.sp, letterSpacing = 4.sp)
                 }
                 Text(s.githubSignInSteps, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 Button(modifier = Modifier.fillMaxWidth(), onClick = {

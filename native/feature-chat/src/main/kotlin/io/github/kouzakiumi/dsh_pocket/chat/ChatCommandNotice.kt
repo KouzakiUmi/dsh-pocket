@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,7 +148,8 @@ internal fun ChatCommandRow(notice: SessionCommandNotice, s: L10n) {
         TimelineGlyph(commandGlyph(notice.name), colors.onSurfaceVariant, colors.surfaceContainerHigh)
         Column(Modifier.weight(1f)) {
             Box(Modifier.heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
-                Text(notice.line, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp,
+                Text(notice.line, style = DshThemeTokens.style.codeTextStyle(
+                    MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp)),
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (result != null) SelectionContainer {

@@ -42,7 +42,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -1085,7 +1084,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleEditorItems(
                                 },
                                 label = { Text(strings.featuresCronExpression) },
                                 supportingText = { Text(strings.featuresCronFieldGuide) },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                textStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium),
                                 singleLine = true,
                                 enabled = !state.busy,
                                 modifier = Modifier

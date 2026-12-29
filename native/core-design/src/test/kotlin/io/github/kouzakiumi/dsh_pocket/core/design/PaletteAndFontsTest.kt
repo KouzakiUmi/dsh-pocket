@@ -2,6 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.core.design
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +45,23 @@ class PaletteAndFontsTest {
             useReadingFontForReply = true,
         ),
     )
+
+    @Test
+    fun codeAndHeadingScaleAdjustAbsoluteLineHeightsOnceAndKeepRelativeMetrics() {
+        val style = DshThemeStyle.build(fontTestPack(), false, FontConfig(monoFont = MonoFontChoice.system))
+        val base = TextStyle(fontSize = 16.sp, lineHeight = 24.sp)
+        val heading = style.headingTextStyle(base)
+        assertEquals(20.sp, heading.fontSize)
+        assertEquals(30.sp, heading.lineHeight)
+        val code = style.codeTextStyle(base)
+        assertEquals(FontFamily.Monospace, code.fontFamily)
+        assertEquals(19.2f, code.fontSize.value, 0.001f)
+        assertEquals(28.8f, code.lineHeight.value, 0.001f)
+        assertEquals(FontResolver.MONO_DISABLE_LIGATURES, code.fontFeatureSettings)
+        assertEquals(base.lineHeight, style.codeTextStyle(base, applyScale = false).lineHeight)
+        assertEquals(1.5.em, style.headingTextStyle(base.copy(lineHeight = 1.5.em)).lineHeight)
+        assertEquals(TextUnit.Unspecified, style.codeTextStyle(TextStyle.Default).lineHeight)
+    }
 
     @Test
     fun drawerAndDetailTabsUseReadablePairsAcrossThemeAndWallpaperChanges() {

@@ -8,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -300,7 +299,7 @@ private fun LazyListScope.presetText(text: String) {
     // Keep the largest Host documents out of a single unbounded Text layout.
     for (part in text.chunked(4096)) item {
         SelectionContainer {
-            Text(part, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+            Text(part, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         }
     }

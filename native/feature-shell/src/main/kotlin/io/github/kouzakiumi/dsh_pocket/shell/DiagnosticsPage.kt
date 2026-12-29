@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -139,7 +138,7 @@ internal fun DiagnosticsPage(
                     DshSettingsRow(strings.pluginsRuntime, onClick = { showDetails = !showDetails })
                     if (showDetails) SelectionContainer {
                         Text(remember(snapshot) { JSONObject(snapshot.info).toString(2) },
-                            Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Modifier.padding(16.dp), style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                     }
                     DshSettingsRow(strings.phoneDiagnosticsExport, enabled = !working,
                         onClick = { runCatching { save.launch("dsh-diagnostics.zip") }
@@ -218,7 +217,7 @@ internal fun DiagnosticsPage(
         items(lines) { line ->
             SelectionContainer {
                 Text(line, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
             }
         }
     }

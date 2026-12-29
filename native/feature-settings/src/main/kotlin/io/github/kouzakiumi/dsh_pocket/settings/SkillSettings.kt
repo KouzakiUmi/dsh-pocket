@@ -37,7 +37,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -532,9 +531,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
                             ) {
                                 Text(
                                     text = "/${skill.name}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium,
+                                    style = DshThemeTokens.style.codeTextStyle(
+                                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -601,7 +599,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
                 ) {
                     Text(
                         text = "/${skill.name}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.titleMedium),
                     )
                     if (!skill.modelInvocable) {
                         Text(
@@ -628,7 +626,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
                     SelectionContainer {
                         Text(
                             text = skill.path,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
                             color = DshThemeTokens.colors.textTertiary,
                         )
                     }

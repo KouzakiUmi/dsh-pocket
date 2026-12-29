@@ -20,7 +20,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -181,7 +180,7 @@ private fun SshExample(s: L10n) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(Modifier.fillMaxWidth()) {
             SelectionContainer(Modifier.padding(12.dp).weight(1f)) {
-                Text(example, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                Text(example, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
             }
             IconButton(onClick = {
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("", example))

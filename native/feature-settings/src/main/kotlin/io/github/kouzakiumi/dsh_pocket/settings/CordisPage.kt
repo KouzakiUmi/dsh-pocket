@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
@@ -270,7 +269,7 @@ private fun CordisSheet(
                     }
                 }
                 if (details && error.message != null) SelectionContainer(inset) {
-                    Text(error.message, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text(error.message, style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                 }
             }
             DshSheetGroup {

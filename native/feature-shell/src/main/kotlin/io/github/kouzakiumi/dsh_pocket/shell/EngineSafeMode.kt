@@ -12,10 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.text.DateFormat
 import java.util.Date
@@ -156,8 +156,8 @@ private fun FailureLog(host: EngineRepairHost, report: EngineReport, s: L10n, di
                 if (body == null && !error) LinearProgressIndicator()
                 if (body != null) SelectionContainer {
                     Text(body.ifEmpty { s.phoneSafeFailureLogEmpty },
-                        Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall)
+                        Modifier.verticalScroll(rememberScrollState()),
+                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
                 }
             }
         },

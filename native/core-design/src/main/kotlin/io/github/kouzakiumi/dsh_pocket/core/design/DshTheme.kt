@@ -250,9 +250,11 @@ data class DshThemeStyle(
             packFolderPath = pack?.folderPath,
         )
         val baseSp = if (base.fontSize.value.isFinite() && base.fontSize.value > 0f) base.fontSize.value else 28f
+        val scale = role.sizeMultiplier.toFloat()
         return base.copy(
             fontFamily = family,
-            fontSize = (baseSp * role.sizeMultiplier.toFloat()).sp,
+            fontSize = (baseSp * scale).sp,
+            lineHeight = if (base.lineHeight.isSp) base.lineHeight * scale else base.lineHeight,
             fontWeight = role.fontWeight?.let { FontWeight(it) } ?: base.fontWeight,
             letterSpacing = role.letterSpacingSp?.toFloat()?.sp ?: base.letterSpacing,
         )
@@ -268,9 +270,11 @@ data class DshThemeStyle(
             packFolderPath = pack?.folderPath,
         )
         val baseSp = if (base.fontSize.value.isFinite() && base.fontSize.value > 0f) base.fontSize.value else 13f
+        val scale = role.sizeMultiplier.toFloat()
         return base.copy(
             fontFamily = family,
-            fontSize = (baseSp * role.sizeMultiplier.toFloat()).sp,
+            fontSize = (baseSp * scale).sp,
+            lineHeight = if (base.lineHeight.isSp) base.lineHeight * scale else base.lineHeight,
             fontFeatureSettings = FontResolver.MONO_DISABLE_LIGATURES,
         )
     }

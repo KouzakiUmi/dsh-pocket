@@ -1,11 +1,17 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.view.descendants
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -29,6 +35,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.swipeLeft
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeAssistantStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeColorOverrides
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeComponentSpec
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePaletteSpec
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeTypographySpec
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,6 +76,46 @@ class ChatMarkdownTest {
         rule.onNodeWithText("val value48 =", substring = true).assertExists()
         rule.runOnIdle { source.value += "\n~~~" }
         rule.onNodeWithText("val value48 =", substring = true).assertExists()
+    }
+
+    @Test fun replyInkFollowsThemeSwitchWithoutLeakingIntoOtherMarkdown() {
+        val dark = mutableStateOf(false)
+        val lightInk = 0xFF422066.toInt()
+        val darkInk = 0xFFCDEFA1.toInt()
+        val pack = ThemePack(
+            id = "reply-ink", name = "Reply ink",
+            palette = ThemePaletteSpec(
+                light = ThemeColorOverrides(onAssistantBubble = lightInk, onSurface = 0xFF101010.toInt()),
+                dark = ThemeColorOverrides(onAssistantBubble = darkInk, onSurface = 0xFFEFEFEF.toInt()),
+            ),
+            typography = ThemeTypographySpec(headingScale = 1.35),
+            components = ThemeComponentSpec(assistantStyle = ThemeAssistantStyle.card),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = dark.value, themePack = pack) {
+                Column {
+                    AssistantSurface(Modifier) {
+                        Column {
+                            ChatMarkdown("# Heading\n\nReply", selectable = false)
+                            Text("Plain slice")
+                        }
+                    }
+                    ChatMarkdown("File", selectable = false)
+                }
+            }
+        }
+        fun style(text: String) = mutableListOf<TextLayoutResult>().also { layouts ->
+            rule.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        }.single().layoutInput.style
+        assertEquals(Color(lightInk), style("Reply").color)
+        assertEquals(Color(lightInk), style("Plain slice").color)
+        assertEquals(Color(0xFF101010), style("File").color)
+        val heading = style("Heading")
+        assertTrue(heading.lineHeight.value > heading.fontSize.value)
+        rule.runOnIdle { dark.value = true }
+        assertEquals(Color(darkInk), style("Reply").color)
+        assertEquals(Color(darkInk), style("Plain slice").color)
+        assertEquals(Color(0xFFEFEFEF), style("File").color)
     }
 
     @Test fun themedHeadingsBulletsAndCodeBlocksRenderAcrossBuiltInPacks() {
