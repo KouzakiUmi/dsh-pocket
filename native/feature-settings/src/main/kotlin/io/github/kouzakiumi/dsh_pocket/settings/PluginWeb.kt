@@ -27,8 +27,13 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.io.File
 import java.net.Proxy
+import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -176,7 +181,6 @@ class PluginWebHost(
     /** Scoped to this login and cleared when the details tab leaves composition. */
     internal var visiblePanes: VisibleConversationPlugins? = null
     internal var selectedPane: String? = null
-    internal val probedBoots = mutableSetOf<String>()
     private val channels = mutableMapOf<Pair<Boolean, String>, PluginStream>()
 
     internal fun stream(local: Boolean, locale: String) = channels.getOrPut(local to locale) {
@@ -193,11 +197,24 @@ class PluginWebHost(
 
     internal fun sameHost(url: String): Boolean = url.startsWith(root)
 
+    /** Retry only catalogue and browser bootstrap GETs. Every attempt creates a new
+     * reader and must pass both local guard checks again before using the results. */
+    private suspend fun <T> startupRead(
+        local: Boolean, current: () -> Boolean, browserCookie: String? = null, read: (Reader) -> T,
+    ): T = readWhenReady(current) {
+        try {
+            read(Reader(local, current, browserCookie, starting = true))
+        } catch (error: SocketException) {
+            throw DshTransportException("Plugin host unavailable", error)
+        }
+    }
+
     /** Bridge reads keep the native login. Browser reads share the local guard
      * but use the browser's own authority and cookie on SSH forwards.
      * Callers outside PluginWebHost cannot supply a URL or obtain the authenticated client. */
     private inner class Reader(
         local: Boolean, private val current: () -> Boolean, private val browserCookie: String? = null,
+        private val starting: Boolean = false,
     ) {
         private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
             .callTimeout(10, TimeUnit.SECONDS).build()
@@ -213,8 +230,14 @@ class PluginWebHost(
                 if (signed) header("Cookie", browserCookie ?: cookie)
             }
 
-        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) =
-            http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
+        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()): okhttp3.Response {
+            val response = http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
+            if (starting && response.code in 502..504) {
+                response.close()
+                throw DshHttpException(response.code, "Plugin host unavailable")
+            }
+            return response
+        }
 
         fun connect(listener: WebSocketListener): okhttp3.WebSocket {
             val request = request("dsh-go/v1/stream", true).build()
@@ -339,7 +362,12 @@ class PluginWebHost(
             inventory = if (local) {
                 // A bridge self-report alone does not prove other apps on this phone are fenced out.
                 val path = "dsh-go/v1/inventory"
-                read(path, false).use { check(it.code == 401 || it.code == 403) }
+                read(path, false).use {
+                    // A missing route during startup proves nothing. Never send a cookie
+                    // until this exact request has actually been denied.
+                    if (starting && it.code == 404) throw DshRemoteException("gateway/not-ready", "Plugin route unavailable")
+                    check(it.code == 401 || it.code == 403)
+                }
                 checkNotNull(document(path)).also { check(it["routeGuard"] == JsonPrimitive(true)) }
             } else null
         }
@@ -366,19 +394,20 @@ class PluginWebHost(
         extensions: Boolean = false, backend: String? = null, current: () -> Boolean,
     ): ConversationPlugins = withContext(Dispatchers.IO) {
         require(validPluginSession(null, backend))
-        val reader = Reader(local, current)
-        val inventory = if (!backend.isNullOrEmpty() && backend != "dsh") null
-            else reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
-        val query = panelQuery(locale, version = version).toMutableMap()
-        if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin", TURN_NOTE)).joinToString(",")
-        val path = "dsh-go/v1/contributions"
-        val initial = reader.document(path, query, optional = true)
-        val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet(), backend = backend)
-        val native = if (features.isEmpty()) initial else {
-            query["features"] = features.sorted().joinToString(",")
-            reader.document(path, query)
+        startupRead(local, current) { reader ->
+            val inventory = if (!backend.isNullOrEmpty() && backend != "dsh") null
+                else reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+            val query = panelQuery(locale, version = version).toMutableMap()
+            if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin", TURN_NOTE)).joinToString(",")
+            val path = "dsh-go/v1/contributions"
+            val initial = reader.document(path, query, optional = true)
+            val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet(), backend = backend)
+            val native = if (features.isEmpty()) initial else {
+                query["features"] = features.sorted().joinToString(",")
+                reader.document(path, query)
+            }
+            conversationPluginsFrom(bundles, inventory, native, locale, "files" in features, features - "files", backend)
         }
-        conversationPluginsFrom(bundles, inventory, native, locale, "files" in features, features - "files", backend)
     }
 
     internal suspend fun conversationView(
@@ -426,8 +455,9 @@ class PluginWebHost(
     }
 
     internal suspend fun pluginInventory(local: Boolean, current: () -> Boolean): JsonObject? = withContext(Dispatchers.IO) {
-        val reader = Reader(local, current)
-        reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+        startupRead(local, current) { reader ->
+            reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+        }
     }
 
     internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean, island: PluginIsland? = null): PluginPage =
@@ -443,15 +473,16 @@ class PluginWebHost(
         check(current() && local == (remotePort == null))
         val browserCookie = if (local) cookie else checkNotNull(webLogin).invoke()
         check(current())
-        val reader = Reader(local, current, browserCookie)
-        if (island != null) {
-            check(island.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
+        val assets by lazy(resources)
+        startupRead(local, current, browserCookie) { reader ->
+            if (island != null) {
+                check(island.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
+            }
+            val (opener, islandAssets) = assets
+            val html = reader.html()
+            val module = webBootModule(html.decodeToString(), reader::module)
+            PluginPage(html, opener, browserCookie, islandAssets, module)
         }
-        val (opener, assets) = resources()
-        val html = reader.html()
-        val module = webBootModule(html.decodeToString(), reader::module)
-        check(current())
-        PluginPage(html, opener, browserCookie, assets, module)
     }
 
     @SuppressLint("SetJavaScriptEnabled")

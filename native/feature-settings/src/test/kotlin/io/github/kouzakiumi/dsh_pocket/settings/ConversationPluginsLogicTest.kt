@@ -337,6 +337,9 @@ class ConversationPluginsLogicTest {
                 val result = host.conversationPlugins(true, "en", bundles) { true }
                 assertEquals(if ("\"bootRev\":\"now\"" in table) null else "now", result.probeBoot)
                 val catalog = PluginHostCatalog(bundles, result)
+                assertFalse(catalog.afterProbe(null).failed)
+                assertFalse(catalog.afterProbe("older").failed)
+                assertEquals(result.probeBoot != null, catalog.afterProbe("now").failed)
                 val row = catalog.rows(true, PluginSeats(), strings, web = false).single()
                 assertEquals("global", row.panel?.id)
                 assertFalse(checkNotNull(row.panel).sessionScoped)
@@ -345,6 +348,32 @@ class ConversationPluginsLogicTest {
                 assertEquals("/dsh-go/v1/inventory", server.request().path)
                 assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath)
             }
+            assertEquals(9, server.requestCount)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun aColdLocalCatalogueRechecksTheGuardAndNeverRetriesSignedRefusals(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=fixture"
+            val web = PluginWebHost(server.port, cookie)
+            fun reply(status: Int, body: String = "") {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            }
+            reply(404) // Local route not registered. No signed request may follow this response.
+            reply(401)
+            reply(200, inventory)
+            reply(503)
+            reply(403)
+            reply(200, inventory)
+            reply(200, contributions)
+            assertEquals(4, web.conversationPlugins(true, "en", bundles) { true }.choices)
+            assertEquals(listOf(null, null, cookie, cookie, null, cookie, cookie),
+                List(7) { server.request().getHeader("Cookie") })
+            reply(401)
+            reply(403)
+            assertTrue(runCatching { web.pluginInventory(true) { true } }.isFailure)
             assertEquals(9, server.requestCount)
         }
     }

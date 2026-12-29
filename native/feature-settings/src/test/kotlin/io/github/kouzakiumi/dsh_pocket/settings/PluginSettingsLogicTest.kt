@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -380,16 +381,19 @@ class PluginSettingsLogicTest {
         val config = PluginConfigEntrySummary(entry.entryId, configurable = true)
         val gateway = FakeGateway(bundles = listOf(bundle), configSummaries = listOf(config))
         var fail = true
+        var attempts = 0
         val partial = object : PluginSettingsGateway by gateway {
             override suspend fun listPlugins(): List<PluginEntry> {
+                attempts++
                 if (fail) throw DshTransportException("timeout")
                 return listOf(entry)
             }
         }
         val controller = PluginSettingsController(partial, this)
         controller.load()
-        yield()
-        with(controller.state.value) {
+        with(controller.state.first { !it.loading }) {
+            assertEquals(3, attempts)
+            assertEquals(1, gateway.listBundleCalls)
             assertTrue(entriesFailed)
             assertNull(error)
             assertEquals(listOf(bundle), bundles)

@@ -302,6 +302,11 @@ class PluginSettingsTest {
         assertEquals(null, directory.read(scope, web, false, revision + 1))
         directory.publish(scope, web, false, revision - 1, PluginHostCatalog(installed = 0))
         assertEquals(shown, directory.read(scope, web, false, revision))
+        val pending = shown.copy(plugins = ConversationPlugins(probeBoot = "pending"))
+        directory.publish(scope, web, false, revision, pending)
+        assertEquals(null, directory.read(scope, web, false, revision))
+        directory.publish(scope, web, false, revision, shown)
+        assertEquals(shown, directory.read(scope, web, false, revision))
         directory.publish(scope, web, false, revision, PluginHostCatalog(failed = true))
         assertEquals(null, directory.read(scope, web, false, revision))
     }
