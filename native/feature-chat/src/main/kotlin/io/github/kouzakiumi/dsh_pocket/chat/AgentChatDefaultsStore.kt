@@ -75,18 +75,24 @@ fun agentKnownModes(backend: String, s: L10n): List<AgentOption> = when (backend
     else -> emptyList()
 }
 
-private val AGY_PLANNER_FAMILIES = listOf("gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "claude-opus")
-private val AGY_EXECUTOR_FAMILIES = listOf("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet")
+private val AGY_PLANNER_FAMILIES = Regex("""^(?:gemini-(?:4-)?(?:neon|carbon|argon)|claude-opus)(?:-|$)""", RegexOption.IGNORE_CASE)
+private val AGY_EXECUTOR_FAMILIES = Regex("""^(?:gemini-(?:4-)?(?:helium|hydrogen|neon)|claude-sonnet)(?:-|$)""", RegexOption.IGNORE_CASE)
 
 /**
  * Expands `agy models` families into concrete variant IDs (`<id>-<effort>`) eligible
  * for Orchestrator `planner` or `executor` in `~/.gemini/antigravity-cli/settings.json`.
  */
 fun agyOrchestratorChoices(catalog: AgyModelCatalog?, role: String, currentValue: String = ""): List<AgentOption> {
-    val nonMeta = catalog?.models.orEmpty().filterNot { it.id.contains("orchestrator", ignoreCase = true) }
-    val families = if (role == "planner") AGY_PLANNER_FAMILIES else AGY_EXECUTOR_FAMILIES
-    val matched = nonMeta.filter { entry -> families.any { entry.id.startsWith(it) } }
-    val source = matched.ifEmpty { nonMeta }
+    val families = when (role) {
+        "planner" -> AGY_PLANNER_FAMILIES
+        "executor" -> AGY_EXECUTOR_FAMILIES
+        else -> return emptyList()
+    }
+    // A catalog without any eligible models for this role is not permission to
+    // use every model. In particular, an executor cannot become the planner.
+    val source = catalog?.models.orEmpty().filter {
+        !it.id.contains("orchestrator", ignoreCase = true) && families.containsMatchIn(it.id)
+    }
     val options = mutableListOf<AgentOption>()
     val seen = mutableSetOf<String>()
     for (entry in source) {
@@ -101,7 +107,7 @@ fun agyOrchestratorChoices(catalog: AgyModelCatalog?, role: String, currentValue
         }
     }
     val trimmed = currentValue.trim()
-    if (trimmed.isNotEmpty() && seen.add(trimmed)) {
+    if (trimmed.isNotEmpty() && options.none { it.id.equals(trimmed, true) || it.label.equals(trimmed, true) }) {
         options.add(0, AgentOption(trimmed, trimmed))
     }
     return options

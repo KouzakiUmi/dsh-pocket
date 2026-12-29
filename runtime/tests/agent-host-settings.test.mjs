@@ -338,6 +338,27 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.deepEqual(f.hosts[0].codexLaunch, { project_doc_max_bytes: 68960 });
   });
 
+  test(`${name}: AGY role labels survive updates and newer settings formats stay untouched`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'agy-role-test-'));
+    const file = join(root, 'settings.json');
+    const hub = new AgentHub({ dataRoot: join(root, 'data'), agySettingsFile: file });
+    t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+    const call = msg => runAgentCommand(createAgentCommands(hub), { op: 'agy-settings', ...msg });
+    const planner = 'Gemini Neon (High)', executor = 'Claude Sonnet 5.5 (Low)';
+    writeFileSync(file, JSON.stringify({ orchestrator: { planner }, theme: 'dark', private: 'HIDDEN' }));
+    assert.deepEqual(value(await call({})), { orchestrator: { planner, executor: '' }, useG1Credits: false });
+    assert.deepEqual(value(await call({ executor })), { orchestrator: { planner, executor }, useG1Credits: false });
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).private, 'HIDDEN');
+    assert.equal((await call({ planner: 'bad\nvalue' })).error?.code, 'bad-request');
+    for (const format of [{ orchestrator: 'unknown' }, { orchestrator: { executor: { model: 'x' } } }, { useG1Credits: 'false' }]) {
+      const before = JSON.stringify(format);
+      writeFileSync(file, before);
+      assert.equal((await call({})).error?.code, 'settings-unreadable');
+      assert.equal((await call({ executor })).error?.code, 'settings-unreadable');
+      assert.equal(readFileSync(file, 'utf8'), before);
+    }
+  });
+
   test(`${name}: agy-settings reads defaults, preserves unknown keys, clears fields and rejects invalid or symlinked files`, async t => {
     const root = mkdtempSync(join(tmpdir(), 'agy-settings-test-'));
     const file = join(root, 'settings.json');

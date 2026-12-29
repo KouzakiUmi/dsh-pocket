@@ -1304,11 +1304,12 @@ class AgentController(
     ) {
         val owner = generation
         val defaults = modeDefaults
+        val attachment = mutable.value.chat?.activity?.attachment ?: return
         fun stillOwns(): Boolean {
             val shown = mutable.value.chat ?: return false
             return owner == generation && defaults === modeDefaults && entry?.current?.invoke() != false &&
                 shown.key == created.key && shown.instanceId == created.instanceId &&
-                shown.connection == AgentConnection.Connected
+                shown.activity.attachment === attachment && shown.connection == AgentConnection.Connected
         }
         val mode = saved.mode
         if (mode != null && stillOwns()) {
@@ -1334,35 +1335,59 @@ class AgentController(
         val model = saved.model
         if (model != null && stillOwns()) {
             val shown = mutable.value.chat!!
-            if (shown.capabilities.model != model && shown.capabilities.models.any { it.id == model }) {
+            if (shown.capabilities.model != model) {
+                // A saved ACP model is a preference. The new session's account
+                // may have a different catalog, or decline a previously valid pair.
+                if (shown.capabilities.models.none { it.id == model }) {
+                    notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
+                    return
+                }
                 try {
-                    if (operations.setModel(created.key, model)) {
-                        if (stillOwns()) {
-                            if (created.backendId == "codex" || created.backendId.startsWith("acp:")) {
-                                val fresh = operations.capabilities(created.key)
-                                if (stillOwns()) updateChat(owner) { it.copy(capabilities = fresh) }
-                            } else {
-                                updateChat(owner) { it.copy(capabilities = it.capabilities.copy(model = model)) }
-                            }
+                    if (!operations.setModel(created.key, model)) {
+                        if (stillOwns()) notice(AgentNotice.ModelRefused)
+                        return
+                    }
+                    if (!stillOwns()) return
+                    if (created.backendId == "codex" || created.backendId.startsWith("acp:")) {
+                        val fresh = readWhenReady(::stillOwns) { operations.capabilities(created.key) }
+                        if (!stillOwns()) return
+                        updateChat(owner) { it.copy(capabilities = fresh) }
+                        if (fresh.model != model) {
+                            notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
+                            return
                         }
+                    } else {
+                        updateChat(owner) { it.copy(capabilities = it.capabilities.copy(model = model)) }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
+                    return
                 }
             }
         }
+        // Older preferences could contain a standalone effort for Orchestrator.
+        // AGY assigns efforts per role and rejects /effort on this model.
+        if (created.backendId == "acp:agy" && mutable.value.chat?.capabilities?.model?.contains("orchestrator", true) == true) return
         val effort = saved.effort
         if (effort != null && stillOwns()) {
             val shown = mutable.value.chat!!
-            if (shown.capabilities.effort != effort && shown.capabilities.efforts.any { it.id == effort }) {
+            if (shown.capabilities.effort != effort) {
+                if (shown.capabilities.efforts.none { it.id == effort }) {
+                    notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
+                    return
+                }
                 try {
                     operations.setEffort(created.key, effort)
                     if (stillOwns()) {
                         if (created.backendId.startsWith("acp:")) {
-                            val fresh = operations.capabilities(created.key)
-                            if (stillOwns()) updateChat(owner) { it.copy(capabilities = fresh) }
+                            val fresh = readWhenReady(::stillOwns) { operations.capabilities(created.key) }
+                            if (!stillOwns()) return
+                            updateChat(owner) { it.copy(capabilities = fresh) }
+                            if (fresh.effort != effort || (model != null && fresh.model != model)) {
+                                notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
+                            }
                         } else {
                             updateChat(owner) { it.copy(capabilities = it.capabilities.copy(effort = effort)) }
                         }
