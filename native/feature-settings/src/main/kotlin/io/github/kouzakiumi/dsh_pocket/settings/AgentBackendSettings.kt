@@ -432,6 +432,13 @@ internal fun AgentBackendSettings(
                 }
             }
         }
+        if (verified && id == "codex") state.limits?.codexLaunch?.let { launch ->
+            item(key = "codex-launch") {
+                CodexLaunchSection(s, launch, idle) { shown, patch ->
+                    if (owns()) controller.setCodexLaunch(shown, patch)
+                }
+            }
+        }
         if (verified && id == "codex") state.limits?.codexExtendedContext?.let { extended ->
             item { DshSettingsSection(footer = s.agentCodexExtendedContextHint) {
                 DshSettingsSwitchRow(s.agentCodexExtendedContextTitle, extended, {

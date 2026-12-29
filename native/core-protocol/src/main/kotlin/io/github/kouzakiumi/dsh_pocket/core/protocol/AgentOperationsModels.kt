@@ -352,6 +352,8 @@ data class AgentHostSettings(
     val phone: Boolean = false,
     /** Null for Hosts that cannot set a Codex context window. */
     val codexExtendedContext: Boolean? = null,
+    /** Null if this host doesn't advertise per-thread Codex launch settings. */
+    val codexLaunch: CodexLaunchSettings? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentHostSettings {
@@ -361,6 +363,7 @@ data class AgentHostSettings(
                 maxLive = map.agentInt("maxLive") ?: 2,
                 phone = map.agentBoolean("phone") ?: false,
                 codexExtendedContext = map.agentBoolean("codexExtendedContext"),
+                codexLaunch = CodexLaunchSettings.fromJson(map["codexLaunch"]),
             )
         }
     }

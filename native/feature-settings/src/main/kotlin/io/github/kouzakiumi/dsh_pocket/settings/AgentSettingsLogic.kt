@@ -9,6 +9,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgySettings
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchPatch
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchSettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlin.coroutines.CoroutineContext
@@ -66,7 +68,7 @@ internal enum class AgentAuthPage { Login, Keys, Choose }
 /** Owned by one settings binding, even while the channel manager replaces the composition. */
 internal class AgentAuthVisit(val page: AgentAuthPage, val direct: Boolean = false, val awaitingChannel: Boolean = false)
 
-internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext }
+internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext, CodexLaunch }
 
 internal sealed interface AgentNotice {
     /** The Host did not take the value; [detail] is its reason when it gave one. */
@@ -344,6 +346,14 @@ internal class AgentSettingsController(
         save(AgentLimit.CodexExtendedContext, { it.codexExtendedContext == enabled }) {
             operations.settings(codexExtendedContext = enabled)
         }
+    }
+
+    fun setCodexLaunch(shown: CodexLaunchSettings, patch: CodexLaunchPatch) {
+        val page = mutableState.value
+        if (page.limits?.codexLaunch !== shown || page.refreshing || page.loadError != null || page.maintenance != null) return
+        save(AgentLimit.CodexLaunch, { latest ->
+            latest.codexLaunch?.let { it[patch.field] == patch.value } == true
+        }) { operations.settings(codexLaunch = patch) }
     }
 
     private fun save(limit: AgentLimit, holds: (AgentHostSettings) -> Boolean, write: suspend () -> Unit) {

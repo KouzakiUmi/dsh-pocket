@@ -324,6 +324,28 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun codexLaunchValidatesBytesAndConfirmsPresetAndResetOnTheHost() {
+        host.launchSettings = true
+        show()
+        val docs = "codex-launch-project_doc_max_bytes"
+        awaitRow(docs, "跟随 CLI")
+        rule.onNodeWithTag(docs).performClick()
+        rule.onNodeWithTag("codex-launch-input").performTextReplacement("1048577")
+        rule.onNodeWithTag("codex-launch-save").assertIsNotEnabled()
+        rule.onNodeWithTag("codex-launch-preset-131072").performScrollTo().performClick()
+        rule.onNodeWithTag("codex-launch-input").assertTextContains("131072")
+        rule.onNodeWithTag("codex-launch-save").performScrollTo().performClick()
+        awaitRow(docs, "128 KiB")
+        rule.onNodeWithTag(docs).performClick()
+        rule.onNodeWithTag("codex-launch-reset").performScrollTo().performClick()
+        awaitRow(docs, "跟随 CLI")
+        val writes = host.ops("settings").mapNotNull { it["codexLaunch"]?.jsonObject }
+        assertEquals(listOf("131072", "null"), writes.map { it.getValue("project_doc_max_bytes").toString() })
+        assertTrue(writes.none { "tool_output_token_limit" in it })
+        assertTrue(host.ops("open").isEmpty() && host.ops("submit").isEmpty())
+    }
+
+    @Test
     fun missingInstallationDoesNotAutoChooseAfterManualInstallAndRefresh() {
         host.installed = false
         val selected = mutableListOf<String>()
@@ -515,6 +537,8 @@ private class FakeAgentCarrier : DshCarrier {
     var missing = false
     @Volatile var installed = true
     @Volatile var maxLive = 2
+    @Volatile var launchSettings = false
+    @Volatile private var docsBudget: Int? = null
     @Volatile var assigned = false
     @Volatile var channelsError: String? = null
     private val requests = CopyOnWriteArrayList<JsonObject>()
@@ -560,6 +584,12 @@ private class FakeAgentCarrier : DshCarrier {
                     } else if (op == "settings") {
                         put("idleMinutes", 10)
                         put("maxLive", maxLive)
+                        if (launchSettings) {
+                            request["codexLaunch"]?.jsonObject?.get("project_doc_max_bytes")?.let {
+                                docsBudget = it.jsonPrimitive.content.toIntOrNull()
+                            }
+                            putJsonObject("codexLaunch") { docsBudget?.let { put("project_doc_max_bytes", it) } }
+                        }
                     } else if (op == "install") {
                         installed = true
                         put("ok", true)

@@ -96,6 +96,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsRunsOn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchPatch
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchSettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
@@ -282,6 +284,7 @@ fun AgentSettings(
             onIdleMinutes = controller::setIdleMinutes,
             onMaxLive = controller::setMaxLive,
             onCodexExtendedContext = controller::setCodexExtendedContext,
+            onCodexLaunch = { shown, patch -> if (listCurrent()) controller.setCodexLaunch(shown, patch) },
             onDismissNotice = controller::dismissNotice,
             onCustom = if (customPage == null) null else ({ custom = true }),
             onDetails = { item ->
@@ -308,6 +311,7 @@ internal class AgentSettingsActions(
     val onIdleMinutes: (Int) -> Unit,
     val onMaxLive: (Int) -> Unit,
     val onCodexExtendedContext: (Boolean) -> Unit,
+    val onCodexLaunch: (CodexLaunchSettings, CodexLaunchPatch) -> Unit,
     val onDismissNotice: () -> Unit,
     val onCustom: (() -> Unit)? = null,
     val onDetails: ((AgentBackendInfo) -> Unit)? = null,
@@ -461,6 +465,12 @@ internal fun AgentSettingsScreen(
                                 onClick = { picker = AgentPicker.MaxLive },
                                 modifier = Modifier.testTag(AgentSettingsTags.MaxLive),
                             )
+                        }
+                    }
+                    limits.codexLaunch?.let { launch ->
+                        item(key = "codex-launch") {
+                            CodexLaunchSection(strings, launch, editable && !state.refreshing && state.loadError == null,
+                                actions.onCodexLaunch)
                         }
                     }
                     limits.codexExtendedContext?.let { extended ->

@@ -43,6 +43,26 @@ class AgentOperationsTest {
          "events":[{"type":"assistant.message","text":"hi"}]}
     """.trimIndent()
 
+    @Test fun codexLaunchUsesOneBoundedFieldAndAnExplicitNullToReset(): Unit = runBlocking {
+        val docs = CodexLaunchField.ProjectDocs
+        val tools = CodexLaunchField.ToolOutput
+        assertNull(AgentHostSettings.fromJson(json("{}")).codexLaunch)
+        assertNull(CodexLaunchSettings.fromJson(json("""{"project_doc_max_bytes":"128"}""")))
+        assertNull(CodexLaunchSettings.fromJson(json("""{"tool_output_token_limit":-1}""")))
+        assertThrows(IllegalArgumentException::class.java) { CodexLaunchPatch(docs, 0) }
+        assertThrows(IllegalArgumentException::class.java) { CodexLaunchPatch(tools, 65_537) }
+        reply = { """{"codexLaunch":{"project_doc_max_bytes":131072,"tool_output_token_limit":8192}}""" }
+        val result = operations.settings(codexLaunch = CodexLaunchPatch(docs, 131072))
+        assertEquals(131072, result.codexLaunch?.get(docs))
+        assertEquals(8192, result.codexLaunch?.get(tools))
+        reply = { """{"codexLaunch":{}}""" }
+        assertEquals(CodexLaunchSettings(), operations.settings(codexLaunch = CodexLaunchPatch(tools, null)).codexLaunch)
+        assertSent(
+            "settings" to """{"codexLaunch":{"project_doc_max_bytes":131072}}""",
+            "settings" to """{"codexLaunch":{"tool_output_token_limit":null}}""",
+        )
+    }
+
     @Test fun createResumeAndAttach(): Unit = runBlocking {
         reply = { attachment }
         val created = operations.create("codex")

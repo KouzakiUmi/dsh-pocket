@@ -115,11 +115,16 @@ class AgentOperations(private val channel: AgentChannel) {
         idleMinutes: Int? = null,
         maxLive: Int? = null,
         codexExtendedContext: Boolean? = null,
+        codexLaunch: CodexLaunchPatch? = null,
     ): AgentHostSettings = AgentHostSettings.fromJson(
         send("settings") {
             if (idleMinutes != null) put("idleMinutes", idleMinutes)
             if (maxLive != null) put("maxLive", maxLive)
             if (codexExtendedContext != null) put("codexExtendedContext", codexExtendedContext)
+            if (codexLaunch != null) putJsonObject("codexLaunch") {
+                val value = codexLaunch.value
+                if (value == null) put(codexLaunch.field.key, JsonNull) else put(codexLaunch.field.key, value)
+            }
         },
     )
 

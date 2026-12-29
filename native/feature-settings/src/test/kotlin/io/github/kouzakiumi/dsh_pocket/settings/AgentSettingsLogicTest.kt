@@ -7,6 +7,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsValue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchField
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchPatch
+import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexLaunchSettings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import java.time.Instant
@@ -247,6 +250,41 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun codexLaunchReadbackIsAuthoritativeAndIgnoresEditorsFromOtherHosts() {
+        val controller = controller()
+        val docs = CodexLaunchField.ProjectDocs
+        val tools = CodexLaunchField.ToolOutput
+        for (invalid in listOf("", "1023", "1048577", "1.5", "-1", "1e6", "21474836488")) {
+            assertNull(docs.parseBudget(invalid))
+        }
+        assertEquals(68960, docs.parseBudget("68960"))
+        assertEquals(1048576, docs.parseBudget("1048576"))
+        assertEquals(512, tools.parseBudget("512"))
+        assertNull(tools.parseBudget("65537"))
+        fun options() = checkNotNull(controller.state.value.limits?.codexLaunch)
+        val original = options()
+        val update = CodexLaunchPatch(docs, 131072)
+        controller.setCodexLaunch(CodexLaunchSettings(), update)
+        assertTrue(host.writes().isEmpty())
+        host.loseWriteReply = true
+        controller.setCodexLaunch(original, update)
+        assertEquals(131072, options()[docs])
+        assertNull(controller.state.value.notice)
+        controller.setCodexLaunch(original, CodexLaunchPatch(tools, 512))
+        assertEquals(1, host.writes().size)
+        host.loseWriteReply = false
+        host.ignoreWrites = true
+        controller.setCodexLaunch(options(), CodexLaunchPatch(docs, null))
+        assertEquals(131072, options()[docs])
+        assertEquals(AgentNotice.LimitFailed(""), controller.state.value.notice)
+        host.ignoreWrites = false
+        controller.setCodexLaunch(options(), CodexLaunchPatch(docs, null))
+        assertNull(options()[docs])
+        assertNull(controller.state.value.notice)
+        assertEquals(3, host.writes().size)
+    }
+
+    @Test
     fun hostWithoutCodexContextIsNeverWritten() {
         host.codexContext = null
         controller().setCodexExtendedContext(true)
@@ -392,6 +430,7 @@ private class FakeAgentHost : AgentChannel {
     var idleMinutes = 10
     var maxLive = 2
     var codexContext: Boolean? = false
+    private var docsBudget: Int? = null
     var listError: Exception? = null
     var listGate: CompletableDeferred<Unit>? = null
     var closeError: Exception? = null
@@ -464,6 +503,9 @@ private class FakeAgentHost : AgentChannel {
                 args["idleMinutes"]?.let { idleMinutes = it.jsonPrimitive.content.toInt() }
                 args["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
                 args["codexExtendedContext"]?.let { codexContext = it.jsonPrimitive.content.toBoolean() }
+                (args["codexLaunch"] as? JsonObject)?.get("project_doc_max_bytes")?.let {
+                    docsBudget = it.jsonPrimitive.content.toIntOrNull()
+                }
             }
             if (loseWriteReply) throw DshTransportException("reply lost")
         }
@@ -471,6 +513,7 @@ private class FakeAgentHost : AgentChannel {
             put("idleMinutes", idleMinutes)
             put("maxLive", maxLive)
             codexContext?.let { put("codexExtendedContext", it) }
+            put("codexLaunch", buildJsonObject { docsBudget?.let { put("project_doc_max_bytes", it) } })
         }
     }
 
