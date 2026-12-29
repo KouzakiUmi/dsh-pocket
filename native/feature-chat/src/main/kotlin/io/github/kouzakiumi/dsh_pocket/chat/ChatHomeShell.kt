@@ -22,6 +22,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +87,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -849,21 +852,32 @@ private fun AgentEngineBar(
     options: List<ChatEngineOption>, chosenId: String?, tones: Map<String, ChatEngineTone>, labels: ChatHomeLabels,
     channelChip: (@Composable () -> Unit)?, onSelect: (String?) -> Unit, onManage: (() -> Unit)?,
 ) {
+    val scroll = rememberScrollState()
     Column(
         Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp)
             .testTag(ChatHomeTags.EngineBar),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
+                Modifier.weight(1f).horizontalScroll(scroll).selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 for (option in options) key(option.backendId) {
                     val id = option.backendId
                     val selected = chosenId == id
+                    // Reveal a restored or newly selected engine once. A live status update must
+                    // not pull the strip back while the user is browsing the other engines.
+                    val reveal = if (selected) {
+                        val requester = remember { BringIntoViewRequester() }
+                        LaunchedEffect(requester) {
+                            withFrameNanos { }
+                            if (!scroll.isScrollInProgress) requester.bringIntoView()
+                        }
+                        Modifier.bringIntoViewRequester(requester)
+                    } else Modifier
                     EngineCapsule(
-                        option = option, selected = selected,
+                        option = option, selected = selected, modifier = reveal,
                         tone = if (id != null) tones[id] else null,
                         onClick = { onSelect(id) },
                     )
@@ -888,7 +902,7 @@ private fun AgentEngineBar(
 
 @Composable
 private fun EngineCapsule(
-    option: ChatEngineOption, selected: Boolean, tone: ChatEngineTone?, onClick: () -> Unit,
+    option: ChatEngineOption, selected: Boolean, modifier: Modifier, tone: ChatEngineTone?, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val prefs = LocalChatPreferences.current
@@ -898,7 +912,7 @@ private fun EngineCapsule(
     val ink = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
     val press = if (animate) enginePressScale(interactions, prefs.motion.fluid) else null
     Row(
-        Modifier.height(32.dp).graphicsLayer {
+        modifier.heightIn(min = 32.dp).graphicsLayer {
             scaleX = press?.value ?: 1f
             scaleY = scaleX
         }.drawerChoice(selected, 32f, animate)
@@ -908,7 +922,7 @@ private fun EngineCapsule(
                     onClick()
                 }
             }.testTag(ChatHomeTags.engine(option.backendId))
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 11.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChatAgentMark(option.iconId, option.label, size = 15, tint = ink)

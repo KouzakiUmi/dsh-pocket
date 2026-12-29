@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -321,7 +322,7 @@ fun DshSettingsRow(
             }
             Spacer(modifier = Modifier.width(DshSettingsMetrics.iconGap))
         }
-        Column(modifier = Modifier.weight(1f)) {
+        val label: @Composable ColumnScope.() -> Unit = {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
@@ -339,16 +340,8 @@ fun DshSettingsRow(
                 )
             }
         }
-        if (!value.isNullOrEmpty()) {
-            Spacer(modifier = Modifier.width(DshSpace.md))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        if (value.isNullOrEmpty()) Column(Modifier.weight(1f), content = label)
+        else SettingsLabelAndValue(value, Modifier.weight(1f), label)
         if (trailing != null) {
             Spacer(modifier = Modifier.width(DshSpace.sm))
             trailing()
@@ -361,6 +354,39 @@ fun DshSettingsRow(
                 tint = colors.textTertiary,
                 modifier = Modifier.size(18.dp),
             )
+        }
+    }
+}
+
+/** Preserve the leading icon, trailing action and chevron before measuring either text block.
+ * Go reserves at most 45% for a value. Move longer values below the label on narrow screens. */
+@Composable
+private fun SettingsLabelAndValue(value: String, modifier: Modifier, label: @Composable ColumnScope.() -> Unit) {
+    Layout(modifier = modifier, content = {
+        Column(content = label)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val detail = children[1].measure(loose)
+        val gap = DshSpace.md.roundToPx()
+        val below = constraints.hasBoundedWidth && detail.width > (constraints.maxWidth - gap) * .45f
+        val text = children[0].measure(
+            if (below || !constraints.hasBoundedWidth) loose
+            else loose.copy(maxWidth = constraints.maxWidth - gap - detail.width),
+        )
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth
+            else maxOf(constraints.minWidth, text.width + gap + detail.width)
+        val height = if (below) text.height + 4.dp.roundToPx() + detail.height else maxOf(text.height, detail.height)
+        layout(width, height) {
+            text.placeRelative(0, if (below) 0 else (height - text.height) / 2)
+            detail.placeRelative(width - detail.width, if (below) height - detail.height else (height - detail.height) / 2)
         }
     }
 }
