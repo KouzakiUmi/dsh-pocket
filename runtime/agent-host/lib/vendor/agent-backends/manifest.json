@@ -11,14 +11,15 @@
     "pocket-pi-compaction",
     "pocket-terminal-acp",
     "pocket-perch-models",
-    "pocket-direct-codex-and-agy-oauth"
+    "pocket-direct-codex-and-agy-oauth",
+    "pocket-codex-quota"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1194610,
-      "sha256": "e8bd6bb80a0fc0673b2263d6d5d9294bf3ce5477dc802236fcb62b51be43712d"
+      "bytes": 1198064,
+      "sha256": "c5bb3cbc5453e9208248680622c7945e3736b7f73e4bcb76a4682dfc26394723"
     }
   }
 }

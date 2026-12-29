@@ -11,9 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTokenItem
@@ -31,6 +34,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 
 internal fun agentContextFraction(used: Long?, max: Long?) =
     if (used == null || used < 0 || max == null || max <= 0) null else (used.toDouble() / max).coerceIn(0.0, 1.0)
@@ -87,6 +91,17 @@ internal fun AgentUsagePanel(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (chat.canReadQuota) {
+            DshSheetGroup(title = "Codex CLI · ${strings.activityQuotaTitle}") {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (openDetails != null) {
+                        TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
+                    } else key(chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName, usage.accountRevision) {
+                        AccountQuota(chat, strings, actions, clock)
+                    }
+                }
+            }
+        }
         if (chat.hasContextInfo) DshSheetGroup(title = strings.activityUsageContext) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val live = agentContextFraction(usage.used, usage.max)
@@ -102,7 +117,7 @@ internal fun AgentUsagePanel(
                                 else UsageMeter(fraction, "$used / $max")
                             }
                             ContextDetails(context, strings)
-                            TextButton(refresh) { Text(strings.activityQuotaRefresh) }
+                            TextButton(refresh) { Text(strings.pluginsRefresh) }
                         }
                     }
                 } else if (live == null && usage.used != null) {
@@ -132,15 +147,15 @@ internal fun AgentUsagePanel(
                 }
             }
         }
-        if (usage.limits.isNotEmpty()) {
-            DshSheetGroup(title = strings.agentControlLimits) {
+        if (usage.limits.isNotEmpty() && !chat.canReadQuota) {
+            DshSheetGroup(title = "CLI · ${strings.agentControlLimits}") {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     usage.limits.forEach { limit ->
                         val name = agentWindowName(strings, limit.name)
                         val reset = limit.resetsAt?.takeIf { it > 0 }?.let {
                             strings.agentControlLimitResets(clock.format(Instant.ofEpochMilli(it)))
                         }
-                        UsageMeter(limit.utilization, listOfNotNull(name, reset).joinToString(" · "))
+                        QuotaMeter(strings, name, limit.utilization, reset)
                     }
                 }
             }
@@ -153,14 +168,85 @@ internal fun AgentUsagePanel(
     }
 }
 
+/** One snapshot per visible attachment and account. A manual refresh preserves
+ * the last reading only until the CLI answers, including an explicit refusal. */
+@Composable
+private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityController, clock: DateTimeFormatter) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var reading by remember { mutableStateOf<AgentActivityController.QuotaReading?>(null) }
+    var loading by remember(attempt) { mutableStateOf(true) }
+    LaunchedEffect(attempt) {
+        reading = try {
+            actions.quota(chat, refresh = attempt > 0)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        loading = false
+    }
+    val quota = reading?.value
+    val message = when (quota?.status) {
+        null -> strings.activityQuotaUnavailable
+        AgentAccountQuota.Status.Api -> when (strings.locale) {
+            L10nLocale.Zh -> "此会话使用 API Key 或自定义渠道，无法查询 ChatGPT 订阅额度。"
+            L10nLocale.En -> "ChatGPT subscription limits are unavailable for API keys and custom providers."
+            L10nLocale.Ja -> "API キーやカスタム接続先では ChatGPT の契約上限を確認できません。"
+            L10nLocale.Ko -> "API 키 또는 사용자 지정 공급자에서는 ChatGPT 구독 한도를 확인할 수 없습니다."
+            L10nLocale.Ru -> "Лимиты подписки ChatGPT недоступны при использовании ключа API или стороннего провайдера."
+            L10nLocale.Es -> "Los límites de la suscripción de ChatGPT no están disponibles con claves de API ni proveedores personalizados."
+        }
+        AgentAccountQuota.Status.SignedOut -> strings.activityQuotaSignedOut
+        AgentAccountQuota.Status.Auth -> strings.activityQuotaAuthError
+        AgentAccountQuota.Status.Denied -> strings.activityQuotaPermissionDenied
+        AgentAccountQuota.Status.Limited -> strings.activityQuotaRateLimited
+        AgentAccountQuota.Status.Unsupported -> strings.activityQuotaUnsupported
+        AgentAccountQuota.Status.Unavailable -> strings.activityQuotaUnavailable
+        AgentAccountQuota.Status.Reported -> null
+    }
+    if (loading) Text(strings.activityQuotaLoading, Modifier.testTag("agent-quota-loading"))
+    else if (message != null) Text(message, Modifier.testTag("agent-quota-status"))
+    reading?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }?.updatedAt?.let {
+        Text(strings.chatTimelineUpdated(clock.format(it)), Modifier.testTag("agent-quota-updated"),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val buckets = quota?.buckets.orEmpty()
+    buckets.forEach { bucket ->
+        if (buckets.size > 1 || !bucket.label.equals("codex", ignoreCase = true)) {
+            Text(bucket.label, style = MaterialTheme.typography.labelLarge)
+        }
+        bucket.windows.forEach { window ->
+            QuotaMeter(strings, agentWindowName(strings, window.name), window.utilization,
+                window.resetsAt?.let { strings.agentControlLimitResets(clock.format(it)) })
+        }
+        val balance = if (bucket.unlimited) "∞" else bucket.balance
+        if (balance != null) Text("${strings.engineAccountBalance} · $balance")
+    }
+    if (quota?.status != AgentAccountQuota.Status.Api && quota?.status != AgentAccountQuota.Status.Unsupported) {
+        TextButton({ attempt++ }, Modifier.testTag("agent-quota-refresh"), enabled = !loading) { Text(strings.activityQuotaRefresh) }
+    }
+}
+
+@Composable
+private fun QuotaMeter(strings: L10n, name: String, fraction: Double, reset: String?) {
+    Text(strings.agentControlLimitUsed(name, agentPercent(fraction)), style = MaterialTheme.typography.bodyMedium)
+    UsageBar(fraction)
+    if (reset != null) Text(reset, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 @Composable
 private fun UsageMeter(fraction: Double, label: String) {
+    Text("${agentPercent(fraction)} · $label", style = MaterialTheme.typography.bodyMedium)
+    UsageBar(fraction)
+}
+
+@Composable
+private fun UsageBar(fraction: Double) {
     val color = when {
         fraction > 0.85 -> DshThemeTokens.colors.danger
         fraction >= 0.6 -> DshThemeTokens.colors.warning
         else -> MaterialTheme.colorScheme.primary
     }
-    Text("${agentPercent(fraction)} · $label", style = MaterialTheme.typography.bodyMedium)
     LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth(), color = color)
 }
 

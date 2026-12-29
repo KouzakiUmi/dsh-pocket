@@ -364,6 +364,13 @@ class AgentOperations(private val channel: AgentChannel) {
 
     suspend fun account(key: String): JsonObject = session("account", key).agentObjectOrEmpty()
 
+    suspend fun accountQuota(key: String, instanceId: String): AgentAccountQuota {
+        requireText(instanceId, "instanceId")
+        return AgentAccountQuota.fromJson(session("account-quota", key, timeout = 20.seconds) {
+            put("instanceId", instanceId)
+        })
+    }
+
     /** MCP servers, skills, subagents and instruction files, as the Host reports them. */
     suspend fun inventory(key: String): JsonObject = session("inventory", key).agentObjectOrEmpty()
 

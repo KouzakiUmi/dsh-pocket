@@ -1377,6 +1377,7 @@ export class AgentHub {
     if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
+      ...(live.backendId === 'codex' && typeof capabilities.accountQuota?.read === 'function' ? { accountQuota: true } : {}),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
@@ -1745,6 +1746,20 @@ export class AgentHub {
   /** `full` adds what the summary leaves out (Claude: prompt sections, files, skills, tools). */
   async contextUsage(key, detail = 'summary') {
     return this.#capability(key, 'context', 'does not report context usage').usage(detail);
+  }
+
+  /** Only the process backing this attachment can answer. Never borrow a default account. */
+  async accountQuota(key, instanceId) {
+    const live = this.#require(key);
+    if (instanceId !== live.instanceId) throw new AgentError('not-live', 'the session instance changed');
+    const quota = live.session.capabilities.accountQuota;
+    if (live.backendId !== 'codex' || typeof quota?.read !== 'function') return { kind: 'unsupported' };
+    if (live.viaGateway || live.activeChannel) return { kind: 'api' };
+    let result;
+    try { result = await quota.read(); }
+    catch { result = { kind: 'unavailable' }; }
+    if (this.#live.get(key) !== live || this.#disposed) throw new AgentError('not-live', 'the session instance changed');
+    return result;
   }
 
   /** `set` (with an objective and optional token budget), `pause`, `resume` or `clear`; the goal comes back as goal events. */

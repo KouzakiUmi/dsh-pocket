@@ -1,10 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHandoff
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSubagentPage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,6 +93,9 @@ internal fun AgentChat.reconcileActivity(old: AgentChat): AgentChat {
     if (old.connection != connection || old.key != key) return copy(activity = AgentActivityState())
     var next = activity
     val panel = next.panel
+    if (panel == AgentPanel.Usage && old.timeline.usage.accountRevision != timeline.usage.accountRevision) {
+        next = next.open(null)
+    }
     if (panel is AgentPanel.Output && timeline.tasks.none { it.ref === panel.ref }) {
         next = next.open(AgentPanel.Tasks)
     }
@@ -128,7 +134,10 @@ class AgentActivityController internal constructor(
 
     internal fun foreground(value: Boolean) {
         active = value
-        if (!value) update { it.open(null) }
+        if (!value) {
+            cachedQuota = null
+            update { it.open(null) }
+        }
     }
 
     private fun current(shown: AgentChat): AgentChat? = state.value.chat?.takeIf {
@@ -265,6 +274,47 @@ class AgentActivityController internal constructor(
         it.activity.panel == AgentPanel.Usage && it.capabilities.context &&
             it.timeline.usage.revision == shown.timeline.usage.revision
     }) { operations.contextUsage(it, full = true) }
+
+    internal data class QuotaReading(val value: AgentAccountQuota, val updatedAt: Instant)
+
+    private data class QuotaOwner(val attachment: AgentWorkId, val instance: String, val channel: String?, val account: Long)
+    private var cachedQuota: Pair<QuotaOwner, QuotaReading>? = null
+
+    internal fun invalidateQuota() {
+        cachedQuota = null
+        if (state.value.chat?.canReadQuota == true) update { if (it.panel == AgentPanel.Usage) it.open(null) else it }
+    }
+
+    internal suspend fun quota(shown: AgentChat, refresh: Boolean = false): QuotaReading? {
+        val instance = shown.instanceId ?: return null
+        val owner = QuotaOwner(shown.activity.attachment, instance, shown.channelName, shown.timeline.usage.accountRevision)
+        val reading = read(shown, {
+            it.canReadQuota && it.instanceId == instance && it.activity.attachment === shown.activity.attachment &&
+                it.activity.panel == AgentPanel.Usage && it.channelName == shown.channelName &&
+                it.timeline.usage.accountRevision == shown.timeline.usage.accountRevision
+        }) { key ->
+            // Reopening the sheet immediately should not spend another account read.
+            // Expired windows and manual refresh always require a new answer.
+            val now = Instant.now()
+            val cached = cachedQuota?.takeIf { it.first == owner }?.second
+            if (!refresh && cached != null && cached.updatedAt <= now && now < cached.updatedAt.plusSeconds(30) &&
+                cached.value.buckets.none { bucket -> bucket.windows.any { window -> window.resetsAt?.let { it <= now } == true } }
+            ) return@read cached
+            cachedQuota = null
+            val value = try {
+                operations.accountQuota(key, instance)
+            } catch (error: DshRemoteException) {
+                AgentAccountQuota(when (error.code) {
+                    "agent-backends/unknown-op", "agent-backends/unsupported" -> AgentAccountQuota.Status.Unsupported
+                    "agent-backends/owner-required", "agent-backends/forbidden" -> AgentAccountQuota.Status.Denied
+                    else -> AgentAccountQuota.Status.Unavailable
+                })
+            }
+            QuotaReading(value, Instant.now())
+        }
+        if (reading != null && reading.value.status == AgentAccountQuota.Status.Reported) cachedQuota = owner to reading
+        return reading
+    }
 
     internal suspend fun inventory(shown: AgentChat): AgentInventory? = read(shown, {
         it.activity.attachment === shown.activity.attachment

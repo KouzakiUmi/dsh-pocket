@@ -275,6 +275,8 @@ data class AgentSessionCapabilities(
     val commandsDeclared: Boolean = commands.isNotEmpty(),
     /** Only an explicit pending response permits a follow-up read on open. Older Hosts may omit the inventory. */
     val commandsPending: Boolean = false,
+    /** Read-only subscription query on this session's CLI process. */
+    val accountQuota: Boolean = false,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {
@@ -303,6 +305,7 @@ data class AgentSessionCapabilities(
                 context = flag("context"),
                 tasks = flag("tasks"),
                 account = flag("account"),
+                accountQuota = flag("accountQuota"),
                 login = map["auth"].agentObjectOrEmpty().agentBoolean("login") ?: false,
                 queues = flag("queues"),
                 goals = flag("goals"),
