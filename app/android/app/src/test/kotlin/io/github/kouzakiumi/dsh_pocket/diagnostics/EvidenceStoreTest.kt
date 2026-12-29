@@ -63,6 +63,26 @@ class EvidenceStoreTest {
     }
 
     @Test
+    fun illegalArgumentCrashKeepsOnlyItsTypeAndFirstSafeAppFrameAfterFrameworkCalls() {
+        val error = IllegalArgumentException("PRIVATE_CHAT_IS_THE_DUPLICATE_KEY")
+        val app = "io.github.kouzakiumi.dsh_pocket.agent.AgentRouteKt"
+        val frames = (1..8).map { StackTraceElement("androidx.compose.ui.Node", "PRIVATE", "Node.kt", it) } +
+            StackTraceElement(app, "PRIVATE_METHOD", "AgentRoute.kt", 55)
+        error.stackTrace = frames.toTypedArray()
+        EvidenceStore(dir.root).append("appErrors", mapOf(
+            "source" to "platform", "errorType" to CrashEvidence.errorType(error.javaClass.name),
+            "stack" to CrashEvidence.stackLocations(error.stackTrace.asSequence()),
+            "message" to error.message, "path" to "/home/PRIVATE",
+        ), 3)
+        val row = EvidenceStore(dir.root).read("appErrors").single()
+        assertEquals("IllegalArgumentException", row["errorType"])
+        val lines = (row["stack"] as String).lines()
+        assertEquals(6, lines.size)
+        assertEquals("$app(AgentRoute.kt:55)", lines.last())
+        assertFalse(File(dir.root, "appErrors.json").readText().contains("PRIVATE"))
+    }
+
+    @Test
     fun unknownStagesAndBackendsAreRejected() {
         assertNull(EvidenceStore.sanitize("voiceStages", mapOf("stage" to "PRIVATE_CHAT"), 1))
         assertNull(EvidenceStore.sanitize("voiceStages", mapOf("stage" to "failed", "backend" to "https://private"), 1))

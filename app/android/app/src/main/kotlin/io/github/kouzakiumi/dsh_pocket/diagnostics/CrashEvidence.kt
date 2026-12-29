@@ -6,8 +6,7 @@ import java.io.File
 /** Persists content-free Java crash metadata, then preserves normal process death. */
 internal object CrashEvidence {
     private const val MAX_STACK_LINES = 6
-    private const val MAX_LINE_LENGTH = 160
-    private val sourceFile = Regex("[A-Za-z0-9_.-]{1,120}\\.(?:kt|java)")
+    private const val APP_PREFIX = "io.github.kouzakiumi.dsh_pocket."
 
     @Volatile
     private var installed = false
@@ -40,19 +39,27 @@ internal object CrashEvidence {
         return simple?.takeIf { it in EvidenceStore.ERROR_TYPES } ?: "OtherError"
     }
 
-    internal fun stackLocations(stack: Sequence<StackTraceElement>): String =
-        stack.asSequence()
-            .filter { frame ->
-                val name = frame.className
-                name.startsWith("io.github.kouzakiumi.dsh_pocket.") || name.startsWith("androidx.compose.")
+    internal fun stackLocations(stack: Sequence<StackTraceElement>): String {
+        val lines = ArrayList<String>(MAX_STACK_LINES)
+        var hasAppFrame = false
+        for (frame in stack) {
+            val name = frame.className
+            val app = name.startsWith(APP_PREFIX)
+            if (!app && (lines.size == MAX_STACK_LINES || !name.startsWith("androidx.compose."))) continue
+            val file = frame.fileName ?: continue
+            if (file.length > 120 || name.length > 120 || frame.lineNumber < 0) continue
+            val line = "$name($file:${frame.lineNumber})"
+            if (!EvidenceStore.allowsLocation(line) || line in lines) continue
+            // A long Compose prelude would otherwise hide the first app location.
+            // Keep six framework frames if there is no valid app frame at all.
+            if (lines.size == MAX_STACK_LINES) {
+                lines[lines.lastIndex] = line
+                break
             }
-            .mapNotNull { frame ->
-                val file = frame.fileName ?: return@mapNotNull null
-                if (frame.lineNumber < 0 || file.length > 120 || frame.className.length > 120) return@mapNotNull null
-                if (!sourceFile.matches(file)) return@mapNotNull null
-                "${frame.className}($file:${frame.lineNumber})".takeIf { it.length <= MAX_LINE_LENGTH }
-            }
-            .distinct()
-            .take(MAX_STACK_LINES)
-            .joinToString("\n")
+            lines.add(line)
+            if (app) hasAppFrame = true
+            if (lines.size == MAX_STACK_LINES && hasAppFrame) break
+        }
+        return lines.joinToString("\n")
+    }
 }
