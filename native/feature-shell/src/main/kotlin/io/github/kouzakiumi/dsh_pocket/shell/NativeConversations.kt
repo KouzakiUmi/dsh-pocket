@@ -2779,7 +2779,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onChoose = { if (active()) chat.generation = it })
     }
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
-    val currentModel = chat.chosenModel ?: row?.projections?.nextModel
+    val currentModel = chat.observeModel(actions, row)
     if (showUsage && actions != null) SessionUsageSheet(frame, strings, currentModel, { showUsage = false }) {
         ChatUsageFooter(host, strings, currentModel?.provider, model.workOnly || model.safeMode) {
             showUsage && model.owns(host) && model.selection === chat && chat.owns(actions)

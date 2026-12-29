@@ -2314,7 +2314,18 @@ internal class Conversation private constructor(
     val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
     var inputKey = key
-    var chosenModel by mutableStateOf<ModelSelection?>(null)
+    // An acknowledged selection may arrive before its event. Remember exactly which snapshot
+    // it supersedes, without keeping a reference to an old host or session registration.
+    private var confirmedSelection by mutableStateOf<ConfirmedModel?>(null, referentialEqualityPolicy())
+    var chosenModel: ModelSelection?
+        get() = confirmedSelection?.selection
+        set(value) {
+            confirmedSelection = value?.let { ConfirmedModel(it, session.state.value.actions?.currentModel?.value) }
+        }
+
+    internal fun displayedModel(live: SessionModelSnapshot?, row: SessionSummary?) =
+        resolveSessionModel(confirmedSelection, live, row?.takeIf { it.sessionId == id }?.projections?.nextModel)
+
     var permissionRequest by mutableStateOf<PendingPermission?>(null)
     var generation by mutableStateOf<MediaGeneration?>(null)
     val questionDrafts = QuestionDraftStore()

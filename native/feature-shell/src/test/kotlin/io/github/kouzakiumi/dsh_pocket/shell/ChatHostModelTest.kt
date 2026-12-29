@@ -23,6 +23,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionModelSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
@@ -62,6 +63,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun currentSessionBeatsTheStaleRowAndAConfirmedChoiceSurvivesUntilTheNextEvent() {
+        val a = ModelSelection("alpha", "A1", null)
+        val b = ModelSelection("beta", "B1", null)
+        val byPhone = ModelSelection("alpha", "A2", "high")
+        val snapshot = SessionModelSnapshot(12, b)
+        assertEquals(a, resolveSessionModel(null, null, a))
+        assertEquals(b, resolveSessionModel(null, snapshot, a))
+        val confirmed = ConfirmedModel(byPhone, snapshot)
+        assertEquals(byPhone, resolveSessionModel(confirmed, snapshot, a))
+        assertEquals(a, resolveSessionModel(confirmed, SessionModelSnapshot(13, a), b))
+        assertEquals(null, resolveSessionModel(confirmed, SessionModelSnapshot(14, null), a))
+        // A new registration with the same wire values must not inherit the stale local override.
+        assertEquals(b, resolveSessionModel(confirmed, SessionModelSnapshot(12, b), a))
+    }
+
     @Test fun returningFromAgentSettingsKeepsOnlyTheSameHostEngineAndVisit() {
         val store = EmbeddedAgentStore()
         val engine = ChatEngineChoice("codex")

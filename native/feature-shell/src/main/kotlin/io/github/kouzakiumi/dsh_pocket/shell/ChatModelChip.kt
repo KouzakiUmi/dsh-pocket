@@ -23,6 +23,30 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionModelSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+
+internal class ConfirmedModel(val selection: ModelSelection, val previous: SessionModelSnapshot?)
+
+internal fun resolveSessionModel(
+    confirmed: ConfirmedModel?, live: SessionModelSnapshot?, listed: ModelSelection?,
+): ModelSelection? = when {
+    // Do not let the pre-write event undo a confirmation. A subsequent event (including
+    // a remote change or an explicit clear) always wins over the local choice.
+    confirmed != null && (live == null || confirmed.previous === live) -> confirmed.selection
+    live != null -> live.selection
+    else -> listed
+}
+
+@Composable
+internal fun Conversation.observeModel(actions: SessionActions?, row: SessionSummary? = null): ModelSelection? {
+    val live = key(this, actions) {
+        actions?.takeIf { it.sessionId == id }?.currentModel?.collectAsStateWithLifecycle()?.value
+    }
+    return displayedModel(live, row)
+}
 
 internal val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }
 

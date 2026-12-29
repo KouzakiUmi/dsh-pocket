@@ -85,7 +85,7 @@ internal fun ConversationDetails(
     onOpenSubagent: ((io.github.kouzakiumi.dsh_pocket.agent.SubagentNode) -> Unit)? = null,
 ) {
     // Keep the editor, request cards and the single session reader mounted behind the detail.
-    val frame by chat.session.state.collectAsStateWithLifecycle()
+    val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
         ?: rememberSessionJobs(carrier, chat.id, strings, current)
     val web = rememberStablePluginWeb(model, carrier, model.pluginEntryGrant?.web)
@@ -176,7 +176,7 @@ internal fun ConversationDetails(
                                         }
                                     }
                                     DetailTab.Context -> SessionContextTab(frame, strings,
-                                        chat.chosenModel ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.projections?.nextModel)
+                                        chat.observeModel(frame.actions, model.sessions.firstOrNull { it.sessionId == chat.id }))
                                     DetailTab.Subagents -> {
                                         val registration = frame.actions
                                         SubagentsTab(carrier, lineage, frame, calls, strings, drafts = model.childDrafts, current = {

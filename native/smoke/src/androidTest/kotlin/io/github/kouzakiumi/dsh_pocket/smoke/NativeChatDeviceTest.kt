@@ -119,7 +119,16 @@ class NativeChatDeviceTest {
     private val draftSent = AtomicBoolean()
     private val failAfterCreate = AtomicBoolean()
 
-    private class ModelHost {
+    private class ModelHost(val staleList: Boolean = false) {
+        // The directory can remain at the previous turn even after selectModel succeeds.
+        fun entry(live: Boolean): JSONObject {
+            val old = JSONObject().put("provider", "fixture").put("model", "p")
+            val next = if (live) picks["main"] ?: old else old
+            val view = JSONObject().put("lastUsed", old).put("next", next)
+            return JSONObject().put("kind", "sequenced").put("asOfSeq", if (live && next !== old) 2 else 1)
+                .put("values", JSONObject().put("modelSelection", view))
+        }
+
         val reads = AtomicInteger()
         val release = java.util.concurrent.CountDownLatch(1)
         val writes = LinkedBlockingQueue<JSONObject>()
@@ -313,6 +322,10 @@ class NativeChatDeviceTest {
                         followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
                             .put("header", JSONObject().put("id", address.getString("sessionId")))
+                            .apply {
+                                models?.takeIf { it.staleList && address.getString("sessionId") == "main" }
+                                    ?.let { put("projections", it.entry(live = true)) }
+                            }
                     }
                     else -> return
                 }
@@ -416,7 +429,9 @@ class NativeChatDeviceTest {
                         }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .apply { if (hiveEnabled.get()) put(JSONObject().put("sessionId", "member")) }
-                            .put(JSONObject().put("sessionId", "main"))
+                            .put(JSONObject().put("sessionId", "main").apply {
+                                models?.takeIf { it.staleList }?.let { put("projections", it.entry(live = false)) }
+                            })
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
                             .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", !draftSent.get())) }
                             .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
@@ -807,6 +822,30 @@ class NativeChatDeviceTest {
             compose.waitUntil(10_000) { gone("quick-panel") }
             node("composer-field").assertIsDisplayed()
             assertTrue(host.writes.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
+        }
+    }
+
+    @Test fun reopeningReadsTheNextModelFromFollowEvenWhenTheDirectoryStillShowsTheLastTurn() {
+        val host = ModelHost(staleList = true).also { models = it }
+        host.release.countDown()
+        withMainChat(2) {
+            openModels()
+            node("chat-model-row:fixture/alt").performClick()
+            assertEquals("alt", take(host.writes).getString("model"))
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
+            node("chat-welcome").assertExists()
+            selectMain()
+            node("composer-field").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("chat-model-picker") and
+                    hasContentDescription("Alternate", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            node("chat_timeline").performTouchInput { swipeLeft() }
+            node("overview-model").performScrollTo().assert(hasText("Alternate", substring = true))
+            node("quick-panel").performTouchInput { swipeRight() }
+            compose.waitUntil(10_000) { gone("quick-panel") }
+            assertTrue(host.writes.isEmpty() && prompts.isEmpty() && draftCreates.isEmpty())
         }
     }
 

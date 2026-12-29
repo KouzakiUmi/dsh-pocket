@@ -129,12 +129,12 @@ internal fun ChatSidePanel(
 
 @Composable
 private fun ConversationSummary(chat: Conversation, strings: L10n) {
-    val frame by chat.session.state.collectAsStateWithLifecycle()
+    val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     var confirm by remember(actions) { mutableStateOf(false) }
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         frame.title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-        listOfNotNull(chat.chosenModel?.model, frame.cwd).forEach {
+        listOfNotNull(chat.observeModel(frame.actions)?.model, frame.cwd).forEach {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (actions != null) {
@@ -220,9 +220,9 @@ internal fun ConversationQuickPanel(
                         onPlugins = { open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
                         web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost)
                 } else {
-                    val frame by chat.session.state.collectAsStateWithLifecycle()
+                    val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
                     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
-                    val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
+                    val selectedModel = chat.observeModel(frame.actions, row)
                     // Mirror the keyboard's default for display only. Never save it as a session override.
                     val catalog = LocalHeaderCatalog.current
                     val displayModel = selectedModel ?: catalog?.defaultSelection?.takeUnless { row?.isSubagent == true }
