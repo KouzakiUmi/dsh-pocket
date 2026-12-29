@@ -20,6 +20,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Narrow RPC seam over [SessionActions.directory] so sheet logic is JVM-testable. */
 internal interface ChatModelGateway {
@@ -73,6 +76,13 @@ sealed interface ChatModelPhase {
     enum class Projection { Pending, Read, Failed }
 }
 
+/** A write can be retried only until the Host has returned its normalized selection. */
+sealed interface ChatModelStep {
+    val selection: ModelSelection
+    class Write(override val selection: ModelSelection) : ChatModelStep
+    class Confirm(override val selection: ModelSelection, val acknowledged: Boolean) : ChatModelStep
+}
+
 /** Pure UI state for [ChatModelSheet]. */
 data class ChatModelSheetState(
     val phase: ChatModelPhase = ChatModelPhase.Loading,
@@ -80,8 +90,7 @@ data class ChatModelSheetState(
     val selecting: ModelSelection? = null,
     /** Non-null when switching or readback verification failed; empty string means use default localized text. */
     val actionError: String? = null,
-    /** Exact selection that failed so Retry repeats it explicitly rather than silently. */
-    val pendingRetry: ModelSelection? = null,
+    val pendingRetry: ChatModelStep? = null,
     val defaultSaveFailed: Boolean = false,
 )
 
@@ -198,6 +207,7 @@ internal class ChatModelSheetController(
     private val scope: CoroutineScope,
     private val shared: ChatModelCatalog? = null,
     private val initialSelection: ModelSelection? = null,
+    private val confirmationTimeoutMillis: Long = 5_000L,
 ) {
     private val _state = MutableStateFlow(ChatModelSheetState())
     val state: StateFlow<ChatModelSheetState> = _state.asStateFlow()
@@ -217,9 +227,11 @@ internal class ChatModelSheetController(
         catalogs.state.collectLatest { snapshot ->
             if (cancelled) return@collectLatest
             projectionJob?.cancel()
-            // A retry belongs to the exact catalog in which the user picked the route.
-            // New credentials can reuse both the old model ID and its effort names.
-            if (_state.value.pendingRetry != null) _state.update { it.copy(pendingRetry = null) }
+            // Only writes belong to an exact catalog. Saving a default can refresh that
+            // catalog before the write returns. Confirmation still belongs to this login.
+            if (_state.value.pendingRetry is ChatModelStep.Write || !catalogs.ownsLogin()) {
+                dismissActionError()
+            }
             val previous = _state.value.phase as? ChatModelPhase.Ready
             val catalog = snapshot.catalog
             when {
@@ -238,11 +250,17 @@ internal class ChatModelSheetController(
         snapshot: ChatModelCatalog.Snapshot? = null,
     ) {
         shown = snapshot
-        val needsRead = catalog.groups.isNotEmpty() && _state.value.selecting == null &&
+        val confirming = _state.value.pendingRetry is ChatModelStep.Confirm
+        val needsRead = !confirming && catalog.groups.isNotEmpty() && _state.value.selecting == null &&
             (previous == null || previous.catalog.groups.isEmpty() || previous.projection != ChatModelPhase.Projection.Read)
         val phase = ChatModelPhase.Ready(
-            catalog, if (previous == null) initialSelection else previous.currentSelection,
-            if (needsRead) ChatModelPhase.Projection.Pending else ChatModelPhase.Projection.Read,
+            catalog, if (previous == null && !confirming) initialSelection else previous?.currentSelection,
+            when {
+                needsRead -> ChatModelPhase.Projection.Pending
+                previous != null -> previous.projection
+                confirming -> ChatModelPhase.Projection.Failed
+                else -> ChatModelPhase.Projection.Read
+            },
         )
         _state.update { it.copy(phase = phase) }
         if (!needsRead) return
@@ -267,12 +285,12 @@ internal class ChatModelSheetController(
     fun retryProjection() {
         val phase = _state.value.phase as? ChatModelPhase.Ready ?: return
         if (cancelled || !accepts(shown) || _state.value.selecting != null ||
-            phase.projection != ChatModelPhase.Projection.Failed) return
+            _state.value.pendingRetry is ChatModelStep.Confirm || phase.projection != ChatModelPhase.Projection.Failed) return
         showCatalog(phase.catalog, phase, shown)
     }
 
     fun load() {
-        if (cancelled) return
+        if (cancelled || _state.value.selecting != null) return
         if (shared != null) {
             if (loadJob == null) {
                 shared.start()
@@ -284,11 +302,8 @@ internal class ChatModelSheetController(
         projectionJob?.cancel()
         val gen = ++loadGeneration
         _state.update {
-            it.copy(
-                phase = ChatModelPhase.Loading,
-                actionError = null,
-                pendingRetry = null,
-            )
+            if (it.pendingRetry is ChatModelStep.Confirm) it.copy(phase = ChatModelPhase.Loading)
+            else it.copy(phase = ChatModelPhase.Loading, actionError = null, pendingRetry = null)
         }
         loadJob = scope.launch {
             try {
@@ -312,92 +327,119 @@ internal class ChatModelSheetController(
     }
 
     fun select(selection: ModelSelection, onConfirmed: (ModelSelection) -> Unit) {
-        if (cancelled) return
+        applyStep(ChatModelStep.Write(selection), onConfirmed)
+    }
+
+    fun retrySelection(
+        displayed: ChatModelStep? = _state.value.pendingRetry,
+        onConfirmed: (ModelSelection) -> Unit,
+    ) {
+        // A stale refresh button must never repeat a newer, failed write.
+        if (displayed != null && displayed === _state.value.pendingRetry) applyStep(displayed, onConfirmed)
+    }
+
+    private fun applyStep(step: ChatModelStep, onConfirmed: (ModelSelection) -> Unit) {
+        if (cancelled || _state.value.selecting != null) return
         val snapshot = shown
-        if (!accepts(snapshot)) return
-        if (_state.value.selecting != null) return
-        val catalog = (_state.value.phase as? ChatModelPhase.Ready)?.catalog ?: return
-        val model = pickerGroups(catalog.groups).firstOrNull { it.id == selection.provider }
-            ?.models?.firstOrNull { it.id == selection.model } ?: return
-        if (selection.reasoningEffort != null && model.efforts.none { it.id == selection.reasoningEffort }) return
+        val selection = step.selection
+        if (step is ChatModelStep.Write) {
+            if (!accepts(snapshot)) return
+            val catalog = (_state.value.phase as? ChatModelPhase.Ready)?.catalog ?: return
+            val model = pickerGroups(catalog.groups).firstOrNull { it.id == selection.provider }
+                ?.models?.firstOrNull { it.id == selection.model } ?: return
+            if (selection.reasoningEffort != null && model.efforts.none { it.id == selection.reasoningEffort }) return
+        } else if (shared?.ownsLogin() == false || _state.value.phase is ChatModelPhase.Loading) return
         val gen = ++selectGeneration
         projectionJob?.cancel()
-        _state.update {
-            it.copy(
-                selecting = selection,
-                actionError = null,
-                pendingRetry = null,
-            )
-        }
+        _state.update { it.copy(selecting = selection, actionError = null, pendingRetry = null) }
         selectJob = scope.launch {
+            fun current() = isActive && !cancelled && gen == selectGeneration && shared?.ownsLogin() != false
             try {
-                if (!accepts(snapshot)) {
-                    _state.update { it.copy(selecting = null) }
-                    return@launch
-                }
-                val result = gateway.setModelResult(
-                    provider = selection.provider,
-                    model = selection.model,
-                    reasoningEffort = selection.reasoningEffort,
-                )
-                if (cancelled || gen != selectGeneration) return@launch
-
-                val defaultSaveFailed = when (result.defaultSave?.status) {
-                    ModelDefaultSaveStatus.FAILED -> true
-                    ModelDefaultSaveStatus.SAVED, ModelDefaultSaveStatus.SKIPPED -> false
-                    ModelDefaultSaveStatus.UNKNOWN, null -> _state.value.defaultSaveFailed
-                }
-
-                val readback = gateway.readModelSelection()
-                if (cancelled || gen != selectGeneration) return@launch
-
-                when (val outcome = verifyModelReadback(result.selected, readback)) {
-                    is ChatModelApplyOutcome.Confirmed -> {
-                        _state.update { current ->
-                            val ready = current.phase as? ChatModelPhase.Ready
-                            current.copy(
-                                phase = ready?.let { ChatModelPhase.Ready(it.catalog, outcome.selection) } ?: current.phase,
-                                selecting = null,
-                                actionError = null,
-                                pendingRetry = null,
-                                defaultSaveFailed = defaultSaveFailed,
-                            )
+                if (!current() || step is ChatModelStep.Write && !accepts(snapshot)) return@launch
+                val confirmation = when (step) {
+                    is ChatModelStep.Confirm -> step
+                    is ChatModelStep.Write -> {
+                        val result = try {
+                            gateway.setModelResult(selection.provider, selection.model, selection.reasoningEffort)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            if (current()) {
+                                val retry = accepts(snapshot)
+                                _state.update {
+                                    it.copy(
+                                        selecting = null,
+                                        actionError = if (retry) error.message.orEmpty() else "",
+                                        pendingRetry = if (retry) ChatModelStep.Write(selection) else null,
+                                    )
+                                }
+                            }
+                            return@launch
                         }
-                        if (!cancelled && gen == selectGeneration) {
-                            onConfirmed(outcome.selection)
+                        if (!current()) return@launch
+                        // Keep the Host's normalized model, effort and independent default-save
+                        // receipt even if the subsequent projection is slow or unavailable.
+                        _state.update {
+                            it.copy(selecting = result.selected, defaultSaveFailed = when (result.defaultSave?.status) {
+                                ModelDefaultSaveStatus.FAILED -> true
+                                ModelDefaultSaveStatus.SAVED, ModelDefaultSaveStatus.SKIPPED -> false
+                                ModelDefaultSaveStatus.UNKNOWN, null -> it.defaultSaveFailed
+                            })
                         }
-                    }
-                    is ChatModelApplyOutcome.Mismatch -> {
-                        _state.update { current ->
-                            val ready = current.phase as? ChatModelPhase.Ready
-                            current.copy(
-                                phase = ready?.let { ChatModelPhase.Ready(it.catalog, outcome.actual) } ?: current.phase,
-                                selecting = null,
-                                actionError = "",
-                                pendingRetry = selection.takeIf { accepts(snapshot) },
-                                defaultSaveFailed = defaultSaveFailed,
-                            )
-                        }
+                        // SessionDirectory can substitute the request when an older Host
+                        // omits "selected". Only changed values or a real save receipt prove
+                        // acceptance. An inconclusive success still must not be replayed.
+                        val saved = result.defaultSave?.status
+                        val acknowledged = result.selected != selection ||
+                            (saved != null && saved != ModelDefaultSaveStatus.UNKNOWN)
+                        ChatModelStep.Confirm(result.selected, acknowledged)
                     }
                 }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (error: Throwable) {
-                if (cancelled || gen != selectGeneration) return@launch
-                _state.update {
-                    it.copy(
+                val outcome = readConfirmation(confirmation.selection)
+                if (!current()) return@launch
+                val confirmed = (outcome as? ChatModelApplyOutcome.Confirmed)?.selection
+                val actual = confirmed ?: (outcome as? ChatModelApplyOutcome.Mismatch)?.actual
+                _state.update { state ->
+                    val ready = state.phase as? ChatModelPhase.Ready
+                    state.copy(
+                        phase = ready?.copy(
+                            currentSelection = actual,
+                            projection = if (actual == null) ChatModelPhase.Projection.Failed else ChatModelPhase.Projection.Read,
+                        ) ?: state.phase,
                         selecting = null,
-                        actionError = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
-                        pendingRetry = selection.takeIf { accepts(snapshot) },
+                        actionError = if (confirmed == null) "" else null,
+                        pendingRetry = if (confirmed == null) confirmation else null,
                     )
+                }
+                if (confirmed != null && current()) onConfirmed(confirmed)
+            } finally {
+                if (!cancelled && gen == selectGeneration && _state.value.selecting != null) {
+                    _state.update { it.copy(selecting = null) }
                 }
             }
         }
     }
 
-    fun retrySelection(onConfirmed: (ModelSelection) -> Unit) {
-        val retry = _state.value.pendingRetry ?: return
-        select(retry, onConfirmed)
+    private suspend fun readConfirmation(applied: ModelSelection): ChatModelApplyOutcome? {
+        // Bound the wait even if the carrier ignores cancellation. The read itself cannot
+        // mutate state, so a late reply cannot undo a new choice after the timeout.
+        val read = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                // Only a completed read with an omitted projection has legacy null semantics.
+                verifyModelReadback(applied, gateway.readModelSelection())
+            } catch (_: TimeoutCancellationException) {
+                null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return try {
+            withTimeoutOrNull(confirmationTimeoutMillis) { read.await() }
+        } finally {
+            read.cancel()
+        }
     }
 
     fun dismissActionError() {

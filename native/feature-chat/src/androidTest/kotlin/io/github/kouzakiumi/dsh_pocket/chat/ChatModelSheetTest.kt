@@ -305,13 +305,40 @@ class ChatModelSheetTest {
             selecting = null,
             defaultSaveFailed = true,
             actionError = "Switch failed",
-            pendingRetry = ModelSelection("openai-compat", "gpt-5-mini"),
+            pendingRetry = ChatModelStep.Write(ModelSelection("openai-compat", "gpt-5-mini")),
         )
         rule.waitForIdle()
         rule.onNodeWithTag(ChatModelSheetTags.DefaultSaveWarning).assertIsDisplayed()
         rule.onNodeWithTag(ChatModelSheetTags.ActionError).assertIsDisplayed()
         rule.onNodeWithTag(ChatModelSheetTags.ActionRetry).performClick()
         assertEquals(1, retrySelectCalls)
+    }
+
+    @Test fun acknowledgedWriteShowsNormalizedReceiptAndRefreshAllowsExplicitReselection() {
+        val applied = checkNotNull(catalog.defaultSelection)
+        val writes = mutableListOf<ModelSelection>()
+        var reads = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatModelSheetContent(
+                    state = ChatModelSheetState(
+                        phase = ChatModelPhase.Ready(catalog.copy(failures = emptyList()), null, ChatModelPhase.Projection.Failed),
+                        actionError = "", pendingRetry = ChatModelStep.Confirm(applied, acknowledged = true),
+                    ),
+                    strings = en, onQueryChange = {}, onRetryLoad = { error("catalog already loaded") },
+                    onSelect = { writes += it }, onRetrySelect = { reads++ }, onDismissActionError = {},
+                    onReselect = { error("the previous model has not been confirmed") },
+                )
+            }
+        }
+        rule.onNodeWithText("The host accepted your choice.", substring = true).assertExists()
+        rule.onNodeWithText("DeepSeek · Flash", substring = true).assertExists()
+        rule.onNodeWithTag(ChatModelSheetTags.Refresh).assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.ActionRetry).assertTextEquals("Refresh").performClick()
+        assertEquals(1, reads)
+        assertEquals(emptyList<ModelSelection>(), writes)
+        rule.onNodeWithTag(ChatModelSheetTags.modelRow(applied.provider, applied.model)).assertIsNotSelected().performClick()
+        assertEquals(listOf(applied), writes)
     }
 
     @Test fun refreshingCatalogRemainsVisibleButRefusesSelectionAndRetry() {
@@ -321,7 +348,7 @@ class ChatModelSheetTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 ChatModelSheetContent(ChatModelSheetState(phase = ChatModelPhase.Ready(catalog, current),
-                    actionError = "Switch failed", pendingRetry = current), en, {}, {}, { writes++ }, { writes++ }, {},
+                    actionError = "Switch failed", pendingRetry = ChatModelStep.Write(current)), en, {}, {}, { writes++ }, { writes++ }, {},
                     readOnly = readOnly)
             }
         }
