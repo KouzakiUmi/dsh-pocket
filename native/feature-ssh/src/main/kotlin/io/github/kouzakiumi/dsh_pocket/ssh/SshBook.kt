@@ -126,7 +126,10 @@ internal class SshBook(
     suspend fun save(expected: SshHost?, next: SshHost, entered: SshSecrets) {
         val checked = entered.forHost(next)
         if (expected != null && expected.id != next.id) failSsh(Problem.STALE)
-        change(next.id, expected, next, checked.values().map { it.ifEmpty { null } })
+        // Persist the origin and the edited route together, even if neither
+        // target has opened chat in this process. Never rebase on a later edit.
+        val origin = expected?.viewOrigin ?: expected?.viewTarget?.takeUnless { it == next.viewTarget }
+        change(next.id, expected, next.copy(viewOrigin = origin), checked.values().map { it.ifEmpty { null } })
     }
 
     suspend fun remove(host: SshHost) = change(host.id, host, null, List(SECRET_FIELDS.size) { null })

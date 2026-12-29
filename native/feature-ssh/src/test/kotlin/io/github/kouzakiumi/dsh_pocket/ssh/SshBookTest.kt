@@ -108,8 +108,9 @@ class SshBookTest {
             attachToken = " fixture-token ",
         )
         state.book.save(fixtureHost, next, secrets)
-        assertEquals(next, state.book.hosts().single())
-        val loaded = state.book.credentials(next)
+        val moved = state.book.hosts().single()
+        assertEquals(next.copy(viewOrigin = fixtureHost.viewTarget), moved)
+        val loaded = state.book.credentials(moved)
         assertEquals("", loaded.password)
         assertEquals("fixture-token", loaded.attachToken)
         assertEquals(secrets.privateKey, loaded.privateKey)
@@ -118,10 +119,56 @@ class SshBookTest {
         assertFalse(loaded.toString().contains("fixture-"))
         assertFalse("remote.ssh.ssh-test.password" in state.vault.entries)
         assertTrue(state.forgotten.isEmpty())
-        state.book.remove(next)
+        state.book.remove(moved)
         assertEquals(listOf(next.id), state.forgotten)
         assertTrue(state.book.hosts().isEmpty())
         assertEquals(mapOf(other to "unrelated"), state.vault.entries)
+    }
+
+    @Test fun retargetingAStoredBookmarkKeepsBothViewsAcrossReopenAndFirstTrust(): Unit = runBlocking {
+        val state = BookFixture()
+        state.book.save(null, fixtureHost, fixturePassword)
+        val first = state.book.hosts().single()
+        assertEquals(first.id, first.viewId)
+        // The original target is the compact JSON tuple also used by upstream.
+        assertEquals("b78e99e3aed471482e55c56420885a1336308819383d42ef117c82014f885fc7", first.viewTarget)
+        state.book.pin(first, fixturePin)
+        val trusted = state.book.hosts().single()
+        val renamed = trusted.copy(name = "Renamed", compression = false)
+        state.book.save(trusted, renamed, fixturePassword)
+        assertEquals(first.id, state.book.hosts().single().viewId)
+
+        val editor = SshDraft(renamed, fixturePassword)
+        editor.host = "two.invalid"
+        editor.password = "replacement"
+        val (other, login) = editor.snapshot()
+        state.book.save(renamed, other, login)
+        val second = state.book.hosts().single()
+        assertEquals(first.id, second.id)
+        assertEquals(first.viewTarget, second.viewOrigin)
+        assertEquals(first.id + "@" + second.viewTarget, second.viewId)
+        state.book.pin(second, fixturePin)
+        val reopened = BookFixture(state.raw).book.hosts().single()
+        assertEquals(second.viewId, reopened.viewId)
+
+        state.book.save(reopened, first, fixturePassword)
+        val back = state.book.hosts().single()
+        assertEquals(first.id, back.viewId)
+        state.book.save(back, other, login)
+        assertEquals(second.viewId, state.book.hosts().single().viewId)
+    }
+
+    @Test fun viewIdentityTracksTheSshLoginAndDshInstanceButNotTransportPreferences() {
+        val original = fixtureHost.copy(viewOrigin = fixtureHost.viewTarget)
+        for (other in listOf(original.copy(host = "other"), original.copy(port = 22), original.copy(user = "other"),
+            original.copy(attachOnly = true), original.copy(launchCommand = "dsh --profile other web"))) {
+            assertFalse(original.viewId == other.viewId)
+        }
+        val attached = original.copy(attachOnly = true)
+        assertFalse(attached.viewId == attached.copy(remotePort = 8080).viewId)
+        assertEquals(attached.viewId, attached.copy(launchCommand = "unused").viewId)
+        assertEquals(original.viewId, original.copy(remotePort = 8080, privateKey = true,
+            name = "changed", pin = fixturePin, compression = false).viewId)
     }
 
     @Test fun failedRemovalKeepsTheHostItsCredentialsAndTheOriginalRetry(): Unit = runBlocking {

@@ -253,7 +253,7 @@ internal class ChatViewPersistence private constructor(
         }
 
         suspend fun remote(store: PrefsStore, scope: CoroutineScope, remote: RemoteProfile) =
-            loadProfile(store, scope, remote.id, remote.kind)
+            loadProfile(store, scope, remote.viewId, remote.kind)
 
         private suspend fun loadProfile(
             store: PrefsStore, scope: CoroutineScope, profile: String, kind: String = "local",

@@ -382,7 +382,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     val hostKind get() = host?.connection?.remote?.kind ?: "local"
     val pluginPreferenceHost: String? get() = host?.connection?.let { connection ->
-        connection.remote?.let { it.kind + ":" + it.id } ?: "local:local".takeIf { managedLocal }
+        connection.remote?.let { it.kind + ":" + it.viewId } ?: "local:local".takeIf { managedLocal }
     }
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatCatalog get() = host?.takeIf { it.connection.hasDsh }?.catalog

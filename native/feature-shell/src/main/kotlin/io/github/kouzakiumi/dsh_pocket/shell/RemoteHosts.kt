@@ -148,7 +148,7 @@ internal fun RemoteHostPicker(
         Destination.SSH -> SshSettings(strings, ::leavePage, initialId, editingHost) { tunnel ->
             takeLogin(Destination.SSH, tunnel.current()) {
                 ChatConnection.forwarded(
-                    RemoteProfile("ssh", tunnel.id, tunnel.workingDirectory),
+                    RemoteProfile("ssh", tunnel.id, tunnel.workingDirectory, viewId = tunnel.viewId),
                     tunnel.localPort, tunnel.remotePort, tunnel.cookie, tunnel.lost, tunnel::current, tunnel::close,
                     webLogin = tunnel::webCookie,
                 )

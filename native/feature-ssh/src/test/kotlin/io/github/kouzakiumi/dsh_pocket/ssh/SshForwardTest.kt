@@ -70,7 +70,7 @@ class SshForwardTest {
 
     @Test fun attachDoesNotRunExecAndDeclinedHandoffClosesTheListener(): Unit = runBlocking {
         val transport = TestTransport()
-        val host = fixtureHost.copy(attachOnly = true, remotePort = 7777)
+        val host = fixtureHost.copy(attachOnly = true, remotePort = 7777, viewOrigin = fixtureHost.viewTarget)
         val supplied = SshSecrets(password = "fixture", attachToken = "once")
         val history = mutableListOf<SshStep>()
         var given: SshForward? = null
@@ -83,6 +83,8 @@ class SshForwardTest {
         assertFalse(connector.open(host, supplied, { assertEquals(fixturePin, it) }, progress = { history.add(it) }) {
             assertTrue(Thread.currentThread() === thread)
             assertTrue(it.current())
+            assertEquals(fixtureHost.id, it.id)
+            assertEquals(host.viewId, it.viewId)
             assertEquals("dsh-auth-id=cookie", it.cookie)
             given = it
             false
