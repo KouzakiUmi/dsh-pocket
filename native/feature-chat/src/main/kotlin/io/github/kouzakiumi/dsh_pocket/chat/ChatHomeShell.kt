@@ -233,7 +233,7 @@ object ChatHomeTags {
     fun session(id: String) = "home-session-$id"
 }
 
-private val SidebarWidth = 320.dp
+internal val SidebarWidth = 320.dp
 
 /**
  * The home frame: the conversation list beside [content] on wide windows, else in a modal

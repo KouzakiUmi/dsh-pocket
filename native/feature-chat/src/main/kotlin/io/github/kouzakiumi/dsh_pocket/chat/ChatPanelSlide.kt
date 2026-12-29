@@ -51,6 +51,17 @@ fun chatPanelTarget(progress: Float, velocityDp: Float, opened: Boolean = false,
 
 private val glide = CubicBezierEasing(.32f, .72f, 0f, 1f)
 
+// Use the session drawer's travel and spring for both hands. A wider detail sheet
+// can still show more content without changing how far the thumb has to travel.
+internal val drawerSpring = spring<Float>(dampingRatio = .85f, stiffness = 158f, visibilityThreshold = .002f)
+
+internal fun drawerReleaseVelocity(speed: Float, remaining: Float): Float {
+    // Near the edge a fast UP must not finish the entire animation in one frame.
+    // Keep the same phase of the spring regardless of how much travel is left.
+    val limit = abs(remaining) * 3f
+    return if (speed * remaining > 0f) speed.coerceIn(-limit, limit) else 0f
+}
+
 // A conversation may have both a session drawer and a details panel.
 // Protect only the current pointer sequence, including in nested drawers.
 private class PanelTouch {
@@ -87,7 +98,7 @@ class ChatPanelSlide internal constructor(
     var overlayDragging by mutableStateOf(false)
         private set
 
-    private fun settle(open: Boolean, velocity: Float = 0f) {
+    private fun settle(open: Boolean, releaseSpeed: Float? = null) {
         motion?.cancel()
         val target = if (open) 1f else 0f
         if (!animated || fraction == target) {
@@ -95,9 +106,9 @@ class ChatPanelSlide internal constructor(
             return
         }
         motion = scope.launch {
+            val velocity = drawerReleaseVelocity(releaseSpeed ?: 0f, target - fraction)
             animate(fraction, target, initialVelocity = velocity,
-                animationSpec = if (velocity == 0f) tween(340, easing = glide)
-                    else spring(dampingRatio = .85f, stiffness = 158f, visibilityThreshold = .002f),
+                animationSpec = if (releaseSpeed == null) tween(340, easing = glide) else drawerSpring,
             ) { value, _ -> fraction = value.coerceIn(0f, 1f) }
             fraction = target
         }
@@ -119,7 +130,7 @@ class ChatPanelSlide internal constructor(
             .modifierLocalProvider(LocalPanelTouch) { touch }
             .pointerInput(this, enabled, overlay) {
             val direction = if (fromStart) 1f else -1f
-            val maxWidth = panelWidth.toPx()
+            val maxWidth = minOf(SidebarWidth, panelWidth).toPx()
             val gutter = 56.dp.toPx()
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
@@ -156,9 +167,7 @@ class ChatPanelSlide internal constructor(
                                 val dp = direction * tracker.calculateVelocity().x / density
                                 val target = chatPanelTarget(fraction, dp, opened, extent / density)
                                 released = true
-                                // Do not launch the spring towards the edge opposite its target.
-                                val velocity = if ((dp > 0f) == target) (dp * density / extent).coerceIn(-6f, 6f) else 0f
-                                settle(target, velocity)
+                                settle(target, dp * density / extent)
                                 change.consume()
                             }
                             break

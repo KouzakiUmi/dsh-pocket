@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
@@ -20,6 +22,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHomeShellModelTest {
+    @Test fun mirroredDrawerReleasesUseTheSameSpringAndDoNotSnapOnFastLifts() {
+        fun at(start: Float, target: Float, speed: Float, ms: Long): Float =
+            TargetBasedAnimation(drawerSpring, Float.VectorConverter, start, target,
+                initialVelocity = drawerReleaseVelocity(speed, target - start)).getValueFromNanos(ms * 1_000_000)
+        for (speed in listOf(0f, 2f, 14f)) {
+            for (ms in listOf(16L, 48L, 96L, 160L, 320L)) {
+                assertEquals(at(.3f, 1f, speed, ms), 1f - at(.7f, 0f, -speed, ms), .001f)
+            }
+            assertTrue(at(.3f, 1f, speed, 48) in 0.31f..0.55f)
+            assertTrue(at(.3f, 1f, speed, 320) > .95f)
+        }
+        assertTrue(at(.93f, 1f, 19f, 16) < .95f)
+        assertEquals(0f, drawerReleaseVelocity(-1f, .6f), 0f)
+    }
+
     // A Thursday.
     private val now = Instant.parse("2026-12-24T12:00:00Z")
 
