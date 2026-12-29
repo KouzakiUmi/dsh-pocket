@@ -333,28 +333,26 @@ fun PluginHostPageContent(
             snapshot.rows(false, seats, strings, views != null).singleOrNull { it.id == page.id }
                 ?.seam?.takeUnless { it.webOnly || seats[it.spec.slot, it.spec.pkg] == "native" }?.spec
         }
-        if (visit == null) {
-            // A full-height lazy item below a large title makes the loading page
-            // scrollable. Keep the spinner in the space below the fixed header.
-            PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
-                CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
-            }
-            return@key
-        }
-        val catalog = visit.catalog
+        val catalog = visit?.catalog
+        val firstPage = visit?.firstPage
         val row = remember(catalog, seats, views) {
-            catalog.takeUnless { it.failed }?.rows(page.features, seats, strings, web != null && views != null)
+            catalog?.takeUnless { it.failed }?.rows(page.features, seats, strings, web != null && views != null)
                 ?.singleOrNull { it.id == page.id }
         }
         val seam = row?.seam
         var browser by remember(seam) { mutableStateOf(false) }
         when {
+            // Keep loading inside this branch. Returning from Compose's inline key
+            // can leave a non-local return marker in the bytecode passed to D8.
+            catalog == null -> PluginIslandViewport(strings.catalogPlugins, strings, onBack) {
+                CircularProgressIndicator(Modifier.testTag(PluginSettingsTags.Loading))
+            }
             row?.config != null -> PluginHostForm(host, row.config, strings, onBack)
             seam != null && web != null && views != null -> {
                 if (browser) AuthenticatedWeb(web, views, null, null, local, strings, host::live,
                     onClose = { browser = false }, landing = seam.spec)
                 else PluginSeamPage(seam, scope.preferenceHost, true, web, views, local, strings, host::live,
-                    onBack = onBack, onWeb = { browser = true }, firstPage = visit.firstPage)
+                    onBack = onBack, onWeb = { browser = true }, firstPage = firstPage)
             }
             row?.panel != null && web != null -> {
                 val runtime = rememberPluginRuntime(host, scope, web, strings, catalog.plugins)
