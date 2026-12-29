@@ -15,11 +15,11 @@
 | 检查 | `bin/check.mjs`；`@dsh-go/plugin-kit/check` | 清单（桥接的解析器）+ 视图（App 解析器的逐行孪生，措辞同 App）+ `--load` 加载宿主半侧 |
 | Schema | `schema/*.schema.json` | 协议与视图的机器可读定义，`lib/json-schema.js` 可直接校验 |
 
-## 宿主 0.3 与原生协议
+## 宿主 0.3、0.4 与原生协议
 
-这个工具包定义 App 的 `dshGo` 清单、视图和桥接消息，不复制宿主 Agent / Session 的类型。0.3.0-rc.1 的 `ctx.agents` 与 `SessionData` 用目标引擎包的公开类型；已有原生协议仍是 v1，视图继续支持 v1 / v2，因此本次无需改变 wire schema 或生成类型。网页设置贡献从已删除的 `settings.plugins.tab` 改用 `settings.section`。迁移细节见[兼容与版本](../../docs/plugins/versions.md)。
+插件模板保留 0.2.x 和 0.3.x 的兼容范围，并支持 DSH 0.4.0-rc.1、0.4.0-rc.2。两版使用相同的 161 个客户端槽位。网页设置扩展使用 `settings.section`。原生 `dshGo` 协议仍为 v1，视图支持 v1 和 v2。
 
-模板保留旧 0.2.x 范围并加入 0.3。`createTestHost()` 只模拟原生插件接缝，不提供完整的 AgentRegistry 或 SessionData；使用这些服务的插件还须在实际宿主验证。安装目标需要满足宿主 Node 范围 `^24.22.3 || >=26.13.1`，工具包自身的 Node 下限不代表宿主下限。
+`createTestHost()` 只模拟原生插件接口。使用 `ctx.agents` 或 `SessionData` 的插件应引用目标引擎包的公开类型并在实际宿主验证。安装 DSH 0.4.0-rc.2 需要 Node `^24.22.3 || >=26.13.1`。
 
 ## check
 

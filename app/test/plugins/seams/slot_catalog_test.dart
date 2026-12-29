@@ -5,8 +5,8 @@ import 'package:dsh_app/plugins/seams/seams.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('every slot of 0.4.0-rc.1 plus the app surface, keyed by their own key', () {
-    expect(slotCatalogRelease, '0.4.0-rc.1');
+  test('every slot of 0.4.0-rc.2 plus the app surface, keyed by their own key', () {
+    expect(slotCatalogRelease, '0.4.0-rc.2');
     expect(slotCatalog.length, 162);
     expect(slotInfo('app-cast.overlay')!.policy, SeatPolicy.other);
     expect(slotCatalog.values.where((s) => s.synthetic).map((s) => s.key), [Slots.dshGoPanel]);
@@ -30,6 +30,8 @@ void main() {
     final file = File('test/plugins/seams/fixtures/slot-catalog-$slotCatalogRelease.json');
     final rows = (jsonDecode(file.readAsStringSync()) as List).cast<Map<String, Object?>>();
     expect(rows.length, 161);
+    final rc1 = File('test/plugins/seams/fixtures/slot-catalog-0.4.0-rc.1.json');
+    expect(rows, jsonDecode(rc1.readAsStringSync()), reason: 'The two RCs share every slot contract');
     expect(
       rows.map((row) => row['key']).toSet(),
       slotCatalog.values.where((info) => !info.synthetic).map((info) => info.key).toSet(),

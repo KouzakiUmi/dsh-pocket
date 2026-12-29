@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot';
 
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
-test('host accepts legacy baselines and the 0.3 series and 0.4.0-rc.1 without exemptions', () => {
-  for (const version of ['0.2.1-rc.4', '0.2.2-rc.1', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0', '0.4.0-rc.1']) {
+test('host accepts legacy baselines, the 0.3 series and both tested 0.4 release candidates without exemptions', () => {
+  for (const version of ['0.2.1-rc.4', '0.2.2-rc.1', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0', '0.4.0-rc.1', '0.4.0-rc.2']) {
     assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined);
   }
   const original = structuredClone(manifest);
@@ -18,13 +18,13 @@ test('host accepts legacy baselines and the 0.3 series and 0.4.0-rc.1 without ex
   }
   assert.equal(evaluatePluginCompatibility(original, {}, '0.2.2-rc.1').exempted, false);
   assert.equal(evaluatePluginCompatibility(manifest, {}, '0.2.2-rc.2').exempted, false);
-  for (const version of ['0.4.0-alpha.1', '0.4.0-rc.2', '0.4.0']) {
+  for (const version of ['0.4.0-alpha.1', '0.4.0-rc.3', '0.4.0']) {
     assert.equal(evaluatePluginCompatibility(manifest, {}, version).exempted, false);
   }
 });
 
 const prepare = fileURLToPath(new URL('./headless-v2/prepare.mjs', import.meta.url));
-for (const version of ['0.2.1-rc.4', '0.2.2-rc.1', '0.3.0-rc.1', '0.4.0-rc.1']) {
+for (const version of ['0.2.1-rc.4', '0.2.2-rc.1', '0.3.0-rc.1', '0.4.0-rc.1', '0.4.0-rc.2']) {
   test(`compatibility prefix preserves pinned DSH ${version}`, async t => {
     const root = await mkdtemp(join(tmpdir(), 'media-compat-'));
     t.after(() => rm(root, { recursive: true, force: true }));
