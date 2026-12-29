@@ -373,7 +373,7 @@ internal fun timelineRows(
         var end = first + 1
         while (end < limit && traces.owner(items[end]) === turn) end++
         collectTalks(first, end, turn != null)
-        mergeEdits = turn?.endSeq != null
+        mergeEdits = turn != null
         while (cursor < end) {
             val start = cursor++
             if (items[start] is UserChatItem) raw(start)

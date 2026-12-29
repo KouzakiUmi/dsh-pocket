@@ -21,9 +21,9 @@ fun chatToolName(name: String, displayKey: String? = null): String = when (name)
         "tool-name-glob" -> "glob"
         else -> "bash"
     }
-    "Read" -> "read"
-    "Write" -> "write"
-    "Edit", "MultiEdit", "NotebookEdit" -> "edit"
+    "Read", "read_file" -> "read"
+    "Write", "write_file" -> "write"
+    "Edit", "MultiEdit", "NotebookEdit", "edit_file" -> "edit"
     "Glob" -> "glob"
     "Grep", "search" -> "grep"
     "WebFetch", "fetch" -> "web_fetch"

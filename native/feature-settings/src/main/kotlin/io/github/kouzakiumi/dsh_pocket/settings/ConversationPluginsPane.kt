@@ -436,8 +436,9 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
     key(runtime, panel) {
         val state = remember { PluginPanelState() }
         val read = state.generation
+        var offline by remember(read) { mutableStateOf(false) }
         var model by remember { mutableStateOf<Pair<PluginDocument, ControlNode>?>(null, neverEqualPolicy()) }
-        fun refresh() { if (runtime.host.live()) state.refresh() }
+        fun refresh() { if (runtime.host.live()) { offline = false; state.refresh() } }
         fun current() = runtime.host.live() && read == state.generation
         DisposableEffect(runtime, panel) {
             val remove = runtime.observe(panel) { if (it.type == "refresh") refresh() }
@@ -450,7 +451,10 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 val doc = runtime.web.pluginView(scope, panel, ::current)
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
-                if (state.loaded(read)) model = doc to tree
+                if (state.loaded(read)) {
+                    offline = false
+                    model = doc to tree
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -464,6 +468,7 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 val failure = state.failure
                 if (failure != null) PluginReadFailure(
                     if (failure == "offline") s.plugslotsPanelOffline else s.pluginIssue(failure), s, ::refresh)
+                else if (offline) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)
                 else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
@@ -495,9 +500,9 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                         if (doc.live || panel.live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             if (!current()) return@repeatOnLifecycle
                             runtime.stream.watch(panel.pkg, panel.id, target, ::current, doc.data, doc.rev,
-                                onData = { drafts.receive(it) },
+                                onData = { offline = false; drafts.receive(it) },
                                 onStale = { refresh() }, onChanged = ::refresh,
-                                onLost = { if (current()) state.fail(read, "no-stream") },
+                                onLost = { if (current()) offline = true },
                                 onEnd = { reason -> state.fail(read, reason) })
                         }
                     }

@@ -930,6 +930,59 @@ class ChatTimelineModelTest {
         assertNull(change.removed)
     }
 
+    @Test fun largeFullFileDiffSplitsIntoNumberedContextHunks() {
+        val original = (1..1000).map { "line $it" }
+        val updated = original.toMutableList().apply {
+            this[119] = "line 120 updated"
+            add(120, "line 120 extra")
+            removeAt(850) // original line 850 (shifted by +1)
+        }
+        val meta = mapOf(
+            "fullFile" to true,
+            "diffs" to listOf(
+                mapOf(
+                    "path" to "src/Big.kt",
+                    "oldText" to original.joinToString("\n"),
+                    "newText" to updated.joinToString("\n"),
+                ),
+            ),
+        )
+        val change = chatFileChanges(tool("edit", "{}", meta)).single()
+        assertEquals("src/Big.kt", change.path)
+        assertEquals(2, change.added)
+        assertEquals(2, change.removed)
+        assertEquals(2, change.hunks.size)
+        assertEquals(117 to 117, change.hunks[0].oldStart to change.hunks[0].newStart)
+        assertEquals(847 to 848, change.hunks[1].oldStart to change.hunks[1].newStart)
+        val patch = requireNotNull(change.unifiedPatch())
+        assertTrue(patch.contains("@@ -117,7 +117,8 @@"))
+        assertTrue(patch.contains("@@ -847,7 +848,6 @@"))
+    }
+
+    @Test fun antigravityPascalCaseMultiEditProducesFileChanges() {
+        val args = """{"Path":"src/Foo.kt","Edits":[{"Target":"a","Replacement":"b\nc"},{"Target":"x","Replacement":"y"}]}"""
+        val change = chatFileChanges(tool("edit", args)).single()
+        assertEquals("src/Foo.kt", change.path)
+        assertEquals(3, change.added)
+        assertEquals(2, change.removed)
+        assertEquals(2, change.hunks.size)
+    }
+
+    @Test fun openTurnFoldsEditsIntoSingleTurnChangesRow() {
+        fun edit(seq: Int, path: String) = ToolChatItem(
+            "e$seq",
+            "edit",
+            """{"file_path":"$path","old_string":"a","new_string":"b"}""",
+            ToolStatus.SUCCEEDED,
+            seq = seq,
+        )
+        val items = listOf(edit(2, "a.kt"), edit(3, "b.kt"))
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 1, 1)))
+        val rows = timelineRows(items, chatTimelineKeys(items), turns, running = true, foldCompleted = true, expanded = emptySet())
+        assertEquals(1, rows.rows.count { it.changes != null })
+        assertEquals(2, rows.rows.count { it.groupedEdit })
+    }
+
     @Test fun timelineRowTopGapFollowsThemeTurnAndInTurnSpacing() {
         val user1 = UserChatItem(1, 0, "first", emptyList(), emptyList())
         val user2 = UserChatItem(2, 0, "second", emptyList(), emptyList())

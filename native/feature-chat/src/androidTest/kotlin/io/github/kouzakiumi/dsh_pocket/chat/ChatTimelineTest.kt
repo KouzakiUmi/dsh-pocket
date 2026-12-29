@@ -1711,6 +1711,45 @@ class ChatTimelineTest {
         rule.onNodeWithText("Card reply body").assertIsDisplayed()
     }
 
+    @Test fun expandingActiveStreamingThinkingStaysPinnedAndFollowsNewTokens() {
+        var reasoning by mutableStateOf((1..24).joinToString("\n") { "thought step $it" })
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(
+                    items = listOf(AssistantChatItem("a1", "", reasoning, streaming = true)),
+                    labels = labels(),
+                    modifier = Modifier.height(240.dp),
+                    state = timeline,
+                )
+            }
+        }
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.runOnIdle {
+            assertTrue(timeline.pinned)
+            assertFalse(timeline.listState.canScrollForward)
+            reasoning += "\nfinal thought token"
+        }
+        rule.onNodeWithText("final thought token", substring = true).assertIsDisplayed()
+        rule.runOnIdle {
+            assertTrue(timeline.pinned)
+            assertFalse(timeline.listState.canScrollForward)
+        }
+    }
+
+    @Test fun multiFileChangeCardStartsCollapsedEvenForSmallFileCounts() {
+        val rows = (1..3).map { ChatFileChange("edit-$it.kt", 1, 1, false, false) }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                FileChangeCard("small", rows, buildChatTimelineLabels(L10n.forTag("en")), null)
+            }
+        }
+        rule.onNodeWithText("edit-1.kt").assertDoesNotExist()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-small-changes-toggle").performClick()
+        rule.onNodeWithText("edit-1.kt").assertIsDisplayed()
+    }
+
     private fun labels(): ChatTimelineLabels = ChatTimelineLabels(
         fork = "Fork",
         edit = "Edit",

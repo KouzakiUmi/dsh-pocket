@@ -88,7 +88,7 @@ internal fun ConversationDetails(
     val frame by chat.session.state.collectAsStateWithLifecycle()
     val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
         ?: rememberSessionJobs(carrier, chat.id, strings, current)
-    val web = remember(carrier) { model.pluginWeb(carrier) }
+    val web = rememberStablePluginWeb(model, carrier, model.pluginEntryGrant?.web)
     val pluginTabs = hasSessionPlugins(carrier, chat.id, current, model.managedLocal, web,
         model.safeMode, model.pluginPreferenceHost, strings)
     val lineage = remember(chat, model.hostSessions) { subagentLineage(chat.id, model.hostSessions) }

@@ -83,7 +83,7 @@ internal fun toolGroupLabel(tools: List<ToolChatItem>, s: L10n): ToolGroupLabel 
             "bash", "pwsh", "shell", "exec_command" -> commands++
             "read", "read_image", "write", "edit", "str_replace_editor" -> if (happened) {
                 val args = runCatching { JSONObject(tool.arguments) }.getOrNull()
-                val path = (args?.opt("path") as? String ?: args?.opt("file_path") as? String)
+                val path = (args?.opt("path") as? String ?: args?.opt("file_path") as? String ?: args?.opt("Path") as? String)
                     ?.sessionPath()?.takeIf { it.isNotBlank() } ?: "#" + tool.key
                 if (tool.name == "read" || tool.name == "read_image" || args?.opt("command") == "view") read.add(path)
                 else edited.add(path)

@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualPart
 import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualTable
@@ -18,9 +20,27 @@ import io.github.kouzakiumi.dsh_pocket.chat.VisualControlDisplay
 import kotlinx.serialization.json.*
 
 @Composable
+private fun pluginToneColor(raw: String?): androidx.compose.ui.graphics.Color? {
+    val colors = DshThemeTokens.colors
+    return when (raw) {
+        "good", "success", "positive" -> colors.success
+        "warn", "warning", "caution" -> colors.warning
+        "bad", "danger", "error", "negative" -> colors.danger
+        "info", "note" -> colors.info
+        "muted", "secondary" -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> null
+    }
+}
+
+@Composable
 private fun Children(children: List<ControlNode>, drafts: PluginDrafts, gap: Int = 12) {
+    val visible = children.filterNot { child ->
+        child.error == null && child.type == "actions" &&
+            (drafts.readOnly || (drafts.resolve(child.raw["items"]) as? JsonArray).orEmpty().isEmpty())
+    }
+    if (visible.isEmpty()) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap.dp)) {
-        children.forEach { child -> key(child.path) { PluginControl(child, drafts) } }
+        visible.forEach { child -> key(child.path) { PluginControl(child, drafts) } }
     }
 }
 
@@ -86,7 +106,8 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             Text(text("label").orEmpty(), color = muted, style = MaterialTheme.typography.labelMedium)
             val value = drafts.resolve(raw["value"])
             val display = when (value.presetFlag()) { true -> s.viewUiYes; false -> s.viewUiNo; null -> value.panelText(200) ?: "—" }
-            Text(display, style = MaterialTheme.typography.titleLarge)
+            val accent = pluginToneColor(drafts.resolve(raw["tone"]).panelText(24))
+            Text(display, style = MaterialTheme.typography.titleLarge, color = accent ?: LocalContentColor.current)
             text("caption")?.let { Text(it, color = muted, style = MaterialTheme.typography.bodySmall) }
         }
         "keyValue", "progress", "tag", "badge", "divider", "spacer", "codeBlock" -> {
@@ -106,40 +127,57 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
             )
         }
         "list" -> Column(Modifier.fillMaxWidth()) {
-            val bound = raw["items"] is JsonObject
             array("items").filterIsInstance<JsonObject>().take(50).forEachIndexed { index, entry ->
                 val path = node.path + "." + index
                 val title = drafts.resolve(entry["title"]).panelText(200)
-                val tappable = !bound && entry["action"] != null
+                val tappable = !drafts.readOnly && entry["action"] != null
                 val click = if (tappable) Modifier.clickable(enabled = drafts.enabled && drafts.busy[path] != true) {
                     drafts.tap(path, entry["action"])
                 } else Modifier
+                val tone = pluginToneColor(drafts.resolve(entry["tone"]).panelText(24))
                 if (title != null) Row(Modifier.fillMaxWidth().then(click).padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(title)
-                        drafts.resolve(entry["subtitle"]).panelText(200)?.let { Text(it, color = muted) }
+                        drafts.resolve(entry["subtitle"]).panelText(200)?.let {
+                            Text(it, color = muted, style = MaterialTheme.typography.bodySmall)
+                        }
                         drafts.errors[path]?.let { PluginError(it) }
                     }
-                    drafts.resolve(entry["trailing"]).panelText(40)?.let { Text(it, color = muted) }
+                    drafts.resolve(entry["trailing"]).panelText(40)?.let {
+                        Text(it, color = tone ?: muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (tappable) Icon(DshIcons.ChevronRight, contentDescription = null,
+                        modifier = Modifier.size(16.dp), tint = muted)
                 }
             }
         }
-        "actions", "emptyState" -> Column {
+        "actions", "emptyState" -> {
             val items = if (node.type == "emptyState") {
-                Text(text("title", 40).orEmpty(), style = MaterialTheme.typography.titleMedium)
-                text("message", 120)?.let { Text(it, color = muted) }
-                listOfNotNull(raw["action"] as? JsonObject)
-            } else raw.rows("items").take(4)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items.forEachIndexed { index, item ->
-                    val path = node.path + "." + index
-                    val title = drafts.resolve(item["label"]).panelText(80).orEmpty()
-                    val click = { drafts.tap(path, item["action"]) }
-                    val enabled = drafts.enabled && drafts.busy[path] != true && item["action"] != null && title.isNotBlank()
-                    if (item.field("style") == "primary") Button(onClick = click, enabled = enabled) { Text(title) }
-                    else OutlinedButton(onClick = click, enabled = enabled) { Text(title) }
-                    drafts.errors[path]?.let { PluginError(it) }
+                listOfNotNull(drafts.resolve(raw["action"]) as? JsonObject)
+            } else array("items").filterIsInstance<JsonObject>().take(4)
+            if (node.type == "actions" && (drafts.readOnly || items.isEmpty())) return
+            Column {
+                if (node.type == "emptyState") {
+                    Text(text("title", 40).orEmpty(), style = MaterialTheme.typography.titleMedium)
+                    text("message", 120)?.let { Text(it, color = muted) }
+                }
+                if (!drafts.readOnly && items.isNotEmpty()) FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items.forEachIndexed { index, item ->
+                        val path = node.path + "." + index
+                        val title = drafts.resolve(item["label"]).panelText(80).orEmpty()
+                        val action = item["action"]
+                        val click = { drafts.tap(path, action) }
+                        val enabled = drafts.enabled && drafts.busy[path] != true && action != null && title.isNotBlank()
+                        val primary = drafts.resolve(item["style"]).panelText(20) == "primary"
+                        if (primary) Button(onClick = click, enabled = enabled) { Text(title) }
+                        else OutlinedButton(onClick = click, enabled = enabled) { Text(title) }
+                        drafts.errors[path]?.let { PluginError(it) }
+                    }
                 }
             }
         }

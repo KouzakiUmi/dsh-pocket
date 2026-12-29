@@ -338,18 +338,22 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
         is Map<*, *> -> meta["path"] as? String
         else -> null
     }
-    val argumentPath = recorded ?: args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
+    val argumentPath = recorded ?: args?.nonBlankString("file_path") ?: args?.nonBlankString("path") ?: args?.nonBlankString("Path")
     val patchFiles = if (tool.name == "apply_patch") {
         args?.string("input")?.let(::parsePatchFiles).orEmpty()
     } else emptyList()
     val patchOperations = patchFiles.associateBy { it.path.patchName() }
     val command = args?.nonBlankString("command")
     val operation = tool.meta.operation() ?: command
+    val fullFileMeta = tool.meta.isFullFileMeta()
     val grouped = linkedMapOf<String, ChatFileChange>()
-    var remainingText = MAX_DIFF_CHARS
-    var remainingLines = MAX_DIFF_LINES * 2
+    var remainingText = MAX_FULL_DIFF_CHARS
+    var remainingLines = MAX_DIFF_LINES * 4
 
-    fun add(path: String, before: String?, after: String?) {
+    fun add(
+        path: String, before: String?, after: String?,
+        explicitOldStart: Int? = null, explicitNewStart: Int? = null, fullFile: Boolean = false,
+    ) {
         if (path.length > 4096) return
         val key = path.patchName()
         if (key !in grouped && grouped.size >= MAX_DIFF_HUNKS) return
@@ -363,51 +367,111 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
         val old = before ?: if (created || action == "insert") "" else null
         val new = after ?: if (deleted) "" else null
         val known = old != null && new != null
-        val rows = if (old != null && new != null && old.length <= remainingText && new.length <= remainingText - old.length) {
-            remainingText -= old.length + new.length
-            diffRows(old, new, remainingLines)
-        } else null
-        if (rows != null) remainingLines -= rows.size + rows.count { it.startsWith(' ') }
-        val start = when {
+        val insertStart = when {
             created -> 1
             action == "insert" -> (args?.opt("insert_line") as? Int)?.takeIf { it in 0..Int.MAX_VALUE - 1024 }?.plus(1)
             else -> null
         }
-        val hunk = if (rows != null) ChatFileHunk(rows, limited = diffs.size > MAX_DIFF_HUNKS, newStart = start) else {
+        val useHunks = known && (fullFile || explicitOldStart != null || explicitNewStart != null ||
+            old!!.length > MAX_DIFF_CHARS || new!!.length > MAX_DIFF_CHARS - old.length ||
+            old.count { it == '\n' } >= MAX_DIFF_LINES || new.count { it == '\n' } >= MAX_DIFF_LINES)
+        val computedHunks: List<ChatFileHunk>? = if (!known) null else if (useHunks) {
+            val budget = old!!.length + new!!.length
+            if (budget <= remainingText * 2 && old.length <= MAX_FULL_DIFF_CHARS && new.length <= MAX_FULL_DIFF_CHARS) {
+                remainingText = (remainingText - budget / 2).coerceAtLeast(0)
+                diffHunks(
+                    old, new, remainingLines,
+                    fullFile = fullFile || created,
+                    explicitOldStart = explicitOldStart,
+                    explicitNewStart = explicitNewStart ?: insertStart,
+                    created = created,
+                    limitedFlag = diffs.size > MAX_DIFF_HUNKS,
+                )
+            } else null
+        } else {
+            val rows = if (old!!.length <= MAX_DIFF_CHARS && new!!.length <= MAX_DIFF_CHARS - old.length) {
+                diffRows(old, new, remainingLines)
+            } else null
+            rows?.let { listOf(ChatFileHunk(it, limited = diffs.size > MAX_DIFF_HUNKS, newStart = insertStart)) }
+        }
+        if (computedHunks != null) {
+            val used = computedHunks.sumOf { h -> h.rows.size + h.rows.count { it.startsWith(' ') } }
+            remainingLines = (remainingLines - used).coerceAtLeast(0)
+        }
+        val hunksToAdd = computedHunks ?: run {
             // Keep at most one Unicode-safe chunk from each supplied side.
             val preview = buildString {
                 if (!old.isNullOrEmpty()) append("---\n").append(MessageChunks(old)[0])
                 if (!new.isNullOrEmpty()) append(if (isEmpty()) "+++\n" else "\n+++\n").append(MessageChunks(new)[0])
             }
-            ChatFileHunk(emptyList(), limited = known || (old?.length ?: 0) > MAX_DIFF_LINE_CHARS || (new?.length ?: 0) > MAX_DIFF_LINE_CHARS,
-                preview = preview.takeIf { it.isNotEmpty() })
+            listOf(ChatFileHunk(
+                emptyList(),
+                limited = known || (old?.length ?: 0) > MAX_DIFF_LINE_CHARS || (new?.length ?: 0) > MAX_DIFF_LINE_CHARS,
+                preview = preview.takeIf { it.isNotEmpty() },
+            ))
         }
         val previous = grouped[key]
-        val complete = rows?.takeIf { diffs.size <= MAX_DIFF_HUNKS && (previous == null || previous.added != null) }
+        val complete = computedHunks?.takeIf {
+            diffs.size <= MAX_DIFF_HUNKS && it.none { h -> h.limited } && (previous == null || previous.added != null)
+        }
+        val addedCount = complete?.sumOf { h -> h.rows.count { it.startsWith('+') } }
+        val removedCount = complete?.sumOf { h -> h.rows.count { it.startsWith('-') } }
         grouped[key] = ChatFileChange(
             path = previous?.path ?: path,
-            added = complete?.let { lines -> (previous?.added ?: 0) + lines.count { it.startsWith('+') } },
-            removed = complete?.let { lines -> (previous?.removed ?: 0) + lines.count { it.startsWith('-') } },
+            added = addedCount?.let { (previous?.added ?: 0) + it },
+            removed = removedCount?.let { (previous?.removed ?: 0) + it },
             created = previous?.created == true || created,
             deleted = previous?.deleted != false && deleted,
-            hunks = previous?.hunks.orEmpty() + hunk,
+            hunks = previous?.hunks.orEmpty() + hunksToAdd,
         )
+    }
+
+    fun addFromArgs(obj: JSONObject, path: String): Boolean {
+        val multi = obj.optJSONArray("Edits") ?: obj.optJSONArray("edits")
+        if (multi != null && multi.length() > 0) {
+            var any = false
+            for (i in 0 until minOf(multi.length(), MAX_DIFF_HUNKS)) {
+                val entry = multi.optJSONObject(i) ?: continue
+                val before = entry.string("Target") ?: entry.string("old_string") ?: entry.string("old_str") ?: entry.string("oldText")
+                val after = entry.string("Replacement") ?: entry.string("new_string") ?: entry.string("new_str") ?: entry.string("newText")
+                if (before != null || after != null) {
+                    add(path, before, after)
+                    any = true
+                }
+            }
+            return any
+        }
+        val before = obj.string("old_string") ?: obj.string("old_str") ?: obj.string("oldText") ?: obj.string("Target")
+        val after = obj.string("new_string") ?: obj.string("new_str") ?: obj.string("newText") ?: obj.string("Replacement")
+            ?: obj.string("content") ?: obj.string("Content") ?: obj.string("file_text")
+        if (before != null || after != null) {
+            add(path, before, after)
+            return true
+        }
+        return false
     }
 
     for (diff in diffs.take(MAX_DIFF_HUNKS)) {
         val path = diff.nonBlankString("path") ?: patchFiles.singleOrNull()?.path ?: argumentPath ?: continue
         // DSH explicitly sends oldText = null for a pure insertion. An omitted field carries no such proof.
         val old = if (diff.has("oldText") && diff.isNull("oldText")) "" else diff.string("oldText")
-        add(path, old, diff.string("newText"))
+        val oldStart = diff.positiveLine("oldStart")
+        val newStart = diff.positiveLine("newStart")
+        add(path, old, diff.string("newText"), explicitOldStart = oldStart, explicitNewStart = newStart, fullFile = fullFileMeta)
     }
     if (tool.name == "apply_patch") {
         for ((key, file) in patchOperations) if (key !in grouped) add(file.path, null, null)
     } else if (grouped.isEmpty() && recorded != null && command != "view") {
         add(recorded, null, null)
     } else if (grouped.isEmpty() && args != null && argumentPath != null && command != "view") {
-        add(argumentPath, args.string("old_string") ?: args.string("old_str") ?: args.string("oldText"),
-            args.string("new_string") ?: args.string("new_str") ?: args.string("newText")
-                ?: args.string("content") ?: args.string("file_text"))
+        if (!addFromArgs(args, argumentPath)) add(argumentPath, null, null)
+    } else if (includeDiff && args != null && argumentPath != null && command != "view") {
+        val key = argumentPath.patchName()
+        val existing = grouped[key]
+        if (existing != null && existing.added == null && existing.hunks.all { it.rows.isEmpty() }) {
+            grouped.remove(key)
+            if (!addFromArgs(args, argumentPath)) grouped[key] = existing
+        }
     }
     return grouped.values.toList()
 }
@@ -445,12 +509,12 @@ internal fun ToolChatItem.codePreview(text: String, changes: List<ChatFileChange
         is Map<*, *> -> (source[key] as? String)?.takeIf { it.isNotBlank() }
         else -> null
     }
-    val path = (args?.nonBlankString("file_path") ?: args?.nonBlankString("path") ?: metadata("path"))
+    val path = (args?.nonBlankString("file_path") ?: args?.nonBlankString("path") ?: args?.nonBlankString("Path") ?: metadata("path"))
         ?.takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
     val hint = metadata("lang")?.takeIf { it.length <= 64 }
     val language = path?.let(::languageForCodePath) ?: normalizeCodeLanguage(hint)
     val content = when {
-        name == "write" -> args?.string("content")
+        name == "write" -> args?.string("content") ?: args?.string("Content")
         name == "str_replace_editor" && args?.string("command") == "create" -> args.string("file_text")
         else -> null
     }
@@ -538,10 +602,228 @@ private fun diffRows(old: String, new: String, remainingLines: Int): List<String
     }
 }
 
-private fun String.diffLines(): List<String> {
+private fun String.diffLines(maxLines: Int = MAX_DIFF_LINES): List<String> {
     if (isEmpty()) return emptyList()
-    val lines = split('\n', limit = MAX_DIFF_LINES + 2).map { it.removeSuffix("\r") }
+    val lines = split('\n', limit = maxLines + 2).map { it.removeSuffix("\r") }
     return if (lines.last() == "") lines.dropLast(1) else lines
+}
+
+private sealed interface DiffOp {
+    data class Eq(val oldIdx: Int, val newIdx: Int) : DiffOp
+    data class Del(val oldIdx: Int) : DiffOp
+    data class Ins(val newIdx: Int) : DiffOp
+}
+
+private fun lcsOps(a: List<String>, aStart: Int, aEnd: Int, b: List<String>, bStart: Int, bEnd: Int): List<DiffOp> {
+    val m = aEnd - aStart
+    val n = bEnd - bStart
+    val lcs = Array(m + 1) { IntArray(n + 1) }
+    for (i in m - 1 downTo 0) {
+        for (j in n - 1 downTo 0) {
+            lcs[i][j] = if (a[aStart + i] == b[bStart + j]) lcs[i + 1][j + 1] + 1
+                else maxOf(lcs[i + 1][j], lcs[i][j + 1])
+        }
+    }
+    return buildList {
+        var i = 0
+        var j = 0
+        while (i < m || j < n) {
+            when {
+                i == m -> add(DiffOp.Ins(bStart + j++))
+                j == n -> add(DiffOp.Del(aStart + i++))
+                a[aStart + i] == b[bStart + j] -> {
+                    add(DiffOp.Eq(aStart + i, bStart + j))
+                    i++
+                    j++
+                }
+                lcs[i + 1][j] >= lcs[i][j + 1] -> add(DiffOp.Del(aStart + i++))
+                else -> add(DiffOp.Ins(bStart + j++))
+            }
+        }
+    }
+}
+
+/** Longest increasing sequence of lines unique to both slices (Patience anchors). */
+private fun uniqueAnchors(a: List<String>, aStart: Int, aEnd: Int, b: List<String>, bStart: Int, bEnd: Int): List<Pair<Int, Int>> {
+    val aPos = HashMap<String, Int>(aEnd - aStart)
+    for (i in aStart until aEnd) {
+        val line = a[i]
+        aPos[line] = if (line in aPos) -1 else i
+    }
+    val bPos = HashMap<String, Int>(bEnd - bStart)
+    for (j in bStart until bEnd) {
+        val line = b[j]
+        if (aPos[line] != null && aPos[line] != -1) {
+            bPos[line] = if (line in bPos) -1 else j
+        }
+    }
+    val pairs = ArrayList<Pair<Int, Int>>()
+    for (i in aStart until aEnd) {
+        val line = a[i]
+        if (aPos[line] == i) {
+            val j = bPos[line] ?: -1
+            if (j >= 0) pairs.add(i to j)
+        }
+    }
+    if (pairs.isEmpty()) return emptyList()
+    // Patience LIS on pair.second
+    val tails = IntArray(pairs.size)
+    val prev = IntArray(pairs.size) { -1 }
+    var length = 0
+    for (idx in pairs.indices) {
+        val target = pairs[idx].second
+        var lo = 0
+        var hi = length
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (pairs[tails[mid]].second < target) lo = mid + 1 else hi = mid
+        }
+        if (lo > 0) prev[idx] = tails[lo - 1]
+        tails[lo] = idx
+        if (lo == length) length++
+    }
+    val out = ArrayList<Pair<Int, Int>>(length)
+    var cur = tails[length - 1]
+    while (cur >= 0) {
+        out.add(pairs[cur])
+        cur = prev[cur]
+    }
+    out.reverse()
+    return out
+}
+
+private fun diffRegionOps(
+    a: List<String>, aStart: Int, aEnd: Int,
+    b: List<String>, bStart: Int, bEnd: Int,
+    remainingLines: Int, depth: Int = 0,
+): List<DiffOp>? {
+    var a0 = aStart
+    var b0 = bStart
+    var a1 = aEnd
+    var b1 = bEnd
+    val head = ArrayList<DiffOp>()
+    while (a0 < a1 && b0 < b1 && a[a0] == b[b0]) {
+        head.add(DiffOp.Eq(a0, b0))
+        a0++
+        b0++
+    }
+    val tail = ArrayList<DiffOp>()
+    while (a1 > a0 && b1 > b0 && a[a1 - 1] == b[b1 - 1]) {
+        a1--
+        b1--
+        tail.add(DiffOp.Eq(a1, b1))
+    }
+    tail.reverse()
+    val m = a1 - a0
+    val n = b1 - b0
+    val middle: List<DiffOp> = when {
+        m == 0 && n == 0 -> emptyList()
+        m == 0 -> List(n) { DiffOp.Ins(b0 + it) }
+        n == 0 -> List(m) { DiffOp.Del(a0 + it) }
+        m <= MAX_DIFF_LINES && n <= MAX_DIFF_LINES && m + n <= remainingLines -> lcsOps(a, a0, a1, b, b0, b1)
+        depth < 6 -> {
+            val anchors = uniqueAnchors(a, a0, a1, b, b0, b1)
+            if (anchors.isEmpty()) return null
+            val merged = ArrayList<DiffOp>()
+            var curA = a0
+            var curB = b0
+            for ((ancA, ancB) in anchors) {
+                val gap = diffRegionOps(a, curA, ancA, b, curB, ancB, remainingLines, depth + 1) ?: return null
+                merged.addAll(gap)
+                merged.add(DiffOp.Eq(ancA, ancB))
+                curA = ancA + 1
+                curB = ancB + 1
+            }
+            val lastGap = diffRegionOps(a, curA, a1, b, curB, b1, remainingLines, depth + 1) ?: return null
+            merged.addAll(lastGap)
+            merged
+        }
+        else -> return null
+    }
+    return buildList(head.size + middle.size + tail.size) {
+        addAll(head)
+        addAll(middle)
+        addAll(tail)
+    }
+}
+
+/** Trim unchanged prefix/suffix and split whole-file or multi-hunk edits into context hunks with line numbers. */
+private fun diffHunks(
+    old: String, new: String, remainingLines: Int,
+    fullFile: Boolean, explicitOldStart: Int?, explicitNewStart: Int?,
+    created: Boolean, limitedFlag: Boolean,
+): List<ChatFileHunk>? {
+    if (old.length > MAX_FULL_DIFF_CHARS || new.length > MAX_FULL_DIFF_CHARS) return null
+    val a = old.diffLines(MAX_FULL_DIFF_LINES)
+    val b = new.diffLines(MAX_FULL_DIFF_LINES)
+    if (a.size > MAX_FULL_DIFF_LINES || b.size > MAX_FULL_DIFF_LINES) return null
+    if (a == b) {
+        return listOf(ChatFileHunk(emptyList(), limited = limitedFlag, newStart = if (created) 1 else explicitNewStart))
+    }
+    var prefix = 0
+    val minSize = minOf(a.size, b.size)
+    while (prefix < minSize && a[prefix] == b[prefix]) prefix++
+    var suffix = 0
+    while (suffix < minSize - prefix && a[a.size - 1 - suffix] == b[b.size - 1 - suffix]) suffix++
+    val midOps = diffRegionOps(a, prefix, a.size - suffix, b, prefix, b.size - suffix, maxOf(remainingLines, MAX_DIFF_LINES * 2))
+        ?: return null
+    val fullOps = ArrayList<DiffOp>(prefix + midOps.size + suffix)
+    for (i in 0 until prefix) fullOps.add(DiffOp.Eq(i, i))
+    fullOps.addAll(midOps)
+    for (i in 0 until suffix) fullOps.add(DiffOp.Eq(a.size - suffix + i, b.size - suffix + i))
+
+    val changeRanges = mutableListOf<IntRange>()
+    var idx = 0
+    while (idx < fullOps.size) {
+        if (fullOps[idx] is DiffOp.Eq) {
+            idx++
+            continue
+        }
+        val start = idx
+        while (idx < fullOps.size && fullOps[idx] !is DiffOp.Eq) idx++
+        val end = idx - 1
+        if (changeRanges.isNotEmpty() && start - changeRanges.last().last - 1 <= DIFF_CONTEXT * 2) {
+            changeRanges[changeRanges.lastIndex] = changeRanges.last().first..end
+        } else {
+            changeRanges.add(start..end)
+        }
+    }
+    if (changeRanges.isEmpty()) {
+        return listOf(ChatFileHunk(emptyList(), limited = limitedFlag, newStart = if (created) 1 else explicitNewStart))
+    }
+    val hasNumbers = fullFile || created || explicitOldStart != null || explicitNewStart != null
+    val baseOld = explicitOldStart ?: 1
+    val baseNew = explicitNewStart ?: 1
+    val hunks = ArrayList<ChatFileHunk>(minOf(changeRanges.size, MAX_DIFF_HUNKS))
+    val overflow = changeRanges.size > MAX_DIFF_HUNKS
+    for (range in changeRanges.take(MAX_DIFF_HUNKS)) {
+        val from = (range.first - DIFF_CONTEXT).coerceAtLeast(0)
+        val to = (range.last + DIFF_CONTEXT).coerceAtMost(fullOps.lastIndex)
+        var firstOld: Int? = null
+        var firstNew: Int? = null
+        val rows = ArrayList<String>(to - from + 1)
+        for (pos in from..to) {
+            when (val op = fullOps[pos]) {
+                is DiffOp.Eq -> {
+                    if (firstOld == null) firstOld = op.oldIdx
+                    if (firstNew == null) firstNew = op.newIdx
+                    rows.add(" " + a[op.oldIdx])
+                }
+                is DiffOp.Del -> {
+                    if (firstOld == null) firstOld = op.oldIdx
+                    rows.add("-" + a[op.oldIdx])
+                }
+                is DiffOp.Ins -> {
+                    if (firstNew == null) firstNew = op.newIdx
+                    rows.add("+" + b[op.newIdx])
+                }
+            }
+        }
+        val hunkOldStart = if (!hasNumbers || created || firstOld == null) null else baseOld + firstOld
+        val hunkNewStart = if (!hasNumbers || firstNew == null) null else baseNew + firstNew
+        hunks.add(ChatFileHunk(rows, limited = limitedFlag || overflow, oldStart = hunkOldStart, newStart = hunkNewStart))
+    }
+    return hunks
 }
 
 private fun Any?.diffEntries(): List<JSONObject> {
@@ -560,7 +842,12 @@ private fun Any?.diffEntries(): List<JSONObject> {
         when (entry) {
             is JSONObject -> entry
             is Map<*, *> -> JSONObject().apply {
-                for (key in listOf("path", "oldText", "newText")) (entry[key] as? String)?.let { put(key, it) }
+                for (key in listOf("path", "oldText", "newText", "oldStart", "newStart")) {
+                    when (val v = entry[key]) {
+                        is String -> put(key, v)
+                        is Number -> put(key, v.toInt())
+                    }
+                }
                 if ("oldText" in entry && (entry["oldText"] == null || entry["oldText"] === JSONObject.NULL)) {
                     put("oldText", JSONObject.NULL)
                 }
@@ -569,6 +856,19 @@ private fun Any?.diffEntries(): List<JSONObject> {
         }
     }
 }
+
+private fun Any?.isFullFileMeta(): Boolean = when (this) {
+    is JSONObject -> optBoolean("fullFile", false)
+    is Map<*, *> -> get("fullFile") == true
+    else -> false
+}
+
+private fun JSONObject.positiveLine(key: String): Int? = when (val v = opt(key)) {
+    is Int -> v
+    is Long -> v.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
+    is String -> v.toIntOrNull()
+    else -> null
+}?.takeIf { it > 0 }
 
 private fun String.toJsonObjectOrNull(): JSONObject? =
     if (length > 1_048_576) null else runCatching { JSONObject(this) }.getOrNull()
@@ -600,9 +900,12 @@ private fun Any?.operation(): String? = when (this) {
 
 private const val SUMMARY_LIMIT = 180
 private const val MAX_DIFF_LINES = 400
+private const val MAX_FULL_DIFF_LINES = 8_000
 private const val MAX_DIFF_CHARS = 65_536
+private const val MAX_FULL_DIFF_CHARS = 512_000
 private const val MAX_DIFF_LINE_CHARS = 1024
 private const val MAX_DIFF_HUNKS = 64
+private const val DIFF_CONTEXT = 3
 private const val MAX_MEDIA_ROWS = 20
 private val FILE_TOOLS = setOf("edit", "write", "apply_patch", "str_replace_editor")
 private val REGEX_PATCH_PATH = Regex("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): (.+)$")

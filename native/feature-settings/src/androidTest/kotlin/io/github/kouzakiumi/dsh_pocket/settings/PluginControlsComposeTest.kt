@@ -251,4 +251,35 @@ class PluginControlsComposeTest {
             assertTrue(values.flag("data.active"))
         }
     }
+
+    @Test fun dataBoundActionsAndListRowsInvokeDeclaredActionsOnlyWhenEditable() {
+        val view = Json.parseToJsonElement("""{"v":2,"type":"stack","children":[
+            {"type":"list","items":{"$":"data.rows"}},
+            {"type":"actions","items":{"$":"data.actions"}}
+        ]}""").jsonObject
+        val model = Json.parseToJsonElement("""{
+            "rows":[{"title":"Step Plan","trailing":"33.6%","action":{"id":"open","args":{"tab":"quota"}}}],
+            "actions":[{"label":"Refresh","action":"reload","style":"primary"}]
+        }""")
+        val tree = pluginTree(view, strings)
+        val sent = mutableListOf<PluginControlAction>()
+        val readOnly = mutableStateOf(false)
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember(readOnly.value) {
+                PluginDrafts(model, strings, jobs, readOnly = readOnly.value) { action, _ -> sent.add(action) }
+            }
+            DshTheme(darkTheme = false) { PluginControl(tree, drafts) }
+        }
+        compose.onNodeWithText("33.6%").assertIsDisplayed()
+        compose.onNodeWithText("Refresh").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Step Plan").assertHasClickAction().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("reload", "open"), sent.map { it.id })
+            assertEquals("quota", sent.last().args.field("tab"))
+            readOnly.value = true
+        }
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
+        compose.onNodeWithText("Step Plan").assertHasNoClickAction()
+    }
 }

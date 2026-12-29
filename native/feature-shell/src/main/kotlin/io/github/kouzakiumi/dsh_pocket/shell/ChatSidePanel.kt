@@ -214,7 +214,7 @@ internal fun ConversationQuickPanel(
                     ChatGlyph(0xe00a, s.shellPanelOpenFull)
                 }
             }
-            val web = remember(carrier) { model.pluginWeb(carrier) }
+            val web = rememberStablePluginWeb(model, carrier, model.pluginEntryGrant?.web)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (plugins) {
                     ConversationPluginsPane(carrier, chat.id, s, current,

@@ -88,7 +88,7 @@ fun pluginToolCard(raw: Any, strings: L10n): ChatPluginToolCard? {
     val body = if (title == null || tree.type == "emptyState") tree else tree.copy(raw = JsonObject(tree.raw - "title"))
     return ChatPluginToolCard(title) {
         val jobs = rememberCoroutineScope()
-        val drafts = remember(tree, strings, jobs) { PluginDrafts(JsonNull, strings, jobs) { _, _ -> } }
+        val drafts = remember(tree, strings, jobs) { PluginDrafts(JsonNull, strings, jobs, readOnly = true) { _, _ -> } }
         val surfaces = DshThemeTokens.surfaces
         val style = DshThemeTokens.style
         Surface(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("chat-plugin-tool-card"),

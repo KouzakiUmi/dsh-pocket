@@ -1603,6 +1603,8 @@ private fun ChatListContent(
             !expanded && !features && details == null && editing == null && !managing && !chooseWorkspace
         val slide = rememberChatPanelSlide(chat ?: view, panelEnabled, if (chat == null) 260.dp else 360.dp)
         val shortcuts = slide.visible
+        LaunchedEffect(shell, shortcuts) { shell.rightPanelVisible = shortcuts }
+        DisposableEffect(shell) { onDispose { shell.rightPanelVisible = false } }
         fun closePanels() {
             features = false; expanded = false; slide.dismiss()
             details = null; selectedTurn = null; resumeDetails = false

@@ -51,9 +51,10 @@ internal class PluginDrafts(
     initial: JsonElement, val strings: L10n, val jobs: CoroutineScope,
     val asset: (suspend (String) -> ByteArray)? = null,
     private val panel: PluginPanelState? = null,
+    val readOnly: Boolean = false,
     private val invoke: suspend (PluginControlAction, Long?) -> Unit,
 ) {
-    val enabled get() = panel?.ready != false
+    val enabled get() = !readOnly && panel?.ready != false
     private class Edit(val value: JsonElement) { var clean = false }
     private val edits = mutableStateMapOf<String, Edit>()
     private val timers = mutableMapOf<String, Job>()

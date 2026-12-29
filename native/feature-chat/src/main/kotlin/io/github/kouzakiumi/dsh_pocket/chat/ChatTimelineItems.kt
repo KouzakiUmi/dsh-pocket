@@ -425,7 +425,7 @@ private fun ProcessCard(
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
                 .clickable {
-                    beforeToggle(expanded)
+                    if (expanded || !active) beforeToggle(expanded)
                     expanded = !expanded
                 }.testTag("$TIMELINE_ITEM_TAG-$itemKey-thinking"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -795,9 +795,9 @@ internal fun FileChangeCard(
     val select = LocalDiffSelection.current
     val canOpen = onFileChange != null || select != null
     val group = changes.size > 1
-    // Bound the preview even in a transcript without a pager. A manual choice survives a live update.
+    // Keep multi-file cards folded by default; a manual toggle survives live updates.
     var disclosure by rememberSaveable(itemKey) { mutableStateOf<Boolean?>(null) }
-    val expanded = !group || (disclosure ?: (changes.size <= 5))
+    val expanded = !group || (disclosure ?: false)
     val totals = remember(changes) {
         if (changes.size > 1 && changes.all { file -> file.added != null && file.removed != null &&
             file.hunks.isNotEmpty() && file.hunks.none { it.limited } }) {
@@ -815,14 +815,15 @@ internal fun FileChangeCard(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         TimelinePinnedBlock(expanded && group, header = {
+            if (!group) return@TimelinePinnedBlock
             val beforeToggle = rememberTimelineBlockToggle()
-            val toggle = if (!group) Modifier else Modifier
+            val toggle = Modifier
                 .testTag("$TIMELINE_ITEM_TAG-$itemKey-changes-toggle")
                 .clickable(onClickLabel = if (expanded) labels.collapse else labels.expand) {
                     beforeToggle(expanded)
                     disclosure = !expanded
                 }
-            Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (group) 48.dp else 36.dp)
+            Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TimelineGlyph(0xe091, colors.textTertiary)
@@ -832,7 +833,7 @@ internal fun FileChangeCard(
                     Text("+" + totals.first, color = colors.diffAddFg, style = MaterialTheme.typography.labelMedium)
                     Text("−" + totals.second, color = colors.diffDelFg, style = MaterialTheme.typography.labelMedium)
                 }
-                if (group) Icon(DshIcons.ChevronRight, null, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
+                Icon(DshIcons.ChevronRight, null, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
                     tint = colors.textTertiary)
             }
         }, body = {
@@ -879,7 +880,7 @@ internal fun FileChangeCard(
                 }
             }
             val more = (changes.size - shown.size).toLong()
-            if (s != null && select != null) {
+            if (group && s != null && select != null) {
                 TextButton(onClick = { open(0) }, shape = DshThemeTokens.style.pillShape(40f), modifier = Modifier.fillMaxWidth()
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-view-changes")
                     .semantics { contentDescription = if (more > 0) s.chatViewMoreChanges(more) else s.chatViewChanges }) {

@@ -26,8 +26,8 @@ internal fun TimelineChanges(
 ) {
     // Derive diffs only for turns in the reading window. An older turn's file selection cannot
     // outlive its inputs or be presented while the replacement is still loading.
-    var files by remember(tools) { mutableStateOf(emptyList<ChatFileChange>()) }
-    LaunchedEffect(tools) {
+    var files by remember(key) { mutableStateOf(emptyList<ChatFileChange>()) }
+    LaunchedEffect(key, tools) {
         files = withContext(Dispatchers.Default) { sessionChanges(tools, emptyList()).map { it.change } }
     }
     if (files.isNotEmpty()) Box(Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()

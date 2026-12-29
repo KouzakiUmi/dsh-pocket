@@ -189,6 +189,8 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
     var overlayVisible: Boolean by mutableStateOf(false)
         internal set
 
+    var rightPanelVisible: Boolean by mutableStateOf(false)
+
     companion object {
         val Saver: Saver<ChatHomeShellState, Any> = listSaver(
             save = { listOf(it.search.text.toString(), it.workspaceId.orEmpty(), it.filter.name) },
@@ -468,7 +470,7 @@ fun ChatHomeShell(
         // Keep the editor at the same composition position on both sides of the
         // breakpoint. Moving it between subcompositions can invalidate the slot table.
         Box(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxSize().then(ChatPanelGesture(drawer, !persistent))) {
+            Row(Modifier.fillMaxSize().then(ChatPanelGesture(drawer, !persistent && !state.rightPanelVisible))) {
                 if (persistent) {
                     Surface(
                         Modifier.width(SidebarWidth).fillMaxHeight(),

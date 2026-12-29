@@ -94,13 +94,13 @@ internal class SessionFilePositions {
             }
         }
         val args = if (tool.arguments.length <= 1_048_576) runCatching { JSONObject(tool.arguments) }.getOrNull() else null
-        val path = ((tool.meta.property("path") ?: args?.opt("file_path") ?: args?.opt("path")) as? String)?.sessionPath()
+        val path = ((tool.meta.property("path") ?: args?.opt("file_path") ?: args?.opt("path") ?: args?.opt("Path")) as? String)?.sessionPath()
         if (tool.name == "read") {
             if (!path.isNullOrBlank()) keep(path, tool.sessionReadWindow())
             return emptyList()
         }
         val body = when {
-            tool.name == "write" -> args?.opt("content") as? String
+            tool.name == "write" -> (args?.opt("content") ?: args?.opt("Content")) as? String
             args?.opt("command") == "create" -> args.opt("file_text") as? String
             else -> null
         }
@@ -131,6 +131,7 @@ internal class SessionFilePositions {
         var from = 0
         val hunks = change.hunks.map { hunk ->
             if (hunk.limited || hunk.preview != null || hunk.rows.isEmpty()) return null
+            if (hunk.oldStart != null && hunk.newStart != null) return@map hunk
             val old = hunk.side('+')
             val new = hunk.side('-')
             val at = when {

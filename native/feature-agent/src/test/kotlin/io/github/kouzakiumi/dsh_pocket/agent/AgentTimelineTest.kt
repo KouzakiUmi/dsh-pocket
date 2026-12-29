@@ -703,4 +703,29 @@ class AgentTimelineTest {
             timeline.snapshot().todos.map { it.content to it.status },
         )
     }
+
+    @Test fun toolDiffsPreserveUnifiedPatchLineStartsAndMarkFullFileAcpDiffs() {
+        apply(
+            """{"type":"tool.call","callId":"p","name":"apply_patch","presentation":{"card":"diff",
+                "diffs":[{"path":"p.kt","patch":"--- a/p.kt\n+++ b/p.kt\n@@ -10,2 +12,3 @@\n-old\n+new\n"}]}}""",
+            """{"type":"tool.result","callId":"p","text":"ok"}""",
+            """{"type":"tool.call","callId":"e","name":"edit_file","argsJson":"{\"Path\":\"src/App.kt\",\"Target\":\"old\",\"Replacement\":\"new\"}"}""",
+            """{"type":"tool.result","callId":"e","presentation":{"card":"diff",
+                "diffs":[{"path":"src/App.kt","oldText":"line1\nold\nline3","newText":"line1\nnew\nline3"}]}}""",
+        )
+        val rows = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        val patchMeta = rows[0].meta as Map<*, *>
+        val patchHunk = (patchMeta["diffs"] as List<*>).single() as Map<*, *>
+        assertEquals("10", patchHunk["oldStart"])
+        assertEquals("12", patchHunk["newStart"])
+        assertEquals(null, patchMeta["fullFile"])
+
+        val editMeta = rows[1].meta as Map<*, *>
+        assertEquals("edit", rows[1].name)
+        assertEquals(true, editMeta["fullFile"])
+        assertEquals(
+            listOf(mapOf("path" to "src/App.kt", "oldText" to "line1\nold\nline3", "newText" to "line1\nnew\nline3")),
+            editMeta["diffs"],
+        )
+    }
 }

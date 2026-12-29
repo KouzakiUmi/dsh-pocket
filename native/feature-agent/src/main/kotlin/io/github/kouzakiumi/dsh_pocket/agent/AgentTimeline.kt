@@ -663,7 +663,7 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
             set("command", if (shell && view?.text("card") == "terminal") title ?: command else command ?: title)
         }
         "read", "write", "edit" -> {
-            val path = if (name == "NotebookEdit") first("notebook_path", "file_path") else first("file_path", "path")
+            val path = if (name == "NotebookEdit") first("notebook_path", "file_path") else first("file_path", "path", "Path")
             set("file_path", path ?: diffs.firstOrNull()?.get("path") ?: title)
             if (canonical == "write" && name == "apply_patch") set("content", diffs.single()["newText"])
         }
@@ -734,6 +734,8 @@ private typealias AgentDiff = Map<String, String?>
 // chatFileChanges reads 64 hunks plus one to indicate that the preview is incomplete.
 private const val TOOL_DIFF_LIMIT = 65
 
+private val patchHunkHeader = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
+
 /** Claude/ACP send before and after text. Codex sends a unified patch for each updated file. */
 private fun JsonObject.toolDiffs(): List<AgentDiff> = buildList {
     for (entry in (this@toolDiffs["diffs"] as? JsonArray).orEmpty()) {
@@ -750,9 +752,17 @@ private fun JsonObject.toolDiffs(): List<AgentDiff> = buildList {
         }
         val before = mutableListOf<String>()
         val after = mutableListOf<String>()
+        var hunkOldStart: String? = null
+        var hunkNewStart: String? = null
         fun flush() {
             if (before.isEmpty() && after.isEmpty()) return
-            add(mapOf("path" to path, "oldText" to before.joinToString("\n"), "newText" to after.joinToString("\n")))
+            add(buildMap {
+                put("path", path)
+                put("oldText", before.joinToString("\n"))
+                put("newText", after.joinToString("\n"))
+                hunkOldStart?.let { put("oldStart", it) }
+                hunkNewStart?.let { put("newStart", it) }
+            })
             before.clear()
             after.clear()
         }
@@ -761,6 +771,9 @@ private fun JsonObject.toolDiffs(): List<AgentDiff> = buildList {
             line.startsWith("@@") -> {
                 flush()
                 if (size >= TOOL_DIFF_LIMIT) break
+                val match = patchHunkHeader.find(line)
+                hunkOldStart = match?.groupValues?.get(1)?.takeIf { it != "0" }
+                hunkNewStart = match?.groupValues?.get(2)?.takeIf { it != "0" }
                 inHunk = true
             }
             !inHunk && (line.startsWith("--- ") || line.startsWith("+++ ")) -> continue
@@ -811,6 +824,9 @@ private fun ToolChatItem.diffEntriesMeta(diffs: List<AgentDiff>, tool: String, a
     return buildMap {
         put("diffs", diffs)
         if (tool == "write" && diffs.all { "oldText" in it && it["oldText"] == null }) put("operation", "create")
+        if (tool != "apply_patch" && diffs.all { "oldStart" !in it && "newStart" !in it && it["oldText"] != null }) {
+            put("fullFile", true)
+        }
     }
 }
 
