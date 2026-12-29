@@ -70,9 +70,7 @@ internal fun rememberHeaderCatalog(model: ChatHostModel): ChatModelCatalog? {
 
 internal fun modelControlName(active: ModelSelection?, catalog: ModelCatalog?, strings: L10n): String {
     if (active == null) return strings.viewModelSelect
-    return shortModelName(catalog?.models?.firstOrNull {
-        it.provider == active.provider && it.id == active.model
-    }?.name ?: active.model)
+    return modelSelectionLabel(catalog?.groups?.firstOrNull { it.id == active.provider }, active)
 }
 
 internal fun modelControlEffort(active: ModelSelection?, strings: L10n): String? =

@@ -21,6 +21,9 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionModelSnapshot
@@ -63,6 +66,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun sameNameChoicesCanBeDistinguishedFromThePanelAndComposerAfterTheSheetCloses() {
+        val strings = L10n.forTag("zh")
+        val models = listOf(ModelInfo("a", "t1", "Twins"), ModelInfo("a", "t2", "Twins"))
+        val other = ProviderGroup("b", "Beta", listOf(ModelInfo("b", "t3", "Twins")))
+        val catalog = ModelCatalog(null, emptyList(), listOf(ProviderGroup("a", "Alpha", models), other), emptyList())
+        assertEquals("Twins (t1)", modelControlName(ModelSelection("a", "t1", null), catalog, strings))
+        assertEquals("Twins (t2)", modelControlName(ModelSelection("a", "t2", null), catalog, strings))
+        assertEquals("Twins", modelControlName(ModelSelection("b", "t3", null), catalog, strings))
+    }
+
     @Test fun currentSessionBeatsTheStaleRowAndAConfirmedChoiceSurvivesUntilTheNextEvent() {
         val a = ModelSelection("alpha", "A1", null)
         val b = ModelSelection("beta", "B1", null)
