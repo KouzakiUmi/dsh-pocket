@@ -441,7 +441,7 @@ class AgentOperations(private val channel: AgentChannel) {
         requireText(instanceId, "instanceId")
         return AgentAccountQuota.fromJson(session("account-quota", key, timeout = 20.seconds) {
             put("instanceId", instanceId)
-        })
+        }, backendId = key.substringBefore('/'))
     }
 
     /** MCP servers, skills, subagents and instruction files, as the Host reports them. */
