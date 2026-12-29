@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.padding
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
@@ -25,6 +26,41 @@ internal fun auxiliaryEdits(level: Boolean, choice: JsonElement?): List<EngineCh
 
 private data class AuxiliaryView(val api: EngineSettingsApi, val catalog: ModelCatalog, val settings: EngineSnapshot)
 
+private fun ModelCatalog.routeFor(target: JsonElement): EngineRoute? {
+    if (target is JsonObject) return target.subagentRoute()
+    val selection = when (target) {
+        JsonPrimitive("primary") -> defaultSelection
+        JsonPrimitive("automatic") -> if (auxiliaryUsesPrimary) defaultSelection else auxiliaryAutomatic
+        else -> null
+    }
+    return selection?.let { EngineRoute(it.provider, it.model) }
+}
+
+private fun AuxiliaryView.checkSelection(fresh: ModelCatalog, ns: String, level: Boolean, value: JsonElement?) {
+    val task = catalog.auxiliarySlots?.singleOrNull { it.settingsNs == ns }
+    val slots = fresh.auxiliarySlots ?: engineFailure(EngineIssue.Conflict)
+    if (task != null && slots.none {
+            it.settingsNs == ns && it.defaultModel == task.defaultModel &&
+                it.defaultEffort == task.defaultEffort && it.notice == task.notice
+        }) engineFailure(EngineIssue.Conflict)
+    // A temporary failure or label change at an unrelated provider must not lock a valid choice.
+    if (!level) {
+        if (value !is JsonObject) return
+        val route = value.subagentRoute() ?: invalidEngine()
+        if (fresh.models.count { it.provider == route.provider && it.id == route.model } != 1)
+            engineFailure(EngineIssue.UnavailableModel)
+        return
+    }
+    if (value == null) return
+    val preference = settings.sections[ns]?.get("model")?.value ?: JsonPrimitive(task?.defaultModel ?: "automatic")
+    val target = if (preference == JsonPrimitive("auxiliary"))
+        settings.sections[SHARED]?.get("model")?.value ?: JsonPrimitive("automatic") else preference
+    val route = fresh.routeFor(target) ?: engineFailure(EngineIssue.UnavailableModel)
+    if (route != catalog.routeFor(target)) engineFailure(EngineIssue.Conflict)
+    val model = fresh.models.singleOrNull { it.provider == route.provider && it.id == route.model }
+    if (model?.efforts?.any { JsonPrimitive(it.id) == value } != true) engineFailure(EngineIssue.UnavailableModel)
+}
+
 private suspend fun loadAuxiliary(carrier: DshCarrier, locale: String, current: () -> Boolean): AuxiliaryView {
     if (!current()) engineFailure(EngineIssue.Host)
     val catalog = SessionDirectory.from(carrier).listModels()
@@ -45,6 +81,7 @@ internal fun AuxiliaryModelSettings(
     var reload by remember { mutableIntStateOf(0) }
     var view by remember { mutableStateOf<AuxiliaryView?>(null) }
     var saving by remember { mutableStateOf<String?>(null) }
+    var leaveAfterSave by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     LaunchedEffect(carrier, reload) {
@@ -82,10 +119,12 @@ internal fun AuxiliaryModelSettings(
         saving = ns
         scope.launch {
             try {
-                if (shown.api.models() != shown.catalog) engineFailure(EngineIssue.Conflict)
+                val fresh = shown.api.models()
+                shown.checkSelection(fresh, ns, level, value)
                 val after = shown.api.save(shown.settings, ns, auxiliaryEdits(level, value))
                 view = shown.copy(settings = after)
                 changed()
+                if (leaveAfterSave && owns()) back()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: EngineFailure) {
@@ -97,6 +136,7 @@ internal fun AuxiliaryModelSettings(
                 error = s.commonSaveFailed
             } finally {
                 saving = null
+                leaveAfterSave = false
             }
         }
     }
@@ -105,7 +145,12 @@ internal fun AuxiliaryModelSettings(
             text = { Text(error.orEmpty()) },
             confirmButton = { TextButton(::refresh) { Text(s.engineAccountRefresh) } })
     }
-    DshSettingsScaffold(title = s.auxiliaryModels, onNavigateBack = back, backContentDescription = s.commonBack,
+    fun leave() {
+        if (saving == null) back() else leaveAfterSave = true
+    }
+    BackHandler(enabled = saving != null, onBack = ::leave)
+    DshSettingsScaffold(title = s.auxiliaryModels, onNavigateBack = ::leave,
+        backContentDescription = s.commonBack,
         modifier = Modifier.testTag("provider-auxiliary-settings")) {
         if (view == null) item {
             if (error == null) LinearProgressIndicator()
@@ -132,16 +177,8 @@ internal fun AuxiliaryModelSettings(
             }
             val saved = section["model"]?.value ?: JsonPrimitive(task?.defaultModel ?: "automatic")
             val target = if (saved == inherit) shared["model"]?.value ?: automatic else saved
-            val route = when (target) {
-                primary -> catalog.defaultSelection
-                automatic -> if (catalog.auxiliaryUsesPrimary) catalog.defaultSelection else catalog.auxiliaryAutomatic
-                else -> null
-            }
-            val model = catalog.models.singleOrNull {
-                if (route != null) it.provider == route.provider && it.id == route.model
-                else target is JsonObject && target["provider"] == JsonPrimitive(it.provider) &&
-                    target["model"] == JsonPrimitive(it.id)
-            }
+            val route = catalog.routeFor(target)
+            val model = catalog.models.singleOrNull { route != null && it.provider == route.provider && it.id == route.model }
             val efforts = model?.efforts.orEmpty()
             val inherited = when {
                 task?.defaultEffort == "lowest" -> efforts.firstOrNull()?.name
@@ -179,7 +216,7 @@ internal fun AuxiliaryModelSettings(
                         subtitle = when {
                             policy != null -> model?.name
                             model == null -> s.engineNewChatDefaultsSelectionUnavailable
-                            else -> group?.name ?: model.provider
+                            else -> group?.let { catalog.providerLabel(it) } ?: model.provider
                         },
                         modifier = Modifier.testTag("auxiliary-$ns-false"), enabled = enabled && modelEditable,
                         onClick = { expanded = routeKey },

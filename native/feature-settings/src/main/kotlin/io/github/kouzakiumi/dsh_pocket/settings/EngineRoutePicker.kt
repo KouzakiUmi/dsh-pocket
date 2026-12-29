@@ -15,7 +15,11 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import kotlinx.serialization.json.JsonElement
+
+internal fun ModelCatalog.providerLabel(group: ProviderGroup): String =
+    if (groups.any { it.name == group.name && it.id != group.id }) "${group.name} · ${group.id}" else group.name
 
 /** Keep a long provider catalog out of the settings list. Choosing a row applies it immediately. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,7 +54,7 @@ internal fun EngineRoutePicker(
             }
             for (group in matches) {
                 item {
-                    Text(group.name, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
+                    Text(catalog.providerLabel(group), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = DshSheetGutter, vertical = 8.dp))
                 }
                 items(group.models) { model ->

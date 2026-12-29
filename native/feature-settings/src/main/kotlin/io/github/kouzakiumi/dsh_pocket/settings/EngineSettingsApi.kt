@@ -149,6 +149,22 @@ internal class EngineSettingsApi(
             invalidEngine()
         }
         val before = snapshot.sections[ns] ?: engineFailure(EngineIssue.Conflict)
+        val auxiliary = scoped?.contains("auxiliary-model") == true &&
+            (ns == "auxiliary-model" || ns.startsWith("auxiliary-model-"))
+        // A task can inherit the shared route. Its revision alone cannot protect
+        // a depth chosen for the previous provider while that shared route changes.
+        val inheritedEffort = auxiliary && ns != "auxiliary-model" && before["model"]?.value.let {
+            it == null || it == JsonPrimitive("auxiliary")
+        } && edits.any { it.path == listOf("reasoningEffort") && it.value != null }
+        fun verifyShared(data: EngineSnapshot, issue: EngineIssue) {
+            if (!auxiliary) return
+            val shared = data.sections["auxiliary-model"] ?: engineFailure(issue)
+            if (inheritedEffort) {
+                val prior = snapshot.sections["auxiliary-model"] ?: engineFailure(issue)
+                if (shared.revision != prior.revision ||
+                    shared["model"]?.matches(prior["model"] ?: engineFailure(issue)) != true) engineFailure(issue)
+            }
+        }
         val defaultRoute = ns == SUBAGENT_MODELS && edits.any { it.path.firstOrNull() == SUBAGENT_DEFAULT_MODEL }
         if (defaultRoute) {
             val edit = edits.singleOrNull()?.takeIf { it.path.size == 1 } ?: invalidEngine()
@@ -165,6 +181,7 @@ internal class EngineSettingsApi(
         } else if (ns == SUBAGENT_MODELS) checkModels(before, edits)
         repeat(2) { attempt ->
             val fresh = describe()
+            verifyShared(fresh, EngineIssue.Conflict)
             if (mediaOnly && (!snapshot.sameMediaTargets(fresh) || snapshot.credentials != fresh.credentials)) {
                 engineFailure(if (secret) EngineIssue.Target else EngineIssue.Conflict)
             }
@@ -230,7 +247,8 @@ internal class EngineSettingsApi(
                 engineFailure(EngineIssue.Unconfirmed)
             }
             if (mediaOnly && secret && !fresh.sameMediaTargets(after)) engineFailure(EngineIssue.Unconfirmed)
-            confirm(after, section, operations, secret, ref)
+            verifyShared(after, EngineIssue.Unconfirmed)
+            confirm(after, section, operations, secret, ref, auxiliary)
             return@withLock after
         }
         engineFailure(EngineIssue.Conflict)
@@ -256,6 +274,7 @@ internal class EngineSettingsApi(
 
     private fun confirm(
         fresh: EngineSnapshot, previous: EngineSection, operations: List<EngineChange>, secret: Boolean, ref: String?,
+        auxiliary: Boolean,
     ) {
         val section = fresh.sections[previous.ns] ?: engineFailure(EngineIssue.Unconfirmed)
         if (section.revision < previous.revision || section.locked) engineFailure(EngineIssue.Unconfirmed)
@@ -264,6 +283,9 @@ internal class EngineSettingsApi(
             val applied = when {
                 secret -> field.secret && field.credential == ref &&
                     (ref == null || ref in fresh.credentials) && fresh.configured(field) == (change.value != null)
+                auxiliary -> !field.secret && writable(fresh, section, field) &&
+                    field.spec == previous.find(change.path)?.spec && sameEngineValue(field.user, change.value) &&
+                    sameEngineValue(field.current, change.value ?: field.inherited)
                 previous.ns == SUBAGENT_MODELS && field.name == SUBAGENT_DEFAULT_MODEL ->
                     !field.unbound && sameEngineValue(field.user, change.value) &&
                         sameEngineValue(field.current, change.value ?: field.inherited)

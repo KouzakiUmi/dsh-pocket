@@ -198,7 +198,12 @@ internal fun readEngineSections(
                 val current = value.atEnginePath(item)
                 val rawUser = user.atEnginePath(item)
                 val inherited = base.atEnginePath(item) ?: spec.default
-                val blocked = spec.kind == EngineKind.Unsupported || protectedName.matches(name) ||
+                val unexpectedModel = policies.isNotEmpty() && path.isEmpty() && when (name) {
+                    "model" -> spec.kind != EngineKind.Choice || spec.inner?.kind != EngineKind.Group || spec.role != null
+                    "reasoningEffort" -> spec.kind != EngineKind.Text || spec.role != null
+                    else -> false
+                }
+                val blocked = unexpectedModel || spec.kind == EngineKind.Unsupported || protectedName.matches(name) ||
                     slots.keys.any { it.take(item.size) == item } || spec.containsProtected &&
                     spec.kind in setOf(EngineKind.Array, EngineKind.Tuple, EngineKind.Dict) ||
                     listOf(current, rawUser, inherited).any { protectedContent(it) }
