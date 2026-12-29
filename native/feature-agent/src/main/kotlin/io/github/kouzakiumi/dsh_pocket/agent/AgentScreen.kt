@@ -213,6 +213,7 @@ data class AgentScreenActions(
     val quickLinks: List<AgentQuickLink> = emptyList(),
     val hostLabel: String? = null,
     val inventoryActions: AgentInventoryActions? = null,
+    val pluginPane: (@Composable () -> (@Composable () -> Unit)?)? = null,
 )
 
 object AgentTags {

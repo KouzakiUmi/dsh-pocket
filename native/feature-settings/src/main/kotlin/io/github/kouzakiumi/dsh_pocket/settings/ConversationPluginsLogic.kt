@@ -26,6 +26,7 @@ internal data class ConversationPanelEntry(
     val micro: String? = null,
     val offered: Set<String> = emptySet(),
     val icon: String? = null,
+    val chatPanel: Boolean = false,
 ) {
     val key = "native|$pkg|$id"
 
@@ -74,6 +75,17 @@ internal data class ConversationPlugins(
             else panels.filter { it.features }.map { it.copy(sessionScoped = false) }
         return ConversationPlugins(detail, pages = pages.filter { !tabs || !it.global }, filePlugins = filePlugins,
             media = media, offered = offered, revision = revision)
+    }
+
+    /** External sidebars have no web or global fallback. A chat.panel is an independent placement,
+     * even if a host has reassigned the same plugin's session.tab seat. */
+    fun agentPanels(seats: PluginSeats): ConversationPlugins {
+        val allowed = panels.filter {
+            it.sessionScoped && (it.chatPanel || it.sessionTab && seats.native(TAB, it.pkg))
+        }
+        val packages = allowed.mapTo(mutableSetOf()) { it.pkg }
+        return ConversationPlugins(panels = allowed, filePlugins = filePlugins.intersect(packages),
+            media = media.filterKeys { it in packages }, offered = offered, revision = revision)
     }
 }
 
@@ -163,7 +175,8 @@ internal fun conversationPluginsFrom(
                 val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
                     "session.tab" in placements, "features" in placements, panel.field("presentation") == "sheet",
                     panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels }, available,
-                    icon = panel.field("icon")?.takeIf { pluginGlyph(it) != null } ?: icon)
+                    icon = panel.field("icon")?.takeIf { pluginGlyph(it) != null } ?: icon,
+                    chatPanel = "chat.panel" in placements)
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
                 if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }

@@ -90,6 +90,14 @@ class ConversationPluginsTest {
             DshTheme(darkTheme = false) {
                 val web = if (safe.value) host else null
                 check(!hasSessionPlugins(carrier, "s", { true }, true, web, safe.value, null, strings))
+                check(rememberAgentPluginPane(carrier, "codex", "s", strings, { true }, true, web,
+                    safe.value, "local:local") == null)
+                for ((backend, session) in listOf("dsh" to "s", "" to "s", "codex" to "", "acp:agy" to "a\nb")) {
+                    check(rememberAgentPluginPane(carrier, backend, session, strings, { true }, true, host,
+                        false, "local:local") == null)
+                }
+                check(rememberAgentPluginPane(carrier, "claude", "s", strings, { false }, true, host,
+                    false, "local:local") == null)
                 ConversationPluginsPane(carrier, "s", strings, { true }, { clicks.incrementAndGet() },
                     local = true, web = web, safeMode = safe.value)
             }

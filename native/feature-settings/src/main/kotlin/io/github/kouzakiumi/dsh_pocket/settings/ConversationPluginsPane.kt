@@ -68,12 +68,13 @@ internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed
 @Composable
 internal fun loadPanes(
     scope: PaneScope, host: PresetHost, web: PluginWebHost, publish: Boolean, retry: Int = 0,
+    panelsOnly: Boolean = false,
 ): PanelLoad {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
     val result by produceState(PanelLoad(), retry, revision) {
         val loaded = web.visiblePanes
-        if (!publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live() &&
+        if (!panelsOnly && !publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live() &&
             loaded.revision == revision) {
             value = PanelLoad(loaded.panes)
             return@produceState
@@ -91,7 +92,7 @@ internal fun loadPanes(
                         }
                     }
                     host.verify()
-                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, scope.backend, host::live)
+                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, !panelsOnly, scope.backend, host::live)
                     all.copy(
                         panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
                         pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
@@ -158,6 +159,36 @@ fun hasSessionPlugins(
 }
 
 private class OpenPane(val plugin: String?, val page: ConversationWebPage? = null, val sidebar: Boolean = false)
+
+/** Resolve the sidebar from one declaration read, without the DSH editor, actions or global seats.
+ * Creating the view, subscribing and sharing the session id wait for an explicit tab selection. */
+@Composable
+fun rememberAgentPluginPane(
+    carrier: DshCarrier, backend: String, sessionId: String, strings: L10n, current: () -> Boolean,
+    local: Boolean, web: PluginWebHost?, safeMode: Boolean, preferenceHost: String,
+): (@Composable () -> Unit)? {
+    if (backend.isBlank() || backend == "dsh" || !validPluginSession(sessionId, backend) ||
+        safeMode || web == null || !current()) return null
+    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost, backend)
+    val revision = pluginSurfaceRevision.longValue
+    return key(scope, web, revision) {
+        val discovery = rememberPaneHost(carrier) { current() && pluginSurfaceRevision.longValue == revision }
+        val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
+        val catalog = loadPanes(scope, discovery, web, publish = false, panelsOnly = true).panes
+        val panes = remember(catalog, seats) { catalog?.agentPanels(seats) }
+        val content: (@Composable () -> Unit)? = if (panes == null || panes.panels.isEmpty()) null else ({
+            // Retire outstanding callbacks when leaving the tab, even if the sidebar stays open.
+            key(discovery, panes) {
+                val host = rememberPaneHost(carrier, discovery::live)
+                val runtime = rememberPluginRuntime(host, scope, web, strings, panes)
+                var picked by remember { mutableStateOf<String?>(null) }
+                ConversationPluginContent(panes, strings, picked, select = { if (host.live()) picked = it },
+                    onPlugins = {}, onWeb = {}) { panel -> NativeConversationPanel(panel, runtime) }
+            }
+        })
+        content
+    }
+}
 
 @NonRestartableComposable
 @Composable

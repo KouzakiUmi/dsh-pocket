@@ -752,6 +752,7 @@ private fun HostDestinations(
                     }
                 }
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
+                    pluginPane = agentPluginPane(model, carrier, strings),
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                     modeDefaults = agentDefaults.takeUnless { overHive },
                     sessionSnapshots = standaloneSnapshots.takeUnless { overHive },
@@ -2044,8 +2045,9 @@ private fun ChatListContent(
                     onClick = { expanded = false; if (model.drawer === shell) model.disconnect() })
             }
             val selectedHost = model.carrier ?: return@ChatHomeShell
-            fun active() = chat === model.selection && model.owns(selectedHost)
-            val jobs = if (chat == null) null else key(chat) {
+            fun active() = (view.engine.selected == null || model.agentCarrier == null) &&
+                chat === model.selection && model.owns(selectedHost)
+            val jobs = if (chat == null || engineChoice != null) null else key(chat) {
                 rememberSessionJobs(selectedHost, chat.id, strings, ::active)
             }
             fun visit(page: Any) {
@@ -2192,7 +2194,7 @@ private fun ChatListContent(
                                 onOpenSubagent = { node -> visit(subagentRouteOf(chat.id, node)) })
                         }
                     }
-                    if (chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
+                    if (engineChoice == null && chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
                         io.github.kouzakiumi.dsh_pocket.settings.PluginOverlayLayer()
                     }
                     if (panelEnabled) {
@@ -2621,6 +2623,7 @@ private fun EmbeddedAgentSurface(
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
+            pluginPane = agentPluginPane(model, dshCarrier, strings),
             palette = rememberAgentCommandPalette(model, strings, terminal, current),
             onBack = onLeaveAgents,
             onOpenDrawer = onOpenDrawer,
