@@ -377,6 +377,7 @@ class AgentController(
                 if (target != null && !target.current()) return@launch
                 if (target != null && target.room == null) {
                     val prior = target.live
+                    if (prior == null && target.browseOnly) return@launch
                     if (prior == null) {
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
                         // loginInSession describes /login support, not this visit's explicit consent.
@@ -486,6 +487,7 @@ class AgentController(
         scope.launch {
             val history = try {
                 val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang)
+                if (read != historyRead || !isActive) return@launch
                 val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                 }
@@ -577,9 +579,28 @@ class AgentController(
         refresh()
     }
 
+    /** An explicit tap on a failed or closed history row must never create a new chat. */
+    internal fun retryCurrentSession() {
+        val chat = mutable.value.chat ?: return
+        if (chat.sessionId.isNullOrBlank() || chat.configuring || chat.sending) return
+        if (chat.connection == AgentConnection.Disconnected) return reconnect()
+        if (chat.connection != AgentConnection.Ended) return
+        val owner = generation
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                resumeEnded(owner, chat)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
     /** Tries to read the open session again after it was lost. */
     fun reconnect() {
         val chat = mutable.value.chat ?: return
+        if (chat.connection == AgentConnection.Ended) return retryCurrentSession()
         if (chat.connection == AgentConnection.Opening) return
         // The first open/resume may have failed before there was a live key to watch.
         if (chat.connection == AgentConnection.Disconnected) retryOpen?.let { retry ->
@@ -1168,6 +1189,7 @@ class AgentController(
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
+        if (mutable.value.history != null) historyRead++
         commandHints?.cancel()
         val owner = ++generation
         retryOpen = null
@@ -1196,6 +1218,17 @@ class AgentController(
                         buffered = null
                         mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
                         detach(expected.key)
+                    }
+                    chat.sessionId != null && (attachment.session.backendId != chat.backendId ||
+                        attachment.session.sessionId != chat.sessionId ||
+                        attachment.session.key != chat.backendId + "/" + chat.sessionId) -> {
+                        // Some adapters silently fall back to a blank session on a resume miss.
+                        // Never let the original draft or a subsequent send reach that session.
+                        discard(attachment.session.key)
+                        buffered = null
+                        retryOpen = { openChat(chat, expected, entry, request) }
+                        updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
+                        notice(AgentNotice.SessionChanged)
                     }
                     else -> {
                         adopt(owner, attachment, grant)
@@ -1234,7 +1267,31 @@ class AgentController(
                 }
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
+                if (opened == null && expected == null && chat.sessionId != null &&
+                    (error as? DshRemoteException)?.code in setOf("agent-backends/resume-failed", "agent-backends/open-failed",
+                        "agent-backends/failed", "agent-backends/too-many-sessions")) {
+                    previewFailedResume(owner, chat)
+                }
             }
+        }
+    }
+
+    /** The host may still allow a transcript read when a CLI cannot resume.
+     * Never surface pending approvals, update the live reducer, or send from this preview. */
+    private suspend fun previewFailedResume(owner: Int, original: AgentChat) {
+        val sessionId = original.sessionId ?: return
+        try {
+            val preview = operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null }, limit = 60)
+                ?: return
+            if (owner != generation || preview.events.isEmpty()) return
+            val readOnly = AgentTimeline().apply { apply(preview.events) }.snapshot().copy(
+                running = false, permissions = emptyList(), questions = emptyList(), queue = emptyList(),
+            )
+            updateChat(owner) { if (it.connection == AgentConnection.Disconnected) it.copy(timeline = readOnly) else it }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the original resume error and retry action with older hosts.
         }
     }
 

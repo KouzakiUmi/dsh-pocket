@@ -525,7 +525,8 @@ private fun HostDestinations(
                     val id = route.row?.id
                     if (!route.needsPage) {
                         val view = model.chatView ?: return
-                        if (!view.engine.select(id) { model.owns(carrier) && model.chatView === view &&
+                        val createFor = agentHost.takeUnless { route.browse || webHome || model.agentOnly }
+                        if (!view.engine.select(id, startFor = createFor) { model.owns(carrier) && model.chatView === view &&
                                 model.agentCarrier === agentHost && nav.currentBackStackEntry === pageEntry }) return
                         if (id == null || (!webHome && !model.agentOnly)) return
                     }
@@ -1219,7 +1220,8 @@ private fun HostDestinations(
             fun use(id: String, fromLogin: Boolean) {
                 val view = model.chatView
                 val standalone = model.agentOnly || useWeb
-                if (view != null && view.engine.select(id, agentHost.takeIf { fromLogin && !standalone }) {
+                if (view != null && view.engine.select(id, agentHost.takeIf { fromLogin && !standalone },
+                        startFor = agentHost.takeUnless { standalone }) {
                         current() && !terminal.showing && !model.connecting && model.chatView === view &&
                             agentHost.allowsEndpoint("agentBackends/call")
                     }) {
@@ -1808,9 +1810,9 @@ private fun ChatListContent(
                 if (agentSocket == null) return
                 val verified = directory?.snapshot(strings.locale.tag)?.backends?.singleOrNull { it.id == id }
                 val disabled = model.disabledAgents
-                if (verified == null || !verified.installed || verified.unchecked || verified.stale ||
-                    disabled == null || id in disabled) {
-                    // A persisted row is a hint. Resolve disabled or missing engines in the live picker.
+                val available = if (verified == null || verified.unchecked) model.knownAgents.any { it.id == id }
+                    else verified.installed && !verified.stale
+                if (!available || disabled == null || id in disabled) {
                     pickingEngine = true
                     return
                 }
@@ -1829,7 +1831,9 @@ private fun ChatListContent(
                 return@LaunchedEffect
             }
             model.refreshKnownAgents(carrier)
-            var initialLoaded = directory.snapshot(strings.locale.tag) != null
+            // A known roster is enough for browsing. The selected Agent performs
+            // its own probe before creating or resuming a conversation.
+            var initialLoaded = directory.snapshot(strings.locale.tag) != null || model.knownAgents.isNotEmpty()
             while (model.agentDirectory === directory && model.owns(carrier) && model.agentCarrier === agentSocket &&
                 agentSocket.allowsEndpoint("agentBackends/call")) {
                 try {
@@ -1886,9 +1890,8 @@ private fun ChatListContent(
             labels = labels,
             state = shell,
             onOpenSession = { id ->
-                if (workspaceActions != null && model.workspaceActions === workspaceActions) {
+                if (view.engine.selected == null && workspaceActions != null && model.workspaceActions === workspaceActions) {
                     // Selecting a DSH conversation returns the chat surface to DSH (home_shell.dart ref.listen).
-                    selectEngine(null)
                     model.open(id)
                 }
             },
@@ -2093,6 +2096,7 @@ private fun ChatListContent(
                                         model = model, dshCarrier = selectedHost, agentHost = agentHostNow,
                                         backendId = chosenEngine, strings = strings, storeOwner = agentOwner,
                                         takeLoginChoice = { ownsAgent() && view.engine.takeLoginChoice(it, agentHostNow) },
+                                        takeNewChat = { ownsAgent() && view.engine.takeNewChat(it, agentHostNow) },
                                         agentDrawer = agentDrawer, hostLabel = hostLabel,
                                         quickPanelEnabled = quick.canOpen(true) && !shell.sidebarPersistent && !shell.overlayVisible,
                                         quickLinks = quick.items.map { item ->
@@ -2103,7 +2107,7 @@ private fun ChatListContent(
                                         onPickEngine = { if (ownsAgent()) pickingEngine = true },
                                         onLeaveAgents = {
                                             if (ownsAgent()) {
-                                                if (model.agentOnly) pickingEngine = true else selectEngine(null)
+                                                if (shell.sidebarPersistent || model.agentOnly) pickingEngine = true else drawer()
                                             }
                                         },
                                         current = ::ownsAgent,
@@ -2251,9 +2255,9 @@ private fun ChatListContent(
             fun go(route: Any) {
                 if (switchingHost && model.owns(source)) {
                     switchingHost = false
-                    if (route is SelectedBackend && !route.details) shell.dismissOverlay()
+                    if (route is SelectedBackend && !route.details && (route.row == null || route.needsPage)) shell.dismissOverlay()
                     else if (route is RoomsRoute) shell.rememberDrawerReturn(visit)
-                    navigate(route)
+                    navigate(if (route is SelectedBackend && !route.details) route.copy(browse = true) else route)
                 }
             }
             RemoteHostPicker(strings, model, source, null,
@@ -2591,7 +2595,8 @@ private fun EmbeddedAgentSurface(
     model: ChatHostModel, dshCarrier: DshCarrier, agentHost: DshCarrier, backendId: String,
     storeOwner: androidx.lifecycle.ViewModelStoreOwner,
     strings: L10n, current: () -> Boolean, onOpenDrawer: (() -> Unit)? = null, openRoute: (Any) -> Unit,
-    takeLoginChoice: (String) -> Boolean, onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
+    takeLoginChoice: (String) -> Boolean, takeNewChat: (String) -> Boolean,
+    onPickEngine: () -> Unit, onLeaveAgents: () -> Unit,
     agentDrawer: AgentDrawerBinding?, quickPanelEnabled: Boolean, quickLinks: List<AgentQuickLink>, hostLabel: String,
 ) {
     val context = LocalContext.current
@@ -2637,7 +2642,7 @@ private fun EmbeddedAgentSurface(
                 }
             },
             initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
-            takeLoginChoice = takeLoginChoice, onPickEngine = onPickEngine,
+            takeLoginChoice = takeLoginChoice, takeNewChat = takeNewChat, onPickEngine = onPickEngine,
             agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
             busySteer = busySteer,
             hiveEntry = {

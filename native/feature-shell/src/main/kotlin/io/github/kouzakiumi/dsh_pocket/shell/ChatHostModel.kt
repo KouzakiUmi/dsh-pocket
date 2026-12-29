@@ -275,7 +275,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun rememberAgents(carrier: DshCarrier, agentHost: DshCarrier, rows: List<AgentBackendInfo>) {
         val source = host?.takeIf { owns(carrier) && agentCarrier === agentHost } ?: return
-        val agents = detectedAgents(rows)
+        val agents = detectedAgents(rows, source.detected.orEmpty())
         if (source.detected == agents) return
         source.detected = agents
         val revision = ++source.detectionRevision

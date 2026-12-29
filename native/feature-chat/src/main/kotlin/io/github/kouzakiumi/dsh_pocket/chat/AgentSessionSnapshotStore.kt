@@ -3,7 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -55,8 +55,9 @@ class AgentSessionSnapshotStore internal constructor(
                 val raw = readPref(prefKey(backendId)) ?: return@withContext null
                 decodeScope(raw, cwd.orEmpty())
             }
-            if (loaded != null) memory[memKey(backendId, cwd)] = loaded
-            loaded
+            val key = memKey(backendId, cwd)
+            // A slow disk read can finish after the network already refreshed this scope.
+            synchronized(memory) { memory[key] ?: loaded?.also { memory[key] = it } }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -106,7 +107,12 @@ class AgentSessionSnapshotStore internal constructor(
         private const val MAX_ROWS = 100
         private const val MAX_SCOPES = 6
         private val serial = Mutex()
-        private val memory = ConcurrentHashMap<String, List<AgentSessionSummary>>()
+        private val memory = Collections.synchronizedMap(
+            object : LinkedHashMap<String, List<AgentSessionSummary>>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<AgentSessionSummary>>?) =
+                    size > 32
+            },
+        )
 
         fun clearMemory() = memory.clear()
 

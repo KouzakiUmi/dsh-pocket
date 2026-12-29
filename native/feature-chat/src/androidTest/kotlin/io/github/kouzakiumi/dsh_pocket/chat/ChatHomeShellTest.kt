@@ -339,6 +339,21 @@ class ChatHomeShellTest {
         onResume = { events += "resume:" + it.id }, onNew = { events += "create" },
     )
 
+    @Test fun agentSearchStaysInThisEngineAndRetriesOnlyTheFailedVisit() {
+        val agent = agentSource {
+            listOf(AgentSessionSummary("saved", "Project", "/elsewhere", now))
+        }.copy(current = AgentSessionSummary("here", "Project", "/srv/report"),
+            onRetryCurrent = { events += "retry" })
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        tag(ChatHomeTags.Library).assertDoesNotExist()
+        tag("home-agent-session-saved").assertIsDisplayed()
+        tag(ChatHomeTags.Search).performTextInput("REPort")
+        tag("home-agent-session-saved").assertDoesNotExist()
+        tag("home-agent-session-here").performClick()
+        assertEquals(listOf("retry"), recorded())
+    }
+
     @Test fun agentDrawerUsesItsOwnRowsAndNewChatAndDoesNotPollWhileClosedOrOnLiveUpdates() {
         val actions = drawerActions()
         var reads = 0

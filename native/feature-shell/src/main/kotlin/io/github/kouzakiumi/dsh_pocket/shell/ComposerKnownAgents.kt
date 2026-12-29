@@ -14,8 +14,18 @@ private fun knownAgent(id: String, label: String, missing: Boolean = false): Age
         auth = if (missing) "missing" else null)
 }
 
-internal fun detectedAgents(rows: List<AgentBackendInfo>): List<AgentBackendInfo> =
-    rows.filter { it.installed }.mapNotNull { knownAgent(it.id, it.label, it.signInMissing) }.distinctBy { it.id }
+internal fun detectedAgents(rows: List<AgentBackendInfo>, previous: List<AgentBackendInfo> = emptyList()): List<AgentBackendInfo> {
+    // A selective probe reports other CLIs as unchecked. Preserve only display
+    // hints for those rows. An actual uninstall or removal still retires the hint.
+    val saved = previous.associateBy { it.id }
+    return rows.mapNotNull {
+        when {
+            it.unchecked -> saved[it.id]
+            it.installed -> knownAgent(it.id, it.label, it.signInMissing)
+            else -> null
+        }
+    }.distinctBy { it.id }
+}
 
 // Negative sign-in information lasts only as long as this login. The user can sign in elsewhere.
 internal fun encodeKnownAgents(rows: List<AgentBackendInfo>) = buildJsonArray {

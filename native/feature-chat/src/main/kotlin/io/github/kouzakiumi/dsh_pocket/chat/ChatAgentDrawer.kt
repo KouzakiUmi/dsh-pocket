@@ -61,6 +61,8 @@ data class ChatAgentDrawerSource(
     val readSnapshot: (suspend () -> List<AgentSessionSummary>?)? = null,
     val saveSnapshot: (suspend (List<AgentSessionSummary>) -> Unit)? = null,
     val detecting: Boolean = false,
+    val onRetryCurrent: (() -> Unit)? = null,
+    val canCreate: Boolean = true,
 )
 
 internal data class AgentDrawerRow(
@@ -176,18 +178,21 @@ internal class AgentDrawerList(
 ) {
     private val page = cache.page
     val titles = agentSessionTitles(rows.map { it.session.title }, source.strings.commonUntitledChat)
-    val canOpen: Boolean get() = cache.active && source.retryDetection == null
+    val canOpen: Boolean get() = cache.active && !source.detecting && source.retryDetection == null
+    val canCreate: Boolean get() = canOpen && source.canCreate
     private fun current() = canOpen && source.active() && source.sameVisit()
 
     fun startNew(): Boolean {
-        if (!current()) return false
+        if (!current() || !source.canCreate) return false
         source.onNew()
         return true
     }
 
     fun open(row: AgentDrawerRow): Boolean {
         if (!current() || cache.page !== page || rows.none { it === row }) return false
-        if (!row.current) {
+        if (row.current) {
+            source.onRetryCurrent?.invoke()
+        } else {
             if (page == null || page.history.none { it === row.session }) return false
             source.onResume(row.session)
         }
@@ -239,10 +244,18 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
 @Composable
 internal fun AgentSessionList(
     list: AgentDrawerList?, label: String, labels: ChatHomeLabels, modifier: Modifier,
-    header: (@Composable () -> Unit)?, closeDrawer: () -> Unit,
+    header: (@Composable () -> Unit)?, closeDrawer: () -> Unit, query: String = "",
 ) {
     val cache = list?.cache
-    val rows = list?.rows.orEmpty()
+    // Keep original positions for duplicate titles and original row identities for resume.
+    val matches = remember(list, query) {
+        list?.rows?.indices?.filter { index ->
+            val row = list.rows[index].session
+            query.isEmpty() || list.titles[index].contains(query, ignoreCase = true) ||
+                row.cwd.contains(query, ignoreCase = true) || row.model?.contains(query, ignoreCase = true) == true ||
+                row.id.contains(query, ignoreCase = true)
+        }.orEmpty()
+    }
     val source = list?.source
     val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
     val refreshing = (cache?.loading == true || source?.detecting == true) && cache?.page != null
@@ -251,7 +264,7 @@ internal fun AgentSessionList(
         LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = cache?.scroll ?: remember { LazyListState() },
             contentPadding = PaddingValues(bottom = 16.dp)) {
             if (header != null) item(key = "home-controls") { Column { header() } }
-            if (rows.isEmpty() && cache?.page == null && failure == null) {
+            if (matches.isEmpty() && cache?.page == null && failure == null) {
                 item(key = "agent-loading") { AgentSessionSkeleton(labels.loading) }
                 return@LazyColumn
             }
@@ -263,12 +276,13 @@ internal fun AgentSessionList(
                         TextButton(onClick = { list?.retry() }, modifier = Modifier.testTag("home-agent-retry")) { Text(labels.retry) }
                     }
                 }
-            } else if (rows.isEmpty() && source != null) item(key = "agent-empty") {
-                Text(source.strings.agentBackendHistoryEmpty,
+            } else if (matches.isEmpty() && source != null) item(key = "agent-empty") {
+                Text(if (query.isEmpty()) source.strings.agentBackendHistoryEmpty else labels.noMatches,
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = DshThemeTokens.colors.textTertiary)
             }
-            if (list != null) itemsIndexed(rows, key = { _, row -> "agent-session-" + row.session.id }) { index, row ->
+            if (list != null) itemsIndexed(matches, key = { _, index -> "agent-session-" + list.rows[index].session.id }) { _, index ->
+                val row = list.rows[index]
                 key(cache?.page) {
                     AgentSessionTile(row, list.titles[index], list.source) { if (list.open(row)) closeDrawer() }
                 }

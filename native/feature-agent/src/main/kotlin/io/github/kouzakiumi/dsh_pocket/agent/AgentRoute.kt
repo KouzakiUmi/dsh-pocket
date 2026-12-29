@@ -145,6 +145,7 @@ internal class AgentEntryTarget(
     val created: ((String) -> Unit)? = null,
     val room: AgentSessionSummary? = null,
     val fromLogin: Boolean = false,
+    val browseOnly: Boolean = false,
     val current: () -> Boolean,
 )
 
@@ -186,6 +187,7 @@ fun AgentRoute(
     busySteer: Boolean = false,
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
     initialBackend: String? = null,
+    takeNewChat: ((String) -> Boolean)? = null,
     initialLive: AgentLiveSession? = null,
     onBackendSettings: ((AgentBackendInfo) -> Unit)? = null,
     onLocalSend: ((String, String, String) -> Unit)? = null,
@@ -294,7 +296,9 @@ fun AgentRoute(
             val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
                 AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
             } else initialBackend?.let { id ->
-                AgentEntryTarget(id, initialLive, fromLogin = initialLive == null && !overHive &&
+                val browseOnly = initialLive == null && !overHive && takeNewChat != null &&
+                    (!active() || id in hidden || !takeNewChat(id))
+                AgentEntryTarget(id, initialLive, browseOnly = browseOnly, fromLogin = !browseOnly && initialLive == null && !overHive &&
                     active() && id !in hidden && takeLoginChoice(id), created = { key ->
                     if (created?.invoke(key) == true) {
                         model.cancelCreation = null
@@ -403,7 +407,11 @@ fun AgentRoute(
                     }),
                 )
             }
-            AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
+            val scope = initialBackend.takeIf { takeNewChat != null && chat == null }
+            val screen = if (scope == null) state.copy(backends = visible) else state.copy(
+                backends = visible.filter { it.id == scope }, live = state.live.filter { it.backendId == scope },
+            )
+            AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
                     sessionNavigation = !overHive, quickPanelEnabled = quickPanelEnabled,

@@ -137,6 +137,7 @@ internal class ChatEngineChoice(
 
     // A login choice belongs to one host instance. Preferences store only the engine ID.
     private var loginChoiceOwner: Any? = null
+    private var newChatOwner: Any? = null
     var visit by mutableStateOf(0)
         private set
 
@@ -146,11 +147,20 @@ internal class ChatEngineChoice(
         return true
     }
 
-    fun select(id: String?, fromLogin: Any? = null, current: () -> Boolean = { true }): Boolean {
+    /** A restored preference or a drawer filter never authorizes a new CLI. */
+    fun takeNewChat(id: String, host: Any): Boolean {
+        if (newChatOwner !== host || selected != id || !eligible(id)) return false
+        newChatOwner = null
+        return true
+    }
+
+    fun select(id: String?, fromLogin: Any? = null, startFor: Any? = fromLogin,
+               current: () -> Boolean = { true }): Boolean {
         if (id != null && !eligible(id)) return false
         if (!current()) return false
         loginChoiceOwner = fromLogin.takeIf { id != null }
-        if (loginChoiceOwner != null) visit++
+        newChatOwner = startFor.takeIf { id != null }
+        if (newChatOwner != null) visit++
         if (selected != id) {
             selected = id
             persist(id)

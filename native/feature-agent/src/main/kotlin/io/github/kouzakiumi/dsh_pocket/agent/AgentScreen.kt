@@ -354,7 +354,7 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         is AgentNotice.ImageLimit -> strings.chatAttachmentLimit(notice.count.toLong())
         AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
         is AgentNotice.ChannelRestarted -> strings.channelRestarted(notice.name)
-        AgentNotice.ChannelRestartFailed -> strings.agentLiveEndFailed(strings.chatCommandHistoryChanged)
+        AgentNotice.ChannelRestartFailed -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
         AgentNotice.ConfigReadFailed -> strings.featuresLoadFailed
         is AgentNotice.ConfigUnconfirmed -> when {
@@ -555,7 +555,8 @@ private fun BoxWithConstraintsScope.ChatPage(
             }
         }
     }
-    val welcome = log.items.isEmpty() && !log.running && pending == 0 && log.queue.isEmpty() &&
+    val failedHistory = chat.connection == AgentConnection.Disconnected && chat.sessionId != null
+    val welcome = !failedHistory && log.items.isEmpty() && !log.running && pending == 0 && log.queue.isEmpty() &&
         !chat.awaitingHistory && chat.connection != AgentConnection.Ended
     val pickerDirectory = actions.workspacePicker
     val canChoose = welcome && chat.canChooseWorkspace && !images.busy && actions.onWorkspace != null && pickerDirectory != null
@@ -837,6 +838,19 @@ private fun BoxWithConstraintsScope.ChatPage(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     log.items.isEmpty() && chat.awaitingHistory -> Box(Modifier.padding(contentPadding)) { Loading() }
+                    failedHistory && log.items.isEmpty() -> Column(
+                        Modifier.padding(contentPadding).padding(horizontal = 24.dp).testTag("agent-history-unavailable"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(chat.title?.takeIf { it.isNotBlank() } ?: strings.agentBackendHistoryTitle(backend),
+                            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(strings.agentBackendHistoryFailed, style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        actions.onOpenDrawer?.let { open ->
+                            TextButton(onClick = open) { Text(strings.agentBackendHistoryTitle(backend)) }
+                        }
+                    }
                     welcome -> Box(Modifier.fillMaxSize().padding(contentPadding)) {
                         // Empty history alone does not make a resumed or attached session a new chat.
                         val fresh = chat.canChooseWorkspace && !images.busy && page.history == null && chat.activity.panel == null
@@ -914,14 +928,20 @@ private fun BoxWithConstraintsScope.ChatPage(
         bottom = {
             Column(Modifier.fillMaxWidth()) {
                 val disconnected = chat.connection == AgentConnection.Disconnected
+                if (failedHistory && log.items.isNotEmpty()) {
+                    Text(strings.agentBackendHistory + " · " + strings.agentModeReadOnly,
+                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (!controls) NoticeBar(notice, strings, actions.onDismissNotice,
                     onRetry = when {
-                        disconnected && notice is AgentNotice.Failed -> actions.onReconnect
+                        (disconnected || chat.connection == AgentConnection.Ended) &&
+                            (notice is AgentNotice.Failed || notice == AgentNotice.ChannelRestartFailed) -> actions.onReconnect
                         notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
                         else -> null
                     })
                 if (disconnected && notice !is AgentNotice.Failed) {
-                    AgentReadError(strings.agentBackendOffline, strings, actions.onReconnect)
+                    AgentReadError(if (failedHistory) strings.chatReadFailed else strings.agentBackendOffline, strings, actions.onReconnect)
                 }
                 if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
                 if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }

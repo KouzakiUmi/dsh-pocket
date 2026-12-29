@@ -1421,15 +1421,25 @@ class NativeChatDeviceTest {
                 }
                 node("new-chat-engine").assertExists()
                 assertDraft(draft)
-                // Re-enter through a new login choice. Back from the embedded Agent workspace must
-                // return directly to DSH even with no intervening explicit engine switch, keeping this draft.
+                // Back keeps this engine selected. Browsing another installed CLI must not
+                // open a blank session. Only an explicit DSH selection restores its draft.
                 enabledNode("new-chat-engine").performScrollTo().performClick()
                 pickMissingAgent(host).performClick()
                 assertEquals("claude", take(host.opens).getString("backend"))
                 assertEquals(host.key, take(host.watches))
                 node("agent-workspace").assertExists()
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-                compose.waitUntil(10_000) { gone("agent-workspace") && gone("agent-list") && !prefs.contains(engine) }
+                node("home-engine-claude").assertIsSelected()
+                node("home-engine-codex").performClick()
+                node("home-engine-codex").assertIsSelected()
+                node("home-agent-session-fixture-saved").assertExists()
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+                node("home-engine-dsh").performClick()
+                compose.waitUntil(10_000) { !prefs.contains(engine) }
+                if (!gone("home-sidebar")) {
+                    compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    compose.waitUntil(10_000) { gone("home-sidebar") }
+                }
                 node("new-chat-engine").assertIsDisplayed()
                 assertDraft(draft)
                 node("composer-field").performTextClearance()

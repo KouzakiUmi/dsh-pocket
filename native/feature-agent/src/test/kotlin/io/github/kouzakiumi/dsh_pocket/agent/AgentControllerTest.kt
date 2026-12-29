@@ -877,6 +877,44 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun rejectedHistoryOffersOnlyTheOriginalReadOnlyTranscriptAndRetriesWithoutSending() {
+        replies["open"] = { throw DshRemoteException("agent-backends/failed", "refused") }
+        replies["preview"] = { """{"events":[{"type":"assistant.message","attemptId":"a","blocks":[{"type":"text","text":"Saved."}]}]}""" }
+        controller.resume(AgentSessionSummary("s1", "saved", "/work"), "claude")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(1, chat.timeline.items.size)
+        val draft = chat.draftKey
+        controller.send("do not send")
+        assertEquals(0, ops("submit"))
+        replies["open"] = { attachment() }
+        controller.retryCurrentSession()
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(draft, chat.draftKey)
+        assertEquals(2, ops("open"))
+        assertEquals(1, ops("preview"))
+        assertEquals(sent.first { it.first == "open" }.second, sent.last { it.first == "open" }.second)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun cannotWriteASavedDraftIntoAnotherSessionWhenTheCliFallsBackToNew() {
+        replies["open"] = { attachment().replace("s1", "other") }
+        controller.resume(AgentSessionSummary("s1", "saved", "/work"), "claude")
+        assertEquals("s1", chat.sessionId)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        controller.send("private")
+        assertEquals(0, ops("submit"))
+        replies["open"] = { attachment() }
+        controller.retryCurrentSession()
+        assertEquals("claude/s1", chat.key)
+        pushes.tryEmit(AgentPush.Closed("claude/s1", "ended"))
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(3, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun aConfirmedCreateWithInterruptedHistoryRetriesOnlyTheWatchAndPreservesTheDraft() {
         val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
         replies["open"] = { throw AgentWatchException(confirmed, DshTransportException("interrupted")) }

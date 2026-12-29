@@ -550,11 +550,12 @@ private fun Sidebar(
     closeDrawer: () -> Unit,
 ) {
     var pickingWorkspace by state::pickingWorkspace
+    val agentSearch = remember(engineChosenId, state.workspaceId, agentList?.source?.owner) { TextFieldState() }
     val selecting = selection?.selected != null
     val visibleIds = remember(groups) { groups.selectableIds() }
     val workspaceBar = workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null
     val s = selection?.s
-    val recovery = if (selection != null && !selecting && status == ChatHomeStatus.Ready) {
+    val recovery = if (engineChosenId == null && selection != null && !selecting && status == ChatHomeStatus.Ready) {
         val source = selection.actions.autoResume
         if (source == null) null else key(source) {
             rememberAutoResumeBanner(source, selection.s, selection.actions::current, onOpenSession)
@@ -574,11 +575,13 @@ private fun Sidebar(
     }
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
-        else DrawerBrand(labels, if (engineChosenId == null) status == ChatHomeStatus.Ready else agentList?.canOpen == true,
+        else DrawerBrand(labels, if (engineChosenId == null) status == ChatHomeStatus.Ready else agentList?.canCreate == true,
             onNewSession,
             webMode, onSwitchWeb, onCalendar, todayPending)
         recovery?.invoke()
-        if (onOpenLibrary != null) {
+        if (engineChosenId != null) {
+            SearchField(agentSearch, labels)
+        } else if (onOpenLibrary != null) {
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -666,7 +669,7 @@ private fun Sidebar(
             if (engineChosenId != null) {
                 key(agentList?.cache, engineChosenId) {
                     AgentSessionList(agentList, engineOptions.firstOrNull { it.backendId == engineChosenId }?.label ?: engineChosenId,
-                        labels, listArea, if (compact) header else null, closeDrawer)
+                        labels, listArea, if (compact) header else null, closeDrawer, agentSearch.text.toString().trim())
                 }
             } else LazyColumn(listArea.testTag(ChatHomeTags.SessionList), state = list) {
                 if (compact) item(key = "home-controls") { Column { header() } }

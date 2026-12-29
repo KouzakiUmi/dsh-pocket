@@ -9,7 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.detectionTimedOut
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 
 /** Only a result from a live selector enters here. Drawer hints never prompt for login. */
-internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false) {
+internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false, val browse: Boolean = false) {
     val chooseAfterLogin get() = row != null && !details && row.installed && !row.unchecked &&
         !row.detectionTimedOut && row.signInMissing
     val needsPage get() = row != null && (details || row.unchecked || row.detectionTimedOut ||

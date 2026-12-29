@@ -40,11 +40,10 @@ class AgentDrawerBinding(
         val active by rememberUpdatedState(current)
         val chat = state.chat
         val backend = state.backends.singleOrNull { it.id == backendId }
-        val detecting = state.loading && state.detection == 0 && backend == null
-        val unavailable = !detecting && (
-            (state.listFailed && backend == null) ||
-                (backend != null && (!backend.installed || backend.unchecked || (backend.signInMissing && chat == null)))
-            )
+        val detecting = state.loading && state.detection == 0
+        val unavailable = !detecting && (backend == null || !backend.installed || backend.unchecked || backend.stale)
+        val canCreate = !state.listFailed && backend != null && (!backend.signInMissing || backend.loginInSession || chat != null)
+        val retryCurrent = chat?.connection == AgentConnection.Disconnected || chat?.connection == AgentConnection.Ended
         // Keep the same owner across background detection bumps so AgentDrawerCache is never wiped.
         val owner = remember(this, controller, channel) { Any() }
         val visit = chat?.id
@@ -61,7 +60,7 @@ class AgentDrawerBinding(
         }
         // Publishing the whole chat or a fresh callback on every frame would invalidate the
         // enclosing shell and, in turn, compose this route again. Only project drawer fields.
-        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable) {
+        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate) {
             fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
                 (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
@@ -77,7 +76,11 @@ class AgentDrawerBinding(
                     if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id)
                         controller.resume(row, backendId)
                 },
-                onNew = { if (owns() && !detecting && !unavailable && sameVisit()) controller.startNew(backendId) },
+                onNew = { if (owns() && canCreate && !detecting && !unavailable && sameVisit()) controller.startNew(backendId) },
+                canCreate = canCreate,
+                onRetryCurrent = if (!retryCurrent) null else ({
+                    if (owns() && sameVisit()) controller.retryCurrentSession()
+                }),
                 current = summary, running = running, pending = pending,
                 retryDetection = if (!unavailable) null else ({
                     if (owns() && !controller.state.value.loading) controller.refresh()

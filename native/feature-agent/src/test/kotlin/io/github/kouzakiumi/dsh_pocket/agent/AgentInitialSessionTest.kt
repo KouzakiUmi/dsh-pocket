@@ -53,6 +53,20 @@ class AgentInitialSessionTest {
 
     @After fun close() = scope.cancel()
 
+    @Test fun repeatedlyBrowsingAnInstalledBackendNeverStartsAnAgentOrAttachesToItsLiveChat() {
+        list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
+        repeat(4) {
+            val model = controller()
+            val target = AgentEntryTarget("codex", browseOnly = true) { true }
+            val visit = AgentRouteEntry()
+            visit.enter(model, null, target) {}
+            visit.enter(model, null, target) {}
+            assertNull(model.state.value.chat)
+            assertEquals("s", model.state.value.live.single().sessionId)
+        }
+        assertEquals(List(4) { "list" }, calls.map { it.first })
+    }
+
     @Test fun newMemberEntryNeverBorrowsTheBackendsExistingChatOrLoadsHistory() {
         list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
         attached = """{"key":"codex/new","backendId":"codex","sessionId":"new","instanceId":"new"}"""

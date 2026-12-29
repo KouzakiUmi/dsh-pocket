@@ -272,6 +272,22 @@ class ChatHostModelTest {
         assertEquals("other", next.selected)
     }
 
+    @Test fun onlyAnExplicitNewChatTapCanStartOneProcessAndOnlyOnItsOriginalHost() {
+        val host = Any()
+        val choice = ChatEngineChoice("codex")
+        assertFalse(choice.takeNewChat("codex", host))
+        assertTrue(choice.select("claude"))
+        assertFalse(choice.takeNewChat("claude", host))
+        assertTrue(choice.select("claude", startFor = host))
+        assertFalse(choice.takeNewChat("claude", Any()))
+        assertTrue(choice.takeNewChat("claude", host))
+        assertFalse(choice.takeNewChat("claude", host))
+        assertTrue(choice.select("codex", startFor = host))
+        assertTrue(choice.select("claude"))
+        assertTrue(choice.select("codex"))
+        assertFalse(choice.takeNewChat("codex", host))
+    }
+
     @Test fun explicitUseIsScopedToTheLoginAndNeverRestoredFromPreferences() {
         val host = Any()
         val choice = ChatEngineChoice()
