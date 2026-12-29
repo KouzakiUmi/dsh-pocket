@@ -1421,17 +1421,15 @@ class NativeChatDeviceTest {
                 }
                 node("new-chat-engine").assertExists()
                 assertDraft(draft)
-                // Re-enter through a new login choice. Back from the embedded Agent list must
-                // select DSH even with no intervening explicit engine switch, keeping this draft.
+                // Re-enter through a new login choice. Back from the embedded Agent workspace must
+                // return directly to DSH even with no intervening explicit engine switch, keeping this draft.
                 enabledNode("new-chat-engine").performScrollTo().performClick()
                 pickMissingAgent(host).performClick()
                 assertEquals("claude", take(host.opens).getString("backend"))
                 assertEquals(host.key, take(host.watches))
                 node("agent-workspace").assertExists()
-                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                node("agent-list").assertIsDisplayed()
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-                compose.waitUntil(10_000) { gone("agent-list") && !prefs.contains(engine) }
+                compose.waitUntil(10_000) { gone("agent-workspace") && gone("agent-list") && !prefs.contains(engine) }
                 node("new-chat-engine").assertIsDisplayed()
                 assertDraft(draft)
                 node("composer-field").performTextClearance()
