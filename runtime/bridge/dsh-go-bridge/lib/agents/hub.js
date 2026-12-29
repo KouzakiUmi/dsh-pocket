@@ -240,6 +240,7 @@ export class AgentHub {
   #detectSeq = new Map();
   #querying = new Set();
   #catalogs = new Map();
+  #rebindCatalog = new WeakSet();
   #live = new Map();
   #closedLogs = new Map(); // recently evicted/closed session key -> last messages, so peer read survives maxLive eviction
   #opening = Promise.resolve();
@@ -377,7 +378,6 @@ export class AgentHub {
 
   #wrapPresetSpec(module, spec) {
     const backendId = `acp:${spec.key}`;
-    this.#specs.set(backendId, spec);
     if (spec.key === 'agy') {
       return attachPresetAcpChannel(spec, {
         resolveEnv: () => this.#resolveAgyEnv(module),
@@ -420,7 +420,6 @@ export class AgentHub {
 
   #wrapCustomSpec(module, spec) {
     const backendId = `acp:${spec.key}`;
-    this.#specs.set(backendId, spec);
     return attachCustomAcpEnv(spec, () => this.#resolveAcpEnv(module, backendId));
   }
 
@@ -434,7 +433,11 @@ export class AgentHub {
         ...this.#dshAgent ? [DSH_AGENT] : [],
         ...customSpecs.map(spec => this.#wrapCustomSpec(module, spec)),
       ];
-      const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
+      const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => {
+        const backend = module.createAcpBackend(spec);
+        this.#specs.set(backend.id, spec);
+        return backend;
+      })];
       const map = new Map(backends.map(backend => [backend.id, backend]));
       this.#backendMap = map;
       return { module, backends: map };
@@ -515,8 +518,10 @@ export class AgentHub {
     // Read all route labels together after the last asynchronous probe.
     const channelsFile = join(this.#dataRoot, 'model-channels.json');
     const channelStore = readChannelSummaryStore(channelsFile);
-    const registered = probes.filter(({ backend }) => backends.get(backend.id) === backend);
-    const rows = registered.map(({ backend, owner, detection: found, agy, kiro }) => {
+    const registered = probes.filter(({ backend }) => backends.has(backend.id));
+    const rows = registered.map(({ backend: probed, owner, detection: found, agy, kiro }) => {
+      // An account switch may replace the ACP adapter during an unrelated probe.
+      const backend = backends.get(probed.id);
       const detection = owner.current() ? found : this.#detected.get(backend.id)?.detection;
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
@@ -566,7 +571,20 @@ export class AgentHub {
     }
   }
 
-  #invalidateBackend(id) {
+  #invalidateBackend(id, { resetAcp = true } = {}) {
+    // ACP retains argv (including Qwen's --model/--auth-type), capability discovery and
+    // borrowable connections. An OAuth account can change without any env change.
+    // Retire that discovery context without closing explicitly retained live sessions.
+    const spec = this.#specs.get(id);
+    const previous = this.#backendMap?.get(id);
+    if (resetAcp && spec && previous) {
+      const next = this.#vendor.createAcpBackend(spec);
+      if (previous.catalog || this.#rebindCatalog.has(previous) || this.#detected.get(id)?.detection.installed ||
+          [...this.#detectPending.keys()].some(key => key.startsWith(`${id}\0`))) {
+        this.#rebindCatalog.add(next);
+      }
+      this.#backendMap.set(id, next);
+    }
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }
@@ -617,6 +635,7 @@ export class AgentHub {
     const spec = await this.#custom.add(raw);
     const wrapped = this.#wrapCustomSpec(module, spec);
     const backend = module.createAcpBackend(wrapped);
+    this.#specs.set(backend.id, wrapped);
     backends.set(backend.id, backend);
     return customAgentRow(spec);
   }
@@ -652,7 +671,12 @@ export class AgentHub {
     const { module, backends } = await this.#backends();
     // A later write can fail after the token or active route already changed.
     try { return change(module, this.#dataDir(backendId)); }
-    finally { if (backends.has(backendId)) this.#invalidateBackend(backendId); }
+    finally {
+      // AGY is the only ACP key override. Its argv is fixed and its env proxy is
+      // resolved at list time. A changed key already excludes borrowing the old
+      // connection, and a missing token must fail before any version probe.
+      if (backends.has(backendId)) this.#invalidateBackend(backendId, { resetAcp: false });
+    }
   }
 
   #liveCount(backendId) {
@@ -1095,24 +1119,31 @@ export class AgentHub {
     const scope = cwd || null;
     const owner = this.#catalogOwner(backendId);
     const { scopes } = owner;
-    // Wait for an in-flight detection before concluding the ACP backend has no catalog.
-    if (backend.catalog === undefined && !cached) {
+    // A previously loaded ACP catalog may be the first thing requested after a switch.
+    // Reuse a fresh list probe, or bind it once without opening any conversation.
+    const rebind = this.#rebindCatalog.has(backend);
+    if (backend.catalog === undefined && (!cached || rebind)) {
       const pending = [];
       for (const [key, promise] of this.#detectPending.entries()) {
         if (key.startsWith(`${backendId}\0`)) pending.push(promise);
       }
       if (pending.length > 0) await Promise.allSettled(pending);
+      else if (rebind) {
+        const host = this.#host(backendId, process.cwd(), locale);
+        await this.#detect(backend, host, { cwd: host.cwd, locale: host.locale() });
+      }
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
       owner.check();
     }
     // Detection can temporarily clear the catalog without invalidating its successful rows.
     if (backend.catalog === undefined) {
-      if (cached) return scopes.get(scope)?.rows ?? [];
+      if (cached && !rebind) return scopes.get(scope)?.rows ?? [];
       // Preserve the empty result for a confirmed missing command without a prior catalog.
       const detection = this.#detected.get(backendId)?.detection;
-      if (detection?.installed === false && !detection.hint && !scopes.size) return [];
+      if (!rebind && detection?.installed === false && !detection.hint && !scopes.size) return [];
       throw new AgentError('catalog-unavailable', 'agent session catalog is temporarily unavailable, retry later');
     }
+    this.#rebindCatalog.delete(backend);
     let entry = scopes.get(scope);
     if (!entry) scopes.set(scope, entry = { sequence: 0, committed: 0 });
     const query = async () => {
