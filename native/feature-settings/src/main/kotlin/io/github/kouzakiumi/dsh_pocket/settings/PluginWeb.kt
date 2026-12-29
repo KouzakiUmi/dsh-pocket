@@ -97,8 +97,8 @@ internal class PluginPage(
     // DSH embeds its boot state and the bridge's compatibility scripts in the authenticated
     // document. Hash just those scripts instead of allowing arbitrary inline code or eval.
     val bootHashes = Regex("(?is)<script(?:\\s[^>]*)?>(.*?)</script\\s*>")
-        .findAll(html.toString(Charsets.UTF_8).replace("\r\n", "\n")).take(64)
-        .map { it.groupValues[1] }.filter { it.isNotBlank() }.joinToString(" ") {
+        .findAll(html.toString(Charsets.UTF_8).replace("\r\n", "\n"))
+        .map { it.groupValues[1] }.filter { it.isNotBlank() }.take(64).joinToString(" ") {
             val hash = MessageDigest.getInstance("SHA-256").digest(it.toByteArray())
             "'sha256-${Base64.getEncoder().encodeToString(hash)}'"
         }

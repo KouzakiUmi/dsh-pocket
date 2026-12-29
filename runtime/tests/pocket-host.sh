@@ -12,6 +12,7 @@ npm ci --prefix "$DSH_PREFIX" --ignore-scripts --no-fund --no-audit --registry=h
 DSH_FILE_OPERATIONS_ORIGINAL_DIR="$DSH_PREFIX/node_modules/@deepseek-ai/dsh-util-file-operations/lib" \
   python3 -I runtime/tests/test_patch_dsh.py
 DSH_DELETION_SOURCE="$DSH_PREFIX" python3 -I runtime/tests/test_session_deletion_generator.py
+python3 -I runtime/tests/test_web_boot_module.py
 python3 -I runtime/tests/test_runtime_layers.py
 python3 -I runtime/lib/rtbuild.py patch-dsh --prefix "$DSH_PREFIX" --target android \
   --dsh-version "$version" --patches runtime/patches --target-report "$work/report.json"

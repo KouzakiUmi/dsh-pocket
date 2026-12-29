@@ -78,20 +78,31 @@ class WebHomeTest {
     }
 
     @Test fun bootReaderUsesOnlyPinnedRelativeEntriesAndRejectsReplacements() {
-        val path = "assets/index-DhwETCdw.js"
         fun html(src: String) = """<script type="module" crossorigin src="$src"></script>"""
-        for (src in listOf(
-            "https://elsewhere.invalid/$path", "/$path", "./$path?x", "./$path#x", "./../$path",
-            "./assets/index-unknown.js",
-        )) assertNull(webBootModule(html(src)) { error("Unrecognized entry requested a signed read") })
-        val opens = mutableListOf<String>()
-        assertTrue(runCatching {
-            webBootModule(html("./$path")) {
-                opens += it
-                "other bundle".encodeToByteArray()
-            }
-        }.isFailure)
-        assertEquals(listOf(path), opens)
+        for (path in listOf("assets/index-BhM5BQUM.js", "assets/index-DhwETCdw.js")) {
+            for (src in listOf(
+                "https://elsewhere.invalid/$path", "/$path", "./$path?x", "./$path#x", "./../$path",
+                "./assets/index-unknown.js",
+            )) assertNull(webBootModule(html(src)) { error("Unrecognized entry requested a signed read") })
+            val opens = mutableListOf<String>()
+            assertTrue(runCatching {
+                webBootModule(html("./$path")) {
+                    opens += it
+                    "other bundle".encodeToByteArray()
+                }
+            }.isFailure)
+            assertEquals(listOf(path), opens)
+        }
+    }
+
+    @Test fun externalScriptTagsDoNotCrowdOutTrailingInlineBootHashes() {
+        val external = (1..70).joinToString("") { """<script src="./chunk-$it.js"></script>""" }
+        val ready = "(globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()"
+        val html = "<html><head>$external</head><body><script>$ready</script></body></html>"
+        val page = PluginPage(html.encodeToByteArray(), "", "dsh-auth-test=unused")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(ready.toByteArray())
+        val expected = "'sha256-${java.util.Base64.getEncoder().encodeToString(digest)}'"
+        assertEquals(expected, page.bootHashes)
     }
 
     @Test fun onlyTheExactSingleCordisEvaluatorIsDeferred() {
