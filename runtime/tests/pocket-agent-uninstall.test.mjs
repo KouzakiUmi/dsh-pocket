@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
-import { existsSync, linkSync, lstatSync, readdirSync, renameSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, readdirSync, renameSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installationOf } from '../bridge/dsh-go-bridge/lib/agents/agent-install.js';
@@ -237,8 +238,9 @@ async function agyFixture(t, runtime) {
   const body = Buffer.alloc(300_000, 48);
   const digest = createHash('sha256').update(body).digest('hex');
   const dir = new URL('../' + runtime + '/lib/agents/', import.meta.url);
-  const hubURL = new URL('hub.js?proof-test', dir).href;
-  const proofURL = new URL('agent-uninstall.js?proof-test', dir).href;
+  const unique = '?proof-test=' + encodeURIComponent(f.root);
+  const hubURL = new URL('hub.js' + unique, dir).href;
+  const proofURL = new URL('agent-uninstall.js' + unique, dir).href;
   const outside = await import(new URL('agent-uninstall.js', dir));
   assert.equal(outside.pocketGuestRoot(), undefined);
   assert.equal(outside.agyInstallCandidate(f.data, () => assert.fail('external host PATH access')), undefined);
@@ -287,21 +289,135 @@ async function agyFixture(t, runtime) {
     probes++;
     return { installed: true, version: '1.6.5' };
   } });
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
   const hub = new Hub({ dataRoot: f.data, agySettingsFile: join(f.home, 'settings.json'), load: async () => ({
-    claudeBackend: stub('claude'), codexBackend: stub('codex'),
+    claudeBackend: { ...stub('claude'), async open({ cwd }) {
+      entered.resolve();
+      await release.promise;
+      return { cwd, ref: { sessionId: 'other' }, subscribe() {}, async history() { return []; }, async dispose() {} };
+    } },
+    codexBackend: stub('codex'),
     ACP_PRESETS: [{ key: 'agy', label: 'Antigravity', command: 'agy', args: ['acp'] }],
     createAcpBackend: spec => ({ ...stub('acp:' + spec.key), async open({ cwd }) {
       return { cwd, ref: { sessionId: 'synthetic' }, subscribe() {}, async history() { return []; }, async dispose() {} };
     } }),
   }) });
-  t.after(() => hub.dispose());
+  t.after(() => { release.resolve(); return hub.dispose(); });
+  async function holdOpening() {
+    const opening = hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.home } });
+    await entered.promise;
+    return async () => {
+      release.resolve();
+      const key = await opening;
+      // This reattachment completes only after every queued verification attempt.
+      await hub.start({ backendId: 'claude', target: { kind: 'resume', sessionId: 'other' } });
+      await hub.close(key);
+    };
+  }
   const ops = createAgentCommands(hub);
   const run = (payload = {}) => runAgentCommand(ops, { ...verifyRequest, ...payload });
   const list = async () => (await hub.list({ only: [agyId], refresh: true })).find(row => row.id === agyId);
-  return { ...f, proof, hub, binary, record, body, list, run, busy: value => { login = value; }, probes: () => probes };
+  return { ...f, proof, hub, binary, record, body, list, run, holdOpening, dir, busy: value => { login = value; }, probes: () => probes };
 }
 
 for (const runtime of ['agent-host', 'bridge/dsh-go-bridge']) {
+  test(runtime + ': queued verification cannot outlive its socket, owner, deadline or original file',
+    { timeout: 5000 }, async t => {
+      const f = await agyFixture(t, runtime);
+      assert.equal((await f.list()).canVerifyInstall, true);
+      const release = await f.holdOpening();
+      // A command issued before an installation exists cannot adopt it later.
+      const away = f.binary + '.absent';
+      renameSync(f.binary, away);
+      const absent = f.run();
+      renameSync(away, f.binary);
+      assert.equal((await absent).error.code, 'unmanaged-installation');
+
+      const { serve } = await import(new URL('routes.js', f.dir));
+      const socket = new EventEmitter();
+      socket.send = () => {};
+      serve(socket, f.hub);
+      socket.emit('message', JSON.stringify({ ...verifyRequest, id: 1 }));
+      socket.emit('close');
+      await new Promise(resolve => setImmediate(resolve));
+
+      if (runtime.startsWith('bridge/')) {
+        const { createAgentRemote } = await import(new URL('remote.js', f.dir));
+        for (const which of ['request', 'owner']) {
+          const request = new AbortController(), owner = new AbortController();
+          const peer = { principal: { kind: 'owner' }, signal: owner.signal };
+          const remote = createAgentRemote({ invocation: { peer } }, { getHub: () => f.hub });
+          const pending = remote.call(verifyRequest, request.signal);
+          (which === 'owner' ? owner : request).abort();
+          assert.equal((await pending).error.code, 'unmanaged-installation');
+        }
+      }
+
+      const deadline = new AbortController();
+      const timer = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+      const pending = f.run();
+      timer.mock.restore();
+      assert.equal(timer.mock.calls[0].arguments[0], 25_000);
+      deadline.abort();
+      assert.equal((await pending).error.code, 'unmanaged-installation');
+      // Still at the same file and still behind the stalled open. Draining the
+      // queue must not leave a receipt from any of these aborted requests.
+      await release();
+      assert.equal(existsSync(f.record), false);
+      assert.equal((await f.list()).canVerifyInstall, true);
+    });
+
+  test(runtime + ': an identical executable appearing while queued needs fresh confirmation', async t => {
+    const f = await agyFixture(t, runtime);
+    await f.list();
+    const release = await f.holdOpening();
+    const pending = f.run();
+    const next = f.binary + '.next';
+    writeFileSync(next, f.body, { mode: 0o755 });
+    renameSync(next, f.binary);
+    await release();
+    assert.equal((await pending).error.code, 'unmanaged-installation');
+    assert.equal(existsSync(f.record), false);
+    assert.equal((await f.run()).ok, true);
+  });
+
+  test(runtime + ': only a verified file may create missing receipt directories below a real .dsh', async t => {
+    const f = await agyFixture(t, runtime);
+    const parent = dirname(f.data), home = dirname(parent);
+    rmdirSync(f.data);
+    rmdirSync(parent);
+    rmdirSync(home);
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.equal(existsSync(home), false);
+    mkdirSync(home);
+    const elsewhere = join(f.root, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, parent, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.equal((await f.list()).canVerifyInstall, undefined);
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.deepEqual(readdirSync(elsewhere), []);
+    rmSync(parent);
+    assert.equal((await f.list()).canVerifyInstall, true);
+    assert.equal(existsSync(parent), false);
+    f.write(f.binary, Buffer.alloc(f.body.length));
+    assert.equal((await f.run()).error.code, 'unmanaged-installation');
+    assert.equal(existsSync(parent), false);
+
+    // A late cancellation after creating the directory must leave no receipt.
+    f.write(f.binary, f.body);
+    const candidate = () => f.proof.agyInstallCandidate(f.data, () => f.binary);
+    const stop = new AbortController();
+    assert.equal(await f.proof.verifyAgyInstall(f.data, candidate(), () => {
+      if (existsSync(f.data)) stop.abort();
+      return candidate();
+    }, stop.signal), false);
+    assert.equal(existsSync(parent), false);
+    assert.equal((await f.run()).ok, true);
+    assert.equal((await f.list()).canUninstall, true);
+    assert.deepEqual(readFileSync(f.binary), f.body);
+  });
+
   test(runtime + ': only confirmed, exact, idle Antigravity recovery writes the original receipt', async t => {
     const f = await agyFixture(t, runtime);
     const creds = join(f.home, '.gemini', 'credentials');
@@ -380,7 +496,8 @@ for (const runtime of ['agent-host', 'bridge/dsh-go-bridge']) {
     // while staging a new one, cannot authorize a different file.
     for (const race of ['binary', 'record']) {
       let reads = 0;
-      const verified = await f.proof.verifyAgyInstall(f.data, () => {
+      const approved = f.proof.agyInstallCandidate(f.data, () => f.binary);
+      const verified = await f.proof.verifyAgyInstall(f.data, approved, () => {
         ++reads;
         if (race === 'binary' && reads === 2) {
           writeFileSync(replacement, f.body, { mode: 0o755 });

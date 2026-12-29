@@ -36,11 +36,11 @@ export function createAgentRemote(ctx, { getHub }) {
     ctx,
     async call(request, signal) {
       try {
-        owner(this.ctx);
+        const peer = owner(this.ctx);
         if (signal?.aborted) throw new AgentError('cancelled', 'agent command was cancelled before dispatch');
         // Frames from a linked node (hive/node.js); the other direction is its watch.
         if (request?.op === 'frames') return { ok: true, result: takeFrames(getHub(), request) };
-        return await runAgentCommand(createAgentCommands(getHub()), request);
+        return await runAgentCommand(createAgentCommands(getHub(), { verificationSignals: [signal, peer.signal] }), request);
       } catch (error) { return { ok: false, error: agentFailure(error) }; }
     },
     watch(request, signal) {

@@ -1,7 +1,7 @@
 // Pocket's guest owns these paths; arbitrary Host/global CLI installs do not.
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync,
-  renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync,
+  renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,7 +71,7 @@ export function writeManagedAgyReceipt(dataRoot, fingerprint, stillCurrent = () 
       writeFileSync(fd, JSON.stringify(fingerprint));
       written = identity(fstatSync(fd));
     } finally { closeSync(fd); }
-    if (!stillCurrent() || JSON.stringify(fileFingerprint(staged)) !== JSON.stringify(written)) return false;
+    if (JSON.stringify(fileFingerprint(staged)) !== JSON.stringify(written) || !stillCurrent()) return false;
     renameSync(staged, join(dataRoot, 'pocket-managed-agy.json'));
     committed = true;
     return true;
@@ -84,31 +84,45 @@ export function writeManagedAgyReceipt(dataRoot, fingerprint, stillCurrent = () 
 // gs://antigravity-public/antigravity-cli/1.6.5-6320729260687360/linux-arm/cli_linux_arm64.tar.gz
 const AGY_ARM64 = { size: 354112488, sha256: '1358e4e48e59cb27444b34ae3e3dd8748486100ec76d643b187adccd0d0147ab' };
 
+// A directory's mtime and ctime change as we create children. Track its identity instead.
+function receiptDirectory(path) {
+  const dir = stat(path);
+  if (!dir) return null;
+  if (!dir.isDirectory() || realpathSync(path) !== path) throw new Error('invalid receipt directory');
+  return [dir.dev, dir.ino];
+}
+
+function receiptParents(dataRoot) {
+  return [dirname(dirname(dataRoot)), dirname(dataRoot), dataRoot];
+}
+
 /** Listing is metadata-only. A stale receipt must still be one of ours to replace it. */
 export function agyInstallCandidate(dataRoot, resolveCommand) {
   const root = pocketGuestRoot();
   if (root === undefined || process.arch !== 'arm64' || dataRoot !== join(root, 'root/.dsh/dsh-go/agents')) return;
   const binary = join(root, 'usr/local/bin/agy');
-  if (resolveCommand('agy') !== binary || !realDirectory(dataRoot)) return;
+  if (resolveCommand('agy') !== binary) return;
+  const parents = receiptParents(dataRoot).map(receiptDirectory);
+  if (!parents[0]) return; // A real ~/.dsh must already exist. Never create a home.
   const file = stat(binary);
   if (!file?.isFile() || file.nlink !== 1 || file.size !== AGY_ARM64.size || realpathSync(binary) !== binary) return;
   const fingerprint = identity(file);
   const record = join(dataRoot, 'pocket-managed-agy.json');
   const proof = stat(record);
-  if (!proof) return { binary, fingerprint };
+  if (!proof) return { binary, fingerprint, parents };
   if (!proof.isFile() || proof.nlink !== 1 || proof.size > 4096) return;
   const raw = readFileSync(record, 'utf8');
   const prior = JSON.parse(raw);
   if (!Array.isArray(prior) || prior.length !== 5 || !prior.every(Number.isFinite) ||
       JSON.stringify(prior) !== raw || JSON.stringify(fingerprint) === raw) return;
-  return { binary, fingerprint, previous: identity(proof), raw };
+  return { binary, fingerprint, parents, previous: identity(proof), raw };
 }
 
 /** Hash a bounded, no-follow descriptor off the synchronous list path. Recheck both
  * directory entries, PATH and session ownership just before publishing the receipt. */
-export async function verifyAgyInstall(dataRoot, candidate, signal) {
-  const start = candidate();
-  if (!start) return false;
+export async function verifyAgyInstall(dataRoot, start, candidate, signal) {
+  const current = () => JSON.stringify(candidate()) === JSON.stringify(start) && !signal.aborted;
+  if (!start || !current()) return false;
   const file = await open(start.binary, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const matches = info => info.isFile() && info.nlink === 1 &&
@@ -128,8 +142,30 @@ export async function verifyAgyInstall(dataRoot, candidate, signal) {
   } finally {
     await file.close();
   }
-  const current = () => JSON.stringify(candidate()) === JSON.stringify(start);
-  return current() && writeManagedAgyReceipt(dataRoot, start.fingerprint, current);
+  // Old installations can predate the dsh-go/agents tree. Only a successful
+  // digest check may create these two directories, one real child at a time.
+  const paths = receiptParents(dataRoot);
+  const created = [];
+  let committed = false;
+  try {
+    for (let i = 1; i < paths.length; i++) {
+      if (start.parents[i]) continue;
+      if (!current()) return false;
+      mkdirSync(paths[i], { mode: 0o700 });
+      const own = receiptDirectory(paths[i]);
+      if (!own) return false;
+      start.parents[i] = own;
+      created.push([paths[i], own]);
+    }
+    committed = current() && writeManagedAgyReceipt(dataRoot, start.fingerprint, current);
+    return committed;
+  } finally {
+    if (!committed) for (const [path, own] of created.reverse()) {
+      try {
+        if (JSON.stringify(receiptDirectory(path)) === JSON.stringify(own)) rmdirSync(path);
+      } catch { /* Never traverse or remove a replacement or a non-empty directory. */ }
+    }
+  }
 }
 
 /** READ-ONLY plan, computed again after confirmation. All paths are intrinsic, never from RPC. */

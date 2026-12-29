@@ -99,6 +99,7 @@ export async function agentSnapshot(hub, key) {
 }
 
 export function createAgentCommands(hub, {
+  verificationSignals = [],
   attach = key => agentSnapshot(hub, key),
   push = () => {},
   catalog = async (backend, { cwd, locale }) => ({ sessions: await hub.sessions(backend, { cwd, locale }) }),
@@ -312,7 +313,7 @@ export function createAgentCommands(hub, {
     },
     async 'verify-install'(message) {
       if (message.backend !== 'acp:agy' || message.confirm !== true) throw bad('Antigravity and explicit verification confirmation are required');
-      return hub.verifyInstall(message.backend);
+      return hub.verifyInstall(message.backend, verificationSignals);
     },
     async uninstall(message) {
       const backend = str(message.backend, 128);

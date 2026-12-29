@@ -27,7 +27,7 @@
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { aborted, promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
@@ -1056,19 +1056,28 @@ export class AgentHub {
   }
 
   /** A confirmed, local-only check of an existing program. Never run it or start an installer. */
-  async verifyInstall(id) {
+  async verifyInstall(id, signals = []) {
     if (id !== 'acp:agy') throw new AgentError('unmanaged-installation', 'unsupported installation');
     this.#checkAgyVerification(id);
     this.#verifyingAgy = true;
     try {
-      // Use the preset from discovery. Re-probing here would execute the unverified CLI.
-      const verified = await this.#withOpening(() => verifyAgyInstall(this.#dataRoot, () => {
+      // Consent belongs to this specific file, even while another open holds the queue.
+      const limit = 25_000;
+      const expires = performance.now() + limit;
+      const signal = AbortSignal.any([this.#stopInstall.signal, AbortSignal.timeout(limit), ...signals.filter(Boolean)]);
+      const candidate = () => {
+        if (signal.aborted || performance.now() >= expires) return;
         if (this.#disposed || this.#installing.has(id) || this.#liveCount(id) || this.#closing.size || this.#login.active(id)) {
           throw new AgentError('agent-in-use', 'stop Antigravity sessions, sign-in or installation before verification');
         }
-        return this.#agyCandidate();
-      }, this.#stopInstall.signal));
-      if (verified) return { ok: true };
+        const file = this.#agyCandidate();
+        if (!signal.aborted && performance.now() < expires) return file;
+      };
+      const start = candidate();
+      if (start) {
+        const check = this.#withOpening(() => verifyAgyInstall(this.#dataRoot, start, candidate, signal));
+        if (await Promise.race([check, aborted(signal, start)]) === true) return { ok: true };
+      }
     } catch (error) {
       if (error instanceof AgentError && error.code === 'agent-in-use') throw error;
       // Do not expose host paths or file metadata over RPC.

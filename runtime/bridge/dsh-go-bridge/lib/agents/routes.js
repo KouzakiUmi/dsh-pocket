@@ -82,7 +82,7 @@ export function createAgentRoutes({ send, getHub }) {
     connection.once('close', () => connections.delete(connection));
     const revoked = () => connection.close(1008, 'owner connection closed');
     peer?.signal?.addEventListener('abort', revoked, { once: true });
-    serve(connection, getHub());
+    serve(connection, getHub(), peer?.signal);
     connection.once('close', () => peer?.signal?.removeEventListener('abort', revoked));
   }
 
@@ -97,9 +97,9 @@ export function createAgentRoutes({ send, getHub }) {
 }
 
 /** One client's channel: its attachments end with the socket, the sessions do not. */
-export function serve(connection, hub) {
+export function serve(connection, hub, ownerSignal) {
   const attached = new Map();
-  const catalogStop = new AbortController();
+  const connectionStop = new AbortController();
   // Per key, the newest attach still waiting for capabilities: a later
   // attach, detach or close supersedes it.
   const attaching = new Map();
@@ -161,7 +161,7 @@ export function serve(connection, hub) {
   const catalog = async (backend, { cwd, locale, cached }) => {
     if (!cached) return { sessions: await hub.sessions(backend, { cwd, locale }) };
     let held = [];
-    const sessions = await hub.sessions(backend, { cwd, locale, cached: true, signal: catalogStop.signal,
+    const sessions = await hub.sessions(backend, { cwd, locale, cached: true, signal: connectionStop.signal,
       onRefresh: sessions => {
         const frame = { op: 'sessions', backend, cwd: cwd || null, sessions };
         if (held === null) push(frame); else held.push(frame);
@@ -174,7 +174,7 @@ export function serve(connection, hub) {
   };
 
   const ops = {
-    ...createAgentCommands(hub, { attach, push, catalog }),
+    ...createAgentCommands(hub, { attach, push, catalog, verificationSignals: [connectionStop.signal, ownerSignal] }),
     link(message) {
       const peer = str(message.node, 64);
       if (!peer) throw new AgentError('bad-request', 'node is required');
@@ -225,7 +225,7 @@ export function serve(connection, hub) {
   connection.once('close', () => {
     closed = true;
     link?.down();
-    catalogStop.abort();
+    connectionStop.abort();
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });
