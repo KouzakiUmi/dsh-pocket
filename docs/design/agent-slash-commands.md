@@ -39,4 +39,8 @@ Android 11 (API 30) 和 Android 17 (API 37) 隔离模拟器分别完成 `AgentSc
 
 两台模拟器还各通过 3 项首页集成回归。通过真实入口登录测试宿主，校验 `/status` 和 DSH 草稿恢复、`/model` 与 `/settings` 及点击 `/review` 后继续输入参数、实时撤回命令并保留草稿。测试使用模拟 CLI 数据，没有用真实账号向模型发起请求。未安装到用户手机。
 
-现有 `.github/workflows/pocket.yml` 已覆盖相关 Node 文件、模块单测和 connectedDebugAndroidTest。三条临时分支均已合入，清理前逐一核对无独有提交和未提交文件，原有工作树保留。本次仅本地修复，远端仍为已发布的 2.3.32 基线，完整流水线待 CI 验证。手机只做轻量检查，重型验证交给 CI。
+现有 `.github/workflows/pocket.yml` 已覆盖相关 Node 文件、模块单测和 connectedDebugAndroidTest。三条临时分支均已合入，清理前逐一核对无独有提交和未提交文件，原有工作树保留。修复阶段结束时，改动已合入本地 main，远端仍为已发布的 2.3.32 基线。
+
+## 2.3.33 发布验证
+
+2.3.33 进入发布验证阶段。完整流水线及签名 APK 的验证结果以本次 GitHub Actions 记录为准。手机只做轻量检查，重型验证交给 CI。
