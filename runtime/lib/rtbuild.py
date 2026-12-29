@@ -1109,7 +1109,7 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
         if with_bridge:
             # The phone can reach its own authenticated loopback without an Android
             # default network. Keep the real gateway handshake and reconnect policy.
-            if runtime_info.get("dshVersion") in ("0.3.0-rc.4", "0.4.0-rc.1"):
+            if runtime_info.get("dshVersion") in ("0.3.0-rc.4", "0.4.0-rc.1", "0.4.0-rc.2"):
                 patch += ("- id: connection\n"
                           "  config:\n"
                           "    recovery:\n"

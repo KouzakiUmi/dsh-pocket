@@ -12,7 +12,7 @@ The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/ref
 
 ## Running Pocket
 
-This build uses Core 0.4.0-rc.1 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
+This build uses Core 0.4.0-rc.2 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
 
 Pocket opens in Work by default and focuses on productive work: main chat, agents, phone control, models and voice. Tavern, Workshop, the companion room, pets and Whale Island entertainment have been removed. The Hive cross-device agent and room UI is retained. Existing data directories and backups are kept, but removed features no longer have entries.
 
@@ -52,7 +52,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r30 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`.
+The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r31 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`.
 
 Local builds use the [baseline plugin lock](tooling/pocket-plugins/package-lock.json). CI checks the three upstream npm `latest` tags once per build and selects newer stable releases compatible with the bundled DSH and Node.js. A prerelease, deprecated or incompatible candidate keeps the compatible baseline. Source, integrity, dependency or license violations fail the build. The selected versions appear in the job summary and the exact snapshot is archived as `plugin-lock-<run_id>` without writing to the branch. Set `POCKET_PLUGIN_SNAPSHOT` to a new output directory to opt in locally.
 

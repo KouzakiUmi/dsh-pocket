@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 RUNTIME = Path(__file__).resolve().parent
 ABI = "arm64-v8a"
-VERSION = "0.4.0-rc.1"
+VERSION = "0.4.0-rc.2"
 PROOT_DONOR_CORE = "0.3.0-rc.1"  # PRoot and licenses come from the verified Go 1.9.0 APK.
 R20 = "3648eba48a36c3bef6fb516d5ffec8fd7bf453f55a007e953df38682cd78f491"
 PATCHES = RUNTIME / "patches"
@@ -363,7 +363,7 @@ def build(old, destination, cache, apk=None):
         for p, e in sorted(entries.items()):
             identity.update(encoded([p, e.kind, e.mode, e.link, digest(e.read()) if e.kind == "file" else None]))
         suffix = identity.hexdigest()[:12]
-        version = f"r30-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
+        version = f"r31-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
         info["runtimeVersion"] = version
         entries[INFO] = rt.Entry("file", 0o644, data=encoded(info))
         args = SimpleNamespace(compress="xz", threads=4, xz_preset=3, epoch=manifest["build"]["sourceDateEpoch"])

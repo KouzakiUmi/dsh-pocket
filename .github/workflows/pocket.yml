@@ -31,7 +31,7 @@ jobs:
           cache: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: '^24.22.3' # Minimum DSH 0.4.0-rc.1 test host on the 24.x line
+          node-version: '^24.22.3' # Minimum DSH 0.4.0-rc.2 test host on the 24.x line
       - name: Check Pocket Git and gh account selection
         if: github.ref != 'refs/heads/ci/pocket-native-verify'
         run: python3 -I tooling/test_pocket_github_cli.py

@@ -59,7 +59,7 @@ class PocketReleaseTests(unittest.TestCase):
             release.extract(self.apk, self.out, self.sha)
         self.assertEqual(list(self.out.iterdir()), [])
 
-    def release_apk(self, checksum=None, corrupt_backend=False, *, revision='r30', core='0.4.0-rc.1', lock=None):
+    def release_apk(self, checksum=None, corrupt_backend=False, *, revision='r31', core='0.4.0-rc.2', lock=None):
         engine = b'rebuilt engine'
         asset = 'engine-arm64-v8a.tar.xz'
         with zipfile.ZipFile(self.apk) as old, zipfile.ZipFile(self.work / 'release.apk', 'w') as new:
@@ -88,11 +88,11 @@ class PocketReleaseTests(unittest.TestCase):
         return self.work / 'release.apk'
 
     def test_signer_requires_rebuilt_engine_and_current_lock(self):
-        lock = release.ROOT / 'runtime/locks/dsh-0.4.0-rc.1/package-lock.json'
+        lock = release.ROOT / 'runtime/locks/dsh-0.4.0-rc.2/package-lock.json'
         self.assertEqual(release.digest(lock), release.CORE_LOCK)
         with self.assertRaisesRegex(ValueError, 'Unexpected runtime'):
             release.verify_apk(self.apk, self.work, '1.9.2', 42)
-        for bad in (dict(revision='r29'), dict(core='0.3.0-rc.4')):
+        for bad in (dict(revision='r30'), dict(core='0.4.0-rc.1')):
             with self.assertRaisesRegex(ValueError, 'Unexpected runtime'):
                 release.verify_apk(self.release_apk(**bad), self.work, '1.9.2', 42)
         with self.assertRaisesRegex(ValueError, 'Unexpected Core lock'):

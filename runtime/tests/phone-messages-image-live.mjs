@@ -12,13 +12,13 @@ import { fileURLToPath } from 'node:url';
 
 // Manual live gate: DSH_PREFIX=/path/to/patched-prefix node runtime/tests/phone-messages-image-live.mjs
 // All model/phone peers are synthetic and local. No Android or remote inference claim.
-assert.ok(process.env.DSH_PREFIX, 'set DSH_PREFIX to a private patched rc.1 prefix');
+assert.ok(process.env.DSH_PREFIX, 'set DSH_PREFIX to a private patched rc.2 prefix');
 const prefix = resolve(process.env.DSH_PREFIX);
 const source = process.env.DSH_SOURCE ? resolve(process.env.DSH_SOURCE) : fileURLToPath(new URL('../../', import.meta.url));
 const evidence = process.env.DSH_EVIDENCE_DIR ? resolve(process.env.DSH_EVIDENCE_DIR) : undefined;
 if (evidence) await mkdir(evidence, { recursive: true });
 const require = createRequire(join(prefix, 'package.json'));
-assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh/package.json'))).version, '0.4.0-rc.1');
+assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh/package.json'))).version, '0.4.0-rc.2');
 const sharp = require('sharp');
 const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 100, g: 120, b: 140 } } })
   .png().toBuffer();

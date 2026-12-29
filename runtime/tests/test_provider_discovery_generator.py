@@ -92,10 +92,10 @@ class ProviderDiscoveryGenerator(unittest.TestCase):
         names = generator.publish_artifacts(self.prefix, self.build, self.output)
         patch = ''.join((self.output / name).read_text(encoding='utf-8') for name in names)
         self.assertIn('\\ No newline at end of file\n', patch)
-        subprocess.run(['git', 'apply', '--check', '-'], cwd=self.prefix, input=patch,
-                       text=True, capture_output=True, check=True)
-        subprocess.run(['git', 'apply', '-'], cwd=self.prefix, input=patch,
-                       text=True, capture_output=True, check=True)
+        subprocess.run(['git', 'apply', '--check', '-'], cwd=self.prefix, input=patch.encode('utf-8'),
+                       capture_output=True, check=True)
+        subprocess.run(['git', 'apply', '-'], cwd=self.prefix, input=patch.encode('utf-8'),
+                       capture_output=True, check=True)
         self.assertEqual((self.prefix / relative).read_bytes(), after)
 
     def test_wrong_release_and_output_inside_inputs_are_refused(self):

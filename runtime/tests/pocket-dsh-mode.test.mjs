@@ -7,7 +7,7 @@ const BYPASS = 'bypassPermissions';
 const WORK = 'workspace-write';
 const READ = 'read-only';
 
-// Model only the 0.4.0-rc.1 host's in-process interfaces. No real session or RPC.
+// Model only the 0.4.0-rc.2 host's in-process interfaces. No real session or RPC.
 function fixture({ initial = WORK, defaultMode } = {}) {
   const events = [{ type: 'permission/preset', data: { preset: initial } }];
   const listeners = {}, writes = [];

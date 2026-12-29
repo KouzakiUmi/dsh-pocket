@@ -1,5 +1,5 @@
 // Actual released 0.2, 0.3 and 0.4 npm implementations and temporary on-disk data.
-// DSH_OLD_PREFIX=<0.2.2-rc.1, 0.3.0-rc.2 or 0.3.0-rc.4> DSH_PREFIX=<patched 0.4.0-rc.1> node --test runtime/tests/runtime-upgrade-sessions-schedule-live.mjs
+// DSH_OLD_PREFIX=<0.2.2-rc.1, 0.3.0-rc.2, 0.3.0-rc.4 or 0.4.0-rc.1> DSH_PREFIX=<patched 0.4.0-rc.2> node --test runtime/tests/runtime-upgrade-sessions-schedule-live.mjs
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,8 +12,8 @@ const loadFrom = prefix => name => import(pathToFileURL(join(resolve(prefix), 'n
 const oldLoad = loadFrom(process.env.DSH_OLD_PREFIX), newLoad = loadFrom(process.env.DSH_PREFIX);
 const version = async prefix => JSON.parse(await readFile(join(resolve(prefix), 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version;
 const oldVersion = await version(process.env.DSH_OLD_PREFIX);
-assert.ok(['0.2.2-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(oldVersion));
-assert.equal(await version(process.env.DSH_PREFIX), '0.4.0-rc.1');
+assert.ok(['0.2.2-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.4.0-rc.1'].includes(oldVersion));
+assert.equal(await version(process.env.DSH_PREFIX), '0.4.0-rc.2');
 
 async function createOldSession(ctx, id) {
   if (oldVersion === '0.2.2-rc.1') return (await oldLoad('dsh-session')).Session.create(id);
@@ -53,7 +53,7 @@ function scheduleService(runtime, domain, agent) {
       return { async ask({ purpose, questions: [question] }) {
         assert.equal(purpose, 'schedule-authorization');
         assert.match(question.question, /Persisted by previous kernel schedule/);
-        assert.equal(question.options[0].label, '授权 / Authorize');
+        assert.equal(question.options[0].label, '鎺堟潈 / Authorize');
         return { answers: [{ id: question.id, selected: [question.options[0].label] }] };
       } };
     },
@@ -67,7 +67,8 @@ function scheduleService(runtime, domain, agent) {
   return service;
 }
 
-test(`0.4 continues ${oldVersion} sessions and schedules, with rollback for v4 events but not v3 schedules`, async t => {
+const previousUsesV3 = oldVersion === '0.4.0-rc.1';
+test(`0.4.0-rc.2 continues ${oldVersion} sessions and checks rollback from schedule v3`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-rc1-to-040-'));
   const opened = [];
   t.after(async () => { for (const runtime of opened.reverse()) await runtime.close(); await rm(root, { recursive: true, force: true }); });
@@ -88,7 +89,7 @@ test(`0.4 continues ${oldVersion} sessions and schedules, with rollback for v4 e
   const originalTask = structuredClone(domain.table('tasks').get(original.id));
   const schedulePath = join(root, 'storage/schedule.json');
   const oldSchedule = await readFile(schedulePath, 'utf8');
-  assert.equal(JSON.parse(oldSchedule).unit.version, 2);
+  assert.equal(JSON.parse(oldSchedule).unit.version, previousUsesV3 ? 3 : 2);
   const sessionPath = (await old.ctx.sessionPersistence.stat(session.id)).location.path;
   const oldSession = await readFile(sessionPath);
   await old.close();
@@ -135,7 +136,12 @@ test(`0.4 continues ${oldVersion} sessions and schedules, with rollback for v4 e
   const rollbackReader = await rollback.ctx.sessionPersistence.open(session.id, 'read');
   const rollbackSession = await rollbackReader.read(); await rollbackReader.close();
   assert.deepEqual(rollbackSession.events, expected, 'ordinary v4 events written through SessionData remain readable by the previous kernel');
-  await assert.rejects(rollback.facility.open(rollback.scheduleDomain), { code: 'version-mismatch' });
+  if (previousUsesV3) {
+    const previous = await rollback.facility.open(rollback.scheduleDomain);
+    assert.equal(previous.table('tasks').get(original.id).record.prompt, updated.prompt);
+  } else {
+    await assert.rejects(rollback.facility.open(rollback.scheduleDomain), { code: 'version-mismatch' });
+  }
   await rollback.close();
   const reopened = await openRuntime(newLoad, root); opened.push(reopened);
   const latest = await reopened.facility.open(reopened.scheduleDomain);

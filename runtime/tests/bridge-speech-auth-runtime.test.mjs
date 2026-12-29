@@ -16,11 +16,11 @@ assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the actual 0.4 runtime; 
 const require = createRequire(join(process.env.DSH_PREFIX, 'package.json'));
 const expected = {
   cordis: ['4.3.0', '5d3acc3f1bb007f78b615e1b192cfd7354691e1dd9395a6fea18c9a49a4defc8'],
-  'dsh-deepseek-auth': ['0.4.0-rc.1', '73bf773e8f9b0f27390b3ae942a9f1823f90c0c80c0b8d4863d4988c33de9669'],
-  'dsh-deepseek-account': ['0.4.0-rc.1', '23f282775261fc30c27c6283245f57a03db6bd2c0916ddc6dda2828e4c689742'],
-  'dsh-credentials-local': ['0.4.0-rc.1', '52081754cd2506442e454d6c39a5d1c2da325ea9740eeb699bb28d4c47fbe9ea'],
-  'dsh-credentials': ['0.4.0-rc.1', '6155be56e9d428fa707d2dbc4a51d90d5ea5c9ce5ae4b9157a3778b454ae3da0'],
-  'dsh-authorization': ['0.4.0-rc.1', '59931affbc93cab07771ba6bdcb3196f2d5fc77425585815a40e354f8ceac663'],
+  'dsh-deepseek-auth': ['0.4.0-rc.2', '73bf773e8f9b0f27390b3ae942a9f1823f90c0c80c0b8d4863d4988c33de9669'],
+  'dsh-deepseek-account': ['0.4.0-rc.2', '23f282775261fc30c27c6283245f57a03db6bd2c0916ddc6dda2828e4c689742'],
+  'dsh-credentials-local': ['0.4.0-rc.2', '52081754cd2506442e454d6c39a5d1c2da325ea9740eeb699bb28d4c47fbe9ea'],
+  'dsh-credentials': ['0.4.0-rc.2', '6155be56e9d428fa707d2dbc4a51d90d5ea5c9ce5ae4b9157a3778b454ae3da0'],
+  'dsh-authorization': ['0.4.0-rc.2', '59931affbc93cab07771ba6bdcb3196f2d5fc77425585815a40e354f8ceac663'],
 };
 const modules = {};
 for (const [name, [version, sha256]] of Object.entries(expected)) {
