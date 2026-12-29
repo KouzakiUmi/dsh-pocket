@@ -100,6 +100,66 @@ class WebHomeTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun pluginStartupDistinguishesSignedDenialsFromAnUnverifiedGuard(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=fixture"
+            val host = PluginWebHost(server.port, cookie)
+            fun reply(status: Int, body: String = "") {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            }
+            suspend fun refused(expected: PluginLoadFailure, signed: Boolean) {
+                val before = server.requestCount
+                val error = runCatching {
+                    host.prepareBrowser(true, { true }) { error("must not load resources") }
+                }.exceptionOrNull()
+                assertEquals(expected, checkNotNull(error).pluginLoadFailure())
+                assertEquals(before + if (signed) 2 else 1, server.requestCount)
+                assertNull(server.takeRequest().getHeader("Cookie"))
+                if (signed) assertEquals(cookie, server.takeRequest().getHeader("Cookie"))
+            }
+            reply(200)
+            refused(PluginLoadFailure.Unverified, signed = false)
+            for (body in listOf("{}", """{"routeGuard":false}""", """{"routeGuard":"true"}""")) {
+                reply(401)
+                reply(200, body)
+                refused(PluginLoadFailure.Unverified, signed = true)
+            }
+            reply(403)
+            reply(401, """{"error":{"code":"do-not-display"}}""")
+            refused(PluginLoadFailure.SignIn, signed = true)
+            reply(401)
+            reply(403, "do-not-display")
+            refused(PluginLoadFailure.Forbidden, signed = true)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun forwardedBrowserReportsOnlyTheSignedStatusAndCanRetryWithANewLogin(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            var visits = 0
+            val host = PluginWebHost(server.port, "dsh-auth-native=remote", 4100) { "dsh-auth-web=${++visits}" }
+            val strings = L10n.forTag("en")
+            val html = """<script type="module" crossorigin src="./assets/index-B4LutSwI.js"></script>"""
+            server.enqueue(MockResponse().setResponseCode(401).setBody("do-not-display"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody(html))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("do-not-display"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+            suspend fun open() = host.prepareBrowser(false, { true }) { "opener" to null }
+            for (message in listOf(strings.pluginsHostSignIn, strings.pluginsHostForbidden)) {
+                val error = checkNotNull(runCatching { open() }.exceptionOrNull())
+                assertEquals(message, error.pluginLoadFailure().description(strings, "fallback"))
+                assertFalse(error.toString().contains("do-not-display"))
+            }
+            assertEquals("dsh-auth-web=3", open().browserCookie)
+            assertEquals(4, server.requestCount)
+            assertEquals(listOf(1, 2, 2, 3).map { "dsh-auth-web=$it" },
+                List(4) { server.takeRequest().getHeader("Cookie") })
+        }
+    }
+
     @Test fun bootReaderUsesOnlyPinnedRelativeEntriesAndRejectsReplacements() {
         fun html(src: String) = """<script type="module" crossorigin src="$src"></script>"""
         val entries = listOf("assets/index-B4LutSwI.js", "assets/index-BhM5BQUM.js", "assets/index-DhwETCdw.js")

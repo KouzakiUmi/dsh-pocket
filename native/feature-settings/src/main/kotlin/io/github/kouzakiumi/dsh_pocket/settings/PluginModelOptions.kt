@@ -63,21 +63,21 @@ internal class PluginModelOptions(
         }
         BackHandler(onBack = close)
         val strings = runtime.strings
-        var failed by remember(runtime, page) { mutableStateOf(false) }
+        var failure by remember(runtime, page) { mutableStateOf<PluginLoadFailure?>(null) }
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close) { Text(strings.commonBack) }
                 Text(page.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (failed) {
-                Text(strings.pluginsIslandFailed, Modifier.padding(horizontal = 16.dp))
-                TextButton(onClick = { failed = false }) { Text(strings.commonRetry) }
+            if (failure != null) {
+                Text(failure.description(strings, strings.pluginsIslandFailed), Modifier.padding(horizontal = 16.dp))
+                TextButton(onClick = { failure = null }) { Text(strings.commonRetry) }
             } else Box(Modifier.fillMaxWidth().weight(1f)) {
                 // PluginWebHost.prepare checks the selected package and cell against a fresh inventory.
                 PluginWebFrame(runtime.web, views, null, sessionId, scope.local, strings,
                     current = { current(sessionId) }, island = page.island(sessionId),
-                    onIslandFailure = { failed = true })
+                    onIslandFailure = { failure = it })
             }
         }
     }

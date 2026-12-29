@@ -93,7 +93,7 @@ class PluginSettingsLogicTest {
         val ready = PluginSettingsState(PluginHostCapabilities(canListBundles = true), bundles = listOf(official))
         assertTrue(ready.showEmptyInstalled())
         assertFalse(ready.copy(loading = true).showEmptyInstalled())
-        assertFalse(ready.copy(error = "unavailable").showEmptyInstalled())
+        assertFalse(ready.copy(error = PluginLoadFailure.Other).showEmptyInstalled())
         assertFalse(ready.copy(query = "none").showEmptyInstalled())
         assertFalse(ready.copy(capabilities = PluginHostCapabilities(canListPlugins = true)).showEmptyInstalled())
         val broken = PluginBundle("third", enabled = true, error = PluginManagerError("missing"))

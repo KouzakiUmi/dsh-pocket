@@ -37,13 +37,15 @@ internal data class PluginHostRow(
 
 internal data class PluginHostCatalog(
     val bundles: List<PluginBundle> = emptyList(), val plugins: ConversationPlugins = ConversationPlugins(),
-    val configs: List<PluginConfigEntrySummary> = emptyList(), val failed: Boolean = false,
+    val configs: List<PluginConfigEntrySummary> = emptyList(), val failure: PluginLoadFailure? = null,
     // Include installed bundles without a visible settings page. A panel count would under-report these.
     val installed: Int? = null,
 ) {
+    val failed get() = failure != null
+
     /** Only a new host report can validate a Web seat. An unchanged boot needs manual retry. */
     fun afterProbe(boot: String?): PluginHostCatalog =
-        if (boot != null && boot == plugins.probeBoot) copy(failed = true) else this
+        if (!failed && boot != null && boot == plugins.probeBoot) copy(failure = PluginLoadFailure.Other) else this
 
     fun rows(features: Boolean, seats: PluginSeats, s: L10n, web: Boolean): List<PluginHostRow> {
         val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
@@ -180,14 +182,14 @@ private fun pluginHostCatalog(
                 publish(PluginHostCatalog(installed = installed.size))
                 return@produceState
             }
-            var failed = false
+            var readFailure: PluginLoadFailure? = null
             val configs = if (features) emptyList() else try {
                 readWhenReady(host::live, api::listPluginConfig).orEmpty()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
                 if (failure is DshHttpException && failure.requiresSignIn) throw failure
-                failed = true
+                readFailure = failure.pluginLoadFailure()
                 emptyList()
             }
             host.verify()
@@ -206,15 +208,15 @@ private fun pluginHostCatalog(
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                failed = true
+            } catch (failure: Exception) {
+                readFailure = failure.pluginLoadFailure()
                 ConversationPlugins()
             }
-            publish(PluginHostCatalog(bundles, plugins, configs, failed, installed.size))
+            publish(PluginHostCatalog(bundles, plugins, configs, readFailure, installed.size))
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            if (host.live()) publish(PluginHostCatalog(failed = true))
+        } catch (failure: Exception) {
+            if (host.live()) publish(PluginHostCatalog(failure = failure.pluginLoadFailure()))
         }
     } }
     return state
@@ -262,7 +264,7 @@ fun PluginHostTiles(
                 Box(Modifier.requiredSize(360.dp, 640.dp)) {
                     PluginWebFrame(web, views, null, null, local, strings, host::live,
                         island = PluginIsland("probe", "", "", null, probeBoot = boot),
-                        onIslandReady = ::finish, onIslandFailure = ::finish)
+                        onIslandReady = ::finish, onIslandFailure = { finish() })
                 }
             }
         }
@@ -295,7 +297,7 @@ internal fun PluginHostRows(
     val entries: @Composable () -> Unit = {
         if (failed) {
             if (management != null) DshSettingsDivider(indented = true)
-            DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = retry)
+            PluginListRetry(strings, catalog?.failure, retry = retry)
         }
         for (row in rows) {
             if (management != null) DshSettingsDivider(indented = true)
@@ -357,8 +359,9 @@ fun PluginHostPageContent(
             else -> DshSettingsScaffold(strings.catalogPlugins, onNavigateBack = onBack,
                 backContentDescription = strings.commonBack) {
                 item {
-                    if (catalog.failed || catalog.plugins.probeBoot != null) DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry,
-                        onClick = { if (host.live()) retry++ })
+                    if (catalog.failed || catalog.plugins.probeBoot != null) PluginListRetry(strings, catalog.failure) {
+                        if (host.live()) retry++
+                    }
                     else DshSettingsRow(strings.catalogSeatGone)
                 }
             }

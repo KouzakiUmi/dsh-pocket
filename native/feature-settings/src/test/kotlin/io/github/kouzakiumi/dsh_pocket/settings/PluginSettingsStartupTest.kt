@@ -85,7 +85,7 @@ class PluginSettingsStartupTest {
             assertEquals("tools", controller.state.first { !it.loading }.bundles.single().name)
             controller.load()
             with(controller.state.first { !it.loading }) {
-                assertEquals("denied", error)
+                assertEquals(if (status == 401) PluginLoadFailure.SignIn else PluginLoadFailure.Forbidden, error)
                 assertTrue(bundles.isEmpty())
                 assertFalse(entriesFailed)
             }
@@ -112,6 +112,8 @@ class PluginSettingsStartupTest {
                 controller.openConfig("search")
                 assertEquals(PluginNoticeKind.ConfigFailed, controller.state.first { !it.configLoading }.noticeKind)
                 assertNull(controller.state.value.configDetail)
+                assertNull(controller.state.value.noticeMessage)
+                assertEquals(PluginLoadFailure.Forbidden, controller.state.value.configReadFailure)
                 assertEquals(3, server.requestCount)
                 val result = runCatching {
                     gateway.writePluginConfig("search", "1", listOf(PluginConfigOp.Unset(listOf("enabled"))))

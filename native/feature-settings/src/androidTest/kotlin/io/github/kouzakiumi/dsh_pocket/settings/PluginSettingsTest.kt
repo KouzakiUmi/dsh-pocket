@@ -43,6 +43,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogPlugins
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostForbidden
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.catalogSeatGone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -94,11 +95,16 @@ class PluginSettingsTest {
         rule.onNodeWithText("Manage").assertExists()
         rule.runOnIdle { catalog = PluginHostCatalog(installed = 0) }
         rule.onNodeWithText("Manage").assertExists()
-        rule.runOnIdle { catalog = PluginHostCatalog(failed = true) }
+        rule.runOnIdle { catalog = PluginHostCatalog(failure = PluginLoadFailure.Other) }
         rule.onNodeWithText("Manage").assertExists()
         rule.onNodeWithText(en.pluginsListReadFailed).performClick()
         rule.runOnIdle {
             assertEquals(1, retries)
+            catalog = PluginHostCatalog(failure = PluginLoadFailure.Forbidden)
+        }
+        rule.onNodeWithText(en.pluginsHostForbidden).assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(2, retries)
             catalog = PluginHostCatalog(installed = 4)
         }
         rule.onNodeWithText(en.pluginsListReadFailed).assertDoesNotExist()
@@ -307,7 +313,7 @@ class PluginSettingsTest {
         assertEquals(null, directory.read(scope, web, false, revision))
         directory.publish(scope, web, false, revision, shown)
         assertEquals(shown, directory.read(scope, web, false, revision))
-        directory.publish(scope, web, false, revision, PluginHostCatalog(failed = true))
+        directory.publish(scope, web, false, revision, PluginHostCatalog(failure = PluginLoadFailure.Other))
         assertEquals(null, directory.read(scope, web, false, revision))
     }
 

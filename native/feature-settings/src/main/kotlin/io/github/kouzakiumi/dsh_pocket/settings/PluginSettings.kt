@@ -91,6 +91,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRestartNow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonOpenInWeb
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostInstallBlocked
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSettingsReadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSafeModeInstallBlocked
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsUninstall
@@ -139,6 +140,21 @@ object PluginSettingsTags {
     fun configureButton(entryId: String): String = "plugin-configure:$entryId"
     fun configField(key: String): String = "plugin-config-field:$key"
     fun secretRow(key: String): String = "plugin-secret:$key"
+}
+
+@Composable
+internal fun PluginListRetry(
+    strings: L10n, failure: PluginLoadFailure?, modifier: Modifier = Modifier,
+    entriesFailed: Boolean = false, retry: () -> Unit,
+) {
+    val hint = failure.description(strings, "")
+    if (hint.isNotEmpty()) {
+        // The subtitle can use the entire row width for the recovery step.
+        DshSettingsRow(strings.commonRetry, modifier, subtitle = hint, onClick = retry)
+    } else {
+        val label = if (entriesFailed) strings.pluginsHostPluginsReadFailed else strings.pluginsListReadFailed
+        DshSettingsRow(label, modifier, value = strings.commonRetry, onClick = retry)
+    }
 }
 
 /**
@@ -192,7 +208,7 @@ fun PluginSettings(
     val blocked = when {
         safeMode -> strings.pluginsSafeModeInstallBlocked
         !gateway.canInstall() -> strings.pluginsHostInstallBlocked
-        state.error != null -> strings.pluginsListReadFailed
+        state.error != null -> state.error.description(strings, strings.pluginsListReadFailed)
         state.loading || state.busyKeys.isNotEmpty() -> strings.stateLoading
         else -> null
     }
@@ -342,7 +358,8 @@ internal fun PluginSettingsContent(
             item(key = "notice") {
                 PluginNoticeBanner(
                     kind = state.noticeKind,
-                    message = state.noticeMessage,
+                    message = if (state.noticeKind == PluginNoticeKind.ConfigFailed && state.configReadFailure != null)
+                        state.configReadFailure.description(strings, strings.pluginsSettingsReadFailed) else state.noticeMessage,
                     strings = strings,
                     onDismiss = onDismissNotice,
                     onRestart = onRestart?.takeIf { state.noticeKind == PluginNoticeKind.RestartRequired && !state.loading &&
@@ -422,7 +439,7 @@ internal fun PluginSettingsContent(
                                 verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
                             ) {
                                 Text(
-                                    text = state.error.ifBlank { strings.pluginsHostPluginsReadFailed },
+                                    text = state.error.description(strings, strings.pluginsHostPluginsReadFailed),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error,
                                 )
@@ -439,8 +456,8 @@ internal fun PluginSettingsContent(
                             val bundles = state.filteredBundles(locale)
                             val plugins = state.filteredPlugins(locale)
                             if (state.entriesFailed || state.error != null) item(key = "partial-read-error") {
-                                DshSettingsRow(if (state.entriesFailed) strings.pluginsHostPluginsReadFailed else strings.pluginsListReadFailed,
-                                    modifier = Modifier.testTag(PluginSettingsTags.Retry), value = strings.commonRetry, onClick = onRefresh)
+                                PluginListRetry(strings, state.error, Modifier.testTag(PluginSettingsTags.Retry),
+                                    state.entriesFailed, onRefresh)
                             }
                             if (state.query.isBlank() && !state.loading && state.error == null && onConnectors != null) {
                                 item(key = "connectors") {
@@ -507,8 +524,7 @@ internal fun PluginSettingsContent(
             is PluginScreenPage.Detail -> {
                 val bundle = state.bundles.firstOrNull { it.name == page.bundleName }
                 if (state.error != null || state.entriesFailed) item(key = "read-error") {
-                    DshSettingsRow(if (state.entriesFailed) strings.pluginsHostPluginsReadFailed else strings.pluginsListReadFailed,
-                        value = strings.commonRetry, onClick = onRefresh)
+                    PluginListRetry(strings, state.error, entriesFailed = state.entriesFailed, retry = onRefresh)
                 }
                 if (bundle == null) {
                     if (state.loading) item(key = "detail-loading") {
@@ -638,7 +654,8 @@ internal fun PluginSettingsContent(
                     }
                     detail == null -> item(key = "cfg-empty") {
                         DshSettingsRow(strings.commonRetry, Modifier.testTag(PluginSettingsTags.Empty),
-                            subtitle = strings.pluginConfigNone, onClick = { onOpenConfig(page.entryId) })
+                            subtitle = strings.pluginConfigNone.takeIf { state.configReadFailure == null },
+                            onClick = { onOpenConfig(page.entryId) })
                     }
                     else -> {
                         val schema = pluginSchemaFields(detail, locale)

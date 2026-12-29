@@ -410,5 +410,8 @@
   "pluginsPocketUpdateHelp": "Este perfil usa pnpm. Revisa el comando y pulsa Enter para actualizar este plugin y su lockfile en línea sin desinstalar antes. Tras el éxito, deja que las tareas terminen antes de reiniciar el motor local.",
   "pluginsIslandOpening": "Abriendo página del plugin…",
   "pluginsIslandWaiting": "Aún esperando respuesta del plugin…",
+  "pluginsHostSignIn": "El host no aceptó tu inicio de sesión. Vuelve a conectarte al host e inténtalo de nuevo.",
+  "pluginsHostForbidden": "El host denegó el acceso. Comprueba los permisos de esta conexión.",
+  "pluginsHostUnverified": "No se pudo verificar la protección de acceso a los plugins locales. Comprueba el motor local y vuelve a intentarlo.",
   "pluginsIslandFailed": "La página del plugin no se cargó. Inténtalo de nuevo o ábrela en la app web."
 }
