@@ -1252,7 +1252,11 @@ class NativeChatDeviceTest {
             node("home-sidebar").assertIsDisplayed()
             assertEquals("shared", take(selectedSessions))
             // A freshly sent conversation can be below the fold on small screens.
-            node("home-list").performScrollToNode(hasTestTag("home-session-shared"))
+            compose.waitUntil(10_000) {
+                runCatching {
+                    compose.onNodeWithTag("home-list").performScrollToNode(hasTestTag("home-session-shared"))
+                }.isSuccess
+            }
             node("home-session-shared").assertIsSelected()
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
             compose.waitUntil(10_000) { gone("home-sidebar") }
