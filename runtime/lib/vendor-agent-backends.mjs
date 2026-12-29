@@ -11,6 +11,7 @@
 // on the host when someone picks Claude Code.
 import { patchCodexContext } from './pocket-codex-context.mjs';
 import { patchCodexQuota } from './pocket-codex-quota.mjs';
+import { patchCodexFork } from './pocket-codex-fork.mjs';
 import { patchCodexLaunch } from './pocket-codex-launch.mjs';
 import { patchAgentIdentity, patchAgentLaunchIdentity } from './pocket-agent-identity.mjs';
 import { patchAcpTimeout } from './pocket-acp-timeout.mjs';
@@ -61,11 +62,11 @@ const result = await esbuild.build({
   },
 });
 const patched = patchAgentIdentity(patchAcpTimeout(patchCodexContext(result.outputFiles[0].text)));
-const bytes = Buffer.from(patchCodexLaunch(patchCodexQuota(patchAgentLaunchIdentity(patched))));
+const bytes = Buffer.from(patchCodexFork(patchCodexLaunch(patchCodexQuota(patchAgentLaunchIdentity(patched)))));
 const manifest = {
   scope: 'dsh-TUI src/agent-backends.ts bundled with esbuild (ws, yaml inlined; the Claude Agent SDK stays a dynamic import resolved at run time)',
   source: 'https://github.com/ccch1mneyyy/dsh-TUI',
-  patches: ['pocket-codex-context', 'pocket-agent-identity', 'pocket-agent-launch-identity', 'pocket-acp-timeout', 'pocket-codex-quota', 'pocket-codex-launch'],
+  patches: ['pocket-codex-context', 'pocket-agent-identity', 'pocket-agent-launch-identity', 'pocket-acp-timeout', 'pocket-codex-quota', 'pocket-codex-launch', 'pocket-codex-fork'],
   version,
   commit,
   files: { [BUNDLE]: { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } },
