@@ -133,8 +133,7 @@ internal class PluginRuntime(
         val clip = if ("clipboard" in wants) clipboard().primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.text?.toString() else null
         if (!current()) return
-        val target = if (spec.surface == "message.actions") pluginScope(scope.session, messageId, turnId)
-            else pluginScope(scope.session)
+        val target = if (spec.surface == "message.actions") scope.target(messageId, turnId) else scope.target()
         val call = PluginInvocation(spec.pkg, spec.id, spec.surface, target, scope.locale,
             context = pluginContext(spec.surface, wants, draft, clip, message))
         try {

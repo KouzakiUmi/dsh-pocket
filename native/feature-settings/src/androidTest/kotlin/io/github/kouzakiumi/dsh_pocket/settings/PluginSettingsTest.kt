@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -627,7 +629,7 @@ class PluginSettingsTest {
         rule.onNodeWithTag("plugins-connectors").assertIsDisplayed().performClick()
         assertEquals(1, connectors)
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-a")).assertIsDisplayed()
-        rule.onNodeWithTag(PluginSettingsTags.bundleToggle("bundle-a")).performClick()
+        rule.onNodeWithTag(PluginSettingsTags.bundleToggle("bundle-a")).assertIsOn().performClick()
         assertEquals(listOf("bundle-a" to false), toggles)
 
         // Search narrows list.
@@ -636,6 +638,8 @@ class PluginSettingsTest {
         rule.onNodeWithTag("plugins-connectors").assertDoesNotExist()
         rule.onNodeWithTag(PluginSettingsTags.pluginRow("search")).assertIsDisplayed()
         rule.onNodeWithTag(PluginSettingsTags.bundleRow("bundle-a")).assertDoesNotExist()
+        rule.onNodeWithTag(PluginSettingsTags.pluginToggle("search")).assertIsOn().performClick()
+        assertEquals("search" to false, toggles.last())
 
         // Open redacted config -> secret value never displayed!
         rule.onNodeWithTag(PluginSettingsTags.configureButton("search")).performClick()
@@ -644,7 +648,8 @@ class PluginSettingsTest {
         rule.onNodeWithText("NEVER-SHOW-ME").assertDoesNotExist()
 
         // Stage non-secret edit and save.
-        state = state.copy(configDraft = mapOf(listOf("enabled") to JsonPrimitive(false)))
+        rule.onNodeWithTag(PluginSettingsTags.configField("enabled")).assertIsOn().performClick().assertIsOff()
+        rule.runOnIdle { assertEquals(JsonPrimitive(false), state.configDraft[listOf("enabled")]) }
         rule.waitForIdle()
         rule.onNodeWithTag(PluginSettingsTags.Save).performClick()
         assertEquals(1, saved)

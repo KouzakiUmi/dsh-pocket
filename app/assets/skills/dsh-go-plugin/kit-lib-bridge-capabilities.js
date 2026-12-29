@@ -57,9 +57,7 @@ export function parseCapabilities(raw, out) {
     for (const kind of RESOURCE_KINDS) {
       if (raw.contributes[kind] !== undefined) push(ptr("contributes", kind), "unknown-surface", "warn", `unknown surface ${kind}; declare dshGo.capabilities to use it`);
     }
-    return;
-  }
-  if (!Array.isArray(raw.capabilities)) {
+  } else if (!Array.isArray(raw.capabilities)) {
     push(ptr("capabilities"), "invalid-field", "error", "capabilities must be an array");
     out.capabilities = [];
   } else {
@@ -69,7 +67,7 @@ export function parseCapabilities(raw, out) {
     });
   }
   const caps = new Set(out.capabilities);
-  for (const kind of RESOURCE_KINDS) {
+  for (const kind of raw.capabilities === undefined ? [] : RESOURCE_KINDS) {
     const list = raw.contributes[kind];
     if (list === undefined) continue;
     out.items[kind] = [];
@@ -97,6 +95,7 @@ export function parseCapabilities(raw, out) {
       out.items[kind].push(item);
     });
   }
+  // A missing capabilities array grants nothing. Still validate every requires field.
   for (const surface of ["composer.actions", "message.actions", "composer.tools", "session.actions"]) {
     const list = Array.isArray(raw.contributes[surface]) ? raw.contributes[surface] : [];
     for (const item of out.items[surface] ?? []) {

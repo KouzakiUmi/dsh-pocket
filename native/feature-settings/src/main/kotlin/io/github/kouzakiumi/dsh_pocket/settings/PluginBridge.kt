@@ -58,15 +58,57 @@ internal fun ConversationPanelEntry.document(response: JsonObject): PluginDocume
     return PluginDocument(view, response["data"] ?: JsonNull, response.field("rev"), response.flag("live"), response.pluginIssues())
 }
 
-internal fun pluginScope(session: String?, message: String? = null, turn: String? = null) = buildJsonObject {
+private val pluginBackendId = Regex("[a-z0-9][a-z0-9_.:-]{0,63}")
+
+internal fun validPluginSession(session: String?, backend: String?) =
+    (session == null || validPluginScopeField("sessionId", session)) &&
+        (backend.isNullOrEmpty() || pluginBackendId.matches(backend))
+
+/** An omitted declaration belongs to DSH. A malformed one must never become a default. */
+internal fun JsonObject.supportsPluginBackend(backend: String?): Boolean {
+    val target = backend?.takeIf { it.isNotEmpty() } ?: "dsh"
+    if (!pluginBackendId.matches(target)) return false
+    val raw = get("backends") ?: return target == "dsh"
+    if (raw !is JsonArray || raw.size !in 1..16) return false
+    return raw.any {
+        val name = it.presetString()
+        name == "*" || name == target || name == "external" && target != "dsh"
+    }
+}
+
+private fun validPluginScopeField(key: String, value: String): Boolean {
+    val limit = when (key) {
+        "sessionId", "messageId", "turnId", "callId" -> 256
+        "path", "artifactId", "cwd" -> 512
+        "hunk" -> 64
+        "backend" -> return pluginBackendId.matches(value)
+        else -> return false
+    }
+    return value.length in 1..limit && value.isNotBlank() && value.none(Char::isISOControl)
+}
+
+internal fun JsonObject.checkPluginScope() {
+    require(all { (name, value) -> validPluginScopeField(name, value.presetString().orEmpty()) })
+}
+
+internal fun pluginScope(
+    session: String?, message: String? = null, turn: String? = null, backend: String? = null,
+    callId: String? = null, path: String? = null, artifactId: String? = null, hunk: String? = null, cwd: String? = null,
+) = buildJsonObject {
     fun id(name: String, value: String?) {
-        if (value.isNullOrBlank()) return
-        require(value.none(Char::isISOControl))
+        if (value.isNullOrEmpty()) return
+        require(validPluginScopeField(name, value))
         put(name, value)
     }
-    id("messageId", message)
     id("sessionId", session)
     id("turnId", turn)
+    id("messageId", message)
+    id("callId", callId)
+    id("path", path)
+    id("artifactId", artifactId)
+    id("hunk", hunk)
+    id("cwd", cwd)
+    id("backend", backend)
 }
 
 /** Every context field has a separate opt-in, scoped to the plugin, host and surface.
@@ -108,7 +150,7 @@ internal data class PluginInvocation(
     fun body() = buildJsonObject {
         require(validPluginName(pkg) && pluginActionName.matches(id))
         require(surface == "panel" || surface in extensionSurfaces)
-        require(scope.keys.all { it in setOf("messageId", "turnId", "sessionId") })
+        scope.checkPluginScope()
         put("v", 1)
         put("pkg", pkg)
         put("id", id)
@@ -154,6 +196,7 @@ internal class PluginSubscription(
     var data: JsonElement = JsonNull, var rev: String? = null,
 ) {
     fun subscribe() = buildJsonObject {
+        scope.checkPluginScope()
         put("t", "sub")
         put("sub", sid)
         put("pkg", pkg)

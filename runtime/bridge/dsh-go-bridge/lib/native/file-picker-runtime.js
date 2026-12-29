@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { FILE_LIMITS as L, PICKER_TYPES } from './capabilities.js';
 import { normalize, splitPending } from './effects.js';
 import { PROTOCOL } from './limits.js';
-import { call, cleanLine, errorText, isPlainObject, truncateChars, withTimeout } from './util.js';
+import { call, cleanLine, errorText, isPlainObject, matchesBackend, truncateChars, withTimeout } from './util.js';
 
 const TOKEN = /^[A-Za-z0-9_-]{32}$/;
 const MIME = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i;
@@ -209,7 +209,7 @@ export class FilePickerRuntime {
       })), this.core.limits.handlerTimeoutMs);
       if (!this.alive(e)) this.fail(410, 'cancelled', 'file selection expired');
       const rec = this.core.plugin(e.pkg);
-      const norm = normalize(result, { panels: new Set(rec.parsed.items.panels.map(p => p.id)),
+      const norm = normalize(result, { panels: new Set(rec.parsed.items.panels.filter(p => matchesBackend(p.backends, e.scope.scope.backend)).map(p => p.id)),
         source: e.surface === 'panel' ? e.id : undefined, fileResult: true,
         capabilities: { declared: rec.parsed.capabilities, features: e.conn.features } });
       if (norm.violation) this.core.violation(e.pkg, 'bad-effect', 'invalid file selection callback effects');

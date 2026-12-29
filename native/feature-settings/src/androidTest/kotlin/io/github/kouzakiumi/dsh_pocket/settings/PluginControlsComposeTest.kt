@@ -1,13 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -281,6 +288,128 @@ class PluginControlsComposeTest {
         }
         compose.onNodeWithText("Refresh").assertDoesNotExist()
         compose.onNodeWithText("Step Plan").assertHasNoClickAction()
+    }
+
+    @Test fun quotaListReflowsAtSidebarWidthAndLargeFontWithoutLosingTheRowAction() {
+        val amount = "5 小时 100% · 周 100%"
+        val tree = pluginTree(Json.parseToJsonElement("""{"type":"list","items":[
+            {"title":"MiniMax","subtitle":"M Plan Plus","trailing":"$amount","tone":"good",
+                "action":{"id":"channel","args":{"provider":"minimax"}}},
+            {"title":"Step","trailing":"30%","action":{"id":"channel","args":{"provider":"step"}}}
+        ]}""").jsonObject, strings)
+        val scale = mutableStateOf(1f)
+        val width = mutableStateOf(200.dp)
+        val sent = mutableListOf<PluginControlAction>()
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember { PluginDrafts(JsonNull, strings, jobs) { action, _ -> sent.add(action) } }
+            DshTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                    Column(Modifier.width(width.value).verticalScroll(rememberScrollState())) { PluginControl(tree, drafts) }
+                }
+            }
+        }
+        fun bounds(text: String): androidx.compose.ui.geometry.Rect {
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            val results = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val result = results.single()
+            assertFalse(text, result.hasVisualOverflow)
+            assertTrue(text, (0 until result.lineCount).none(result::isLineEllipsized))
+            return node.fetchSemanticsNode().boundsInRoot
+        }
+        fun checkStacked() {
+            val title = bounds("MiniMax")
+            val plan = bounds("M Plan Plus")
+            val value = bounds(amount)
+            assertTrue(plan.top >= title.bottom)
+            assertTrue(value.top > plan.bottom)
+        }
+        checkStacked()
+        assertTrue(bounds("Step").right < bounds("30%").left)
+        compose.runOnIdle { width.value = 320.dp }
+        assertTrue(bounds("MiniMax").right < bounds(amount).left)
+        assertTrue(bounds(amount).top < bounds("M Plan Plus").bottom)
+        compose.runOnIdle { scale.value = 1.8f }
+        checkStacked()
+        compose.onNodeWithText(amount).assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals("minimax", sent.single().args.field("provider")) }
+    }
+
+    @Test fun unifiedRouterQuotaNavigatesLiveDataAndPostsTheSelectedProviderInTheCurrentSession() {
+        fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+        val pkg = "dsh-unified-router"
+        val panes = conversationPluginsFrom(listOf(PluginBundle(pkg, enabled = true, installed = true)), null,
+            json("""{"v":1,"plugins":[{"pkg":"$pkg","title":"Unified Router","contributes":{"panels":[
+                {"id":"quota","title":"统一额度","icon":"wallet","placement":["chat.panel","session.tab","features"],
+                "ready":true,"live":true}]}}]}"""), "zh")
+        val panel = panes.panels.single()
+        assertEquals(panel, panes.detail().panels.single())
+        assertEquals("wallet", panel.icon)
+        val overview = json("""{"providerLabel":"全部渠道","summary":"1 个渠道有读数","tone":"info","caption":"概览",
+            "body":[{"type":"text","text":"最早更新 11:42","tone":"muted"},{"type":"list","items":[
+                {"title":"Raccoon","trailing":"59,103","tone":"good","subtitle":"Pro",
+                "action":{"id":"channel","args":{"provider":"raccoon"}}}]}],
+            "actions":[{"label":"重读快照","icon":"refresh","action":"refresh"},{"label":"复制摘要","icon":"copy","action":"copy"}]}""")
+        val doc = panel.document(json("""{"v":1,"pkg":"$pkg","id":"quota","live":true,"rev":"a","data":$overview,
+            "view":{"type":"stack","children":[
+                {"type":"metric","label":{"$":"data.providerLabel"},"value":{"$":"data.summary"},
+                    "caption":{"$":"data.caption"},"tone":{"$":"data.tone"}},
+                {"type":"stack","children":{"$":"data.body"}},
+                {"type":"actions","items":{"$":"data.actions"}}]}}"""))
+        val scope = pluginScope("main-session".takeIf { panel.sessionScoped })
+        val sub = PluginSubscription("q", panel.pkg, panel.id, scope, doc.data, doc.rev)
+        val tree = pluginTree(doc.view, strings)
+        val sent = mutableListOf<JsonObject>()
+        lateinit var drafts: PluginDrafts
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ConversationPluginContent(panes, strings, null, {}, {}, {}) { selected ->
+                    val jobs = rememberCoroutineScope()
+                    drafts = remember {
+                        PluginDrafts(doc.data, strings, jobs) { action, gesture ->
+                            sent.add(PluginInvocation(selected.pkg, selected.id, "panel", scope, "zh", action.id,
+                                action.args, gesture = gesture != null).body())
+                        }
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState())) { PluginControl(tree, drafts) }
+                }
+            }
+        }
+        compose.onNodeWithText("1 个渠道有读数").assertIsDisplayed()
+        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction().performClick()
+        compose.runOnIdle {
+            val request = sent.single()
+            assertEquals("main-session", request.nested("scope").field("sessionId"))
+            assertEquals(sub.subscribe().nested("scope"), request.nested("scope"))
+            assertEquals("channel", request.field("action"))
+            assertEquals(json("""{"provider":"raccoon"}"""), request.nested("value"))
+            assertTrue(request.flag("userGesture"))
+            val patch = json("""{"t":"patch","sub":"q","base":"a","rev":"b","merge":{
+                "providerLabel":"Raccoon","summary":"80.9%","caption":"Pro","tone":"good",
+                "body":[{"type":"keyValue","items":[["剩余","59,103"],["方案","Pro"]]}],
+                "actions":[{"label":"全部渠道","icon":"list","action":"overview"},
+                    {"label":"跟随当前模型","icon":"model","action":"follow"},
+                    {"label":"重读快照","icon":"refresh","action":"refresh"},
+                    {"label":"复制摘要","icon":"copy","action":"copy"}]}}""")
+            assertEquals(PluginSubscription.Update.Data, sub.receive(patch))
+            drafts.receive(sub.data)
+        }
+        compose.onNodeWithText("80.9%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("剩余").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("59,103").assertIsDisplayed()
+        compose.onNodeWithText("最早更新 11:42").assertDoesNotExist()
+        for (label in listOf("重读快照", "复制摘要", "跟随当前模型", "全部渠道")) {
+            compose.onNodeWithText(label).performScrollTo().assertIsEnabled().performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf("channel", "refresh", "copy", "follow", "overview"), sent.map { it.field("action") })
+            assertEquals(PluginSubscription.Update.Data,
+                sub.receive(json("""{"t":"data","sub":"q","rev":"c","data":$overview}""")))
+            drafts.receive(sub.data)
+        }
+        compose.onNodeWithText("Raccoon").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("跟随当前模型").assertDoesNotExist()
     }
 
     @Test fun dynamicBoundStackChildrenSwitchBetweenDetailMetricsAndChannelList() {

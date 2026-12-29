@@ -42,7 +42,7 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
 
 ## 宿主版本
 
-模板的 `engines.dsh` 同时声明旧 0.2.x 和 `>=0.3.0-alpha.1 <0.4.0-0`。先运行 `dsh --version` 确认目标；只用本技能的原生 `ctx.dshGo` 接口无需改协议版本。若还要控制引擎 Agent / 会话，0.3 用官方 `ctx.agents` 与 `SessionData` 类型，不照抄旧 `agentLoop` 工厂或 projection 私有状态；这些能力不由本技能的测试宿主模拟，须按目标宿主验证。网页设置的 `settings.plugins.tab` 已删除，网页扩展按官方技能使用 `settings.section`。不要因为 `--load` 通过就声称整个宿主兼容。
+模板的 `engines.dsh` 同时声明旧 0.2.x 和 `>=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`。先运行 `dsh --version` 确认目标；只用本技能的原生 `ctx.dshGo` 接口无需改协议版本。若还要控制引擎 Agent / 会话，0.3 起用官方 `ctx.agents` 与 `SessionData` 类型，不照抄旧 `agentLoop` 工厂或 projection 私有状态；这些能力不由本技能的测试宿主模拟，须按目标宿主验证。网页设置的 `settings.plugins.tab` 已删除，网页扩展按官方技能使用 `settings.section`。不要因为 `--load` 通过就声称整个宿主兼容。
 
 ## 步骤
 
@@ -105,7 +105,8 @@ App 另有全局上限：输入框上方胶囊合计 8 个、加号面板工具�
 - `title`、`label`、`text` 写字符串或 `{ "zh": "…", "en": "…" }`；中英文都不能超上限。插件名 `title` ≤ 24 字。
 - `id`：字母数字开头，字母数字和 `_ . -`，≤ 40 字；**整个插件内不能重复**（跨插槽也算）。
 - `wants`：`clipboard`、`draft`（输入框文字）只给胶囊和 `composer.tools`；`message`（被长按的回复正文）只给菜单项。
-- `placement`：`session.tab`（对话详情页，scope 带 sessionId，缺省）、`features`（全部功能）、`chat.panel`（聊天页输入框上方「插件」胶囊打开的弹层，scope 带 sessionId）、`plugin`（插件自己入口里的面板，较新 App）。可写一个字符串或数组；老 App 不认识的值会忽略，只放在 `plugin` 的面板退回 `session.tab`。
+- 面板的 `placement` 使用数组，可同时列出 `session.tab`（会话页，默认）、`features`（全部功能）、`chat.panel`（聊天插件面板）和 `plugin`（插件详情入口）。聊天和会话入口带 `sessionId`。只写 `plugin` 时，未声明支持这一位置的客户端会收到 `session.tab`。
+- 每项贡献的 `backends` 缺省为 `["dsh"]`。支持外部 Agent 的宿主可按 `["external"]`、`["*"]` 或具体后端数组（如 `["dsh","codex","acp:agy"]`）筛选。最多写 16 项。区分会话数据时同时使用 `backend` 和 `sessionId`，以免不同后端出现同名会话。
 - `presentation`：`page`（推整页，缺省）或 `sheet`（弹层）；较新 App 才认，老 App 忽略，仍按页打开。
 - 视图函数按 `caps.components` 判断可绘制组件，按 `caps.surfaces` 判断贡献能力（例如 `hasSurface(caps, 'panels')`）。`chat.panel` 是清单中的 `placement` 值，`caps.surfaces` 不用于探测它；`plugin` 位置的协商与回退沿用上文规则。
 - 静态 `effect` 只能用 `insert` `command` `open` `link` `toast` `copy`。
@@ -148,7 +149,7 @@ export function apply(ctx) {
 
 | 参数 | 内容 |
 |---|---|
-| `scope` | `{ sessionId?, turnId?, messageId?, callId? }`；点按时另有声明过的 `clipboard` / `draft` / `message` |
+| `scope` | `{ sessionId?, turnId?, messageId?, callId?, backend?, cwd?, path?, artifactId?, hunk? }`。省略 `backend` 表示 DSH。点按时另有声明过的 `clipboard` / `draft` / `message` |
 | `event` | `{ surface, id, action?, value?, locale }`；面板点按：`action` 是视图里的动作 id，`value` 是 args（`options` → `{ value }`，`confirm` → `{ confirmed }`） |
 | `caps` | 视图函数：`{ protocol, app, locale, surfaces, components }`；数据函数：`{ protocol, locale }` |
 

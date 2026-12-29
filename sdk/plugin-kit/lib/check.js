@@ -232,6 +232,12 @@ function entryOf(pkgJson, dir) {
 }
 
 const SAMPLE_SCOPES = { 'session.tab': { sessionId: 'check-session' }, 'chat.panel': { sessionId: 'check-session' }, features: {}, plugin: {} }
+function sampleScope(item, placement) {
+  const scope = SAMPLE_SCOPES[placement] ?? {}
+  if (!item.backends || item.backends.includes('dsh') || item.backends.includes('*')) return scope
+  const [target] = item.backends
+  return { ...scope, backend: target === 'external' ? 'codex' : target }
+}
 
 async function loadHostHalf(pkgJson, dir, w) {
   // The plugin's code runs here: keep it away from the real DSH home.
@@ -301,7 +307,7 @@ async function loadIn(pkgJson, dir, w) {
     for (const placement of panel.placement) {
       for (const locale of LOCALES) {
         try {
-          const r = await host.view(panel.id, SAMPLE_SCOPES[placement] ?? {}, { locale })
+          const r = await host.view(panel.id, sampleScope(panel, placement), { locale })
           if (r.source === 'file') break   // checked once below, as a file
           views.push({ where: `${panel.id} · ${placement} · ${locale}`, view: r.view, budget: 'panel' })
         } catch (error) {
@@ -312,7 +318,7 @@ async function loadIn(pkgJson, dir, w) {
     }
   }
   const feeds = [...host.parsed.items['composer.strip'], ...(host.parsed.items['turn.note'] ?? [])]
-    .map((item) => host.subscribe(item.id, { sessionId: 'check-session' }))
+    .map((item) => host.subscribe(item.id, sampleScope(item, 'session.tab')))
   // A data function may be async: wait for it to finish starting, but not for one that never does.
   let timer
   await Promise.race([

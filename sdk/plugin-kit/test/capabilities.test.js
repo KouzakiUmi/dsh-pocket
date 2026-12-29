@@ -22,6 +22,21 @@ test('requires fails closed without feature; new declaration is retained', async
   const h = createTestHost({ pkg }); h.dshGo.on('go', () => ({ toast: 'Hi' })); assert.equal(h.contributions().contributes['composer.actions'][0].ready, false)
   assert.deepEqual(h.contributions().capabilities, pkg.dshGo.capabilities); await assert.rejects(h.invoke('go'), { code: 'unsupported' })
 })
+test('test host matches panel data and actions to the declared backend and validates scope', async t => {
+  const h = createTestHost({ pkg: { name: 'scoped', dshGo: { v: 1, contributes: {
+    panels: [{ id: 'agent', title: 'Agent', backends: ['acp:agy'] }],
+  } } } })
+  t.after(() => h.dispose())
+  h.dshGo.panel('agent', { view: scope => ({ type: 'text', text: scope.backend }),
+    data: (scope, emit) => emit(scope), actions: { show: scope => ({ toast: scope.cwd }) } })
+  const scope = { sessionId: 'same', backend: 'acp:agy', cwd: '/path' }
+  assert.equal((await h.view('agent', scope)).view.text, 'acp:agy')
+  assert.deepEqual(h.subscribe('agent', { ...scope, extra: true }).data, scope)
+  assert.equal((await h.invoke('agent', { action: 'show', scope })).effects[0].text, '/path')
+  await assert.rejects(h.view('agent'), { code: 'not-found' })
+  await assert.rejects(h.invoke('agent', { action: 'show', scope: { backend: 'codex' } }), { code: 'not-found' })
+  assert.throws(() => h.subscribe('agent', { backend: 'bad id' }), { code: 'bad-request' })
+})
 test('static/deferred, absolute URLs, foreign media and undeclared capability are rejected', () => {
   const opts = { panels: new Set(), capabilities: { declared: ['audio'], features: ['audio'], media: ['clip'] } }
   for (const src of ['https://example.com/a', 'http://127.0.0.1:8765/a', 'file:/a', 'media:other']) assert.equal(normalize({ type: 'audio', op: 'play', instance: 'one', src }, opts).effects.length, 0)

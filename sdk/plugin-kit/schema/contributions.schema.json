@@ -227,6 +227,9 @@
                   },
                   "ready": {
                     "type": "boolean"
+                  },
+                  "backends": {
+                    "$ref": "manifest.schema.json#/$defs/backends"
                   }
                 }
               }
@@ -296,6 +299,9 @@
               "files"
             ]
           }
+        },
+        "backends": {
+          "$ref": "manifest.schema.json#/$defs/backends"
         }
       }
     },
@@ -332,6 +338,9 @@
         },
         "ready": {
           "type": "boolean"
+        },
+        "backends": {
+          "$ref": "manifest.schema.json#/$defs/backends"
         }
       }
     },
@@ -380,6 +389,9 @@
             "page",
             "sheet"
           ]
+        },
+        "backends": {
+          "$ref": "manifest.schema.json#/$defs/backends"
         }
       }
     },

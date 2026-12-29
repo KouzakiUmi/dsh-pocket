@@ -360,20 +360,22 @@ class PluginWebHost(
 
     internal suspend fun conversationPlugins(
         local: Boolean, locale: String, bundles: List<PluginBundle>, version: String? = null,
-        extensions: Boolean = false, current: () -> Boolean,
+        extensions: Boolean = false, backend: String? = null, current: () -> Boolean,
     ): ConversationPlugins = withContext(Dispatchers.IO) {
+        require(validPluginSession(null, backend))
         val reader = Reader(local, current)
-        val inventory = reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+        val inventory = if (!backend.isNullOrEmpty() && backend != "dsh") null
+            else reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
         val query = panelQuery(locale, version = version).toMutableMap()
         if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin", TURN_NOTE)).joinToString(",")
         val path = "dsh-go/v1/contributions"
         val initial = reader.document(path, query, optional = true)
-        val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet())
+        val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet(), backend = backend)
         val native = if (features.isEmpty()) initial else {
             query["features"] = features.sorted().joinToString(",")
             reader.document(path, query)
         }
-        conversationPluginsFrom(bundles, inventory, native, locale, "files" in features, features - "files")
+        conversationPluginsFrom(bundles, inventory, native, locale, "files" in features, features - "files", backend)
     }
 
     internal suspend fun conversationView(
@@ -381,7 +383,7 @@ class PluginWebHost(
         version: String? = null, current: () -> Boolean,
     ): List<PanelLine> = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
-        val query = panelQuery(locale, session.takeIf { panel.sessionScoped }, version, panel.offered)
+        val query = panelQuery(locale, pluginScope(session.takeIf { panel.sessionScoped }), version, panel.offered)
         panel.lines(checkNotNull(Reader(local, current).document(path, query)))
     }
 
@@ -389,7 +391,7 @@ class PluginWebHost(
         scope: PaneScope, panel: ConversationPanelEntry, current: () -> Boolean,
     ): PluginDocument = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
-        val query = panelQuery(scope.locale, scope.session.takeIf { panel.sessionScoped }, scope.version, panel.offered)
+        val query = panelQuery(scope.locale, scope.target(panel), scope.version, panel.offered)
         val response = checkNotNull(Reader(scope.local, current).document(path, query))
         panel.document(response)
     }

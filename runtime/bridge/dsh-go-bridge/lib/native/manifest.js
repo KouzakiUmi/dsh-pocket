@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { parseCapabilities, RESOURCE_KINDS } from "./capabilities.js";
 import { validate as validateEffect } from "./effects.js";
 import { ICON, ID, LIMITS, NEGOTIATED_PLACEMENTS, PLACEMENTS, PRESENTATIONS, PROTOCOL, SEMVER, SURFACES, WANTS } from "./limits.js";
-import { chars, compareSemver, isPlainObject, parseText, resolveText, toJson, truncateChars, viewStats } from "./util.js";
+import { chars, compareSemver, isPlainObject, parseBackends, parseText, resolveText, toJson, truncateChars, viewStats } from "./util.js";
 
 const TOP_KEYS = new Set(["v", "minApp", "title", "icon", "wants", "assets", "contributes", "capabilities"]);
 const ITEM_KEYS = {
@@ -138,7 +138,7 @@ export function parseManifest(pkgJson, pkgDir) {
     list.forEach((raw, i) => {
       const at = (...p) => ptr("contributes", surface, i, ...p);
       if (!isPlainObject(raw)) { issues.push(issue(at(), "invalid-field", "error", "entry must be an object")); return; }
-      for (const k of Object.keys(raw)) if (!ITEM_KEYS[surface].has(k)) issues.push(issue(at(k), "unknown-field", "warn", `unknown key ${k}`));
+      for (const k of Object.keys(raw)) if (k !== "backends" && !ITEM_KEYS[surface].has(k)) issues.push(issue(at(k), "unknown-field", "warn", `unknown key ${k}`));
       if (typeof raw.id !== "string" || !ID.test(raw.id)) {
         issues.push(issue(at("id"), raw.id === undefined ? "missing-field" : "invalid-field", "error", "id must match ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"));
         return;
@@ -150,6 +150,12 @@ export function parseManifest(pkgJson, pkgDir) {
         return;
       }
       const item = { id: raw.id };
+      if (raw.backends !== undefined) {
+        item.backends = parseBackends(raw.backends, (message, index) => {
+          issues.push(issue(index === undefined ? at("backends") : at("backends", index), "invalid-field", "error", message));
+        });
+        if (!item.backends) return;
+      }
       if (raw.icon !== undefined) {
         if (typeof raw.icon === "string" && ICON.test(raw.icon)) item.icon = raw.icon;
         else issues.push(issue(at("icon"), "invalid-field", "error", "icon must match ^[a-z][a-z0-9-]{0,31}$"));
@@ -301,6 +307,7 @@ export function renderPlugin(parsed, caps, live) {
         if (!handled) issues.push(issue(itemPtr(surface, it), "no-handler", "warn", `${it.id} has no effect and no on("${it.id}") handler`));
         (row.contributes[surface] ??= []).push({
           id: it.id,
+          ...(it.backends === undefined ? {} : { backends: [...it.backends] }),
           ...(it.requires === undefined ? {} : { requires: it.requires }),
           label: text(it.label, LABEL_LIMIT[surface], itemPtr(surface, it, "label")),
           ...(it.icon === undefined ? {} : { icon: it.icon }),
@@ -316,6 +323,7 @@ export function renderPlugin(parsed, caps, live) {
       if (!ready) issues.push(issue(itemPtr("composer.strip", it), "no-handler", "warn", `${it.id} has no text, panel, strip("${it.id}") or on("${it.id}")`));
       row.contributes["composer.strip"].push({
         id: it.id,
+        ...(it.backends === undefined ? {} : { backends: [...it.backends] }),
         ...(it.icon === undefined ? {} : { icon: it.icon }),
         text: it.text === undefined ? null : text(it.text, LIMITS.textChars.stripText, itemPtr("composer.strip", it, "text")),
         ...(it.panel === undefined ? {} : { panel: it.panel }),
@@ -330,6 +338,7 @@ export function renderPlugin(parsed, caps, live) {
       if (!ready) issues.push(issue(itemPtr("panels", it), "no-handler", "warn", `${it.id} has no view file and no panel("${it.id}") registration`));
       row.contributes.panels.push({
         id: it.id,
+        ...(it.backends === undefined ? {} : { backends: [...it.backends] }),
         title: text(it.title, LIMITS.textChars.panelTitle, itemPtr("panels", it, "title")),
         ...(it.icon === undefined ? {} : { icon: it.icon }),
         placement: placementFor(it.placement, caps),
@@ -342,7 +351,7 @@ export function renderPlugin(parsed, caps, live) {
     parsed.items["turn.note"]?.forEach((it) => {
       const ready = live.notes?.has(it.id) === true;
       if (!ready) issues.push(issue(itemPtr("turn.note", it), "no-handler", "warn", `${it.id} has no turnNote("${it.id}") registration`));
-      (row.contributes["turn.note"] ??= []).push({ id: it.id, ready });
+      (row.contributes["turn.note"] ??= []).push({ id: it.id, ...(it.backends === undefined ? {} : { backends: [...it.backends] }), ready });
     });
   }
   // v1.2 (only for plugins that declare capabilities): kept even when this app negotiated none.
@@ -373,7 +382,8 @@ export function panelTitle(item, locale) {
 export function checkManifest(pkgJson, pkgDir, opts = {}) {
   if (!isPlainObject(pkgJson) || pkgJson.dshGo === undefined) return { state: "absent", plugin: null, issues: [] };
   const parsed = parseManifest(pkgJson, pkgDir);
-  const caps = { versions: opts.versions ?? [PROTOCOL], app: opts.app ?? "999.0.0", locale: opts.locale ?? "zh", surfaces: opts.surfaces ?? [...SURFACES, ...PLACEMENTS] };
+  const caps = { versions: opts.versions ?? [PROTOCOL], app: opts.app ?? "999.0.0", locale: opts.locale ?? "zh",
+    surfaces: opts.surfaces ?? [...SURFACES, ...PLACEMENTS], features: opts.features ?? [] };
   const assume = opts.handlers === undefined || opts.handlers === "assume";
   const all = (surfaces) => surfaces.flatMap((k) => (parsed.items[k] ?? []).map((it) => it.id));
   const dataPanels = new Set(opts.dataPanels ?? []);

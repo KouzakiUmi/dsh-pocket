@@ -91,7 +91,7 @@ internal class PluginDetailCatalog(
 internal fun rememberPluginDetailCatalog(
     scope: PaneScope, bundle: PluginBundle, web: PluginWebHost, current: () -> Boolean,
     read: suspend (PresetHost) -> ConversationPlugins = { host ->
-        web.conversationPlugins(scope.local, scope.locale, listOf(bundle), scope.version, true, host::live)
+        web.conversationPlugins(scope.local, scope.locale, listOf(bundle), scope.version, true, scope.backend, host::live)
     },
 ): PluginDetailCatalog {
     val context = LocalContext.current

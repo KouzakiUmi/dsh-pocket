@@ -88,7 +88,7 @@ internal fun hiddenConversationPanels(raw: String?, host: String?, surface: Stri
 }
 
 internal fun panelQuery(
-    locale: String, session: String? = null, version: String? = null, features: Set<String> = emptySet(),
+    locale: String, scope: JsonObject = pluginScope(null), version: String? = null, features: Set<String> = emptySet(),
 ): Map<String, String> = buildMap {
     put("v", "1")
     version?.substringBefore('+')?.substringBefore('-')?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
@@ -98,10 +98,8 @@ internal fun panelQuery(
     put("surfaces", "panels,plugin")
     put("components", pluginComponents)
     if (features.isNotEmpty()) put("features", features.sorted().joinToString(","))
-    if (session != null) {
-        require(session.isNotBlank() && session.none(Char::isISOControl))
-        put("sessionId", session)
-    }
+    scope.checkPluginScope()
+    scope.forEach { (key, value) -> put(key, value.jsonPrimitive.content) }
 }
 
 internal fun PluginBundle.canOpenInPane() = enabled && (installed || optional) && error == null &&
@@ -121,7 +119,9 @@ internal fun conversationPluginsFrom(
     locale: String,
     supportsFiles: Boolean = PluginWebHost.views?.pluginFileBudget != null,
     mediaFeatures: Set<String> = emptySet(),
+    backend: String? = null,
 ): ConversationPlugins {
+    if (!validPluginSession(null, backend)) return ConversationPlugins()
     val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
     val panels = linkedMapOf<String, ConversationPanelEntry>()
     val pluginPanels = linkedMapOf<String, ConversationPanelEntry>()
@@ -138,6 +138,7 @@ internal fun conversationPluginsFrom(
             val bundle = enabled[pkg] ?: continue
             plugin.pluginIssues().takeIf { it.isNotEmpty() }?.let { issues[pkg] = it }
             if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
+            if (!plugin.hasPluginTarget(backend)) continue
             val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
             val icon = plugin.field("icon")?.takeIf { pluginGlyph(it) != null } ?: bundle.meta?.icon
             val caps = plugin.pluginCapabilities(source, available)
@@ -145,11 +146,11 @@ internal fun conversationPluginsFrom(
             if ("files" in caps.features) files.add(pkg)
             if (caps.features.any { it != "files" }) media[pkg] = caps
             plugin.nested("contributes").rows(TURN_NOTE).firstNotNullOfOrNull { note ->
-                note.field("id")?.takeIf { note.flag("ready") && panelId.matches(it) }
+                note.field("id")?.takeIf { note.flag("ready") && note.supportsPluginBackend(backend) && panelId.matches(it) }
             }?.let { id -> notes[pkg] = id }
-            actions.addAll(pluginActions(pkg, source, plugin, caps.features, bundle.meta?.icon))
+            actions.addAll(pluginActions(pkg, source, plugin, caps.features, bundle.meta?.icon, backend))
             for (panel in plugin.nested("contributes").rows("panels").filter {
-                it["ready"].presetFlag() != false && it.supportsPluginRequirements(caps.features)
+                it["ready"].presetFlag() != false && it.supportsPluginBackend(backend) && it.supportsPluginRequirements(caps.features)
             }.take(4)) {
                 val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
                 val placements = when (val raw = panel["placement"]) {
@@ -171,7 +172,8 @@ internal fun conversationPluginsFrom(
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
         pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available,
         turnNotes = notes, issues = issues, probeBoot = inventory?.seatProbeBoot())
-    if (inventory == null || inventory.nested("occupancy").flag("stale") ||
+    // The legacy web inventory has no per-item backend opt-in.
+    if (!backend.isNullOrEmpty() && backend != "dsh" || inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared
     check(inventory["v"].presetNumber() == 1L)

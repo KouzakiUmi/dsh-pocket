@@ -44,6 +44,110 @@ class ConversationPluginsLogicTest {
         "main":[{"package":"tools","cell":"all"}]
     }}"""
 
+    @Test fun backendOptInIsPerContributionAndNeverGrantsLegacyWebSeats() {
+        val manifest = json("""{"v":1,"plugins":[{"pkg":"tools","contributes":{
+            "panels":[
+                {"id":"legacy","placement":["session.tab","chat.panel","features"]},
+                {"id":"all","backends":["*"],"placement":["chat.panel"]},
+                {"id":"specific","backends":["acp:agy"],"placement":["session.tab","plugin"]},
+                {"id":"invalid","backends":[]}
+            ],
+            "composer.actions":[
+                {"id":"one","label":"DSH","backends":["dsh"]},
+                {"id":"two","label":"Agent","backends":["external"]},
+                {"id":"three","label":"Invalid","backends":"*"}
+            ],
+            "composer.strip":[{"id":"strip","text":"Meter","backends":["external"]}],
+            "turn.note":[{"id":"notes","ready":true,"backends":["codex","dsh"]}]
+        }}]}""")
+        fun read(backend: String?) = conversationPluginsFrom(bundles, json(inventory), manifest, "en", backend = backend)
+        val dsh = read(null)
+        assertEquals(dsh, read("dsh"))
+        assertEquals(listOf("legacy", "all"), dsh.panels.map { it.id })
+        assertTrue(dsh.detail().panels.single().sessionScoped)
+        assertTrue(dsh.web)
+        assertEquals("one", dsh.actions.single().id)
+        assertEquals("notes", dsh.turnNotes["tools"])
+        val external = read("acp:agy")
+        assertEquals(listOf("all", "specific"), external.panels.map { it.id })
+        assertEquals("specific", external.detail().panels.single().id)
+        assertFalse(external.pluginPanels.single().sessionScoped)
+        assertFalse(external.web)
+        assertTrue(external.turnNotes.isEmpty())
+        assertEquals(listOf("two", "strip"), external.actions.map { it.id })
+        val codex = read("codex")
+        assertEquals("all", codex.panels.single().id)
+        assertTrue(codex.detail().panels.isEmpty())
+        assertEquals("notes", codex.turnNotes["tools"])
+        assertEquals(0, read("AGENT").choices)
+        assertEquals(0, read("*").choices)
+        assertEquals(0, conversationPluginsFrom(bundles, json(inventory), json(contributions), "en", backend = "codex").choices)
+    }
+
+    @Test fun externalDiscoveryKeepsSessionPrivateUntilAnOptedInViewOpens(): Unit = runBlocking {
+        val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+        val main = PaneScope(PresetOwnerKey(carrier), "session & 1", "en", false, null, "2.3.33")
+        val external = main.copy(backend = "acp:agy")
+        assertNotEquals(main, external)
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            server.enqueue(MockResponse().setBody("""{"v":1,"plugins":[{"pkg":"tools","contributes":{"panels":[
+                {"id":"unrelated"},{"id":"opted","backends":["external"],"placement":["chat.panel"]}]}}]}"""))
+            val panes = web.conversationPlugins(false, "en", bundles, extensions = true, backend = external.backend) { true }
+            val discovery = checkNotNull(server.request().requestUrl)
+            assertEquals("/dsh-go/v1/contributions", discovery.encodedPath)
+            assertNull(discovery.queryParameter("sessionId"))
+            assertNull(discovery.queryParameter("backend"))
+            val panel = panes.panels.single()
+            assertEquals("opted", panel.id)
+            for (scoped in listOf(true, false)) {
+                val entry = panel.copy(sessionScoped = scoped)
+                server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"ok"}}"""))
+                web.pluginView(external, entry) { true }
+                val url = checkNotNull(server.request().requestUrl)
+                assertEquals("/dsh-go/v1/views/tools/opted", url.encodedPath)
+                assertEquals(external.backend, url.queryParameter("backend"))
+                assertEquals(external.session.takeIf { scoped }, url.queryParameter("sessionId"))
+                val target = external.target(entry)
+                assertEquals(target, PluginSubscription("1", entry.pkg, entry.id, target).subscribe().nested("scope"))
+                assertEquals(target, PluginInvocation(entry.pkg, entry.id, "panel", target, "en", "click").body().nested("scope"))
+            }
+        }
+    }
+
+    @Test fun quotaReadsLiveUpdatesAndActionsUseTheNewSessionAfterSwitchingChats(): Unit = runBlocking {
+        val pkg = "dsh-unified-router"
+        val manifest = json("""{"v":1,"plugins":[{"pkg":"$pkg","contributes":{"panels":[
+            {"id":"quota","placement":["chat.panel","session.tab","features"],"live":true}
+        ]}}]}""")
+        val panels = conversationPluginsFrom(listOf(PluginBundle(pkg, enabled = true, installed = true)),
+            null, manifest, "zh")
+        val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+        val first = PaneScope(PresetOwnerKey(carrier), "first", "zh", false, null, null)
+        val next = first.copy(session = "new & second")
+        assertNotEquals(first, next)
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            for ((scope, entry) in listOf(first to panels.panels.single(), next to panels.detail().panels.single())) {
+                server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"quota"}}"""))
+                web.pluginView(scope, entry) { true }
+                val query = checkNotNull(server.request().requestUrl)
+                assertEquals("/dsh-go/v1/views/$pkg/quota", query.encodedPath)
+                assertEquals(listOf(scope.session), query.queryParameterValues("sessionId"))
+                val target = scope.target(entry)
+                val subscription = PluginSubscription("q", entry.pkg, entry.id, target).subscribe()
+                assertEquals(scope.session, subscription.nested("scope").field("sessionId"))
+                server.enqueue(MockResponse().setBody("{}"))
+                web.pluginInvoke(false, PluginInvocation(pkg, entry.id, "panel", target, "zh", "follow")) { true }
+                val invoke = server.request()
+                assertEquals("/dsh-go/v1/invoke", invoke.path)
+                assertEquals(scope.session, json(invoke.body.readUtf8()).nested("scope").field("sessionId"))
+            }
+        }
+    }
+
     @Test fun panelIconsUseTheClosedManifestVocabularyThenTheMatchingPackagePicture() {
         val picture = "https://cdn.example.org/tools.png"
         val rows = bundles.map { if (it.name == "tools") it.copy(meta = PluginDisplayMeta(icon = picture)) else it }
@@ -160,7 +264,7 @@ class ConversationPluginsLogicTest {
         assertTrue(runCatching { panel.copy(id = "wrong").lines(response) }.isFailure)
         assertTrue(runCatching { panel.copy(id = "../escape").bridgePath() }.isFailure)
         assertTrue(runCatching { panel.copy(pkg = "other?x").bridgePath() }.isFailure)
-        assertTrue(runCatching { panelQuery("en", "bad\nrequest") }.isFailure)
+        assertTrue(runCatching { panelQuery("en", json("""{"sessionId":"bad\nrequest"}""")) }.isFailure)
         assertEquals("2.3.25", panelQuery("en", version = "2.3.25-beta.1+2")["app"])
     }
 

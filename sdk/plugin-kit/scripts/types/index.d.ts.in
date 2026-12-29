@@ -31,7 +31,7 @@ export type Component = ViewNode['type']
 export type Tone = Exclude<ViewTone, ViewBinding>
 export type Icon = Exclude<ViewIcon, ViewBinding>
 
-/** `{ sessionId?, turnId?, messageId?, callId? }` — where the tap or the panel is. */
+/** The session, backend and optional file or artifact context for a tap or panel. */
 export type Scope = InvokeScope
 
 /** What an invoke handler receives: the scope plus the content the manifest's `wants` asked for. */
