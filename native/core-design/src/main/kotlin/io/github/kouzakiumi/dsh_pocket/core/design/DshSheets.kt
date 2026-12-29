@@ -167,7 +167,8 @@ fun DshBottomSheet(
             bottomStart = 0f,
             style = DshThemeTokens.style.shapes.cornerStyle,
         ),
-        containerColor = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+        // Modal windows have no recorded backdrop. Use the pack's precomposited tint.
+        containerColor = surfaces.sheet.fallbackFill,
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = surfaces.scrim,
         dragHandle = if (showDragHandle) {

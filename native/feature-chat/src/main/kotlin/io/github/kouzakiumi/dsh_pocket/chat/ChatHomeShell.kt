@@ -474,7 +474,8 @@ fun ChatHomeShell(
                 if (persistent) {
                     Surface(
                         Modifier.width(SidebarWidth).fillMaxHeight(),
-                        color = DshThemeTokens.surfaces.sheet.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
+                        color = DshThemeTokens.surfaces.sheet.fallbackFill,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Box(Modifier.windowInsetsPadding(
                             WindowInsets.systemBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),
@@ -586,8 +587,8 @@ private fun Sidebar(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ChatGlyph(0xe03a, size = 20, color = DshThemeTokens.colors.textTertiary)
-                Text(labels.search, style = MaterialTheme.typography.bodyMedium, color = DshThemeTokens.colors.textTertiary,
+                ChatGlyph(0xe03a, size = 20, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(labels.search, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
                 if (!workspaceBar && selection != null) DrawerOptionsKey(selection)
@@ -809,20 +810,31 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
 }
 
 @Composable
-internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+private fun Modifier.drawerChoice(active: Boolean, height: Float, animate: Boolean = false): Modifier {
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
-    val shape = DshShapeTokens.cornerShape(style.scaleRadius(16f), style = style.shapes.cornerStyle)
-    val idleFill = if (style.pack != null) DshThemeTokens.surfaces.pill.fallbackFill
-        else colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    val shape = style.pillShape(height)
+    val pill = DshThemeTokens.surfaces.pill
+    val fill = if (active) colors.primaryContainer else pill.fallbackFill
+    val rim = if (active) colors.primary.copy(alpha = .55f) else pill.hairline
+    val background = if (animate) animateColorAsState(
+        fill, tween(160, easing = DrawerStandardEasing), label = "engine-capsule",
+    ) else null
+    return clip(shape).drawBehind { drawRect(background?.value ?: fill) }
+        .border(style.borderWidth, rim, shape)
+}
+
+@Composable
+internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
     Box(
-        modifier.heightIn(min = 28.dp).clip(shape).background(if (active) colors.onSurface else idleFill)
+        modifier.heightIn(min = 28.dp).drawerChoice(active, 28f)
             .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
             .semantics { selected = active }.padding(horizontal = 14.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 20.sp),
-            color = if (active) colors.surface else colors.onSurfaceVariant, maxLines = 1)
+            color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -880,21 +892,13 @@ private fun EngineCapsule(
     val animate = prefs.animations && systemMotionAllowed()
     val feedback = LocalDshFeedback.current
     val interactions = remember { MutableInteractionSource() }
-    val fill = when {
-        selected -> colors.onSurface
-        DshThemeTokens.isDark -> Color.White.copy(alpha = .07f)
-        else -> colors.onSurface.copy(alpha = .05f)
-    }
-    val background = if (animate) animateColorAsState(
-        fill, tween(160, easing = DrawerStandardEasing), label = "engine-capsule",
-    ) else null
-    val ink = if (selected) colors.surface else colors.onSurfaceVariant
+    val ink = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
     val press = if (animate) enginePressScale(interactions, prefs.motion.fluid) else null
     Row(
         Modifier.height(32.dp).graphicsLayer {
             scaleX = press?.value ?: 1f
             scaleY = scaleX
-        }.clip(CircleShape).drawBehind { drawRect(background?.value ?: fill) }
+        }.drawerChoice(selected, 32f, animate)
             .selectable(selected, interactionSource = interactions, indication = null, role = Role.Button) {
                 if (!selected) {
                     feedback.emit(DshBeat.Tick)

@@ -235,7 +235,7 @@ private fun Channels(
                 .testTag(ChatModelSheetTags.ChannelMenu),
             scrollState = scroll,
             shape = DshThemeTokens.style.groupShape(),
-            containerColor = surfaces.sheet.effectiveFill(surfaces.blurEnabled),
+            containerColor = surfaces.sheet.fallbackFill,
         ) {
             LaunchedEffect(shown.id, scroll.viewportSize, rowPx) {
                 val center = rowPx * groups.indexOf(shown) + rowPx / 2

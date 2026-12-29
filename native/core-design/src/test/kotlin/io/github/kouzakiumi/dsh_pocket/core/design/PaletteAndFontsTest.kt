@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +40,29 @@ class PaletteAndFontsTest {
             useReadingFontForReply = true,
         ),
     )
+
+    @Test
+    fun drawerAndDetailTabsUseReadablePairsAcrossThemeAndWallpaperChanges() {
+        for (pack in ThemePack.BUILT_INS + listOf(null)) {
+            val accent = pack?.let { DshAccent.fromThemePack(it) } ?: DshAccent.MIST
+            for (dark in listOf(false, true)) {
+                val base = if (dark) DshPalette.darkScheme(accent) else DshPalette.lightScheme(accent)
+                val scheme = applyThemePackScheme(base, pack, dark)
+                val skin = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+                val surfaces = applyThemePackSurfaces(skin, pack, dark, blurEnabled = true)
+                val mode = "${pack?.id ?: "mist"} dark=$dark"
+                assertTrue(mode, contrastRatio(scheme.onPrimaryContainer, scheme.primaryContainer) >= 4.5)
+                for (s in listOf(surfaces, surfaces.forWallpaper(dark))) {
+                    val sheet = s.sheet.fallbackFill
+                    assertEquals(mode, 1f, sheet.alpha, 0f)
+                    for (fill in listOf(sheet, s.pill.fallbackFill.compositeOver(sheet), s.card.fallbackFill.compositeOver(sheet))) {
+                        assertTrue("$mode body", contrastRatio(scheme.onSurface, fill) >= 4.5)
+                        assertTrue("$mode subtitle", contrastRatio(scheme.onSurfaceVariant, fill) >= 4.5)
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun builtInThemePacksMaintainReadableContrastInLightAndDark() {

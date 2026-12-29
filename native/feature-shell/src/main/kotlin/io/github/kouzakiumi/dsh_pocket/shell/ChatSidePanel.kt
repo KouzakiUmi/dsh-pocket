@@ -109,7 +109,7 @@ internal fun ChatSidePanel(
             Surface(Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight().testTag("chat-side-panel"),
                 shape = style.chatPanelShape(fromStart = false),
                 border = BorderStroke(style.borderWidth, surfaces.sheet.hairline),
-                color = surfaces.sheet.effectiveFill(surfaces.blurEnabled)) {
+                color = surfaces.sheet.fallbackFill) {
                 Column(Modifier.safeDrawingPadding().padding(horizontal = 10.dp)) {
                     Row(Modifier.padding(start = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.commonMore,

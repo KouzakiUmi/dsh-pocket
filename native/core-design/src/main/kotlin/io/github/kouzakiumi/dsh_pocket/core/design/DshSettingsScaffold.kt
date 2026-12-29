@@ -134,7 +134,7 @@ fun DshSettingsScaffold(
                     actions = actions,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
-                        scrolledContainerColor = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
+                        scrolledContainerColor = surfaces.chrome.fallbackFill,
                         navigationIconContentColor = scheme.onSurface,
                         titleContentColor = scheme.onSurface,
                         actionIconContentColor = scheme.onSurfaceVariant,
@@ -333,7 +333,7 @@ fun DshSettingsRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textTertiary,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )

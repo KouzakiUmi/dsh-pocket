@@ -186,7 +186,7 @@ fun ChatWelcomeContent(
                 Spacer(Modifier.height(4.dp))
                 Text(subtitle, Modifier.listEntrance(order++, firstAppearance, animate, fluid),
                     style = MaterialTheme.typography.bodyLarge, textAlign = align,
-                    color = DshThemeTokens.colors.textTertiary)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (ready) {
                 Spacer(Modifier.height(8.dp))
@@ -275,7 +275,7 @@ private fun WelcomeSuggestions(
         variant == ThemeSuggestionCardStyle.paper -> palette.surfaceContainerLow
         !glass -> Color.Transparent
         themed -> card.effectiveFill(surfaces.blurEnabled)
-        surfaces.hasWallpaper -> chrome.effectiveFill(surfaces.blurEnabled)
+        surfaces.hasWallpaper -> chrome.fallbackFill
         dark -> Color.White.copy(alpha = .07f)
         else -> palette.onSurface.copy(alpha = .05f)
     }
@@ -342,7 +342,7 @@ private fun WelcomeSuggestions(
                                     if (showDetail) {
                                         Spacer(Modifier.height(1.dp))
                                         Text(item.detail, maxLines = lines, overflow = TextOverflow.Ellipsis,
-                                            color = DshThemeTokens.colors.textTertiary, style = detail)
+                                            color = palette.onSurfaceVariant, style = detail)
                                     }
                                 }
                             }

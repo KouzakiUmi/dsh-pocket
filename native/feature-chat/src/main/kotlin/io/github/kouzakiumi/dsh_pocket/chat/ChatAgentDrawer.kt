@@ -309,20 +309,21 @@ private fun AgentSessionTile(row: AgentDrawerRow, title: String, source: ChatAge
             path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
         },
     ).joinToString(" · ")
-    val fill = MaterialTheme.colorScheme.primary.copy(alpha = if (DshThemeTokens.isDark) .18f else .09f)
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).heightIn(min = if (detail.isEmpty()) 48.dp else 56.dp)
-        .clip(DshThemeTokens.style.cardShape()).then(if (row.current) Modifier.background(fill) else Modifier)
+        .clip(DshThemeTokens.style.cardShape()).then(if (row.current) Modifier.background(colors.primaryContainer) else Modifier)
         .clickable(role = Role.Button, onClick = onClick).testTag("home-agent-session-" + session.id)
         .semantics { selected = row.current }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ChatGlyph(0xe0b3, size = 20,
-            color = if (row.current) MaterialTheme.colorScheme.primary else DshThemeTokens.colors.textTertiary)
+            color = if (row.current) colors.onPrimaryContainer else colors.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (row.current) colors.onPrimaryContainer else colors.onSurface,
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp,
                     fontWeight = if (row.current) FontWeight.SemiBold else FontWeight.Normal))
             if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
+                style = MaterialTheme.typography.bodySmall, color = if (row.current) colors.onPrimaryContainer else colors.onSurfaceVariant)
         }
         if (row.pending != null) {
             Spacer(Modifier.width(8.dp))
