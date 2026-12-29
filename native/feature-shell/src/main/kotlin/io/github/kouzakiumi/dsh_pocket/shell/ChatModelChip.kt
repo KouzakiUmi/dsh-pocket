@@ -40,13 +40,42 @@ internal fun resolveSessionModel(
     else -> listed
 }
 
-@Composable
-internal fun Conversation.observeModel(actions: SessionActions?, row: SessionSummary? = null): ModelSelection? {
-    val live = key(this, actions) {
-        actions?.takeIf { it.sessionId == id }?.currentModel?.collectAsStateWithLifecycle()?.value
+/** Only current can be used for usage, capabilities and the active picker highlight. */
+internal data class SessionModelDisplay(val current: ModelSelection?, val pending: ModelSelection? = null)
+
+internal class ConversationModels {
+    private class Observation(val source: Any, val reading: ChatModelReading, val pending: Boolean)
+    private var observed by mutableStateOf<Observation?>(null)
+    private var confirmed by mutableStateOf<ConfirmedModel?>(null)
+    val chosen get() = confirmed?.selection
+
+    fun choose(value: ModelSelection?, previous: SessionModelSnapshot?) {
+        confirmed = value?.let { ConfirmedModel(it, previous) }
+        observed = null
     }
-    return displayedModel(live, row)
+
+    // Keep just the source flow's identity. A different registration or live event wins.
+    fun observe(source: Any, live: SessionModelSnapshot?, reading: ChatModelReading, pending: Boolean) {
+        if (reading.previous === live) observed = Observation(source, reading, pending)
+    }
+
+    fun display(source: Any?, live: SessionModelSnapshot?, listed: ModelSelection?): SessionModelDisplay {
+        val same = observed?.takeIf { it.source === source && it.reading.previous === live }
+        return if (same != null && !same.pending) SessionModelDisplay(same.reading.selection)
+        else SessionModelDisplay(resolveSessionModel(confirmed, live, listed), same?.reading?.selection)
+    }
 }
+
+@Composable
+internal fun Conversation.observeModelDisplay(actions: SessionActions?, row: SessionSummary? = null): SessionModelDisplay {
+    val source = actions?.takeIf { it.sessionId == id }?.currentModel
+    val live = key(this, actions) { source?.collectAsStateWithLifecycle()?.value }
+    return models.display(source, live, row?.takeIf { it.sessionId == id }?.projections?.nextModel)
+}
+
+@Composable
+internal fun Conversation.observeModel(actions: SessionActions?, row: SessionSummary? = null): ModelSelection? =
+    observeModelDisplay(actions, row).current
 
 internal val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }
 
@@ -80,9 +109,12 @@ internal fun modelControlEffort(active: ModelSelection?, strings: L10n): String?
     }
 
 @Composable
-internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enabled: Boolean, onClick: () -> Unit) {
+internal fun ModelPickerButton(
+    selection: ModelSelection?, strings: L10n, enabled: Boolean,
+    pending: ModelSelection? = null, onClick: () -> Unit,
+) {
     val catalog = LocalHeaderCatalog.current
-    val active = selection ?: catalog?.defaultSelection
+    val active = pending ?: selection ?: catalog?.defaultSelection
     val name = remember(active, catalog, strings) { modelControlName(active, catalog, strings) }
     val effort = modelControlEffort(active, strings)
     val colors = MaterialTheme.colorScheme
@@ -99,7 +131,7 @@ internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enable
     val measure = rememberTextMeasurer()
     val em = with(LocalDensity.current) { 13.sp.toDp() }
     Row(Modifier.widthIn(max = 180.dp).heightIn(min = 36.dp).testTag("chat-model-picker")
-        .semantics { contentDescription = full.text }
+        .semantics { contentDescription = if (pending == null) full.text else "${full.text} · ${strings.shellPending}" }
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -107,7 +139,11 @@ internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enable
             if (maxWidth >= em * 2.5f) {
                 val label = if (effort != null && measure.measure(full, style, maxLines = 1).size.width > constraints.maxWidth)
                     AnnotatedString(name) else full
-                ChatMotionLabel(label, style = style, color = if (enabled) colors.onSurface else muted)
+                Column {
+                    ChatMotionLabel(label, style = style, color = if (enabled) colors.onSurface else muted)
+                    if (pending != null) Text(strings.shellPending, color = colors.tertiary,
+                        style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
             }
         }
         ChatGlyph(0xe007, size = 16, color = muted)

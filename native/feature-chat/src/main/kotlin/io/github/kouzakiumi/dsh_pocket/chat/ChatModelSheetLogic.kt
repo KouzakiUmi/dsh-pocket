@@ -66,6 +66,9 @@ internal fun SessionActions.modelGateway(): ChatModelGateway = object : ChatMode
     )
 }
 
+/** A non-empty model reported by the Host and the live snapshot preceding the RPC. */
+class ChatModelReading(val selection: ModelSelection, val previous: SessionModelSnapshot?)
+
 /** Loading state of the model catalog. */
 sealed interface ChatModelPhase {
     data object Loading : ChatModelPhase
@@ -224,7 +227,8 @@ internal class ChatModelSheetController(
     private val shared: ChatModelCatalog? = null,
     private val initialSelection: ModelSelection? = null,
     private val confirmationTimeoutMillis: Long = 5_000L,
-    private val onAccepted: () -> Unit = {},
+    private val onAccepted: (ChatModelReading) -> Unit = {},
+    private val onReadSelection: (ChatModelReading) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ChatModelSheetState())
     val state: StateFlow<ChatModelSheetState> = _state.asStateFlow()
@@ -286,16 +290,26 @@ internal class ChatModelSheetController(
         // hide a valid catalog or undo an explicit choice made while the read was pending.
         val generation = selectGeneration
         projectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val resolved = try {
-                // Older hosts may omit nextModel. Keep the session hint if we have one.
-                ChatModelPhase.Ready(catalog, gateway.readModelSelection() ?: phase.currentSelection)
+            val before = gateway.liveModel
+            var failed = false
+            val read = try {
+                gateway.readModelSelection()?.takeIf { it.provider.isNotBlank() && it.model.isNotBlank() }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                phase.copy(projection = ChatModelPhase.Projection.Failed)
+                failed = true
+                null
             }
             if (!isActive || cancelled || generation != selectGeneration || !accepts(snapshot)) return@launch
+            val newer = gateway.liveModel?.takeIf { it !== before }
+            val resolved = when {
+                newer != null -> ChatModelPhase.Ready(catalog, newer.selection)
+                failed -> phase.copy(projection = ChatModelPhase.Projection.Failed)
+                else -> ChatModelPhase.Ready(catalog, read ?: phase.currentSelection)
+            }
             _state.update { it.copy(phase = resolved) }
+            // Neither the initial hint nor the catalog default is a Host observation.
+            if (read != null && newer == null) onReadSelection(ChatModelReading(read, before))
         }
     }
 
@@ -376,6 +390,7 @@ internal class ChatModelSheetController(
                 val confirmation = when (step) {
                     is ChatModelStep.Confirm -> step
                     is ChatModelStep.Write -> {
+                        val previous = gateway.liveModel
                         val result = try {
                             gateway.setModelResult(selection.provider, selection.model, selection.reasoningEffort)
                         } catch (cancel: CancellationException) {
@@ -405,13 +420,13 @@ internal class ChatModelSheetController(
                         }
                         // Only an explicit Host receipt can retire the first-send choice
                         // before confirmation. A read-only retry never repeats this step.
-                        if (result.selectedReported) onAccepted()
+                        if (result.selectedReported) onAccepted(ChatModelReading(result.selected, previous))
                         if (!current()) return@launch
                         ChatModelStep.Confirm(result.selected, result.selectedReported)
                     }
                 }
                 val before = gateway.liveModel
-                val outcome = readConfirmation(confirmation.selection)
+                val outcome = readConfirmation(confirmation)
                 if (!current()) return@launch
                 // A different follow/control snapshot arrived while this read was in flight.
                 // Do not pin its older answer over the newer choice or an explicit clear.
@@ -433,7 +448,12 @@ internal class ChatModelSheetController(
                         pendingRetry = if (confirmed == null) confirmation else null,
                     )
                 }
-                if (confirmed != null && current()) onConfirmed(confirmed)
+                if (current()) {
+                    if (confirmed != null) onConfirmed(confirmed)
+                    else if (newer == null && outcome is ChatModelApplyOutcome.Mismatch) {
+                        onReadSelection(ChatModelReading(outcome.actual, before))
+                    }
+                }
             } finally {
                 if (!cancelled && gen == selectGeneration && _state.value.selecting != null) {
                     _state.update { it.copy(selecting = null) }
@@ -442,13 +462,17 @@ internal class ChatModelSheetController(
         }
     }
 
-    private suspend fun readConfirmation(applied: ModelSelection): ChatModelApplyOutcome? {
+    private suspend fun readConfirmation(step: ChatModelStep.Confirm): ChatModelApplyOutcome? {
         // Bound the wait even if the carrier ignores cancellation. The read itself cannot
         // mutate state, so a late reply cannot undo a new choice after the timeout.
         val read = scope.async(start = CoroutineStart.UNDISPATCHED) {
             try {
-                // Only a completed read with an omitted projection has legacy null semantics.
-                verifyModelReadback(applied, gateway.readModelSelection())
+                // A successful legacy command may omit "selected" and a projection may omit
+                // "next". We must have at least one reported selection before confirming.
+                val readback = gateway.readModelSelection()
+                if (readback == null && !step.acknowledged) null
+                else if (readback != null && (readback.provider.isBlank() || readback.model.isBlank())) null
+                else verifyModelReadback(step.selection, readback)
             } catch (_: TimeoutCancellationException) {
                 null
             } catch (cancel: CancellationException) {

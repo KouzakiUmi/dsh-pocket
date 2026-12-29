@@ -1036,13 +1036,24 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         } finally { chat.busy = false }
     }
 
+    /** A passive projection must never change a pending first-send choice. */
+    fun readSelection(chat: Conversation, actions: SessionActions, reading: ChatModelReading) {
+        if (host?.current() == true && current(chat, actions)) {
+            chat.models.observe(actions.currentModel, actions.currentModel.value, reading, pending = false)
+        }
+    }
+
     /** A reported write supersedes the first-send choice even if verification times out.
      * Only the confirmed value may override the live model in the UI. */
-    fun modelReceipt(chat: Conversation, actions: SessionActions, strings: L10n, confirmed: ModelSelection? = null) {
+    fun modelReceipt(
+        chat: Conversation, actions: SessionActions, strings: L10n,
+        confirmed: ModelSelection? = null, accepted: ChatModelReading? = null,
+    ) {
         val source = host ?: return
         fun owns() = host === source && source.current() && current(chat, actions)
         if (!owns()) return
         chat.chosenModel = confirmed
+        if (accepted != null) chat.models.observe(actions.currentModel, actions.currentModel.value, accepted, pending = true)
         val pending = source.view.pendingSetup
         if (!pending.contains(chat.id)) return
         // Even a delayed or failed preferences write cannot authorize the old choice
@@ -2321,17 +2332,10 @@ internal class Conversation private constructor(
     val key = "$hostKey/$id"
     var inputKey = key
     var firstModelSuperseded = false
-    // An acknowledged selection may arrive before its event. Remember exactly which snapshot
-    // it supersedes, without keeping a reference to an old host or session registration.
-    private var confirmedSelection by mutableStateOf<ConfirmedModel?>(null, referentialEqualityPolicy())
+    val models = ConversationModels()
     var chosenModel: ModelSelection?
-        get() = confirmedSelection?.selection
-        set(value) {
-            confirmedSelection = value?.let { ConfirmedModel(it, session.state.value.actions?.currentModel?.value) }
-        }
-
-    internal fun displayedModel(live: SessionModelSnapshot?, row: SessionSummary?) =
-        resolveSessionModel(confirmedSelection, live, row?.takeIf { it.sessionId == id }?.projections?.nextModel)
+        get() = models.chosen
+        set(value) { models.choose(value, session.state.value.actions?.currentModel?.value) }
 
     var permissionRequest by mutableStateOf<PendingPermission?>(null)
     var generation by mutableStateOf<MediaGeneration?>(null)

@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelReading
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.chat.DetailPresentation
 import io.github.kouzakiumi.dsh_pocket.chat.detailPresentation
@@ -74,6 +75,30 @@ class ChatHostModelTest {
         assertEquals("Twins (t1)", modelControlName(ModelSelection("a", "t1", null), catalog, strings))
         assertEquals("Twins (t2)", modelControlName(ModelSelection("a", "t2", null), catalog, strings))
         assertEquals("Twins", modelControlName(ModelSelection("b", "t3", null), catalog, strings))
+    }
+
+    @Test fun openingAReadOnlyPickerCannotChooseAModelForTheFirstSend() {
+        val listed = ModelSelection("fixture", "p")
+        val twin = ModelSelection("fixture", "t1")
+        val model = ConversationModels()
+        val registration = Any()
+        val read = ChatModelReading(twin, null)
+        model.observe(registration, null, read, pending = true)
+        assertEquals(SessionModelDisplay(listed, twin), model.display(registration, null, listed))
+        assertNull(model.chosen)
+        model.observe(registration, null, read, pending = false)
+        assertEquals(SessionModelDisplay(twin), model.display(registration, null, listed))
+        assertNull(model.chosen)
+        assertEquals(SessionModelDisplay(listed), model.display(Any(), null, listed))
+        val live = SessionModelSnapshot(4, null)
+        model.observe(registration, live, read, pending = false)
+        assertNull(model.display(registration, live, listed).current)
+        model.choose(listed, null)
+        model.observe(registration, null, read, pending = false)
+        assertEquals(twin, model.display(registration, null, null).current)
+        assertEquals(listed, model.chosen)
+        model.choose(null, null)
+        assertEquals(SessionModelDisplay(null), model.display(registration, null, null))
     }
 
     @Test fun currentSessionBeatsTheStaleRowAndAConfirmedChoiceSurvivesUntilTheNextEvent() {

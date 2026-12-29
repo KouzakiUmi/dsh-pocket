@@ -222,10 +222,11 @@ internal fun ConversationQuickPanel(
                 } else {
                     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
                     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
-                    val selectedModel = chat.observeModel(frame.actions, row)
+                    val observed = chat.observeModelDisplay(frame.actions, row)
+                    val selectedModel = observed.current
                     // Mirror the keyboard's default for display only. Never save it as a session override.
                     val catalog = LocalHeaderCatalog.current
-                    val displayModel = selectedModel ?: catalog?.defaultSelection?.takeUnless { row?.isSubagent == true }
+                    val displayModel = observed.pending ?: selectedModel ?: catalog?.defaultSelection?.takeUnless { row?.isSubagent == true }
                     val registration = frame.actions
                     val workspace = frame.cwd ?: row?.cwd
                     val readOnly = registration == null || row?.isSubagent == true
@@ -239,7 +240,8 @@ internal fun ConversationQuickPanel(
                     })
                     if (pick && registration != null && !readOnly) ChatModelSheet(registration, s, initialSelection = selectedModel,
                         onDismiss = { pick = false },
-                        onAccepted = { if (mounted()) model.modelReceipt(chat, it, s) },
+                        onAccepted = { owner, read -> if (mounted()) model.modelReceipt(chat, owner, s, accepted = read) },
+                        onReadSelection = { owner, read -> if (mounted()) model.readSelection(chat, owner, read) },
                         onSelected = { if (mounted()) model.modelReceipt(chat, registration, s, it) })
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -271,8 +273,11 @@ internal fun ConversationQuickPanel(
                                             model.sessions.firstOrNull { it.sessionId == chat.id }?.isSubagent != true
                                     }
                                 }
-                                SessionOverviewSetting(s.shellPanelModel, modelControlName(displayModel, catalog, s), under,
-                                    0xe077, "overview-model", enabled = !chat.busy, open = choose)
+                                val label = modelControlName(displayModel, catalog, s)
+                                SessionOverviewSetting(s.shellPanelModel,
+                                    if (observed.pending == null) label else "$label · ${s.shellPending}",
+                                    under || observed.pending != null, 0xe077, "overview-model",
+                                    enabled = !chat.busy, open = choose)
                                 modelControlEffort(displayModel, s)?.let {
                                     SessionOverviewSetting(s.engineFieldReasoningEffort,
                                         it, under,

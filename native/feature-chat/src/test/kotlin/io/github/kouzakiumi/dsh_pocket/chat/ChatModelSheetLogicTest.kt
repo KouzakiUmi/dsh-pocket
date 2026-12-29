@@ -133,6 +133,68 @@ class ChatModelSheetLogicTest {
     }
 
     @Test(timeout = 10_000)
+    fun reopeningPublishesOnlyTheActualSelectionUsingTheExistingProjectionRead() = runBlocking {
+        val hint = ModelSelection(pro.provider, pro.id)
+        val actual = ModelSelection(flash.provider, flash.id, "high")
+        for (result in listOf(null, hint, actual, actual.copy(model = " "))) {
+            val gateway = FakeGateway(onListModels = { sampleCatalog }, onReadSelection = { result })
+            val reads = mutableListOf<ChatModelReading>()
+            val controller = ChatModelSheetController(gateway, this, initialSelection = hint,
+                onAccepted = { error("no write") }, onReadSelection = { reads += it })
+            controller.load()
+            controller.state.first { (it.phase as? ChatModelPhase.Ready)?.projection == ChatModelPhase.Projection.Read }
+            assertEquals(listOfNotNull(result?.takeIf { it.model.isNotBlank() }), reads.map { it.selection })
+            assertEquals(1, gateway.readCalls)
+            assertEquals(1, gateway.listCalls)
+            assertTrue(gateway.setCalls.isEmpty())
+            controller.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun aFailedReadCanRecoverButANewerLiveEventOrRetiredLoginWins() = runBlocking {
+        val old = ModelSelection(pro.provider, pro.id)
+        val remote = ModelSelection(flash.provider, flash.id, "high")
+        for (mode in listOf("retry", "live", "clear", "retire")) {
+            var owns = true
+            val before = SessionModelSnapshot(7, old)
+            val gateway = FakeGateway(onReadSelection = { error("no projection") })
+            gateway.liveModel = before
+            val reads = mutableListOf<ChatModelReading>()
+            val catalogs = ChatModelCatalog(this, { owns }) { sampleCatalog }
+            val controller = ChatModelSheetController(gateway, this, catalogs, initialSelection = old,
+                onReadSelection = { reads += it })
+            val gate = CompletableDeferred<ModelSelection>()
+            try {
+                controller.load()
+                controller.state.first { (it.phase as? ChatModelPhase.Ready)?.projection == ChatModelPhase.Projection.Failed }
+                assertTrue(reads.isEmpty())
+                gateway.onReadSelection = { gate.await() }
+                controller.retryProjection()
+                when (mode) {
+                    "retire" -> owns = false
+                    "live" -> gateway.liveModel = SessionModelSnapshot(8, remote)
+                    "clear" -> gateway.liveModel = SessionModelSnapshot(8, null)
+                }
+                gate.complete(old)
+                yield()
+                if (mode == "retry") {
+                    assertEquals(old, reads.single().selection)
+                    assertTrue(before === reads.single().previous)
+                } else assertTrue(reads.isEmpty())
+                val shown = (controller.state.value.phase as ChatModelPhase.Ready).currentSelection
+                if (mode == "live") assertEquals(remote, shown)
+                if (mode == "clear") assertNull(shown)
+                assertEquals(2, gateway.readCalls)
+                assertTrue(gateway.setCalls.isEmpty())
+            } finally {
+                gate.complete(old)
+                controller.cancel()
+            }
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun stalledProjectionDoesNotHideRowsOrUndoAConfirmedSelection() = runBlocking {
         for (shared in listOf(false, true)) {
             val gate = CompletableDeferred<ModelSelection?>()
@@ -149,7 +211,8 @@ class ChatModelSheetLogicTest {
                 onSetModel = { _, _, _ -> ModelSelectionResult(target) },
             )
             val catalogs = if (shared) ChatModelCatalog(this, read = gateway::listModels) else null
-            val controller = ChatModelSheetController(gateway, this, catalogs)
+            val controller = ChatModelSheetController(gateway, this, catalogs,
+                onReadSelection = { error("stale initial read") })
             try {
                 controller.load()
                 val ready = controller.state.first { it.phase is ChatModelPhase.Ready }.phase as ChatModelPhase.Ready
@@ -416,10 +479,16 @@ class ChatModelSheetLogicTest {
             yield()
             assertEquals(3, gateway.readCalls)
             assertEquals(listOf(target), gateway.setCalls)
-            // A successful response from a legacy host may omit the projection.
+            // Neither the request fallback nor an absent projection confirms a legacy write.
             failReadback = false
             controller.retrySelection { confirmed.add(it) }
             yield()
+            assertTrue(confirmed.isEmpty())
+            assertTrue(controller.state.value.pendingRetry is ChatModelStep.Confirm)
+            gateway.onReadSelection = { target }
+            controller.retrySelection { confirmed.add(it) }
+            yield()
+            assertEquals(5, gateway.readCalls)
             assertEquals(listOf(target), confirmed)
             assertEquals(listOf(target), gateway.setCalls)
         } finally {
@@ -442,7 +511,7 @@ class ChatModelSheetLogicTest {
         )
         var receipts = 0
         val controller = ChatModelSheetController(gateway, this, confirmationTimeoutMillis = 40L,
-            onAccepted = { receipts++ })
+            onAccepted = { receipts++; if (receipts == 1) assertEquals(normalized, it.selection) })
         val confirmed = mutableListOf<ModelSelection>()
         try {
             controller.load()

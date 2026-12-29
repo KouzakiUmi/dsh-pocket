@@ -117,15 +117,18 @@ fun ChatModelSheet(
     onSelected: (ModelSelection) -> Unit,
     modifier: Modifier = Modifier,
     initialSelection: ModelSelection? = null,
-    onAccepted: (SessionActions) -> Unit = {},
+    onAccepted: (SessionActions, ChatModelReading) -> Unit = { _, _ -> },
+    onReadSelection: (SessionActions, ChatModelReading) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val catalogs = LocalChatModelCatalog.current
     val snapshot = catalogs?.state?.collectAsState()?.value
     val currentOnAccepted by rememberUpdatedState(onAccepted)
+    val currentOnRead by rememberUpdatedState(onReadSelection)
     val controller = remember(actions, scope, catalogs) {
         ChatModelSheetController(actions.modelGateway(), scope, catalogs, initialSelection,
-            onAccepted = { currentOnAccepted(actions) })
+            onAccepted = { currentOnAccepted(actions, it) },
+            onReadSelection = { currentOnRead(actions, it) })
     }
     val state by controller.state.collectAsState()
     val displayedRetry = state.pendingRetry
