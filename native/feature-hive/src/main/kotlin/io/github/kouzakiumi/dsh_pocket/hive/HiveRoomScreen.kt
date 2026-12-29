@@ -250,6 +250,7 @@ fun HiveRoomScreen(
         }
     }
 
+    val colors = MaterialTheme.colorScheme
     val surfaces = DshThemeTokens.surfaces
     Box(modifier.fillMaxSize().chatBackdrop()) {
         if (!surfaces.hasWallpaper) LocalDshBackdropOverlay.current?.invoke()
@@ -373,6 +374,7 @@ fun HiveRoomScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -461,7 +463,6 @@ private fun HiveRoomComposer(
                     Text("↑", style = MaterialTheme.typography.titleLarge)
                 }
             }
-        }
         }
     }
 }
