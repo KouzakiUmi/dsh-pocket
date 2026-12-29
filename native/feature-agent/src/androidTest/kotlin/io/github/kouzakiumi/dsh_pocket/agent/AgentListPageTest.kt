@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,8 +12,10 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -115,6 +118,61 @@ class AgentListPageTest {
         node(AgentTags.saved("s24")).assertTextContains("#24", substring = true).performClick()
         node(AgentTags.HistoryWorkspace).performClick()
         assertEquals(listOf("resume:codex/s24", "filter:false"), events)
+    }
+
+    @Test fun emptyWorkspaceOffersAllHistoryWithoutOpeningAChatOrChangingTheWorkspace() {
+        val controller = host.controller
+        val codex = AgentBackendInfo("codex", "Codex", false, true, auth = "missing", resumable = true)
+        controller.newChatCwd = { "/workspace" }
+        host.replies["sessions"] = {
+            if ("cwd" in host.requests.last().second) """{"sessions":[]}"""
+            else """{"sessions":[{"id":"a","cwd":"/other"},{"id":"b","cwd":"/other"},{"id":"c","cwd":"/repo"}]}"""
+        }
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 680.dp))) {
+                DshTheme(darkTheme = true) {
+                    val page by controller.state.collectAsState()
+                    AgentScreen(page.copy(backends = listOf(codex), loading = false), strings, controller.actions {})
+                }
+            }
+        }
+        node(AgentTags.newChat("codex")).assertIsNotEnabled()
+        node(AgentTags.history("codex")).performClick()
+        node(AgentTags.HistoryWorkspace).assertIsSelected()
+        compose.onNodeWithText(strings.agentBackendHistoryEmpty).assertDoesNotExist()
+        compose.onNodeWithText("当前工作区没有可继续的会话").assertIsDisplayed()
+        val all = compose.onNodeWithText("查看全部对话").assertIsDisplayed()
+        val old = checkNotNull(all.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { assertEquals("/workspace", host.requests.single().second["cwd"]?.jsonPrimitive?.content) }
+        all.performClick()
+        node(AgentTags.HistoryAll).assertIsSelected()
+        for (id in listOf("a", "b", "c")) node(AgentTags.saved(id)).assertIsDisplayed()
+        node(AgentTags.HistoryWorkspace).performClick()
+        node(AgentTags.HistoryWorkspace).assertIsSelected()
+        compose.runOnIdle {
+            old()
+            assertEquals(listOf("sessions", "sessions", "sessions"), host.requests.map { it.first })
+            assertEquals(listOf("/workspace", null, "/workspace"),
+                host.requests.map { it.second["cwd"]?.jsonPrimitive?.content })
+            assertEquals("/workspace", controller.newChatCwd())
+            assertNull(controller.state.value.chat)
+            controller.closeHistory()
+        }
+        node(AgentTags.newChat("codex")).assertIsNotEnabled()
+    }
+
+    @Test fun workspacePromptWaitsForASuccessfulScopedReadAndNeverReplacesTheGlobalEmptyState() {
+        val scoped = AgentHistory("codex", workspace = "/workspace", allFolders = false)
+        show(AgentUiState(history = scoped))
+        val viewAll = compose.onNodeWithText("查看全部对话")
+        viewAll.assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(history = scoped.copy(loading = false, failed = true)) }
+        node(AgentActivityTags.Retry).assertIsDisplayed()
+        viewAll.assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(history = scoped.copy(loading = false, allFolders = true)) }
+        compose.onNodeWithText(strings.agentBackendHistoryEmpty).assertIsDisplayed()
+        viewAll.assertDoesNotExist()
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test fun unsupportedHistoryExplainsTheUnavailableFeatureWithoutRetryOrScopeControls() {
