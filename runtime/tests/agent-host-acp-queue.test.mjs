@@ -100,6 +100,30 @@ function fixture(t, Hub, commands, run, peers) {
 const items = (...ids) => ids.map(id => ({ id, text: id, placement: 'followup' }));
 
 for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRun], ['bridge', BridgeHub, bridgeCommands, bridgeRun]]) {
+  test(`${name}: only a still waiting ACP input in the addressed instance can be withdrawn`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, pending } = await f.open();
+    const instanceId = f.hub.liveSessions()[0].instanceId;
+    const request = { op: 'withdraw-input', key, instanceId, clientMessageId: 'b' };
+    assert.equal(ok(await f.call({ op: 'capabilities', key })).withdrawQueued, true);
+    for (const id of ['a', 'b', 'c']) ok(await f.submit(key, id));
+    assert.equal((await f.call({ ...request, instanceId: 'expired' })).error.code, 'not-live');
+    assert.equal((await f.call({ ...request, instanceId: undefined })).error.code, 'bad-request');
+    assert.equal((await f.call({ ...request, clientMessageId: 'a' })).error.code, 'not-pending');
+    assert.equal(ok(await f.call({ ...request, op: 'submission' })).state, 'accepted');
+    const receipt = ok(await f.call(request));
+    assert.equal(receipt.state, 'withdrawn');
+    assert.equal(receipt.clientMessageId, 'b');
+    assert.deepEqual(ok(await f.call(request)), receipt);
+    assert.deepEqual(ok(await f.call({ ...request, op: 'submission' })), receipt);
+    assert.equal(ok(await f.submit(key, 'b')).accepted, false);
+    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: items('c'), discarded: ['b'] });
+    session.finish();
+    const late = await f.call({ ...request, clientMessageId: 'c' });
+    assert.equal(late.error.code, 'not-pending');
+    assert.deepEqual(session.submitted, ['a', 'c']);
+  });
+
   test(`${name}: input sent while an ACP turn runs waits, then runs after it in order`, async t => {
     const f = fixture(t, Hub, commands, run);
     const { key, session, seen, pending } = await f.open();

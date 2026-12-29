@@ -390,7 +390,13 @@ export function createAgentCommands(hub, {
     submission(message) {
       const clientMessageId = str(message.clientMessageId, 256);
       if (!clientMessageId) throw bad('clientMessageId is required');
-      return hub.submission(str(message.key, 1024) ?? '', clientMessageId);
+      return hub.submission(str(message.key, 1024) ?? '', clientMessageId, message.instanceId);
+    },
+    'withdraw-input'(message) {
+      const clientMessageId = str(message.clientMessageId, 256);
+      const instanceId = str(message.instanceId, 256);
+      if (!clientMessageId || !instanceId) throw bad('clientMessageId and instanceId are required');
+      return hub.withdrawQueued(str(message.key, 1024) ?? '', instanceId, clientMessageId);
     },
     permission(message) {
       return hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));

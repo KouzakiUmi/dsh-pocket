@@ -1694,6 +1694,7 @@ export class AgentHub {
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
+      ...(kindOf(live.backendId) === 'acp' ? { withdrawQueued: true } : {}),
       images: imageLimits(capabilities.images?.limits),
       models: models === undefined ? null : {
         current: models.current().model,
@@ -1889,8 +1890,33 @@ export class AgentHub {
     return createHandoff(logOf(live), { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
   }
 
-  submission(key, clientMessageId) {
-    return this.#require(key).submissions.get(clientMessageId)?.receipt ?? null;
+  submission(key, clientMessageId, instanceId) {
+    const live = this.#require(key);
+    if (instanceId !== undefined && live.instanceId !== instanceId) throw new AgentError('not-live', 'session changed');
+    return live.submissions.get(clientMessageId)?.receipt ?? null;
+  }
+
+  // Only an input still held here can be recalled. The CLI may already be reading
+  // a claimed item even while it remains visible in pending.changed.
+  withdrawQueued(key, instanceId, clientMessageId) {
+    const live = this.#require(key);
+    if (live.instanceId !== instanceId) throw new AgentError('not-live', 'session changed');
+    if (kindOf(live.backendId) !== 'acp') throw new AgentError('unsupported', 'the CLI owns this queue');
+    const entry = live.submissions.get(clientMessageId);
+    if (entry?.receipt?.state === 'withdrawn') return entry.receipt;
+    const index = live.queue.findIndex(item => !item.sent && item.input.clientMessageId === clientMessageId);
+    if (index === -1 || entry?.receipt?.state !== 'accepted') {
+      throw new AgentError('not-pending', 'this message is no longer waiting');
+    }
+    const [item] = live.queue.splice(index, 1);
+    const result = { accepted: false, dropped: true, reason: 'withdrawn' };
+    entry.promise = Promise.resolve(result);
+    entry.receipt = { ...entry.receipt, state: 'withdrawn', time: Date.now(), result };
+    item.staged?.release().catch(() => {});
+    this.#publish(live, [entry.receipt, this.#pending(live, { discarded: [clientMessageId] })]);
+    this.#peers?.dropped(live.key, clientMessageId, 'withdrawn before delivery');
+    this.#drain(live);
+    return entry.receipt;
   }
 
   cancel(key, cause = 'user', target) {
