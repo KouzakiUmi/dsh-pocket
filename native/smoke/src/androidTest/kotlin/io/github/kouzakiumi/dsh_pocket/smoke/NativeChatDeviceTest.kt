@@ -876,10 +876,24 @@ class NativeChatDeviceTest {
     }
 
     @Test fun mainChatUsesTheSameSwipeAndCloseGestureAsAgent() = withMainChat(1) {
-        node("chat_timeline").performTouchInput {
-            swipe(Offset(width * .84f, height * .4f), Offset(width * .16f, height * .4f), durationMillis = 350L)
+        // Split the first swipe across real frames. Opening the sheet hides the
+        // timeline's semantics and tells the shell to disable its left drawer.
+        val list = node("chat_timeline").fetchSemanticsNode().boundsInRoot
+        val start = Offset(list.left + list.width * .80f, list.top + list.height * .4f)
+        val screen = compose.onRoot()
+        screen.performTouchInput {
+            down(start)
+            moveTo(start + Offset(-list.width * .12f, list.height * .01f), 80L)
         }
-        node("quick-panel").assertIsDisplayed()
+        compose.waitForIdle()
+        compose.onNodeWithTag("quick-panel").assertIsDisplayed()
+        screen.performTouchInput {
+            moveTo(start + Offset(-list.width * .58f, list.height * .025f), 330L)
+            up()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("quick-panel").assertIsDisplayed()
+        compose.onNodeWithTag("home-sidebar").assertDoesNotExist()
         node("panel-overview").assertIsSelected()
         node("panel-plugins").performClick()
         node("panel-plugins").assertIsSelected()

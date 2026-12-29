@@ -25,8 +25,24 @@ class AgentTimelineTest {
         assertTrue(chatPanelTarget(.34f, -60f))
         assertFalse(chatPanelTarget(.02f, 700f))
         assertFalse(chatPanelTarget(.69f, 0f, opened = true))
-        assertTrue(chatPanelTarget(.86f, -80f, opened = true))
+        assertTrue(chatPanelTarget(.86f, -40f, opened = true))
         assertTrue(chatPanelTarget(.9f, -40f))
+    }
+
+    @Test fun shortThumbSwipesHaveTheSameTravelAndSpeedRulesInBothDirections() {
+        for (extent in listOf(260f, 320f, 360f)) {
+            fun checkMotion(dp: Float, speed: Float, switches: Boolean) {
+                val travel = dp / extent
+                assertEquals(switches, chatPanelTarget(travel, speed, opened = false, extentDp = extent))
+                assertEquals(!switches, chatPanelTarget(1f - travel, -speed, opened = true, extentDp = extent))
+            }
+            checkMotion(52f, 52f / .375f, true)
+            checkMotion(48f, 50f, true)
+            checkMotion(48f, 0f, false)
+            checkMotion(58f, 0f, true)
+            checkMotion(12f, 700f, false)
+            checkMotion(90f, -500f, false)
+        }
     }
 
     @Test fun persistentRulesNeverLoseTheBackendScopeOrImplyFullSessionApproval() {
