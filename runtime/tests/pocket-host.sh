@@ -23,6 +23,7 @@ mkdir "$DSH_PREFIX/media"
 cp -R runtime/media/dsh-media "$DSH_PREFIX/media/"
 ln -s "$PWD/runtime/locks" "$DSH_PREFIX/locks"
 DSH_TEST_PREFIX="$DSH_PREFIX" node --test --test-timeout=60000 runtime/tests/phone-skills-host.test.mjs \
+  runtime/tests/model-catalog.test.mjs \
   runtime/tests/credentials-numeric-refs.test.mjs runtime/tests/bridge-speech-auth-runtime.test.mjs \
   runtime/tests/preset-delegation.test.mjs runtime/tests/plugin-compatibility-exact-version.test.mjs \
   runtime/tests/plugin-config-lifecycle.test.mjs sdk/plugin-kit/test/host-compatibility.test.js \
