@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.time.LocalDate
 import java.time.LocalTime
@@ -197,10 +198,10 @@ fun VisualInput(
             )
             "toggle" -> {
                 val checked = value.presetFlag() == true
-                Row(tag.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch,
+                Row(tag.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch,
                     onValueChange = { change(JsonPrimitive(it)) }), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f))
-                    Switch(checked, onCheckedChange = null, enabled = enabled)
+                    DshSwitch(checked, onCheckedChange = null, enabled = enabled, mergeWithRowSemantics = true)
                 }
             }
             "stepper" -> Row(tag.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

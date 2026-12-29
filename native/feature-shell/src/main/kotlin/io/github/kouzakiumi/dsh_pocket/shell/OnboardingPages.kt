@@ -299,10 +299,10 @@ internal fun SetupAppearance(s: L10n, shell: ShellModel, config: ShellConfigurat
         Spacer(Modifier.height(12.dp))
         val light = config.options.performance != PerformanceMode.Full
         DshSettingsSection {
-            DshSettingsRow(s.setupLightMode, subtitle = s.performanceLightHint,
-                showChevron = false, modifier = Modifier.testTag("setup-light-mode"), enabled = !saving,
-                trailing = { Switch(light, null) }, onClick = {
-                    shell.change { performance(if (light) PerformanceMode.Full else PerformanceMode.Light) }
+            DshSettingsSwitchRow(s.setupLightMode, checked = light, subtitle = s.performanceLightHint,
+                modifier = Modifier.testTag("setup-light-mode"), enabled = !saving,
+                onCheckedChange = { checked ->
+                    shell.change { performance(if (checked) PerformanceMode.Light else PerformanceMode.Full) }
                 })
         }
     }

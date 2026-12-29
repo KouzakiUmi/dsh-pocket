@@ -1,5 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -34,6 +38,21 @@ class ThemeStudioSheetTest {
         compose.onNodeWithText("Round").assertIsSelected()
         compose.onNodeWithText("Bevel").performClick().assertIsSelected()
         compose.onNodeWithText("Round").performClick().assertIsSelected()
+    }
+
+    @Test fun replyFontSwitchHasOneToggleTargetAndUpdatesTheDraftFromTheLabel() {
+        compose.setContent {
+            DshTheme(false, themePack = draft.pack) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    StudioFields(draft, StudioSection.Typography, dark = false, open = true, toggle = {}, pick = {})
+                }
+            }
+        }
+        val row = compose.onNodeWithText("Use the reply font for replies")
+        row.performScrollTo().assertIsOn().performClick().assertIsOff()
+        compose.runOnIdle { assertFalse(draft.pack.components.useReadingFontForReply) }
+        row.performClick().assertIsOn()
+        compose.runOnIdle { assertTrue(draft.pack.components.useReadingFontForReply) }
     }
 
     @Test fun modePreviewSelectsImmediatelyButCannotOverrideALiveHostSetting() {

@@ -28,7 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,7 +51,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSwitchRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -598,7 +598,7 @@ private fun ScheduleTaskRow(
             )
         }
         if (toggleable) {
-            Switch(
+            DshSwitch(
                 checked = task.active,
                 onCheckedChange = onToggle,
                 enabled = !busy && !task.executionActive,
@@ -678,21 +678,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleDetailItems(
     item(key = "detail-actions") {
         DshSettingsSection {
             if (canToggle(task)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(strings.commonStatus, style = MaterialTheme.typography.bodyLarge)
-                    Switch(
-                        checked = task.active,
-                        onCheckedChange = { enabled -> onRequestToggle(task, enabled) },
-                        enabled = !state.busy && !task.executionActive,
-                        modifier = Modifier.testTag(ScheduleSettingsTags.toggle(task.id)),
-                    )
-                }
+                DshSettingsSwitchRow(
+                    title = strings.commonStatus,
+                    checked = task.active,
+                    onCheckedChange = { enabled -> onRequestToggle(task, enabled) },
+                    enabled = !state.busy && !task.executionActive,
+                    modifier = Modifier.testTag(ScheduleSettingsTags.toggle(task.id)),
+                )
                 DshSettingsDivider()
             }
             if (task.active) {
@@ -1085,7 +1077,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleEditorItems(
                                 },
                                 label = { Text(strings.featuresCronExpression) },
                                 supportingText = { Text(strings.featuresCronFieldGuide) },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                textStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium),
                                 singleLine = true,
                                 enabled = !state.busy,
                                 modifier = Modifier

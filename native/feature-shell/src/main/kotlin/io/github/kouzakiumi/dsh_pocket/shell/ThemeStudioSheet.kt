@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
@@ -326,7 +325,7 @@ private fun ThemeJsonEditor(draft: ThemeStudioDraft, close: () -> Unit, apply: (
             }
             OutlinedTextField(field, ::type, Modifier.fillMaxWidth().weight(1f).focusRequester(focus)
                 .testTag("theme-studio-json-text"), isError = answer?.error != null,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                textStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall))
             val status = when {
                 answer == null -> s.studio("检查中…", "Checking…")
                 offset != null -> {

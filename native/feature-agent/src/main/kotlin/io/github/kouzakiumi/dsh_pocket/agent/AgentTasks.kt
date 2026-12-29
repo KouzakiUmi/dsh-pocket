@@ -24,11 +24,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -64,6 +64,7 @@ private fun taskState(task: AgentTask, strings: L10n, now: Long): String {
 @Composable
 internal fun AgentTasks(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
     val tasks = chat.timeline.tasks
+    val code = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall)
     val ordered = remember(tasks) { tasks.filter { it.live } + tasks.filterNot { it.live }.asReversed() }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val timing = ordered.any { it.live && it.started != null }
@@ -87,7 +88,7 @@ internal fun AgentTasks(chat: AgentChat, strings: L10n, actions: AgentActivityCo
                             StopTask(chat, task, strings, actions)
                         }
                         task.command?.takeIf { it.isNotBlank() && it != task.name }?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text(it, style = code)
                         }
                         task.error?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         task.progress?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -95,7 +96,7 @@ internal fun AgentTasks(chat: AgentChat, strings: L10n, actions: AgentActivityCo
                             val preview = remember(task.output) {
                                 agentOutputLines(task.output.outputTail(2_048).trimEnd()).takeLast(4).joinToString("\n")
                             }
-                            Text(preview, style = MaterialTheme.typography.bodySmall, maxLines = 4, fontFamily = FontFamily.Monospace)
+                            Text(preview, style = code, maxLines = 4)
                         }
                         if (task.output.isNotEmpty() || chat.capabilities.tasks) {
                             TextButton(
@@ -146,6 +147,7 @@ internal fun AgentOutput(chat: AgentChat, task: AgentTask, strings: L10n, action
 @Composable
 private fun OutputReader(text: String, strings: L10n) {
     val lines = remember(text) { agentOutputLines(text) }
+    val code = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall)
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -158,7 +160,7 @@ private fun OutputReader(text: String, strings: L10n) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter).testTag(AgentActivityTags.OutputText),
         ) {
             items(lines) {
-                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                Text(it, style = code)
             }
         }
     }

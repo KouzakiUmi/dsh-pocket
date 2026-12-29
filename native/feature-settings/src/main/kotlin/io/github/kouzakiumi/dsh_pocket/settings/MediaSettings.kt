@@ -111,7 +111,7 @@ private fun MediaGroup(
             DshSettingsRow(service.title, subtitle = "${service.id} · ${summary.ifBlank { s.mediaSettingsNoModels }}",
                 enabled = unique && !state.busy, onClick = { editing = service },
                 trailing = {
-                    Switch(service.enabled, enabled = editable && unique && service.origin != null && service.keyRef.isNotEmpty(),
+                    DshSwitch(service.enabled, enabled = editable && unique && service.origin != null && service.keyRef.isNotEmpty(),
                         onCheckedChange = { state.change(data, section, listOf(plugin.save(service.copy(enabled = it)))) })
                 })
             val field = section.find(service.keyPath)

@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -361,7 +360,8 @@ private fun BrowserForLogin(
                                 page.chunks, key = { index, _ -> "source-$index" }, contentType = { _, _ -> "text" },
                             ) { _, part ->
                                 SelectionContainer {
-                                    Text(part, Modifier.padding(horizontal = 16.dp), fontFamily = FontFamily.Monospace)
+                                    Text(part, Modifier.padding(horizontal = 16.dp),
+                                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium))
                                 }
                             }
                         }
@@ -615,7 +615,8 @@ private fun WorkspaceEntryGlyph(entry: WorkspaceFileEntry, kind: WorkspaceFileKi
                 kind == WorkspaceFileKind.Zip -> DshGlyph(0xe097, color = scheme.secondary)
                 kind == WorkspaceFileKind.Office -> DshGlyph(0xe04c, color = scheme.primary)
                 extension.isNotBlank() && entry.name.lastIndexOf('.') > 0 -> Text(extension, maxLines = 1,
-                    fontSize = if (extension.length > 3) 9.sp else 11.sp, fontFamily = FontFamily.Monospace)
+                    style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.labelSmall, applyScale = false),
+                    fontSize = if (extension.length > 3) 9.sp else 11.sp)
                 else -> DshGlyph(0xe08f, color = scheme.onSurfaceVariant)
             }
         }

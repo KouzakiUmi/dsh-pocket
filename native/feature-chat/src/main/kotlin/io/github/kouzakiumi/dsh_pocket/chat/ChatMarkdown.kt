@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -287,7 +289,7 @@ private fun MarkdownBlockList(
     val baseBody = if (secondary) {
         MaterialTheme.typography.bodyMedium.copy(color = colors.textTertiary)
     } else {
-        val body = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface)
+        val body = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current)
         if (useReadingFont) style.readingTextStyle(body) else body
     }
 
@@ -307,11 +309,13 @@ private fun MarkdownBlockList(
                         else -> 14.5f
                     }
                     val variant = style.components.headingStyle
+                    val headingSize = if (secondary) rawSize * 0.92f else rawSize
                     val headingBase = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = (if (secondary) rawSize * 0.92f else rawSize).sp,
+                        fontSize = headingSize.sp,
+                        lineHeight = (headingSize * 1.35f).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (secondary) colors.textTertiary else (
-                            style.heading ?: if (variant == ThemeHeadingStyle.accent) scheme.primary else scheme.onSurface
+                            style.heading ?: if (variant == ThemeHeadingStyle.accent) scheme.primary else baseBody.color
                         ),
                     )
                     val headingStyle = style.headingTextStyle(headingBase)
@@ -443,8 +447,7 @@ private fun MarkdownBlockList(
                                     MarkdownBulletMark(
                                         bullet = bullet,
                                         color = colors.textTertiary,
-                                        fontSizeSp = if (baseBody.fontSize.value.isFinite()) baseBody.fontSize.value else 16f,
-                                        modifier = Modifier.width(22.dp).padding(end = 6.dp),
+                                        body = baseBody,
                                     )
                                 } else {
                                     val leading = when (item.checked) {
@@ -1183,12 +1186,15 @@ internal object MarkdownIcons {
 }
 
 @Composable
-private fun MarkdownBulletMark(bullet: ThemeBulletStyle, color: Color, fontSizeSp: Float, modifier: Modifier = Modifier) {
-    val lineHeightDp = (fontSizeSp * 1.45f).dp
-    Canvas(modifier.height(lineHeightDp)) {
+private fun MarkdownBulletMark(bullet: ThemeBulletStyle, color: Color, body: TextStyle) {
+    val density = LocalDensity.current
+    val fontSize = with(density) { body.fontSize.toDp() }
+    val lineHeight = with(density) { body.lineHeight.toDp() }
+    val gutter = (fontSize * 0.6f).coerceAtLeast(16.dp)
+    Canvas(Modifier.padding(end = 6.dp).width(gutter).height(lineHeight)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val radius = (fontSizeSp * 0.14f).dp.toPx().coerceAtLeast(2f)
+        val radius = (fontSize * 0.14f).toPx().coerceAtLeast(2f)
         when (bullet) {
             ThemeBulletStyle.dot -> drawCircle(color = color, radius = radius, center = Offset(cx, cy))
             ThemeBulletStyle.square -> drawRect(
@@ -1208,20 +1214,20 @@ private fun MarkdownBulletMark(bullet: ThemeBulletStyle, color: Color, fontSizeS
                 drawPath(diamond, color = color)
             }
             ThemeBulletStyle.dash -> {
-                val half = (fontSizeSp * 0.2f).dp.toPx()
+                val half = (fontSize * 0.2f).toPx()
                 drawLine(color = color, start = Offset(cx - half, cy), end = Offset(cx + half, cy),
-                    strokeWidth = (fontSizeSp * 0.09f).dp.toPx().coerceAtLeast(1.5f), cap = StrokeCap.Round)
+                    strokeWidth = (fontSize * 0.09f).toPx().coerceAtLeast(1.5f), cap = StrokeCap.Round)
             }
             ThemeBulletStyle.arrow -> {
-                val w = (fontSizeSp * 0.1f).dp.toPx()
-                val h = (fontSizeSp * 0.2f).dp.toPx()
+                val w = (fontSize * 0.1f).toPx()
+                val h = (fontSize * 0.2f).toPx()
                 val chevron = Path().apply {
                     moveTo(cx - w, cy - h)
                     lineTo(cx + w, cy)
                     lineTo(cx - w, cy + h)
                 }
                 drawPath(chevron, color = color, style = Stroke(
-                    width = (fontSizeSp * 0.09f).dp.toPx().coerceAtLeast(1.5f),
+                    width = (fontSize * 0.09f).toPx().coerceAtLeast(1.5f),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 ))

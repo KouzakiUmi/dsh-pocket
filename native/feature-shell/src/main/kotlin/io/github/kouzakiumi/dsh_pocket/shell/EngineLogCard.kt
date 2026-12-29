@@ -25,13 +25,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.flow.Flow
 
@@ -97,14 +97,14 @@ private fun EngineLogLines(rows: List<String>) {
             applied = window
         }
     }
+    val logStyle = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp))
     SelectionContainer {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("engine-log-lines").nestedScroll(boundary),
             state = list, reverseLayout = true, contentPadding = PaddingValues(end = 11.dp),
         ) {
             items(rows.size, key = { window.keyAt(it) }) { index ->
-                Text(rows[rows.lastIndex - index], fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp, lineHeight = 17.sp)
+                Text(rows[rows.lastIndex - index], style = logStyle)
             }
         }
     }

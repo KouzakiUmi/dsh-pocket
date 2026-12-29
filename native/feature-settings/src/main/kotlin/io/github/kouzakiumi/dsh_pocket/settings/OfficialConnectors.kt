@@ -151,7 +151,7 @@ internal fun OfficialConnectorSection(
                 enabled = !catalog.busy,
                 onClick = if (bundle != null) ({ open(connector.pkg) }) else null,
                 trailing = {
-                    if (bundle != null) Switch(bundle.enabled, { catalog.toggle(bundle, it) },
+                    if (bundle != null) DshSwitch(bundle.enabled, { catalog.toggle(bundle, it) },
                         enabled = catalog.canToggle && !catalog.busy && bundle.readOnlyReason == null)
                     else TextButton({ if (change == null && install != null) change = install },
                         enabled = !catalog.safeMode && !catalog.busy && install != null && catalog.gateway.canInstall()) {

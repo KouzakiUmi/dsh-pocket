@@ -91,7 +91,7 @@ internal fun McpHostRow(page: McpHostPage, row: McpHostServer, running: McpManag
     DshSettingsRow(row.name, Modifier.testTag("mcp-host-${row.name}"),
         subtitle = if (!row.enabled) s.mcpOff else running?.description(s) ?: s.connectorsStateConnecting,
         enabled = !page.busy, onClick = { page.open(row) }, trailing = {
-            Switch(row.enabled, onCheckedChange = { page.toggle(row, it) },
+            DshSwitch(row.enabled, onCheckedChange = { page.toggle(row, it) },
                 enabled = !page.busy && page.snapshot?.revision != null)
         })
 }
@@ -152,9 +152,8 @@ internal fun McpHostForm(
                 if (original == null) OutlinedTextField(draft.name, { editor.draft = draft.copy(name = it) },
                     Modifier.fillMaxWidth().testTag("mcp-host-name"), enabled = enabled, singleLine = true,
                     label = { Text(s.mcpNameHint) })
-                DshSettingsRow(s.commonEnable, trailing = {
-                    Switch(draft.enabled, { editor.draft = draft.copy(enabled = it) }, enabled = enabled)
-                })
+                DshSettingsSwitchRow(s.commonEnable, draft.enabled, { editor.draft = draft.copy(enabled = it) },
+                    modifier = Modifier.testTag("mcp-host-enabled"), enabled = enabled)
                 McpChoice(s.mcpTransportHttp, s.mcpTransportStdio, draft.http, enabled) {
                     editor.draft = draft.copy(http = it)
                 }
@@ -162,9 +161,8 @@ internal fun McpHostForm(
                 if (draft.http) {
                     McpInput(draft, "url", s.mcpUrl, enabled, update)
                     McpInput(draft, "headers", s.mcpHeaders, enabled, update, s.mcpHeaderLines, multiline = true, masked = true)
-                    DshSettingsRow(s.mcpUseOAuth, trailing = {
-                        Switch(draft.oauth, { editor.draft = draft.copy(oauth = it) }, enabled = enabled)
-                    })
+                    DshSettingsSwitchRow(s.mcpUseOAuth, draft.oauth, { editor.draft = draft.copy(oauth = it) },
+                        enabled = enabled)
                     if (draft.oauth) {
                         Text(s.mcpHostOAuthHelp, style = MaterialTheme.typography.bodySmall)
                         McpInput(draft, "clientId", s.mcpClientId, enabled, update)
@@ -236,9 +234,7 @@ internal fun McpOptions(draft: McpHostDraft, enabled: Boolean, s: L10n, change: 
     McpInput(draft, "startupTimeoutMs", s.mcpTimeoutStartup, enabled, update, "30")
     McpInput(draft, "closeTimeoutMs", s.mcpTimeoutClose, enabled, update, "5")
     Text(s.mcpDefaultsHint, style = MaterialTheme.typography.bodySmall)
-    DshSettingsRow(s.mcpReconnectOn, trailing = {
-        Switch(draft.reconnect, { change(draft.copy(reconnect = it)) }, enabled = enabled)
-    })
+    DshSettingsSwitchRow(s.mcpReconnectOn, draft.reconnect, { change(draft.copy(reconnect = it)) }, enabled = enabled)
     if (draft.reconnect) {
         McpInput(draft, "maxAttempts", s.mcpReconnectAttempts, enabled, update, "10")
         McpInput(draft, "initialDelayMs", s.mcpReconnectFirst, enabled, update, "0.5")

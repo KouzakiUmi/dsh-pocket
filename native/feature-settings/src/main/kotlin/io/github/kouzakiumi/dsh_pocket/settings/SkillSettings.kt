@@ -24,7 +24,6 @@ import androidx.compose.material3.OutlinedButton
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresSkillUseNew
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplayReview
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +36,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +43,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSwitchRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSwitch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -532,9 +532,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillListItems(
                             ) {
                                 Text(
                                     text = "/${skill.name}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium,
+                                    style = DshThemeTokens.style.codeTextStyle(
+                                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -601,7 +600,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
                 ) {
                     Text(
                         text = "/${skill.name}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                        style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.titleMedium),
                     )
                     if (!skill.modelInvocable) {
                         Text(
@@ -628,7 +627,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.hostSkillDetailItems(
                     SelectionContainer {
                         Text(
                             text = skill.path,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodySmall),
                             color = DshThemeTokens.colors.textTertiary,
                         )
                     }
@@ -746,28 +745,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
 
     item(key = "local-learn") {
         DshSettingsSection(modifier = Modifier.padding(horizontal = DshSpace.md)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(strings.phoneSkillsLearn, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = if (state.localLearn) strings.phoneSkillsLearnHint else strings.phoneSkillsLearnOffHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = state.localLearn,
-                    onCheckedChange = onRequestSetLearn,
-                    enabled = !state.busy,
-                    modifier = Modifier.testTag(SkillSettingsTags.LocalLearnSwitch),
-                )
-            }
+            DshSettingsSwitchRow(
+                title = strings.phoneSkillsLearn,
+                subtitle = if (state.localLearn) strings.phoneSkillsLearnHint else strings.phoneSkillsLearnOffHint,
+                checked = state.localLearn,
+                onCheckedChange = onRequestSetLearn,
+                enabled = !state.busy,
+                modifier = Modifier.testTag(SkillSettingsTags.LocalLearnSwitch),
+            )
         }
     }
 
@@ -886,7 +871,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillListItems(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
+                        DshSwitch(
                             checked = skill.enabled,
                             onCheckedChange = { enable -> onRequestToggle(skill, enable) },
                             enabled = !state.busy,
@@ -929,21 +914,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.localSkillDetailItems
                 )
             }
             DshSettingsDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(strings.commonStatus, style = MaterialTheme.typography.bodyLarge)
-                Switch(
-                    checked = summary.enabled,
-                    onCheckedChange = { enable -> onRequestToggle(summary, enable) },
-                    enabled = !state.busy,
-                    modifier = Modifier.testTag(SkillSettingsTags.localToggle(summary.name)),
-                )
-            }
+            DshSettingsSwitchRow(
+                title = strings.commonStatus,
+                checked = summary.enabled,
+                onCheckedChange = { enable -> onRequestToggle(summary, enable) },
+                enabled = !state.busy,
+                modifier = Modifier.testTag(SkillSettingsTags.localToggle(summary.name)),
+            )
         }
     }
 

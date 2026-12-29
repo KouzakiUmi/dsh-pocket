@@ -190,13 +190,8 @@ internal fun AssistantSurface(modifier: Modifier, content: @Composable () -> Uni
             .border(style.borderWidth, style.assistantBorder ?: surfaces.card.hairline, shape)
             .padding(horizontal = 14.dp, vertical = 11.dp)
     }
-    val framed = variant in setOf(ThemeAssistantStyle.card, ThemeAssistantStyle.glass, ThemeAssistantStyle.quote)
-    val ink = if (framed) style.onAssistantBubble else null
-    if (ink != null) {
-        CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(decoration) { content() }
-        }
-    } else {
+    // Long plain slices and Markdown blocks share the same reply ink, including unframed replies.
+    CompositionLocalProvider(LocalContentColor provides (style.onAssistantBubble ?: colors.onSurface)) {
         Box(decoration) { content() }
     }
 }

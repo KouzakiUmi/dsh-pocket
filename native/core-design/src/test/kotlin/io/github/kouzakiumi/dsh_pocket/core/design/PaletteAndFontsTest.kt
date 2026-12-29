@@ -2,6 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.core.design
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,6 +47,23 @@ class PaletteAndFontsTest {
     )
 
     @Test
+    fun codeAndHeadingScaleAdjustAbsoluteLineHeightsOnceAndKeepRelativeMetrics() {
+        val style = DshThemeStyle.build(fontTestPack(), false, FontConfig(monoFont = MonoFontChoice.system))
+        val base = TextStyle(fontSize = 16.sp, lineHeight = 24.sp)
+        val heading = style.headingTextStyle(base)
+        assertEquals(20.sp, heading.fontSize)
+        assertEquals(30.sp, heading.lineHeight)
+        val code = style.codeTextStyle(base)
+        assertEquals(FontFamily.Monospace, code.fontFamily)
+        assertEquals(19.2f, code.fontSize.value, 0.001f)
+        assertEquals(28.8f, code.lineHeight.value, 0.001f)
+        assertEquals(FontResolver.MONO_DISABLE_LIGATURES, code.fontFeatureSettings)
+        assertEquals(base.lineHeight, style.codeTextStyle(base, applyScale = false).lineHeight)
+        assertEquals(1.5.em, style.headingTextStyle(base.copy(lineHeight = 1.5.em)).lineHeight)
+        assertEquals(TextUnit.Unspecified, style.codeTextStyle(TextStyle.Default).lineHeight)
+    }
+
+    @Test
     fun drawerAndDetailTabsUseReadablePairsAcrossThemeAndWallpaperChanges() {
         for (pack in ThemePack.BUILT_INS + listOf(null)) {
             val accent = pack?.let { DshAccent.fromThemePack(it) } ?: DshAccent.MIST
@@ -62,6 +84,50 @@ class PaletteAndFontsTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun builtInCaptionsLinksAndCodeTokensStayReadableWithoutChangingCustomInk() {
+        for (pack in ThemePack.BUILT_INS + listOf(null)) {
+            val accent = pack?.let { DshAccent.fromThemePack(it) } ?: DshAccent.MIST
+            for (dark in listOf(false, true)) {
+                val colors = applyThemePackColors(DshColors.forAccent(dark, accent), pack, dark)
+                val surface = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+                val surfaces = applyThemePackSurfaces(surface, pack, dark, blurEnabled = true)
+                val style = DshThemeStyle.build(pack, dark)
+                val mode = "${pack?.id ?: "mist"} dark=$dark"
+                fun readable(ink: Color, fill: Color) {
+                    assertTrue("$mode $ink over $fill", contrastRatio(ink, fill) >= 4.5)
+                }
+                for (background in listOf(surfaces.backdropTop, surfaces.backdropBottom)) {
+                    readable(colors.textTertiary, background)
+                    style.composerFill?.let { readable(colors.textTertiary, it.compositeOver(background)) }
+                    val reply = style.assistantBubble?.compositeOver(background) ?: background
+                    readable(colors.textTertiary, reply)
+                    style.link?.let { readable(it, reply) }
+                }
+                if (pack == null) {
+                    readable(colors.textTertiary, if (dark) DshPalette.nightHighest else DshPalette.mistHighest)
+                }
+                readable(colors.textTertiary, colors.codeWellHeader)
+                readable(colors.textTertiary, colors.codeWellBg)
+                val base = MistSyntaxPalette.forBrightness(dark)
+                val syntax = style.syntax
+                for (ink in listOf(syntax?.comment ?: base.comment, syntax?.keyword ?: base.keyword,
+                    syntax?.number ?: base.number, syntax?.string ?: base.string, syntax?.function ?: base.function,
+                    syntax?.type ?: base.type, base.attribute, base.meta)) {
+                    readable(ink, colors.codeWellBg)
+                }
+            }
+        }
+        val customInk = 0xFFB5ACC7.toInt()
+        val custom = ThemePack("custom", "Custom", palette = ThemePaletteSpec(light = ThemeColorOverrides(
+            textTertiary = customInk, link = customInk, syntaxComment = customInk,
+        )))
+        assertEquals(Color(customInk), applyThemePackColors(DshColors.LIGHT, custom, false).textTertiary)
+        val style = DshThemeStyle.build(custom, false)
+        assertEquals(Color(customInk), style.link)
+        assertEquals(Color(customInk), style.syntax?.comment)
     }
 
     @Test
