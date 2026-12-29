@@ -16,6 +16,7 @@ internal class FakeVault : SecretStore {
     val entries = LinkedHashMap<String, String>()
     var rejectRead: String? = null
     var rejectWrite: String? = null
+    var afterMutation: () -> Unit = {}
     override suspend fun contains(key: String) = key in entries
     override suspend fun read(key: String): String? {
         if (rejectRead == key) error("unreadable ciphertext")
@@ -25,21 +26,31 @@ internal class FakeVault : SecretStore {
     override suspend fun write(key: String, value: String) {
         if (key == rejectWrite) error("write refused")
         entries[key] = value
+        afterMutation()
     }
 
-    override suspend fun delete(key: String) { entries.remove(key) }
+    override suspend fun delete(key: String) {
+        entries.remove(key)
+        afterMutation()
+    }
     override suspend fun readAll(): Map<String, String> = error("do not enumerate other credentials")
     override suspend fun deleteAll(): Unit = error("do not clear the store")
 }
 
 internal class BookFixture(var raw: String? = null) {
     var refuseCommit = false
+    var afterCommit: () -> Unit = {}
     var refuseForget = false
     val forgotten = mutableListOf<String>()
     val vault = FakeVault()
     val book = SshBook(
         { raw },
-        { next -> raw = next; !refuseCommit },
+        { next ->
+            val accepted = !refuseCommit
+            raw = next
+            afterCommit()
+            accepted
+        },
         vault,
         { id -> forgotten += id; !refuseForget },
     )
@@ -66,9 +77,11 @@ class SshBookTest {
     }
 
     @Test fun renameKeepsTheSourceButChangingAPasswordRetiresIt(): Unit = runBlocking {
-        val book = BookFixture().book
+        val state = BookFixture()
+        val book = state.book
         val trusted = fixtureHost.copy(pin = fixturePin)
         book.save(null, trusted, fixturePassword)
+        state.vault.afterMutation = { assertTrue("remote.ssh.ssh-test.password" in state.vault.entries) }
         val source = book.origin(trusted)
         val renamed = trusted.copy(name = "Home")
         book.save(trusted, renamed, fixturePassword)
@@ -221,6 +234,10 @@ class SshBookTest {
             val before = state.vault.entries.toMap()
             val origin = state.book.origin(fixtureHost)
             state.refuseCommit = prefsFailure
+            state.afterCommit = {
+                assertTrue(state.vault.entries.isEmpty()) // Including the transition back to the original host.
+                state.refuseCommit = false
+            }
             if (!prefsFailure) state.vault.rejectWrite = "remote.ssh.ssh-test.attachToken"
             val error = runCatching {
                 state.book.save(
@@ -233,6 +250,60 @@ class SshBookTest {
             assertEquals(before, state.vault.entries)
             assertTrue(origin.current())
         }
+    }
+
+    @Test fun retargetNeverExposesEitherCredentialToTheOtherServerAtAnyWriteBoundary(): Unit = runBlocking {
+        // Each restart sees only the bookmark JSON and the ordinary fixed secret keys.
+        val state = BookFixture()
+        val first = fixtureHost.copy(attachOnly = true)
+        val next = first.copy(host = "two.invalid", remotePort = 8900)
+        state.book.save(null, first, SshSecrets("password-a", attachToken = "token-a"))
+        val snapshots = mutableListOf<BookFixture>()
+        fun record() {
+            snapshots += BookFixture(state.raw).also { it.vault.entries.putAll(state.vault.entries) }
+        }
+        state.vault.afterMutation = ::record
+        state.afterCommit = ::record
+        state.book.save(first, next, SshSecrets("password-b", attachToken = "token-b"))
+        assertEquals(5, snapshots.size)
+        for ((index, restarted) in snapshots.withIndex()) {
+            val host = restarted.book.hosts().single()
+            val original = index < 2
+            assertEquals(if (original) first.host else next.host, host.host)
+            val auth = restarted.book.credentials(host)
+            val suffix = if (original) "a" else "b"
+            assertTrue(auth.password.isEmpty() || auth.password == "password-$suffix")
+            assertTrue(auth.attachToken.isEmpty() || auth.attachToken == "token-$suffix")
+            assertEquals(index == snapshots.lastIndex, runCatching { auth.forHost(host) }.isSuccess)
+        }
+        assertTrue(snapshots[2].vault.entries.isEmpty())
+    }
+
+    @Test fun aRefusedRollbackCannotRefillTheUnverifiedDestination(): Unit = runBlocking {
+        val state = BookFixture()
+        state.book.save(null, fixtureHost, fixturePassword)
+        val origin = state.book.origin(fixtureHost)
+        state.refuseCommit = true
+        val error = runCatching {
+            state.book.save(fixtureHost, fixtureHost.copy(host = "other.invalid"), SshSecrets("replacement"))
+        }.exceptionOrNull()
+        assertEquals(Problem.SAVE, (error as SshFailure).reason)
+        assertTrue(state.vault.entries.isEmpty())
+        assertFalse(origin.current())
+        assertTrue(runCatching { state.book.credentials(fixtureHost).forHost(fixtureHost) }.isFailure)
+    }
+
+    @Test fun retargetVerifiesTheSavedDestinationBeforeWritingAnyCredentials(): Unit = runBlocking {
+        val state = BookFixture()
+        state.book.save(null, fixtureHost, fixturePassword)
+        val elsewhere = fixtureHost.copy(host = "unexpected.invalid")
+        state.afterCommit = { state.raw = "[${elsewhere.encode()}]" }
+        val error = runCatching {
+            state.book.save(fixtureHost, fixtureHost.copy(host = "other.invalid"), SshSecrets("replacement"))
+        }.exceptionOrNull()
+        assertEquals(Problem.SAVE, (error as SshFailure).reason)
+        assertEquals(elsewhere, state.book.hosts().single())
+        assertTrue(state.vault.entries.isEmpty())
     }
 
     @Test fun changingDestinationCannotCarryOldSecretsOrPins(): Unit = runBlocking {
