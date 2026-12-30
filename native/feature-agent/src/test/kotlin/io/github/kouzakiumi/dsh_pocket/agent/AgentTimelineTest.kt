@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.chatPanelTarget
+import io.github.kouzakiumi.dsh_pocket.chat.needsAgentAuthentication
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -208,6 +209,31 @@ class AgentTimelineTest {
         timeline.reset()
         apply(echo)
         assertEquals(listOf("401"), errors())
+    }
+
+    @Test fun onlyExactAcpAuthenticationErrorsGetLocalizedRecoveryAcrossReplayedBatches() {
+        val templates = listOf(
+            "Authentication is required. Use /login, then submit your message again.",
+            "需要登录。请使用 /login，之后自行重新提交消息。",
+            "The agent requires authentication. Sign in outside this session using its CLI, then open it again.",
+            "agent 要求先登录。请在外部终端使用 agent 的 CLI 登录，然后重新打开会话。",
+        )
+        for (raw in templates) {
+            for (locale in L10nLocale.entries) {
+                val s = L10n.of(locale)
+                assertEquals(s.agentAuthenticationFailure, agentFailureText(raw, s))
+                assertFalse("/login" in s.agentAuthenticationFailure)
+                assertEquals("401 $raw", agentFailureText("401 $raw", s))
+            }
+            apply("""{"type":"turn.start"}""", """{"type":"turn.end","reason":{"kind":"error","message":"$raw"}}""")
+            apply("""{"type":"notice","level":"error","text":"$raw"}""")
+            assertFalse(NoticeChatItem(2, "info", raw).needsAgentAuthentication)
+        }
+        val errors = timeline.snapshot().items.filterIsInstance<NoticeChatItem>()
+        assertEquals(templates, errors.map { it.text })
+        assertTrue(errors.all { it.needsAgentAuthentication })
+        assertFalse(NoticeChatItem(3, "error", "401").needsAgentAuthentication)
+        assertFalse(NoticeChatItem(4, "error", templates.first() + "\nmore info").needsAgentAuthentication)
     }
 
     @Test fun modelLabelsUseConfirmedProvidersAndKeepArbitraryAcpIdentifiersIntact() {

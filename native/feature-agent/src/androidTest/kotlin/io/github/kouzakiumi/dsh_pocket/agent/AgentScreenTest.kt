@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeShell
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeTags
@@ -74,9 +76,13 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemeEmptyStateSpec
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeHeroStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthenticationFailure
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatErrTurn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexCopyExplain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexRouteMissing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
@@ -371,6 +377,43 @@ class AgentScreenTest {
         assertEquals(listOf("settings"), recorded())
         compose.runOnIdle { state = state.copy(chat = chat(log)) }
         compose.onNodeWithText(strings.commonSettings).assertDoesNotExist()
+    }
+
+    @Test fun piAuthenticationIsReadableBeforeExpandingAndOpensOnlyTheActiveAgentSettings() {
+        val raw = "需要登录。请使用 /login，之后自行重新提交消息。"
+        val log = AgentTimeline()
+        fun event(text: String) = log.apply(listOf(Json.parseToJsonElement(text).jsonObject))
+        event("""{"type":"turn.start","turn":1}""")
+        event("""{"type":"turn.end","turn":1,"reason":{"kind":"error","message":"$raw"}}""")
+        event("""{"type":"notice","level":"error","text":"$raw"}""")
+        val active = chat(log.snapshot()).copy(backendId = "acp:pi", key = "acp:pi/s1", channelName = "Lab")
+        state = AgentUiState(chat = active)
+        var current = true
+        var available by mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    ownsComposer = { current },
+                    onSend = { _, _ -> error("unexpected replay") },
+                    inventoryActions = if (available) AgentInventoryActions(settings = { events += "settings" }) else null))
+            }
+        }
+        compose.onNodeWithText(strings.agentAuthenticationFailure).assertIsDisplayed()
+        compose.onNodeWithText(raw).assertDoesNotExist()
+        compose.onNodeWithText(strings.chatErrTurn).assertDoesNotExist()
+        compose.onNodeWithText(strings.commonSettings).performClick()
+        compose.runOnIdle { current = false }
+        compose.onNodeWithText(strings.commonSettings).performClick()
+        assertEquals(listOf("settings"), recorded())
+        compose.runOnIdle {
+            current = true
+            state = AgentUiState(chat = active.copy(timeline = AgentTimelineSnapshot()), notice = AgentNotice.Failed(raw))
+        }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertTextContains(strings.commonSettings).performClick()
+        assertEquals(listOf("settings", "settings"), recorded())
+        compose.runOnIdle { available = false }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithText(strings.agentAuthenticationFailure).assertIsDisplayed()
     }
 
     @Test fun emptyAgentAttemptsDoNotSplitToolGroupsAndOnlyTheMatchedEndFoldsTheProcess() {
@@ -1147,6 +1190,25 @@ class AgentScreenTest {
         compose.onNodeWithText(diagnostic).assertExists()
     }
 
+    @Test fun plainStopKeepsTheComposerWritableAndAllowsHoldingButNotSending() {
+        val active = chat(AgentTimelineSnapshot(running = true)).copy(stopping = true)
+        show(AgentUiState(chat = active))
+        val key = compose.onNodeWithTag(ChatComposerTags.Primary)
+        key.assertIsNotEnabled()
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("for later")
+        key.assertIsNotEnabled()
+        compose.onNodeWithTag("agent-hold").performClick()
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-restore-0").performClick()
+        field.assertTextContains("for later")
+        key.assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(chat = active.copy(stopping = false, timeline = AgentTimelineSnapshot())) }
+        field.assertTextContains("for later")
+        key.assertIsEnabled()
+        assertTrue(recorded().isEmpty())
+    }
+
     @Test fun holdingAndRestoringAnAgentMessageDoesNotSubmitOrOverwriteAnotherDraft() {
         show(AgentUiState(chat = chat()))
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("hold this")
@@ -1587,6 +1649,37 @@ class AgentScreenTest {
         compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }
     }
 
+    @Test fun aClosedQueueRestoresLocalTextQuoteAndFileWithoutAWithdrawalOrSend() {
+        val drafts = AgentDrafts()
+        val ended = chat().copy(instanceId = "old", connection = AgentConnection.Ended)
+        lateinit var tray: ChatImageInput
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                if (state.chat == null) tray = rememberChatImageInput("staging") { error("attachment") }
+                else AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    onSend = { _, _ -> error("unexpected send") }, onDelivery = { _, _, _ -> error("retired queue") }),
+                    drafts = drafts)
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(tray.receiveMarkdown(IncomingShareFile("notes.md", "text/markdown", "abc".encodeToByteArray())))
+            val input = AgentInput("original", "quoted passage", checkNotNull(tray.completedDraft()))
+            val row = DeliveryRow(ended.storageKey, input, "id", "old")
+            row.phase = DeliveryPhase.Queued
+            assertTrue(drafts.outbox.add(row))
+            drafts.outbox.retire(ended)
+            state = AgentUiState(chat = ended)
+        }
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-check-0").assertDoesNotExist()
+        compose.onNodeWithTag("agent-withdraw-0").assertDoesNotExist()
+        compose.onNodeWithText(strings.commonDelete).assertIsEnabled()
+        compose.onNodeWithTag("agent-restore-0").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("original")
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.onNodeWithText("notes.md").assertExists()
+    }
+
     @Test fun failedWithdrawalIsExplainedOnThePendingItemAndClearsOnConfirmation() {
         val controller = host.controller
         host.replies["open"] = { """{"key":"acp:agy/s","backendId":"acp:agy","sessionId":"s","instanceId":"stream",
@@ -1602,6 +1695,7 @@ class AgentScreenTest {
         compose.runOnIdle {
             controller.startNew("acp:agy")
             controller.send("one queued input")
+            host.emit("""{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}""", "acp:agy/s")
         }
         compose.onNodeWithTag("agent-held").performClick()
         compose.onNodeWithTag("agent-withdraw-0").performClick()
@@ -1616,6 +1710,8 @@ class AgentScreenTest {
         }
         compose.onNodeWithTag("agent-withdraw-0").performClick()
         compose.onNodeWithTag("agent-withdraw-failed-0").assertDoesNotExist()
+        compose.onNodeWithTag("agent-restore-0").assertDoesNotExist()
+        compose.runOnIdle { host.emit("""{"type":"permission.settled","requestId":"r","outcome":"allowed-once"}""", "acp:agy/s") }
         compose.onNodeWithTag("agent-restore-0").performClick()
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("one queued input")
         compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }

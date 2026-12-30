@@ -57,6 +57,8 @@ internal class DeliveryRow(
 ) {
     var phase by mutableStateOf(if (id == null) DeliveryPhase.Saved else DeliveryPhase.Sending)
     var checking by mutableStateOf(false)
+    var retired by mutableStateOf(false)
+        private set
     var proof: AgentDelivery? = null
     var queued = false
     // Codex and Claude acknowledge insertion into their private queues before
@@ -72,7 +74,20 @@ internal class DeliveryRow(
             phase == DeliveryPhase.Refused && !checking && !claimed && linked &&
             (proof == null || proof == AgentDelivery.Refused) && rejection?.owns(chat) == true
 
-    fun matches(chat: AgentChat) = storage == chat.storageKey && instance == chat.instanceId
+    fun matches(chat: AgentChat) = !retired && storage == chat.storageKey && instance == chat.instanceId
+
+    fun canWithdraw(chat: AgentChat) = phase == DeliveryPhase.Queued && matches(chat) &&
+        instance != null && chat.capabilities.withdrawQueued
+
+    // A dead queue proves neither delivery nor withdrawal. Keep the original
+    // local input, and never let another process answer for this receipt.
+    fun retire() {
+        if (phase !in listOf(DeliveryPhase.Queued, DeliveryPhase.Unknown, DeliveryPhase.Sending)) return
+        retired = true
+        checking = false
+        proof = AgentDelivery.Unknown
+        phase = DeliveryPhase.Unknown
+    }
 }
 
 /** Keep the original text, quote and local bytes together. Never store uploaded paths as drafts. */
@@ -104,11 +119,11 @@ internal class AgentOutbox {
     }
     fun reattached(chat: AgentChat) {
         for (row in shown(chat)) {
-            if (row.phase == DeliveryPhase.Queued && !row.matches(chat)) {
-                row.phase = DeliveryPhase.Unknown
-                row.proof = null
-            }
+            if (row.phase == DeliveryPhase.Queued && !row.matches(chat)) row.retire()
         }
+    }
+    fun retire(chat: AgentChat) {
+        for (row in rows) if (row.matches(chat)) row.retire()
     }
     fun has(row: DeliveryRow) = row in rows
     fun forget(row: DeliveryRow) { rows.remove(row) }

@@ -56,8 +56,11 @@ internal fun AgentSavedInputs(
     var full by editor.holdFull
     val typed by remember(editor) { derivedStateOf { editor.field.text.isNotEmpty() } }
     val hasDraft = typed || editor.quote.value != null || images.attachments.isNotEmpty()
-    if (!hasDraft && rows.isEmpty()) return
-    val enabled = !images.busy && !chat.sending && !chat.stopping && !chat.configuring
+    // An approval can pause the queue for minutes. Keep its receipts reachable,
+    // but never replace a pending answer with a saved prompt.
+    val edit = chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()
+    if ((!hasDraft || !edit) && rows.isEmpty()) return
+    val enabled = !images.busy && !chat.sending && !chat.configuring
     fun current() = enabled && actions.ownsComposer(chat) && !images.busy && editor.key == chat.storageKey
     if (full) AlertDialog(onDismissRequest = { full = false },
         text = { Text(s.chatHoldFull) },
@@ -73,17 +76,17 @@ internal fun AgentSavedInputs(
         }
         ChatComposerAction("$label · ${rows.size}", 0xe018, Modifier.testTag("agent-held")) { open = true }
     }
-    if (hasDraft) ChatComposerAction(s.chatHoldDraft, null, Modifier.testTag("agent-hold"), enabled = enabled) {
+    if (hasDraft && edit) ChatComposerAction(s.chatHoldDraft, null, Modifier.testTag("agent-hold"), enabled = enabled) {
         if (!current()) return@ChatComposerAction
         drafts.holdAndReplace(chat, editor, images)
     }
     if (!open || rows.isEmpty()) return
-    val deleting = removing?.takeIf { it in rows && (it.phase != DeliveryPhase.Queued || !chat.capabilities.withdrawQueued) }
+    val deleting = removing?.takeIf { it in rows && !it.canWithdraw(chat) }
     if (deleting != null) {
         AlertDialog(onDismissRequest = { removing = null }, title = { Text(s.commonDelete) },
             text = { Text(s.chatHeldLocalOnly + "\n" + deleting.input.preview, maxLines = 8, overflow = TextOverflow.Ellipsis) },
             confirmButton = { TextButton({
-                if (current() && box.has(deleting) && !deleting.checking) {
+                    if (current() && box.has(deleting) && !deleting.checking && !deleting.canWithdraw(chat)) {
                     box.forget(deleting)
                     removing = null
                     full = false
@@ -99,8 +102,8 @@ internal fun AgentSavedInputs(
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 Text(s.chatHeldLocalOnly, style = MaterialTheme.typography.bodySmall)
-                if (unknown) Text(s.chatReceiptHint)
-                if (hasDraft && rows.any {
+                if (rows.any { it.phase == DeliveryPhase.Unknown && it.matches(chat) }) Text(s.chatReceiptHint)
+                if (edit && hasDraft && rows.any {
                         it.phase in listOf(DeliveryPhase.Saved, DeliveryPhase.Refused, DeliveryPhase.Withdrawn) &&
                             !it.matchesEditor(editor, images)
                     }) Text(s.chatRestoreDraftBusy, style = MaterialTheme.typography.bodySmall)
@@ -126,7 +129,7 @@ internal fun AgentSavedInputs(
                 }
                 if (row.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    val canWithdraw = queued && chat.capabilities.withdrawQueued
+                    val canWithdraw = row.canWithdraw(chat)
                     if (row.id != null && row.matches(chat) && (canWithdraw || row.phase == DeliveryPhase.Unknown)) {
                         TextButton(enabled = ready && chat.connection == AgentConnection.Connected && actions.onDelivery != null,
                             modifier = Modifier.testTag(if (queued) "agent-withdraw-$index" else "agent-check-$index"),
@@ -135,7 +138,7 @@ internal fun AgentSavedInputs(
                             }) { Text(if (queued) s.chatWithdraw else s.chatCheckDelivery) }
                     }
                     if (!canWithdraw) {
-                        if (actions.onRetrySend != null && row.ownsRetry(chat) && row.matchesEditor(editor, images)) {
+                        if (edit && actions.onRetrySend != null && row.ownsRetry(chat) && row.matchesEditor(editor, images)) {
                             TextButton(
                                 enabled = ready,
                                 modifier = Modifier.testTag("agent-retry-$index"),
@@ -149,7 +152,7 @@ internal fun AgentSavedInputs(
                             ) { Text(s.commonRetry) }
                         }
                         TextButton({ removing = row }, enabled = ready) { Text(s.commonDelete) }
-                        if (!queued && row.phase != DeliveryPhase.Confirmed && !row.matchesEditor(editor, images) &&
+                        if (edit && !queued && row.phase != DeliveryPhase.Confirmed && !row.matchesEditor(editor, images) &&
                             !(row.phase == DeliveryPhase.Unknown && hasDraft)
                         ) TextButton(enabled = ready && !hasDraft, modifier = Modifier.testTag("agent-restore-$index"), onClick = {
                             if (!current() || !box.has(row) || row.checking || editor.field.text.isNotEmpty() ||

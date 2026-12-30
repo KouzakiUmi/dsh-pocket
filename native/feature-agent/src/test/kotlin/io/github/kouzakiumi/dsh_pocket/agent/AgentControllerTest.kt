@@ -1354,6 +1354,77 @@ class AgentControllerTest {
         }
     }
 
+    @Test fun closingAQueueKeepsTheLocalInputAndALateWithdrawalCannotReachItsReplacement() {
+        val key = "acp:pi/s1"
+        fun pi(instance: String) = inWork(instance).replace("claude", "acp:pi")
+            .replace("\"capabilities\":{}", "\"capabilities\":{\"queues\":true,\"withdrawQueued\":true}")
+        replies["open"] = { pi("old") }
+        controller.startNew("acp:pi")
+        val input = AgentInput("keep", "quoted")
+        controller.outbox.capture = chat.draftKey to input
+        replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        controller.send("> quoted\n\nkeep")
+        val row = controller.outbox.shown(chat).single()
+        val id = requireNotNull(row.id)
+        val late = CompletableDeferred<String>()
+        replies["withdraw-input"] = { late.await() }
+        controller.deliveryAction(chat, id, true)
+        assertTrue(row.checking)
+        pushes.tryEmit(AgentPush.Closed(key, "ended"))
+        assertEquals(AgentConnection.Ended, chat.connection)
+        assertTrue(chat.timeline.queue.isEmpty())
+        assertTrue(row.retired && !row.checking && !row.canWithdraw(chat))
+        assertTrue(row.input === input)
+        controller.deliveryAction(chat, id, false)
+        replies["open"] = { pi("next") }
+        controller.startNew("acp:pi")
+        late.complete("""{"type":"input.delivery","clientMessageId":"$id","state":"withdrawn"}""")
+        assertEquals(DeliveryPhase.Unknown, row.phase)
+        assertTrue(controller.outbox.shown(chat).single() === row)
+        assertNull(controller.state.value.notice)
+        assertEquals(0, ops("submission"))
+        assertEquals(1, ops("withdraw-input"))
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun aTransientDisconnectKeepsAQueueUntilAReadConfirmsItsInstanceIsGone() {
+        replies["open"] = { inWork() }
+        controller.startNew("claude")
+        replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        controller.send("queued")
+        val row = controller.outbox.shown(chat).single()
+        replies["attach"] = { throw DshTransportException("offline") }
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(DeliveryPhase.Queued, row.phase)
+        replies["attach"] = { inWork() }
+        controller.reconnect()
+        assertTrue(row.matches(chat) && !row.retired)
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(DeliveryPhase.Unknown, row.phase)
+        assertTrue(row.retired && controller.outbox.has(row))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, ops("withdraw-input"))
+    }
+
+    @Test fun checkingAnUnknownReceiptDuringApprovalCannotReplayItOrAnswerTheRequest() {
+        replies["open"] = { inWork() }
+        controller.startNew("claude")
+        replies["submit"] = { throw DshTransportException("lost") }
+        controller.send("uncertain")
+        val row = controller.outbox.pending(chat).single()
+        pushes.tryEmit(events("""{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}"""))
+        replies["submission"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.deliveryAction(chat, requireNotNull(row.id), false)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertTrue(row.retired && !row.checking && controller.outbox.has(row))
+        assertEquals(2, ops("submission"))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, ops("permission"))
+        assertEquals(0, ops("resume-retired"))
+    }
+
     @Test fun lostWithdrawalIsReconciledWithOneReadAndNoSecondMutation() {
         replies["open"] = { attachment("acp:agy").replace("\"capabilities\":{}", """ "capabilities":{"queues":true,"withdrawQueued":true}""") }
         controller.startNew("acp:agy")
@@ -2620,6 +2691,44 @@ class AgentControllerTest {
         assertEquals(AgentNotice.Failed("current error"), controller.state.value.notice)
     }
 
+    @Test fun acknowledgedStopWaitsThroughLateOutputAndBlocksAnotherStopAndQueue() {
+        val key = "acp:pi/s1"
+        replies["open"] = { attachment("acp:pi").replace("\"capabilities\":{}", "\"capabilities\":{\"queues\":true}") }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        controller.startNew("acp:pi")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":8}"""))
+        controller.stop()
+        assertTrue(chat.stopping && !chat.sending)
+        pushes.tryEmit(events("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"still here"}}""", key = key))
+        assertTrue(chat.stopping)
+        controller.stop()
+        controller.send("wait")
+        assertEquals(1, ops("cancel"))
+        assertEquals(0, ops("submit"))
+        pushes.tryEmit(events("""{"type":"turn.end"}""", key = key))
+        assertFalse(chat.stopping || chat.timeline.running)
+        assertEquals(0, ops("submit"))
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test fun ordinaryStopTimeoutOffersAReadWithoutSendingAnotherCancel() {
+        val pi = AgentController(AgentOperations(channel), pushes, scope, "zh", reattachDelays = longArrayOf(0), stopWaitMs = 0)
+        val key = "acp:pi/s1"
+        replies["open"] = { attachment("acp:pi") }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        pi.startNew("acp:pi")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":9}"""))
+        pi.stop()
+        assertEquals(AgentNotice.StopUnconfirmed, pi.state.value.notice)
+        assertFalse(requireNotNull(pi.state.value.chat).stopping)
+        replies["attach"] = { attachment("acp:pi") }
+        pi.reconnect()
+        assertNull(pi.state.value.notice)
+        assertEquals(1, ops("attach"))
+        assertEquals(1, ops("cancel"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun stopNamesTheTurnThatWasSeen() {
         open()
         replies["cancel"] = { """{"outcome":"confirmed"}""" }
@@ -2635,6 +2744,20 @@ class AgentControllerTest {
         controller.stop()
         val next = sent.last { it.first == "cancel" }.second["target"] as JsonObject
         assertEquals("4", next["turnToken"].toString())
+    }
+
+    @Test fun anAuthenticationRefusalKeepsTheInputWithoutAOneTapReplay() {
+        open("acp:pi")
+        val failure = "Authentication is required. Use /login, then submit your message again."
+        replies["submit"] = { """{"accepted":false,"reason":"$failure"}""" }
+        controller.send("review")
+        val row = controller.outbox.shown(chat).single()
+        assertEquals(DeliveryPhase.Refused, row.phase)
+        assertEquals("review", row.input.text)
+        assertFalse(row.ownsRetry(chat))
+        controller.retryFailedSend(requireNotNull(row.id))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
     }
 
     @Test fun rejectedSendExposesRetryAndResendsOnlyOnExplicitCall() {

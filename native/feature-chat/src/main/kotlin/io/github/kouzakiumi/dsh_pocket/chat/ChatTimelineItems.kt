@@ -735,7 +735,7 @@ private fun NoticeMessage(
     val colors = DshThemeTokens.colors
     val summary = labels.visualStrings?.let { item.summary(it) } ?: item.text
     val details = item.failure?.let { (it.code + "\n" + it.message).trim() } ?: item.details
-        ?: item.text.takeIf { isError && it != summary }
+        ?: item.text.takeIf { isError && !item.needsAgentAuthentication && it != summary }
     var expanded by remember(item) { mutableStateOf(false) }
     val children = LocalChatChildren.current
     val child = item.senderSessionId

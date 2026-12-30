@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDisconnected
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.isAgentAuthenticationFailure
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
@@ -1135,7 +1136,7 @@ class AgentController(
             if (selectedTurn == null || selectedTurn !== chat.interruptOwner || !interrupt() || mutable.value.history != null) return
         } else if (selectedTurn != null && (selectedTurn !== chat.sendModeOwner || steer && !chat.steers)) return
         // A message must not overtake a switch of the model it should run on.
-        if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
+        if (chat.sending || chat.stopping || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
         val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
@@ -1200,7 +1201,8 @@ class AgentController(
                     val live = mutable.value.chat ?: return false
                     if (replacing != null && dispatched == null && (!outbox.has(replacing) || !replacing.ownsRetry(live) ||
                         mutable.value.history != null || mutable.value.changingSessions)) return false
-                    return currentSubmission() && grant == commandGrant && live.key == key && live.connection == AgentConnection.Connected &&
+                    return currentSubmission() && (interrupt != null || !live.stopping) && grant == commandGrant &&
+                        live.key == key && live.connection == AgentConnection.Connected &&
                         live.quotaScope == source.quotaScope && live.timeline.usage.accountRevision == source.timeline.usage.accountRevision &&
                         live.activity.attachment === source.activity.attachment && live.capabilities == source.capabilities &&
                         (selectedTurn == null || live.activity.inputTurn === selectedTurn)
@@ -1329,6 +1331,7 @@ class AgentController(
                 }
                 submittedTo = current
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
+                if (dispatched?.retired == true) return@launch
                 if (!receipt.accepted || receipt.dropped) {
                     val failure = AgentNotice.Failed(receipt.reason?.takeIf { it.isNotBlank() } ?: strings.stateSendFailed)
                     // Pi may still advertise a provider that was disabled after the process
@@ -1338,7 +1341,8 @@ class AgentController(
                         "Cannot verify the Pi channel model" -> AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
                         else -> null
                     } else null
-                    val guard = if (modelIssue == null && interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
+                    val guard = if (modelIssue == null && interrupt == null && !isAgentAuthenticationFailure(failure.message) &&
+                        (images.isEmpty() && files.isEmpty() || captured?.media != null))
                         AgentRejection(current, failure, selectedTurn, steer) else null
                     submissionRefused(dispatched, owner, currentSubmission(), failure, guard)
                     if (modelIssue != null && attached() && mutable.value.notice === failure) notice(modelIssue)
@@ -1363,9 +1367,10 @@ class AgentController(
             } catch (error: CancellationException) {
                 if (submittedTo != null && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
                 dispatched?.phase = DeliveryPhase.Unknown
-                if (dispatched != null && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
+                if (dispatched != null && !dispatched.retired && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
                 throw error
             } catch (error: DshRemoteException) {
+                if (dispatched?.retired == true) return@launch
                 if (submittedTo != null && error.code.substringAfterLast('/') == "submission-unknown") {
                     if (dispatched != null) lostReceipt(dispatched, owner)
                     else if (retry != null && currentSubmission()) {
@@ -1454,16 +1459,22 @@ class AgentController(
     private suspend fun checkDelivery(shown: AgentChat, row: DeliveryRow, owner: Int, withdraw: Boolean) {
         val id = row.id ?: return
         val key = shown.key ?: return
-        fun current() = generation == owner && outbox.has(row) && mutable.value.chat?.let { row.matches(it) } == true
+        val grant = commandGrant
+        fun current() = generation == owner && grant == commandGrant && outbox.has(row) && mutable.value.chat?.let {
+            it.connection == AgentConnection.Connected && it.key == key && it.activity.attachment === shown.activity.attachment &&
+                it.quotaScope == shown.quotaScope && it.timeline.usage.accountRevision == shown.timeline.usage.accountRevision &&
+                row.matches(it)
+        } == true
         if (!current() || row.checking) return
         if (withdraw) {
-            if (row.phase != DeliveryPhase.Queued || shown.instanceId == null || !shown.capabilities.withdrawQueued ||
+            if (!row.canWithdraw(shown) ||
                 (!row.queued && mutable.value.chat?.timeline?.queue?.none { it.id == id && !it.dropped } != false)) return
         } else if (row.phase != DeliveryPhase.Unknown) return
         row.checking = true
         try {
             if (withdraw) {
-                if (operations.withdrawQueued(key, shown.instanceId!!, id)) row.proof = AgentDelivery.Withdrawn
+                if (operations.withdrawQueued(key, shown.instanceId!!, id) && current() &&
+                    row.phase == DeliveryPhase.Queued && !row.claimed) row.proof = AgentDelivery.Withdrawn
             } else {
                 val proof = operations.submission(key, shown.instanceId, id)
                 if (current() && (row.proof == null || row.proof == AgentDelivery.Unknown)) {
@@ -1474,8 +1485,9 @@ class AgentController(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // A failed read is not a new send. A lost withdrawal is not permission to send again.
+            if (current() && expiredAttachment(owner, shown, grant, error)) return
         } finally {
             row.checking = false
         }
@@ -1488,7 +1500,8 @@ class AgentController(
                 operations.submission(key, shown.instanceId, id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (current() && expiredAttachment(owner, shown, grant, error)) return
                 null
             } finally {
                 row.checking = false
@@ -1570,26 +1583,30 @@ class AgentController(
         val warning = chat.timeline.stall
         fun ownsTurn(live: AgentChat) = owner == generation && live.key == key && live.instanceId == chat.instanceId &&
             live.activity.attachment === chat.activity.attachment && live.activity.inputTurn === chat.activity.inputTurn
-        fun current(): Boolean {
+        fun current(requireWarning: Boolean = false): Boolean {
             val live = mutable.value.chat ?: return false
             return ownsTurn(live) && grant == commandGrant && live.connection == AgentConnection.Connected && live.timeline.running &&
                 live.quotaScope == chat.quotaScope && live.timeline.usage.accountRevision == chat.timeline.usage.accountRevision &&
-                (warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
+                (!requireWarning || warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
         }
         clearStopNotice()
         updateChat(owner) { it.copy(stopping = true) }
         scope.launch {
             try {
-                if (!current()) return@launch
+                if (!current(requireWarning = true)) return@launch
                 // A list reply can arrive after progress, a new turn, or even a new process at the same key.
                 val resolved = target ?: lookupTurn(key)
-                if (!current()) return@launch
+                if (!current(requireWarning = true)) return@launch
                 if ((resolved == null && (warning != null || chat.instanceId != null)) ||
                     (resolved != null && chat.instanceId != null && resolved.instanceId != chat.instanceId)) {
                     notice(AgentNotice.SessionChanged)
                     return@launch
                 }
                 operations.cancel(key, resolved)
+                // The Host may acknowledge a cancellation while the Agent is still working.
+                // A fresh delta dismisses a stall warning, but cannot end this wait.
+                val ended = withTimeoutOrNull(stopWaitMs) { state.first { !current() } }
+                if (ended == null && current()) notice(AgentNotice.StopUnconfirmed)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -1968,6 +1985,7 @@ class AgentController(
             live.key != shown.key || live.instanceId != shown.instanceId || live.quotaScope != shown.quotaScope ||
             live.timeline.usage.accountRevision != shown.timeline.usage.accountRevision) return true
         retryOpen = retiredRetry(live, error)
+        outbox.retire(live)
         turn = null
         commandHints?.cancel()
         updateChat(owner) {
@@ -2506,14 +2524,18 @@ class AgentController(
                 val grant = commandGrant
                 val attachment = operations.attach(key)
                 if (owner != generation || !scope.isActive) return
-                if (id.isBlank() || key != chat.backendId + "/" + id ||
+                val mismatch = id.isBlank() || key != chat.backendId + "/" + id ||
                     attachment.session.key != key || attachment.session.backendId != chat.backendId ||
                     (attachment.session.sessionId.isNotEmpty() && attachment.session.sessionId != id) ||
-                    attachment.session.status == "disposed" ||
                     !sameDirectory(chat.cwd, attachment.session.cwd) ||
-                    (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope) ||
-                    (chat.instanceId != null && chat.instanceId != attachment.session.instanceId)
-                ) {
+                    (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope)
+                val disposed = attachment.session.status == "disposed"
+                val replaced = chat.instanceId != null && chat.instanceId != attachment.session.instanceId
+                if (mismatch || disposed || replaced) {
+                    if (!mismatch && (disposed || !attachment.session.instanceId.isNullOrBlank())) {
+                        outbox.retire(chat)
+                        updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                    }
                     detach(key)
                     notice(AgentNotice.SessionChanged)
                     break
@@ -2526,8 +2548,11 @@ class AgentController(
                 // The Host answered: asking again will not change it.
                 if (owner != generation || !scope.isActive) return
                 retryOpen = retiredRetry(chat, error)
-                if (chat.liveOnly && error.code == "agent-backends/not-live") notice(AgentNotice.SessionChanged)
-                if (retryOpen != null) updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                if (error.code == "agent-backends/not-live") {
+                    outbox.retire(chat)
+                    if (chat.liveOnly) notice(AgentNotice.SessionChanged)
+                    updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                }
                 break
             } catch (_: Exception) {
                 // Still unreachable.
@@ -2725,6 +2750,7 @@ class AgentController(
     }
 
     private fun endCurrent(owner: Int) {
+        mutable.value.chat?.let(outbox::retire)
         clearStopNotice()
         commandHints?.cancel()
         turn = null
@@ -2737,8 +2763,7 @@ class AgentController(
                 stopping = false,
                 connection = if (provisional) AgentConnection.Disconnected else AgentConnection.Ended,
                 answering = emptySet(),
-                timeline = if (provisional) it.timeline.readOnly() else
-                    it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
+                timeline = it.timeline.readOnly(),
             )
         }
         if (provisional) notice(AgentNotice.SessionChanged)
