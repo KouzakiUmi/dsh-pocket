@@ -388,6 +388,7 @@ private fun NoticeBar(
         is AgentNotice.ChannelRestarted -> strings.channelRestarted(notice.name)
         AgentNotice.ChannelRestartFailed -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
+        AgentNotice.ModelUnavailable -> strings.chatErrModelUnsupported
         AgentNotice.ConfigReadFailed -> strings.featuresLoadFailed
         is AgentNotice.ConfigUnconfirmed -> when {
             notice.setting == AgentSetting.MODE -> strings.agentControlMode + " · " + strings.hostCardUnconfirmed
@@ -1112,6 +1113,9 @@ private fun BoxWithConstraintsScope.ChatPage(
                     }
                     pending.firstOrNull { it.id == chat.lastSubmissionId } ?: pending.firstOrNull()
                 } else null
+                val reviewSettings = notice is AgentNotice.ConfigUnconfirmed || notice == AgentNotice.ModelUnavailable ||
+                    notice == AgentNotice.ModelRefused
+                val reviewMode = (notice as? AgentNotice.ConfigUnconfirmed)?.setting == AgentSetting.MODE
                 if (!controls) NoticeBar(
                     notice, strings, actions.onDismissNotice,
                     onRetry = when {
@@ -1127,6 +1131,13 @@ private fun BoxWithConstraintsScope.ChatPage(
                         })
                         notice == AgentNotice.StopUnconfirmed && chat.connection == AgentConnection.Connected &&
                             !chat.sending && !chat.stopping && !chat.configuring -> actions.onReconnect
+                        reviewSettings && chat.connection == AgentConnection.Connected &&
+                            !chat.sending && !chat.stopping && !chat.configuring -> ({
+                            if (current()) {
+                                openControls(reviewMode)
+                                if (!reviewMode && !chat.needsModelOptions) actions.controls.onRefresh()
+                            }
+                        })
                         (disconnected || chat.connection == AgentConnection.Ended) &&
                             (notice is AgentNotice.Failed || notice == AgentNotice.ChannelRestartFailed) -> actions.onReconnect
                         notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
@@ -1136,6 +1147,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                         notice == AgentNotice.SubmitUnsure && unknownRow != null -> strings.chatCheckDelivery
                         notice == AgentNotice.StopUnconfirmed -> strings.androidShellRefresh
                         disconnected && chat.key != null -> strings.remoteReconnect
+                        reviewSettings -> if (reviewMode) strings.agentControlMode else strings.agentControlModel
                         else -> strings.commonRetry
                     },
                 )

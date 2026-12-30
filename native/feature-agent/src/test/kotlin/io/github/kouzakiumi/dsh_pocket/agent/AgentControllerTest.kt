@@ -2169,6 +2169,82 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun firstPiSendWaitsForTheLateCatalogAndConfirmationOfTheSavedModel() {
+        val id = "acp:pi"
+        val options = """{"models":{"current":"base","options":[{"id":"base"},{"id":"saved"}]}}"""
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"saved"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val inventory = CompletableDeferred<String>()
+        val confirmation = CompletableDeferred<String>()
+        replies["capabilities"] = { inventory.await() }
+        replies["model"] = { """{"kind":"switched"}""" }
+        open(id)
+        val draft = chat.draftKey
+        assertTrue(chat.configuring)
+        controller.send("keep")
+        assertEquals(0, ops("submit"))
+        replies["capabilities"] = { confirmation.await() }
+        inventory.complete(options)
+        assertEquals("saved", sent.single { it.first == "model" }.second.text("model"))
+        assertTrue(chat.configuring)
+        controller.send("keep")
+        confirmation.complete(options.replaceFirst("base", "saved"))
+        assertFalse(chat.configuring)
+        assertEquals(draft, chat.draftKey)
+        assertEquals("saved", chat.capabilities.model)
+        assertEquals(2, ops("capabilities"))
+        assertEquals(0, ops("submit"))
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.send("keep")
+        assertEquals(1, ops("submit"))
+        assertEquals(1, chat.acceptedCount)
+    }
+
+    @Test fun aFirstModelConfirmationCannotReplaceALiveChoiceOrConfigureAnotherTurn() {
+        val id = "acp:pi"
+        val caps = """{"models":{"current":"base","options":[{"id":"base"},{"id":"saved"}]},
+            "effort":{"current":"low","levels":[{"id":"high"}]}}"""
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { """{"model":"saved","effort":"high"}""" },
+            { _, _ -> true }, Dispatchers.Unconfined)
+        val inventory = CompletableDeferred<String>()
+        replies["capabilities"] = { inventory.await() }
+        open(id)
+        pushes.tryEmit(events("""{"type":"model.changed","model":"live"}""", key = "$id/s1"))
+        inventory.complete(caps)
+        assertEquals("live", chat.capabilities.model)
+        assertFalse(chat.configuring)
+        assertEquals(0, ops("model"))
+        replies["open"] = { attachment(id).replace("\"capabilities\":{}", "\"capabilities\":$caps") }
+        replies["model"] = { """{"kind":"switched"}""" }
+        for (event in listOf("""{"type":"model.changed","model":"live"}""", """{"type":"turn.start"}""",
+            """{"type":"account.changed"}""")) {
+            val reply = CompletableDeferred<String>()
+            replies["capabilities"] = { reply.await() }
+            controller.startNew(id)
+            assertTrue(chat.configuring)
+            pushes.tryEmit(events(event, key = "$id/s1"))
+            reply.complete(caps.replaceFirst("base", "saved"))
+            assertFalse(chat.configuring)
+            assertEquals(if ("model.changed" in event) "live" else "base", chat.capabilities.model)
+            assertEquals(0, ops("effort"))
+        }
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun noDefaultNeverChoosesForTheUserAndDisabledPiModelsDoNotOfferBlindRetry() {
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { null }, { _, _ -> true }, Dispatchers.Unconfined)
+        open("acp:pi")
+        assertFalse(chat.configuring)
+        assertEquals(0, ops("capabilities"))
+        replies["submit"] = { """{"accepted":false,"dropped":true,"reason":"Select an enabled Pi channel model before sending"}""" }
+        controller.send("keep")
+        assertEquals(AgentNotice.ModelUnavailable, controller.state.value.notice)
+        controller.retryFailedSend(requireNotNull(chat.lastSubmissionId))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, ops("model"))
+        assertEquals(0, chat.acceptedCount)
+    }
+
     @Test fun aWithdrawnRefusedOrOverruledPairNeverAppliesItsEffortToTheWrongModel() {
         val id = "acp:devin"
         val caps = """{"models":{"current":"base","options":[{"id":"base"},{"id":"pair"}]},

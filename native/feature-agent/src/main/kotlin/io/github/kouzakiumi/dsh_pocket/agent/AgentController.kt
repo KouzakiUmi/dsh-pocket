@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
@@ -101,6 +102,7 @@ sealed interface AgentNotice {
 
     /** The agent turned the model down. */
     data object ModelRefused : AgentNotice
+    data object ModelUnavailable : AgentNotice
 
     /** A switch may or may not have taken; the shown value needs a refresh before trusting it. */
     data object ConfigReadFailed : AgentNotice
@@ -1328,9 +1330,17 @@ class AgentController(
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
                 if (!receipt.accepted || receipt.dropped) {
                     val failure = AgentNotice.Failed(receipt.reason?.takeIf { it.isNotBlank() } ?: strings.stateSendFailed)
-                    val guard = if (interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
+                    // Pi may still advertise a provider that was disabled after the process
+                    // started. Repeating the identical request cannot fix a model refusal.
+                    val modelIssue = if (current.backendId == "acp:pi" && receipt.dropped) when (receipt.reason) {
+                        "Select an enabled Pi channel model before sending" -> AgentNotice.ModelUnavailable
+                        "Cannot verify the Pi channel model" -> AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
+                        else -> null
+                    } else null
+                    val guard = if (modelIssue == null && interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
                         AgentRejection(current, failure, selectedTurn, steer) else null
                     submissionRefused(dispatched, owner, currentSubmission(), failure, guard)
+                    if (modelIssue != null && attached() && mutable.value.notice === failure) notice(modelIssue)
                     return@launch
                 }
                 dispatched?.let { row ->
@@ -1852,19 +1862,7 @@ class AgentController(
                 if (!stillCurrent() || live.activity.attachment !== chat.activity.attachment || !beforeRequest(live)) return@launch
                 val (change, problem) = request(key, chat)
                 if (!stillCurrent() || mutable.value.chat?.activity?.attachment !== chat.activity.attachment) return@launch
-                updateChat(owner) {
-                    val previous = it.capabilities
-                    val next = pushedConfig(change(previous))
-                    it.copy(capabilities = if (grant == commandGrant && next.commandsDeclared) next else
-                        next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared,
-                            commandsPending = previous.commandsPending ||
-                                (grant == commandGrant && !previous.commandsDeclared && next.commandsPending)))
-                }
-                if (grant == commandGrant) {
-                    val latest = mutable.value.chat?.capabilities
-                    syncCommands(owner, publish = latest?.commands != chat.capabilities.commands ||
-                        latest?.commandsDeclared != chat.capabilities.commandsDeclared)
-                }
+                applyConfiguration(owner, grant, chat.capabilities, change)
                 // A concurrent watch event supersedes the immediate readback in both the
                 // displayed value and the verdict. A refusal still belongs to this action.
                 val final = mutable.value.chat ?: return@launch
@@ -1891,12 +1889,35 @@ class AgentController(
                     }
                 }
             } finally {
-                if (token === configRequest) {
-                    configRequest = null
-                    updateChat(owner) { it.copy(configuring = false) }
-                }
+                finishConfiguration(owner, token)
             }
         }
+    }
+
+    /** Both explicit switches and startup defaults must preserve newer watch events. */
+    private fun applyConfiguration(
+        owner: Int, grant: Long, before: AgentSessionCapabilities,
+        change: (AgentSessionCapabilities) -> AgentSessionCapabilities,
+    ) {
+        updateChat(owner) {
+            val previous = it.capabilities
+            val next = pushedConfig(change(previous))
+            it.copy(capabilities = if (grant == commandGrant && next.commandsDeclared) next else
+                next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared,
+                    commandsPending = previous.commandsPending ||
+                        (grant == commandGrant && !previous.commandsDeclared && next.commandsPending)))
+        }
+        if (grant == commandGrant) {
+            val latest = mutable.value.chat?.capabilities
+            syncCommands(owner, publish = latest?.commands != before.commands ||
+                latest?.commandsDeclared != before.commandsDeclared)
+        }
+    }
+
+    private fun finishConfiguration(owner: Int, token: Any) {
+        if (token !== configRequest) return
+        configRequest = null
+        updateChat(owner) { it.copy(configuring = false) }
     }
 
     private fun answer(
@@ -2056,14 +2077,24 @@ class AgentController(
                         refused()
                     }
                     else -> {
-                        adopt(owner, attachment, grant)
                         val created = attachment.session
-                        if (savedDefaults != null && defaults === modeDefaults && owner == generation && grant == commandGrant &&
+                        val restore = if (savedDefaults != null && defaults === modeDefaults && owner == generation && grant == commandGrant &&
                             created.backendId == chat.backendId && created.sessionId.isNotBlank() &&
                             created.key == created.backendId + "/" + created.sessionId && created.status != "disposed" &&
                             entry?.current?.invoke() != false) {
                             val route = created.modelRoute(mutable.value.backends.singleOrNull { it.id == created.backendId })
-                            applyNewChatDefaults(savedDefaults.picks(route), created, entry)
+                            savedDefaults.picks(route).takeIf { it.mode != null || it.model != null || it.effort != null }
+                        } else null
+                        // Publish the editor immediately. A first send must not overtake the
+                        // user's saved choices while the backend is confirming them.
+                        adopt(owner, attachment, grant, restore)
+                        if (restore != null) {
+                            try {
+                                if (grant == commandGrant && defaults === modeDefaults && owner == generation)
+                                    applyNewChatDefaults(restore, created, entry)
+                            } finally {
+                                finishConfiguration(owner, restore)
+                            }
                         }
                         if (entry?.created != null && owner == generation && entry.current() &&
                             created.backendId == entry.backend && created.sessionId.isNotBlank() &&
@@ -2159,20 +2190,33 @@ class AgentController(
 
     /** Some older Hosts ignore mode at open; apply saved mode, model and effort once before the first send. */
     private suspend fun applyNewChatDefaults(
-        saved: io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults,
+        saved: AgentChatDefaults,
         created: AgentLiveSession,
         entry: AgentEntryTarget?,
     ) {
         val owner = generation
         val defaults = modeDefaults
-        val attachment = mutable.value.chat?.activity?.attachment ?: return
-        val account = mutable.value.chat?.timeline?.usage?.accountRevision
+        val initial = mutable.value.chat ?: return
+        val grant = commandGrant
         fun stillOwns(): Boolean {
             val shown = mutable.value.chat ?: return false
-            return owner == generation && defaults === modeDefaults && entry?.current?.invoke() != false &&
+            return configRequest === saved && grant == commandGrant && owner == generation &&
+                defaults === modeDefaults && entry?.current?.invoke() != false &&
                 shown.key == created.key && shown.instanceId == created.instanceId &&
-                shown.activity.attachment === attachment && shown.connection == AgentConnection.Connected &&
-                shown.quotaScope == created.quotaScope && shown.timeline.usage.accountRevision == account
+                shown.activity.attachment === initial.activity.attachment && shown.connection == AgentConnection.Connected &&
+                shown.activity.inputTurn === initial.activity.inputTurn && !shown.timeline.running &&
+                shown.quotaScope == created.quotaScope && shown.timeline.usage.accountRevision == initial.timeline.usage.accountRevision
+        }
+        suspend fun readCurrent(): AgentSessionCapabilities? {
+            val fresh = readWhenReady(::stillOwns) { operations.capabilities(created.key) }
+            if (!stillOwns()) return null
+            applyConfiguration(owner, grant, initial.capabilities) { fresh }
+            return mutable.value.chat?.capabilities?.takeIf { stillOwns() }
+        }
+        fun failed(error: Exception, setting: AgentSetting) {
+            if (stillOwns() && !expiredAttachment(owner, initial, grant, error)) {
+                notice(AgentNotice.ConfigUnconfirmed(created.backendId, setting))
+            }
         }
         val mode = saved.mode
         if (mode != null && stillOwns()) {
@@ -2184,24 +2228,39 @@ class AgentController(
                     try {
                         val (change, problem) = changeMode(created.key, created.backendId, mode)
                         if (stillOwns()) {
-                            updateChat(owner) { it.copy(capabilities = change(it.capabilities)) }
+                            applyConfiguration(owner, grant, initial.capabilities, change)
                             if (problem != null) notice(problem)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (_: Exception) {
-                        if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODE))
+                    } catch (error: Exception) {
+                        failed(error, AgentSetting.MODE)
                     }
                 }
             }
         }
         val model = saved.model
         if (model != null && stillOwns()) {
-            val shown = mutable.value.chat!!
-            if (shown.capabilities.model != model) {
+            val verify = created.backendId == "codex" || created.backendId.startsWith("acp:")
+            var caps = mutable.value.chat!!.capabilities
+            // Some ACP hosts publish their catalog just after the first attachment.
+            // Re-read once, only when the explicitly saved pick is missing.
+            if (verify && caps.model != model && caps.models.none { it.id == model }) {
+                caps = try {
+                    readCurrent() ?: return
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failed(error, AgentSetting.MODEL)
+                    return
+                }
+            }
+            if (caps.model != model) {
                 // A saved ACP model is a preference. The new session's account
                 // may have a different catalog, or decline a previously valid pair.
-                if (shown.capabilities.models.none { it.id == model }) {
+                // A concurrent model.changed wins even if the delayed catalog
+                // would now authorize the original choice.
+                if (caps.models.none { it.id == model } || pushedConfig(caps.copy(model = model)).model != model) {
                     notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
                     return
                 }
@@ -2211,21 +2270,19 @@ class AgentController(
                         return
                     }
                     if (!stillOwns()) return
-                    if (created.backendId == "codex" || created.backendId.startsWith("acp:")) {
-                        val fresh = readWhenReady(::stillOwns) { operations.capabilities(created.key) }
-                        if (!stillOwns()) return
-                        updateChat(owner) { it.copy(capabilities = fresh) }
+                    if (verify) {
+                        val fresh = readCurrent() ?: return
                         if (fresh.model != model) {
                             notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
                             return
                         }
                     } else {
-                        updateChat(owner) { it.copy(capabilities = it.capabilities.copy(model = model)) }
+                        applyConfiguration(owner, grant, caps) { it.copy(model = model) }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
+                } catch (error: Exception) {
+                    failed(error, AgentSetting.MODEL)
                     return
                 }
             }
@@ -2236,6 +2293,7 @@ class AgentController(
         val effort = saved.effort
         if (effort != null && stillOwns()) {
             val shown = mutable.value.chat!!
+            if (model != null && shown.capabilities.model != model) return
             if (shown.capabilities.effort != effort) {
                 if (shown.capabilities.efforts.none { it.id == effort }) {
                     notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
@@ -2245,20 +2303,18 @@ class AgentController(
                     operations.setEffort(created.key, effort)
                     if (stillOwns()) {
                         if (created.backendId.startsWith("acp:")) {
-                            val fresh = readWhenReady(::stillOwns) { operations.capabilities(created.key) }
-                            if (!stillOwns()) return
-                            updateChat(owner) { it.copy(capabilities = fresh) }
+                            val fresh = readCurrent() ?: return
                             if (fresh.effort != effort || (model != null && fresh.model != model)) {
                                 notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
                             }
                         } else {
-                            updateChat(owner) { it.copy(capabilities = it.capabilities.copy(effort = effort)) }
+                            applyConfiguration(owner, grant, shown.capabilities) { it.copy(effort = effort) }
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    if (stillOwns()) notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.EFFORT))
+                } catch (error: Exception) {
+                    failed(error, AgentSetting.EFFORT)
                 }
             }
         }
@@ -2290,12 +2346,13 @@ class AgentController(
         }
     }
 
-    private fun adopt(owner: Int, attachment: AgentAttachment, grant: Long) {
+    private fun adopt(owner: Int, attachment: AgentAttachment, grant: Long, restore: AgentChatDefaults? = null) {
         val session = attachment.session
         conversationCatalog = conversationCatalog?.takeIf { it.accepts(session) }
         val retired = grant != commandGrant
         // The attachment states the configuration; an older request no longer applies.
-        configRequest = null
+        configRequest = restore
+        pushedConfig = unchanged
         val early = buffered.orEmpty()
         buffered = null
         timeline.reset()
@@ -2320,7 +2377,7 @@ class AgentController(
                 modeDefault = null,
                 answering = emptySet(),
                 stopping = false,
-                configuring = false,
+                configuring = restore != null,
                 timeline = snapshot,
             )
         }
