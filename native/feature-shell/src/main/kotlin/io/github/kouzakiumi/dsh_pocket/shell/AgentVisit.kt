@@ -9,7 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.detectionTimedOut
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 
 /** Only a result from a live selector enters here. Drawer hints never prompt for login. */
-internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false, val browse: Boolean = false) {
+internal data class SelectedBackend(val row: AgentBackendInfo?, val details: Boolean = false) {
     val chooseAfterLogin get() = row != null && !details && row.installed && !row.unchecked &&
         !row.detectionTimedOut && row.signInMissing
     val needsPage get() = row != null && (details || row.unchecked || row.detectionTimedOut ||
@@ -27,6 +27,9 @@ internal class AgentVisit : ViewModel() {
     var choose = false
         private set
 
+    var browseOnly = false
+        private set
+
     private var loginChoice = false
 
     fun takeLoginChoice(carrier: DshCarrier, id: String): Boolean {
@@ -36,7 +39,8 @@ internal class AgentVisit : ViewModel() {
     }
 
     fun select(carrier: DshCarrier, id: String, session: AgentLiveSession? = null, choose: Boolean = false,
-               fromLogin: Boolean = false) {
+               fromLogin: Boolean = false, browseOnly: Boolean = false) {
+        this.browseOnly = browseOnly && session == null && !choose && !fromLogin
         loginChoice = fromLogin && session == null && !choose
         host = carrier
         this.choose = choose && session == null

@@ -557,6 +557,24 @@ class ChatHomeShellTest {
         assertEquals(emptyList<String>(), recorded())
     }
 
+    @Test fun liveApprovalBeforeTheFirstTimelineFrameKeepsTheCurrentRowAndRefreshesOnlyOnce() {
+        var reads = 0
+        val current = AgentSessionSummary("s", "Current", "/work")
+        val waiting = AgentLiveSession("claude/s", "claude", "s", "/work", "requires-action")
+        var agent by mutableStateOf(agentSource {
+            if (++reads == 1) throw DshRemoteException("agent-backends/busy", "waiting")
+            listOf(AgentSessionSummary("after", "After", "/work"))
+        }.copy(current = current, live = listOf(waiting)))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        tag("home-agent-session-s").assertIsSelected()
+        tag("home-agent-retry").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, reads); agent = agent.copy(live = emptyList()) }
+        compose.waitUntil(5_000) { reads == 2 }
+        tag("home-agent-session-after").assertIsDisplayed()
+        assertTrue(recorded().isEmpty())
+    }
+
     @Test fun agentHistoryCanRetryWithoutFallingBackToDsh() {
         var reads = 0
         val agent = agentSource {

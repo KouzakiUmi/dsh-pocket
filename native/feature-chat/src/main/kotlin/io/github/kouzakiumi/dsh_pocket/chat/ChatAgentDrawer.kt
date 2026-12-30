@@ -191,6 +191,12 @@ internal fun agentDrawerRows(
 // A fresh, equal reply still retires all actions from the previous page.
 internal class AgentDrawerPage(val history: List<AgentSessionSummary>)
 
+// The live roster can see the active session before its first timeline frame or
+// while it is waiting for approval. It may be the same session as the open chat.
+private fun ChatAgentDrawerSource.hasActiveTurn(allFolders: Boolean) =
+    running || pending != null || live.any { it.backendId == backendId &&
+        (it.status == "running" || it.status == "requires-action") && (allFolders || it.cwd.inFolder(workspace)) }
+
 internal class AgentDrawerCache {
     val scroll = LazyListState()
     var page by mutableStateOf<AgentDrawerPage?>(null)
@@ -255,7 +261,7 @@ internal class AgentDrawerCache {
                 code == "agent-backends/unsupported" -> source.strings.agentBackendHistoryUnsupported
                 // Some ACP peers serialize session/list with the active prompt. Keep
                 // the current row/snapshot and let turn completion trigger one refresh.
-                (running || source.running) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
+                (running || source.hasActiveTurn(fetchAll)) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
                     "agent-backends/failed") -> null
                 else -> source.strings.agentBackendHistoryFailed
             }
@@ -331,9 +337,7 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
         source.changingSessions) {
         if (visible && !source.changingSessions) cache.read(source)
     }
-    val activeTurn = source.running || source.live.any { it.backendId == source.backendId &&
-        it.sessionId != source.current?.id && (it.status == "running" || it.status == "requires-action") &&
-        (allFolders || it.cwd.inFolder(source.workspace)) }
+    val activeTurn = source.hasActiveTurn(allFolders)
     LaunchedEffect(activeTurn) {
         val ended = cache.running && !activeTurn
         cache.running = activeTurn

@@ -1614,6 +1614,24 @@ class NativeChatDeviceTest {
         return enabledNode(tag).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun choosingAnInstalledAgentFromTheDraftOpensItsListWithoutCreatingOrAttaching() {
+        val host = AgentPickerHost("browseFixture")
+        withAgentPickerPrefs(host) { prefs, engine ->
+            withChatHost(0, agents = host) { port ->
+                signIn(port)
+                node("directory-ready").assertExists()
+                enabledNode("new-chat-engine").performScrollTo().performClick()
+                enabledNode("switcher-agent-codex").performScrollTo().performClick()
+                node("agent-list").assertExists()
+                node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
+                node("home-engine-codex").assertIsSelected()
+                node("home-agent-session-fixture-saved").assertExists()
+                compose.waitUntil(10_000) { prefs.getString(engine, null) == "codex" }
+                assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+            }
+        }
+    }
+
     @Test fun liveEnginePickRequiresCurrentLoginConsentAndReturnsToTheUnsentDshDraft() {
         val host = AgentPickerHost()
         val draft = "keep in DSH only"

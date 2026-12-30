@@ -414,7 +414,7 @@ class AgentController(
                 if (shown.catalogScope == null && directory != null) {
                     directory.reject(shown.backendId, directory[shown.backendId])
                 }
-                val after = directory.readRoster({ active() && directory === sessionSnapshots }) {
+                val after = directory.readRoster({ active() && directory === sessionSnapshots }, liveOnly = true) {
                     operations.list(lang, only = emptyList())
                 }
                 check(after.live.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
@@ -461,7 +461,8 @@ class AgentController(
                     else -> null
                 }
                 var requested: AgentBackendInfo? = null
-                val snapshot = catalog.readRoster({ read == listRead && catalog === sessionSnapshots }) {
+                val snapshot = catalog.readRoster({ read == listRead && catalog === sessionSnapshots },
+                    liveOnly = selectiveOnly?.isEmpty() == true) {
                     val reply = if (initialSessionKey != null || target?.room != null) {
                         operations.list(lang, refresh = refresh, only = selectiveOnly)
                     } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
@@ -581,7 +582,7 @@ class AgentController(
         val catalog = sessionSnapshots ?: return
         scope.launch {
             try {
-                catalog.readRoster({ catalog === sessionSnapshots }) { operations.list(lang, only = emptyList()) }
+                catalog.readRoster({ catalog === sessionSnapshots }, liveOnly = true) { operations.list(lang, only = emptyList()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -604,7 +605,7 @@ class AgentController(
         val store = catalog?.get(request.backendId)
         val query = request.copy(catalog = store)
         val expected = catalogScope(query.backendId)
-        fun current() = read == historyRead && store?.active != false &&
+        fun current() = read == historyRead && catalog === sessionSnapshots && store?.active != false &&
             (catalog == null || catalog[query.backendId] === store)
         if (catalog != null && store == null) {
             mutable.update { it.copy(history = query.copy(loading = false, sessions = emptyList(), failed = true)) }
@@ -699,10 +700,14 @@ class AgentController(
                 val kept = mutable.value.history?.takeIf {
                     !unsupported && it.backendId == query.backendId && it.workspace == query.workspace && it.allFolders == query.allFolders
                 }?.sessions.orEmpty()
-                val working = (store?.live ?: mutable.value.live).any { item ->
-                    item.backendId == query.backendId && (item.status == "running" || item.status == "requires-action") &&
-                        (cwd == null || sameDirectory(cwd, item.cwd))
-                }
+                val active = mutable.value.chat
+                val working = (active != null && active.backendId == query.backendId && conversationCatalog === store &&
+                    (cwd == null || sameDirectory(cwd, active.cwd)) && (active.timeline.running ||
+                    active.timeline.permissions.isNotEmpty() || active.timeline.questions.isNotEmpty())) ||
+                    (store?.live ?: mutable.value.live).any { item ->
+                        item.backendId == query.backendId && (item.status == "running" || item.status == "requires-action") &&
+                            (cwd == null || sameDirectory(cwd, item.cwd))
+                    }
                 val serialized = working && (error as? DshRemoteException)?.code in setOf(
                     "agent-backends/busy", "agent-backends/failed", "agent-backends/catalog-unavailable",
                 )
@@ -2047,7 +2052,9 @@ class AgentController(
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
-        val originalHistory = mutable.value.history?.takeIf { it.backendId == chat.backendId && !it.loading }
+        val originalHistory = mutable.value.history?.takeIf { history ->
+            history.backendId == chat.backendId && (!history.loading || history.sessions.any { it.id == chat.sessionId })
+        }?.let { if (it.loading) it.copy(loading = false) else it }
         if (mutable.value.history != null) historyRead++
         commandHints?.cancel()
         val owner = ++generation
@@ -2150,8 +2157,11 @@ class AgentController(
                 val reason = (error as? DshRemoteException)?.code
                 if (retiredInstance == null && expected == null && !copied &&
                     reason in setOf("agent-backends/catalog-stale", "agent-backends/session-changed", "agent-backends/session-account-in-use")) {
-                    val history = originalHistory?.takeIf {
-                        reason != "agent-backends/catalog-stale" && it.catalog === sessionSnapshots?.get(chat.backendId)
+                    val history = originalHistory?.let {
+                        if (reason != "agent-backends/catalog-stale" && it.catalog === sessionSnapshots?.get(chat.backendId) &&
+                            it.catalog?.active != false) it
+                        // Keep the chosen folder and a read-only retry, never the previous account's rows.
+                        else it.copy(sessions = emptyList(), catalog = null, loading = false, failed = true)
                     }
                     val note = if (reason == "agent-backends/session-account-in-use") AgentNotice.PreviousAccountRunning
                         else AgentNotice.SessionChanged

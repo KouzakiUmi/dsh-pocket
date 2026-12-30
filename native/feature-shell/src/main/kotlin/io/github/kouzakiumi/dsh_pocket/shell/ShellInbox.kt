@@ -217,6 +217,11 @@ internal class ShellInbox {
         }
     }
 
+    /** A manual engine choice supersedes only the shortcut already waiting for the DSH directory. */
+    fun choseAgent() {
+        current?.takeIf { it.routed && it.entry is ShellEntry.Recent }?.let(::finish)
+    }
+
     fun finish(delivery: ShellDelivery): Boolean {
         if (current !== delivery) return false
         queue.removeAt(0)
