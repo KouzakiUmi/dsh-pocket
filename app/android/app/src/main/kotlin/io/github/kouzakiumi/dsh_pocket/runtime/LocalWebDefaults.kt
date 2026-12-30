@@ -4,15 +4,35 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
-/** Personal edition: remove the Web's incoming QR/pairing service, not the phone's outgoing connections.
- * A launch overlay does not edit anyone's installed profile or require replacing the engine image.
- * This is an application-owned command-line overlay, not an edit to an installed profile. */
+/** App-owned launch policy, reapplied without editing installed profiles. */
 internal object LocalWebDefaults {
     const val PATH = "/etc/dsh-app/local-web-defaults.patch.yml"
+    // Explicitly unmount old opt-ins and their Web controls. Keep manual log downloads available.
+    const val REPORTING = """- id: session-log-deepseek
+  name: '@deepseek-ai/dsh-session-log-deepseek'
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  name: '@deepseek-ai/dsh-plugin-package-inventory-deepseek'
+  disabled: true
+- id: ui-settings-session-log
+  name: '@deepseek-ai/dsh-client-ui-settings-session-log'
+  disabled: true
+- id: session-telemetry-otel
+  name: '@deepseek-ai/dsh-session-telemetry-otel'
+  disabled: true
+- id: desktop-product-telemetry
+  name: '@deepseek-ai/dsh-host-product-telemetry-otel'
+  disabled: true
+- id: product-analytics
+  name: '@deepseek-ai/dsh-client-product-analytics'
+  disabled: true
+"""
+    // The personal edition hides incoming Web pairing. Outgoing connections stay available.
     const val YAML = """- id: remote-connection
   name: '@deepseek-ai/dsh-client-remote-connection'
   disabled: true
-"""
+""" + REPORTING
+
     fun write(rootfs: File) {
         val target = File(rootfs, PATH.removePrefix("/"))
         val dir = target.parentFile

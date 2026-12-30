@@ -158,7 +158,7 @@ object SafeMode {
 # No live recomposition: edits to any profile take effect only on the next boot.
 - id: hmr
   disabled: true
-"""
+""" + LocalWebDefaults.REPORTING
 
     /**
      * The launch argument with the profile selection for this mode, or null when [arg] selects

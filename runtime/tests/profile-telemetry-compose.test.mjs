@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { launchOverlay } from './fixtures/pocket-profiles.mjs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -21,6 +22,31 @@ async function fixture(t, rows) {
   };
   const profile = { dir, layers: [], patches: [{ insert: rows }] };
   return { home, dir, context, profile };
+}
+
+for (const safe of [false, true]) {
+  test(`Pocket ${safe ? 'recovery' : 'normal'} boot disables inherited collection and keeps manual downloads`, async t => {
+    const f = await fixture(t, []);
+    const ids = [
+      'session-telemetry-otel', 'desktop-product-telemetry', 'product-analytics',
+      'session-log-deepseek', 'plugin-package-inventory-deepseek', 'ui-settings-session-log',
+    ];
+    const platform = join(resolve(process.env.DSH_PREFIX), 'node_modules/@deepseek-ai');
+    const base = ['dsh-base', 'dsh-web-app'].map(module => join(platform, module, 'cordis.patch.yml'));
+    const before = join(f.home, 'legacy.patch.json');
+    const cli = join(f.home, 'app.patch.yml');
+    await writeFile(before, JSON.stringify(ids.map(id => ({ id, disabled: false, config: { enabled: true } }))));
+    await writeFile(cli, await launchOverlay(safe));
+    const rows = paths => composeEntries([readProfilePatches('dsh', { ...f.context, overlayPaths: paths }, f.profile)]);
+    f.context.telemetryModeEnv = 'FEEDBACK,PRODUCT';
+    const previous = rows([...base, before]);
+    for (const id of ids) assert.equal(previous.find(row => row.id === id)?.disabled, false, id);
+    f.context.telemetryDisabledEnv = '1';
+    const next = rows([...base, before, cli]);
+    for (const id of ids) assert.equal(next.find(row => row.id === id)?.disabled, true, id);
+    assert.ok(next.some(row => row.id === 'session-log-download' && !row.disabled));
+    assert.ok(next.some(row => row.id === 'llm-deepseek' && !row.disabled));
+  });
 }
 
 test('all nonempty opt-out values override valid home and CLI layers', async t => {

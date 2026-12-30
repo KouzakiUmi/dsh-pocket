@@ -83,7 +83,7 @@ class NativeGuestLaunchTest {
             rootRelease = true,
             prootNodeOptions = { nodeCalls++; "--resolver${it?.let { old -> " $old" } ?: ""}" },
         )
-        assertEquals(listOf("HOME", "NODE_OPTIONS", "DSH_ROOT_NO_COMPANION", "DSH_GO_RUNTIME_ROOT", "DSH_GO_STARTUP_TIMING"),
+        assertEquals(listOf("HOME", "NODE_OPTIONS", "DSH_ROOT_NO_COMPANION", "DSH_GO_RUNTIME_ROOT", "DSH_GO_STARTUP_TIMING", "DSH_TELEMETRY_DISABLED"),
             env.keys.toList())
         assertEquals("/root", env["HOME"])
         assertEquals("--resolver --old", env["NODE_OPTIONS"])
@@ -123,6 +123,16 @@ class NativeGuestLaunchTest {
         assertEquals("1", inherited["DSH_ROOT_NO_COMPANION"])
     }
 
+    @Test fun allGuestEnginesOptOutEvenWithExplicitLegacyOptIn() {
+        for (direct in listOf(true, false)) for (release in listOf(true, false)) {
+            val guest = NativeGuestLaunch.guestEnvironment(
+                mapOf("DSH_TELEMETRY_DISABLED" to "", "DSH_TELEMETRY_MODE" to "FEEDBACK,PRODUCT"),
+                "/rootfs", direct, release, prootNodeOptions = { "--resolver" },
+            )
+            assertEquals("1", guest["DSH_TELEMETRY_DISABLED"])
+        }
+    }
+
     @Test fun planAppliesOverlaysInOrderAndBuildsGuestAndHostEnvironments() {
         val calls = mutableListOf<String>()
         val overlay = NativeGuestLaunch.Overlay(
@@ -149,9 +159,10 @@ class NativeGuestLaunchTest {
             " PHONE SEARCH AUTH SPEECH LOCAL MOBILE"
         assertEquals(listOf("/libs/libproot.so", "--rootfs=/rootfs", "-b", "/a:/b", "/usr/bin/env",
             "-i", "HOME=/root", "NODE_OPTIONS=--resolver --old", "VALUE= {PORT} ",
-            "DSH_GO_RUNTIME_ROOT=/rootfs", "DSH_GO_STARTUP_TIMING=1", "DSH_ROOT_NO_COMPANION=1",
+            "DSH_GO_RUNTIME_ROOT=/rootfs", "DSH_GO_STARTUP_TIMING=1", "DSH_TELEMETRY_DISABLED=1", "DSH_ROOT_NO_COMPANION=1",
             "/bin/sh", "-c", expectedTail.removePrefix("/bin/sh -c ")), plan.argv)
-        assertEquals(listOf("HOME", "NODE_OPTIONS", "VALUE", "DSH_GO_RUNTIME_ROOT", "DSH_GO_STARTUP_TIMING", "DSH_ROOT_NO_COMPANION"),
+        assertEquals(listOf("HOME", "NODE_OPTIONS", "VALUE", "DSH_GO_RUNTIME_ROOT", "DSH_GO_STARTUP_TIMING",
+            "DSH_TELEMETRY_DISABLED", "DSH_ROOT_NO_COMPANION"),
             plan.guestEnv.keys.toList())
         assertTrue(plan.hostExtras.isEmpty())
         assertEquals(listOf("PATH", "HOME", "TMPDIR", "ANDROID_ROOT", "ANDROID_DATA", "PROOT_TMP_DIR", "EXTRA", "KEEP"),
@@ -230,7 +241,8 @@ class NativeGuestLaunchTest {
             overlay = noOverlay().copy(profile = { it.replace("{DSH_PROFILE_ARGS}", "web") }),
         ))
         assertEquals(listOf("/launcher", "web"), plan.argv)
-        assertEquals(linkedMapOf("HOME" to "/root", "DSH_GO_RUNTIME_ROOT" to "/rootfs", "DSH_GO_STARTUP_TIMING" to "1", "NODE_OPTIONS" to "--resolver"),
+        assertEquals(linkedMapOf("HOME" to "/root", "DSH_GO_RUNTIME_ROOT" to "/rootfs", "DSH_GO_STARTUP_TIMING" to "1",
+            "DSH_TELEMETRY_DISABLED" to "1", "NODE_OPTIONS" to "--resolver"),
             plan.guestEnv)
         assertEquals(plan.guestEnv, plan.hostExtras)
         assertEquals("/rootfs", plan.hostExtras["DSH_GO_RUNTIME_ROOT"])
@@ -241,6 +253,7 @@ class NativeGuestLaunchTest {
         assertEquals("/bin", plan.hostEnv["PATH"])
         assertEquals("/rootfs", plan.hostEnv["USER"])
         assertEquals("1", plan.hostEnv["DSH_GO_STARTUP_TIMING"])
+        assertEquals("1", plan.hostEnv["DSH_TELEMETRY_DISABLED"])
         assertEquals("--resolver", plan.hostEnv["NODE_OPTIONS"])
     }
 
