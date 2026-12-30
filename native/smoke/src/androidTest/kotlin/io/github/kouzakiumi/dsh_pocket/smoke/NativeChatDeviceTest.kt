@@ -521,7 +521,7 @@ class NativeChatDeviceTest {
                         }
                         else -> {
                             if (request.method != "POST" || path == null ||
-                                (path != "/api/directoryPicker/list" && !path.startsWith("/api/workspace/"))
+                                (path != "/api/directoryPicker/list" && path != "/api/session/rename" && !path.startsWith("/api/workspace/"))
                             ) return MockResponse().setResponseCode(404)
                             workspaceCalls.add(path to rpc)
                             workspaceReplies.poll() ?: return MockResponse().setResponseCode(404)
@@ -1220,6 +1220,38 @@ class NativeChatDeviceTest {
         node("home-session-main").assertIsSelected().performClick()
         compose.waitUntil(10_000) { gone("home-sidebar") }
         assertTrue(workspaceCalls.isEmpty())
+        assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun rejectedTitleStaysEditableAndAnAcknowledgedRenameRetriesOnlyTheList() = withMainChat(1) {
+        workspacePublisher()
+        node("composer-field").performTextReplacement("still my draft")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
+        node("session-title").performTextReplacement("Saved title")
+        val confirm = checkNotNull(enabledNode("session-rename").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        // With no queued reply the fixture refuses this one write.
+        compose.runOnIdle { confirm(); confirm() }
+        assertEquals("/api/session/rename", take(workspaceCalls).first)
+        node("session-edit-error").assertExists()
+        node("session-title").assert(hasText("Saved title")).assertIsEnabled()
+        assertTrue(workspaceCalls.isEmpty())
+        val reads = listRequests.get()
+        listStatus.set(503)
+        val saved = workspaceRpc("session-rename", "session/rename", JSONObject().put("title", "Saved title"))
+            .getJSONObject("request")
+        assertEquals("main", saved.getString("sessionId"))
+        assertEquals("Saved title", saved.getString("title"))
+        compose.waitUntil(10_000) { gone("session-cancel") && listRequests.get() > reads }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("directory-retry").assertIsEnabled()
+        listStatus.set(200)
+        node("directory-retry").performClick()
+        node("directory-ready").assertExists()
+        compose.runOnIdle { confirm() }
+        assertTrue(workspaceCalls.isEmpty())
+        node("composer-field").assert(hasText("still my draft"))
         assertWorkspaceChatUnchanged()
     }
 

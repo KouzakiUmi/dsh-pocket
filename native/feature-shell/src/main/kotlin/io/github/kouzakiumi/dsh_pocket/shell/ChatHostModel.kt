@@ -64,6 +64,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost : io.github.kouzakiumi.dsh_pocket.settings.LegacyDownloadHost {
@@ -1431,20 +1432,20 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }.sessionId
     }
 
-    fun rename(id: String, title: String) = directory {
-        renameSession(id, title)
-        null
-    }
-
-    fun archive(id: String, restore: Boolean) = directory {
-        if (restore) unarchiveSession(id) else archiveSession(id, stopActivity = false)
-        if (currentCoroutineContext().isActive && !restore && selection?.id == id) {
-            selection?.close()
-            selection = null
-            host?.view?.state?.select(null)
-            syncViewedNotificationTarget()
+    /** Acknowledged writes survive a failed reconciliation. Only the read may be retried. */
+    fun sessionRenamed(actions: WorkspaceActions, row: SessionSummary, title: String) {
+        if (workspaceActions !== actions || directoryHost == null) return
+        hostSessions = hostSessions.map { current ->
+            if (current.sessionId != row.sessionId || current.title != row.title || current.isSubagent || current.blank) current
+            else current.copy(projections = current.projections.withValue("title", JsonPrimitive(title), current.projections.asOfSeq))
         }
-        null
+        sessions = hostSessions.filterNot { it.isSubagent }
+        // Do not let an older list erase a title we just received from the Host.
+        if (directoryReadOnly && directoryTask?.isActive == true) {
+            directoryTask?.cancel()
+            directoryTask = null
+        }
+        refresh()
     }
 
     private fun directory(
