@@ -737,8 +737,7 @@ class ConversationPluginsLogicTest {
                 assertEquals(scope.session, read.requestUrl?.queryParameter("sessionId"))
             }
 
-            // A pooled connection can carry the POST. Drop its response after the server
-            // has accepted the request, regardless of whether a new socket was opened.
+            // The host has accepted the command but drops its reply. Never send it again.
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             server.enqueue(MockResponse().setBody("""{}"""))
             val call = PluginInvocation(panel.pkg, panel.id, "panel", scope.target(panel), "en", "run")
@@ -756,11 +755,20 @@ class ConversationPluginsLogicTest {
             MockWebServer().use { server ->
                 server.start()
                 val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+                // Leave a reusable socket in the read pool. A command must not gamble on
+                // that socket still being open across a local or forwarded idle timeout.
+                val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+                val scope = PaneScope(PresetOwnerKey(carrier), "session-1", "en", false, "ssh:1", "2.3.46")
+                val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Meter", true, true, false)
+                server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"ready"}}"""))
+                assertEquals("ready", web.pluginView(scope, panel) { true }.view.field("text"))
+                assertEquals("GET", server.request().method)
                 server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
                 server.enqueue(MockResponse().setBody("""{"v":1,"file":{"id":"second"}}"""))
                 val failure = runCatching { send(web) }.exceptionOrNull()
-                assertEquals(path, 1, server.requestCount)
+                assertEquals(path, 2, server.requestCount)
                 val request = server.request()
+                assertEquals(path, 0, request.sequenceNumber)
                 assertEquals("POST", request.method)
                 assertEquals(path, request.requestUrl?.encodedPath)
                 assertTrue(path, request.bodySize > 0)

@@ -34,6 +34,8 @@ class HttpWsCarrierTest {
     @Test(timeout = 10_000)
     fun pluginConfigRetriesATruncatedReadOnceAndNeverRetriesARefusalWithABrokenBody(): Unit = runBlocking {
         MockWebServer().use { server ->
+            // Keep a broken response on the bound route even when localhost also resolves to ::1.
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             fun broken(code: Int) = MockResponse().setResponseCode(code)
                 .setHeader("Content-Type", "application/json").setBody("""{"entries":[],"error":{"code":"failed"}}""")
                 .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
@@ -41,7 +43,7 @@ class HttpWsCarrierTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("[]"))
             server.enqueue(broken(401))
             server.enqueue(broken(403))
-            val carrier = HttpWsCarrier(server.url("/").toString(), "dsh-auth-test=fixture")
+            val carrier = HttpWsCarrier("http://127.0.0.1:${server.port}/", "dsh-auth-test=fixture")
             try {
                 suspend fun read() = readWhenReady({ true }) { carrier.pluginConfig() }
                 assertEquals(Json.parseToJsonElement("[]"), read())

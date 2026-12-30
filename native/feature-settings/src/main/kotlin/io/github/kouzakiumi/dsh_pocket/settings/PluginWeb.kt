@@ -49,6 +49,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
@@ -243,6 +244,13 @@ class PluginWebHost(
         .readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
+        .build()
+
+    // A local or SSH-forwarded server may have expired the socket since the last
+    // snapshot. Use a fresh connection for a write that cannot safely be replayed.
+    private val writes = http.newBuilder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
     private val cacheLock = Any()
 
@@ -486,9 +494,8 @@ class PluginWebHost(
             val payload = body.toString().toRequestBody("application/json".toMediaType())
             val request = request("dsh-go/v1/invoke", true).post(oneShot(payload)).build()
             // Repeating a POST could execute the same command twice.
-            val client = http.newBuilder().retryOnConnectionFailure(false).callTimeout(8, TimeUnit.SECONDS).build()
             check(current())
-            return client.newCall(request).execute().use {
+            return writes.newCall(request).execute().use {
                 check(current())
                 requireSuccess(it)
                 val source = checkNotNull(it.body).source()
@@ -549,8 +556,7 @@ class PluginWebHost(
                 JsonObject(mapOf("status" to JsonPrimitive(status))).toString().toRequestBody("application/json".toMediaType())
             }
             val request = request("dsh-go/v1/files/$token/$operation", true, query).post(oneShot(payload)).build()
-            val client = http.newBuilder().retryOnConnectionFailure(false)
-                .callTimeout(if (file == null) 8L else 30L, TimeUnit.SECONDS).build()
+            val client = if (file == null) writes else writes.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
             check(current())
             return client.newCall(request).execute().use {
                 check(current() && it.code == 200)
