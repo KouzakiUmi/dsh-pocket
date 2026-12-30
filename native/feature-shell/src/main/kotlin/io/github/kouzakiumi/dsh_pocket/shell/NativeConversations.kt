@@ -890,7 +890,7 @@ private fun HostDestinations(
             // PluginSettings remembers its gateway. Replace the gateway and its Web bridge together.
             key(grant) {
                 fun current() = model.pluginEntryGrant === grant && model.owns(carrier)
-                val web = rememberStablePluginWeb(model, carrier)
+                val web = rememberStablePluginWeb(model, carrier, grant)
                 PluginSettings(carrier, strings, onBack = {
                     if (nav.currentBackStackEntry === entry && current()) back()
                 }, current = ::current,

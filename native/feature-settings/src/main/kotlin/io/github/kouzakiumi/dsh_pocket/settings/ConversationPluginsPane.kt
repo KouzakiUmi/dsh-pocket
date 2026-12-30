@@ -300,7 +300,7 @@ fun ConversationPluginsPane(
                     opened = if (page.webOnly) OpenPane(null, sidebar = page.global) else OpenPane(null, page)
                 }
             }
-            val shared = extensions?.runtime?.takeIf { it.scope == scope && it.host.live() }
+            val shared = extensions?.runtime?.takeIf { it.scope == scope && it.web === web && it.host.live() }
             val recheck: () -> Unit = { if (host.live()) retry++ }
             val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes, recheckPanels = recheck)
             val body: @Composable (ConversationPanelEntry) -> Unit = { panel ->
