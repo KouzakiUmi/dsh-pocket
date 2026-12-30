@@ -98,7 +98,8 @@ internal fun rememberPluginDetailCatalog(
     return key(scope, web, bundle, context) {
         val host = rememberPaneHost(scope.owner.carrier, current)
         val catalog = remember { PluginDetailCatalog(scope, bundle, web, FlutterSharedPrefsStore(context)) }
-        LaunchedEffect(catalog.retry, pluginSurfaceRevision.longValue) {
+        val revision = pluginSurfaceRevision.longValue
+        LaunchedEffect(catalog.retry, revision) {
             catalog.failed = false
             try {
                 host.verify()
@@ -107,11 +108,15 @@ internal fun rememberPluginDetailCatalog(
                 catalog.hidden = hidden
                 val plugins = read(host)
                 host.verify()
-                catalog.plugins = plugins
+                if (revision == pluginSurfaceRevision.longValue) catalog.plugins = plugins
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                if (host.live()) catalog.failed = true
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (host.live() && revision == pluginSurfaceRevision.longValue) {
+                    if (error.revokesPluginAccess() || catalog.plugins?.revision != revision) catalog.plugins = null
+                    catalog.failed = true
+                }
             }
         }
         catalog

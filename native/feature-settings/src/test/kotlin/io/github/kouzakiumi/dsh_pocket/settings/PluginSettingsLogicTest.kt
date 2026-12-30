@@ -376,6 +376,117 @@ class PluginSettingsLogicTest {
     }
 
     @Test(timeout = 10_000)
+    fun verifiedPackagesAppearBeforeTheLoaderAndOnlyTheSameInstallationKeepsPartialResults(): Unit = runBlocking {
+        val bundle = PluginBundle("tools", enabled = true, installed = true)
+        val entry = PluginEntry("search-plugin", "search")
+        val summary = PluginConfigEntrySummary(entry.entryId, configurable = true)
+        val loader = CompletableDeferred<Unit>()
+        val host = FakeGateway(bundles = listOf(bundle), plugins = listOf(entry), configSummaries = listOf(summary))
+        var unavailable = false
+        val gateway = object : PluginSettingsGateway by host {
+            override suspend fun listPlugins(): List<PluginEntry> {
+                loader.await()
+                if (unavailable) error("offline")
+                return host.plugins
+            }
+            override suspend fun listPluginConfig(): List<PluginConfigEntrySummary>? {
+                if (unavailable) error("offline")
+                return host.configSummaries
+            }
+        }
+        val controller = PluginSettingsController(gateway, this)
+        suspend fun refresh(): PluginSettingsState {
+            controller.load()
+            return controller.state.first { !it.loading }
+        }
+        controller.load()
+        with(controller.state.first { it.bundles.isNotEmpty() }) {
+            assertTrue(loading)
+            assertFalse(canChangeBundle)
+            assertEquals(listOf(bundle), bundles)
+        }
+        controller.openDetail(bundle.name)
+        loader.complete(Unit)
+        assertEquals(listOf(entry), controller.state.first { !it.loading }.plugins)
+        unavailable = true
+        with(refresh()) {
+            assertTrue(entriesFailed)
+            assertFalse(canChangeEntry)
+            assertEquals(listOf(entry), plugins)
+            assertEquals(summary, configSummaries[entry.entryId])
+            assertEquals(PluginScreenPage.Detail(bundle.name), page)
+        }
+        host.bundles = listOf(bundle.copy(version = "v2"))
+        with(refresh()) { assertTrue(plugins.isEmpty() && configSummaries.isEmpty()) }
+        unavailable = false
+        assertEquals(listOf(entry), refresh().plugins)
+        host.plugins = emptyList()
+        host.configSummaries = emptyList()
+        with(refresh()) { assertTrue(!entriesFailed && plugins.isEmpty() && configSummaries.isEmpty()) }
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun refusalRetiresAnEditedFormAndItsPendingWriteWithoutAReadbackOrRetry(): Unit = runBlocking {
+        val detail = sampleDetail(writable = true)
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val host = FakeGateway(bundles = listOf(PluginBundle("tools")), configDetail = detail,
+            onWriteConfig = { _, _, _ ->
+                started.complete(Unit)
+                try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+            })
+        var denied = false
+        val gateway = object : PluginSettingsGateway by host {
+            override suspend fun listBundles(): List<PluginBundle> {
+                if (denied) throw DshHttpException(401, "login changed")
+                return host.bundles
+            }
+        }
+        val controller = PluginSettingsController(gateway, this)
+        controller.load()
+        controller.openConfig(detail.entryId)
+        controller.state.first { !it.loading && it.configDetail != null }
+        controller.setDraftValue(listOf("mode"), JsonPrimitive("deep"))
+        controller.load()
+        assertTrue(controller.state.first { !it.loading }.configDraft.isNotEmpty())
+        controller.saveConfig()
+        started.await()
+        denied = true
+        controller.load()
+        stopped.await()
+        with(controller.state.value) {
+            assertEquals(PluginLoadFailure.SignIn, configReadFailure)
+            assertFalse(configLoading || configSaving || loading)
+            assertTrue(bundles.isEmpty() && configDraft.isEmpty() && configDetail == null)
+        }
+        controller.saveConfig()
+        assertEquals(1, host.readConfigCalls)
+        assertEquals(1, host.writeConfigCalls.size)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
+    fun aRefreshDuringAToggleCannotStrandItsBusyIndicatorOrRaceItsReadback(): Unit = runBlocking {
+        val host = FakeGateway(bundles = listOf(PluginBundle("tools")))
+        val accepted = CompletableDeferred<Unit>()
+        host.onToggleBundle = { name, enabled ->
+            accepted.await()
+            host.bundles = listOf(PluginBundle(name, enabled = enabled))
+            PluginOperationResult(changed = true, application = PluginApplication.Applied, target = name, enabled = enabled)
+        }
+        val controller = PluginSettingsController(host, this)
+        controller.load()
+        controller.state.first { !it.loading }
+        controller.toggleBundle("tools", true)
+        controller.load()
+        accepted.complete(Unit)
+        assertTrue(controller.state.first { it.busyKeys.isEmpty() }.bundles.single().enabled)
+        assertEquals(2, host.listBundleCalls)
+        controller.cancel()
+    }
+
+    @Test(timeout = 10_000)
     fun configAndLoaderOverlapButARefusalCancelsThePendingLookupAndClearsPriorData(): Unit = runBlocking {
         val bundle = PluginBundle("tools", enabled = true, installed = true)
         val entry = PluginEntry("search-plugin", "search")

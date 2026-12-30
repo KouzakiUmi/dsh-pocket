@@ -332,6 +332,29 @@ class PluginSettingsTest {
     }
 
     @Test
+    fun aVerifiedBundleCanOpenBeforeTheLoaderReturnsAndStaysOnItsDetail() {
+        val gate = CompletableDeferred<JsonArray>()
+        var reads = 0
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint in setOf("pluginManager/listBundles", "pluginManager/listPlugins")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "pluginManager/listPlugins") return DshRpcResult.Ok(gate.await())
+                reads++
+                return DshRpcResult.Ok(JsonArray(listOf(JsonObject(mapOf(
+                    "name" to JsonPrimitive("tools"), "installed" to JsonPrimitive(true), "version" to JsonPrimitive("3.2.1"),
+                )))))
+            }
+        }
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}) } }
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("tools")).performScrollTo().performClick()
+        rule.onNodeWithText("3.2.1").assertIsDisplayed()
+        rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
+        rule.onNodeWithText("3.2.1").assertIsDisplayed()
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("tools")).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1, reads) }
+    }
+
+    @Test
     fun partialLoaderFailureKeepsLongBundleListScrollableAcrossSessionSelection() {
         var session by mutableStateOf<String?>(null)
         var loads = 0
