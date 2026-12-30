@@ -558,10 +558,12 @@ class SessionDirectoryTest {
 
     @Test(timeout = 10_000) fun knownRejectionWithAnInterruptedBodyIsNeverRetried(): Unit = runBlocking {
         MockWebServer().use { server ->
+            // Keep a broken response on the bound route even when localhost also resolves to ::1.
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             server.enqueue(MockResponse().setResponseCode(403).setBody("incomplete")
                 .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
             server.enqueue(MockResponse().setResponseCode(500))
-            val carrier = HttpWsCarrier(server.url("/").toString())
+            val carrier = HttpWsCarrier("http://127.0.0.1:${server.port}/")
             try {
                 val error = runCatching { SessionDirectory.from(carrier).listModels() }.exceptionOrNull()
                 assertEquals(403, (error as? DshHttpException)?.statusCode)
