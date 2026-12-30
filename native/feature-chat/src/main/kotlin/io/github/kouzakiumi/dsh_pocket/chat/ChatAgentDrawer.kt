@@ -87,6 +87,8 @@ data class ChatAgentDrawerSource(
     val changeError: String? = null,
     val readAllSnapshot: (suspend () -> List<AgentSessionSummary>?)? = null,
     val saveAllSnapshot: (suspend (List<AgentSessionSummary>) -> Unit)? = null,
+    /** Use the live roster actually shown by the drawer, which can be newer than the page's roster. */
+    val onSelect: ((AgentSessionSummary, List<AgentLiveSession>) -> Unit)? = null,
 )
 
 private data class AgentActionTarget(val row: AgentSessionSummary, val live: AgentLiveSession?)
@@ -260,7 +262,7 @@ internal class AgentDrawerList(
             source.onRetryCurrent?.invoke()
         } else {
             if (page == null || page.history.none { it === row.session }) return false
-            source.onResume(row.session)
+            source.onSelect?.invoke(row.session, source.live) ?: source.onResume(row.session)
         }
         return true
     }

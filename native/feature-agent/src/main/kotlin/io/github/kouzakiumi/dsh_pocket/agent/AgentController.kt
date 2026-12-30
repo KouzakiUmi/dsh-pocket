@@ -618,6 +618,20 @@ class AgentController(
         return true
     }
 
+    /** A live row is an invitation to join that particular process, never to launch another. */
+    internal fun selectSession(session: AgentSessionSummary, backendId: String, live: List<AgentLiveSession>) {
+        val key = backendId + "/" + session.id
+        val candidates = live.filter { it.key == key || (it.backendId == backendId && it.sessionId == session.id) }
+        if (candidates.isEmpty()) return resume(session, backendId)
+        val item = candidates.singleOrNull()
+        if (item == null || item.key != key || item.sessionId != session.id || item.backendId != backendId ||
+            item.status == "disposed" || !sameDirectory(session.cwd, item.cwd)) {
+            notice(AgentNotice.SessionChanged)
+            return
+        }
+        attach(item, attachOnly = true)
+    }
+
     fun resume(session: AgentSessionSummary, backendId: String) {
         historyFreshAt = 0L
         openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
@@ -625,7 +639,9 @@ class AgentController(
         }
     }
 
-    fun attach(session: AgentLiveSession) {
+    fun attach(session: AgentLiveSession) = attach(session, attachOnly = false)
+
+    private fun attach(session: AgentLiveSession, attachOnly: Boolean) {
         openChat(
             AgentChat(
                 session.backendId, sessionId = session.sessionId, key = session.key, title = session.title,
@@ -633,6 +649,7 @@ class AgentController(
                 cwd = session.cwd, channelName = session.activeChannel?.text("name"),
             ),
             expected = session,
+            attachOnly = attachOnly,
         ) {
             operations.attach(session.key)
         }
@@ -1717,7 +1734,7 @@ class AgentController(
 
     private fun openChat(
         chat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
-        retiredInstance: String? = null, copied: Boolean = false,
+        retiredInstance: String? = null, copied: Boolean = false, attachOnly: Boolean = false,
         request: suspend (String?) -> AgentAttachment,
     ) {
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
@@ -1736,13 +1753,14 @@ class AgentController(
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
         fun invalidRecovery(session: AgentLiveSession): Boolean {
+            if (chat.sessionId != null && (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed")) return true
             if (!copied && retiredInstance == null) return false
             if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
                 session.status == "disposed" || session.backendId != chat.backendId || session.sessionId != chat.sessionId) return true
             return retiredInstance != null &&
                 (session.instanceId.isNullOrBlank() || session.instanceId == retiredInstance || session.key != chat.key)
         }
-        fun retry() { openChat(chat, expected, entry, retiredInstance, copied, request) }
+        fun retry() { openChat(chat, expected, entry, retiredInstance, copied, attachOnly, request) }
         fun refused() {
             buffered = null
             retryOpen = ::retry
@@ -1803,8 +1821,8 @@ class AgentController(
                 buffered = null
                 val opened = (error as? AgentWatchException)?.opened
                 if (opened == null) {
-                    retryOpen = expected?.let { retiredRetry(chat, error, entry) } ?: ::retry
-                } else if (invalidRecovery(opened)) {
+                    retryOpen = if (attachOnly) ::retry else expected?.let { retiredRetry(chat, error, entry) } ?: ::retry
+                } else if (invalidRecovery(opened) || expected != null && !matches(expected, opened)) {
                     refused()
                     return@launch
                 } else {
@@ -1818,7 +1836,7 @@ class AgentController(
                     val confirmed = chat.copy(key = opened.key, sessionId = opened.sessionId, instanceId = opened.instanceId,
                         cwd = opened.cwd.ifBlank { chat.cwd })
                     updateChat(owner) { confirmed.copy(id = owner) }
-                    retryOpen = retiredRetry(confirmed, error.cause, entry)
+                    retryOpen = if (attachOnly) ::retry else retiredRetry(confirmed, error.cause, entry)
                         ?: { openChat(confirmed, opened, entry, copied = copied) { operations.attach(opened.key) } }
                 }
                 if (opened == null && expected == null && providerMismatch(owner, chat, error, grant)) {
@@ -1976,10 +1994,14 @@ class AgentController(
         }
     }
 
+    // Legacy Hosts may omit the working directory. A different explicit directory is never a match.
+    private fun sameDirectory(expected: String, actual: String) = expected.isBlank() || actual.isBlank() ||
+        expected.trimEnd('/', '\\') == actual.trimEnd('/', '\\')
+
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
         expected.key == attached.key && expected.backendId == attached.backendId &&
             expected.sessionId == attached.sessionId && attached.status != "disposed" &&
-            (expected.instanceId == null || expected.instanceId == attached.instanceId)
+            sameDirectory(expected.cwd, attached.cwd) && (expected.instanceId == null || expected.instanceId == attached.instanceId)
 
     private fun discard(key: String) {
         if (mutable.value.chat?.key != key) detach(key)
@@ -2069,6 +2091,7 @@ class AgentController(
                 return null
             }
             if (attachment.session.backendId != chat.backendId || attachment.session.sessionId != sessionId ||
+                !sameDirectory(chat.cwd, attachment.session.cwd) || attachment.session.status == "disposed" ||
                 attachment.session.key != chat.key) {
                 discard(attachment.session.key)
                 throw DshRemoteException("agent-backends/resume-failed", "Unexpected session")

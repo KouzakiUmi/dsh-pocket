@@ -85,6 +85,11 @@ class AgentDrawerBinding(
                     (workspace == null || controller.newChatCwd() == workspace)
             }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == summary?.id }
+            fun select(row: AgentSessionSummary, live: List<AgentLiveSession>) {
+                if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id) {
+                    controller.selectSession(row, backendId, live)
+                }
+            }
             fun canChange() = owns() && sameVisit() && controller.state.value.let { now ->
                 now.catalogRevision == revision && !now.changingSessions && !now.listFailed &&
                     now.backends.singleOrNull { it.id == backendId }?.let { item ->
@@ -103,10 +108,8 @@ class AgentDrawerBinding(
                     check(owns() && !detecting && !unavailable)
                     AgentOperations(channel).sessions(backendId, cwd = null, lang = strings.locale.tag)
                 }),
-                onResume = { row ->
-                    if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id)
-                        controller.resume(row, backendId)
-                },
+                onResume = { row -> select(row, state.live) },
+                onSelect = ::select,
                 onNew = {
                     if (owns() && canCreate && (!detecting || installed) && !unavailable && sameVisit()) {
                         controller.startNew(backendId)

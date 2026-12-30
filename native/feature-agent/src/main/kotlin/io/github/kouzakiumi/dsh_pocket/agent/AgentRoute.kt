@@ -536,7 +536,9 @@ internal fun AgentController.actions(
     onCloseHistory = this::closeHistory,
     onResume = { session, backend ->
         val history = state.value.history
-        if (current() && history?.backendId == backend && history.sessions.any { it === session }) resume(session, backend)
+        if (current() && history?.backendId == backend && history.sessions.any { it === session }) {
+            selectSession(session, backend, state.value.live)
+        }
     },
     onWorkspace = { shown, path -> if (current() && enabled(shown.backendId)) selectWorkspace(shown, path) },
     ownsReply = { shown, reply ->

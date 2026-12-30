@@ -71,6 +71,25 @@ class ChatHomeShellModelTest {
         assertTrue(agentDrawerRows(new.copy(workspace = null), history).any { it.session.id == "outside" })
     }
 
+    @Test fun openingADrawerRowUsesTheLatestDisplayedLiveRosterAndRejectsAnOldPage() {
+        val saved = listOf(AgentSessionSummary("one", "Saved", "/project"))
+        val live = AgentLiveSession("claude/one", "claude", "one", "/project", "running", instanceId = "new")
+        val selected = mutableListOf<String?>()
+        val source = ChatAgentDrawerSource(Any(), "claude", "/project", L10n.of(L10nLocale.En),
+            active = { true }, load = { saved }, onResume = { error("stale fallback") }, onNew = { error("create") },
+            onSelect = { row, shown ->
+                assertTrue(row === saved.single())
+                selected.add(shown.single().instanceId)
+            }).copy(live = listOf(live))
+        val cache = AgentDrawerCache().apply { page = AgentDrawerPage(saved) }
+        val rows = agentDrawerRows(source, saved)
+        val list = AgentDrawerList(source, cache, rows)
+        assertTrue(list.open(rows.single()))
+        cache.page = AgentDrawerPage(saved)
+        assertTrue(!list.open(rows.single()))
+        assertEquals(listOf("new"), selected)
+    }
+
     @Test fun drawerTitlesDisambiguateBlankOrDuplicateLabelsWithoutChangingSessionAddresses() {
         val saved = listOf(AgentSessionSummary("one", " ", "/project", now),
             AgentSessionSummary("two", "", "/project", now))

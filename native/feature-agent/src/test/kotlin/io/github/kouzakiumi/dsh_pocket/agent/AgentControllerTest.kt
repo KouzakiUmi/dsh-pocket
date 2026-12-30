@@ -732,6 +732,40 @@ class AgentControllerTest {
         assertFalse(retryable.loading || retryable.unsupported)
     }
 
+    @Test fun aVisibleRunningHistoryRowOnlyAttachesToTheSelectedInstanceEvenAfterItEnds() {
+        val saved = AgentSessionSummary("s1", "Saved", "/work/")
+        val live = AgentLiveSession("claude/s1", "claude", "s1", "/work", "running", instanceId = "i")
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.selectSession(saved, "claude", listOf(live))
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        controller.reconnect()
+        assertEquals(2, ops("attach"))
+        assertEquals(0, ops("open"))
+        assertEquals(0, ops("resume-retired"))
+        replies["attach"] = { inWork("replacement") }
+        controller.reconnect()
+        assertNull(controller.state.value.chat)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        controller.selectSession(saved, "claude", listOf(live, live.copy(instanceId = "replacement")))
+        controller.selectSession(saved, "claude", listOf(live.copy(cwd = "/other")))
+        assertEquals(3, ops("attach"))
+        assertEquals(0, ops("open"))
+        replies["attach"] = { inWork() }
+        controller.selectSession(saved, "claude", listOf(live))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals("i", chat.instanceId)
+    }
+
+    @Test fun resumingAnIdResolvedInADifferentDirectoryCannotAdoptTheOtherConversation() {
+        replies["open"] = { inWork(events = "[${message("different project")}]") }
+        controller.selectSession(AgentSessionSummary("s1", "Saved", "/different"), "claude", emptyList())
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertTrue(chat.timeline.items.isEmpty())
+        assertEquals(1, ops("detach"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun historyScopesTheHostQueryRejectsLateResultsAndAllowsAllFolders() {
         controller.newChatCwd = { "/work/" }
         val rows = """{"sessions":[{"id":"a","cwd":"/work"},{"id":"b","cwd":"/other"},{"id":"c","cwd":"/worker"}]}"""
