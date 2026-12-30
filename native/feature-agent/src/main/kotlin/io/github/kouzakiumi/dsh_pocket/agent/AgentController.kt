@@ -8,6 +8,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentDelivery
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.chat.fitAgentImages
@@ -110,6 +112,7 @@ data class AgentHistory(
     val workspace: String? = null,
     val allFolders: Boolean = true,
     val unsupported: Boolean = false,
+    val catalog: AgentSessionSnapshotStore? = null,
 )
 
 data class AgentChat(
@@ -254,7 +257,10 @@ class AgentController(
     private var commandGrant = 0L
     private var detachedQuotaGrant: Pair<AgentWorkId, Any>? = null
     private var retiredCommandChat: Int? = null
-    internal var sessionSnapshots: AgentSessionSnapshotStore? = null
+    internal var sessionSnapshots: AgentSessionCatalog? = null
+    private fun catalogScope(id: String) = if (sessionSnapshots == null) {
+        mutable.value.backends.singleOrNull { it.id == id }?.catalogScope
+    } else sessionSnapshots?.get(id)?.catalogScope
     // A standalone route has no login-level store. Its editor and sender still need
     // one original (unquoted) draft and one outbox across recomposition and rotation.
     internal val localDrafts = AgentDrafts()
@@ -406,6 +412,8 @@ class AgentController(
 
     internal fun loadList(initialSessionKey: String?, refresh: Boolean = false, target: AgentEntryTarget? = null) {
         val read = ++listRead
+        val catalog = sessionSnapshots
+        val started = catalog?.revision ?: 0L
         val owner = generation
         val history = historyRead
         mutable.update { it.copy(loading = true, listFailed = false) }
@@ -424,6 +432,7 @@ class AgentController(
                     operations.list(lang, refresh = refresh, only = selectiveOnly)
                 }
                 if (!isActive || read != listRead) return@launch
+                catalog?.confirm(snapshot.backends, started)
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
@@ -470,8 +479,16 @@ class AgentController(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                if (read == listRead) mutable.update { it.copy(loading = false, listFailed = true) }
+            } catch (error: Exception) {
+                if (read == listRead) {
+                    if (error.invalidatesAgentHistory()) {
+                        catalog?.rejectAll(started)
+                        historyRead++
+                        historyFreshAt = 0L
+                        mutable.update { it.copy(live = emptyList(), history = null) }
+                    }
+                    mutable.update { it.copy(loading = false, listFailed = true) }
+                }
             }
         }
     }
@@ -514,14 +531,46 @@ class AgentController(
             force = allFolders == shown.allFolders)
     }
 
-    private fun readHistory(query: AgentHistory, force: Boolean = false) {
+    internal fun historyOwnerChanged(shown: AgentHistory) {
+        if (mutable.value.history !== shown || shown.catalog === sessionSnapshots?.get(shown.backendId)) return
+        historyFreshAt = 0L
+        readHistory(shown.copy(sessions = emptyList(), loading = true, failed = false), force = true)
+    }
+
+    internal fun refreshCatalog() {
+        val catalog = sessionSnapshots ?: return
+        val started = catalog.revision
+        scope.launch {
+            try {
+                val rows = operations.list(lang, only = emptyList()).backends
+                if (isActive && catalog === sessionSnapshots) catalog.confirm(rows, started)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error.invalidatesAgentHistory()) catalog.rejectAll(started)
+            }
+        }
+    }
+
+    private fun readHistory(request: AgentHistory, force: Boolean = false) {
         mutable.value.chat?.takeIf { it.codexCopy?.busy == true }?.let { shown ->
             updateChat(shown.id) { it.copy(codexCopy = it.codexCopy?.invalidate()) }
         }
         val read = ++historyRead
+        val catalog = sessionSnapshots
+        val store = catalog?.get(request.backendId)
+        val query = request.copy(catalog = store)
+        val expected = catalogScope(query.backendId)
+        fun current() = read == historyRead && store?.active != false &&
+            (catalog == null || catalog[query.backendId] === store)
+        if (catalog != null && store == null) {
+            mutable.update { it.copy(history = query.copy(loading = false, sessions = emptyList(), failed = true)) }
+            // No authorized list yet. An explicit retry checks the grant without detecting or starting a CLI.
+            if (request.catalog == null) refreshCatalog()
+            return
+        }
         val cwd = query.workspace.takeUnless { query.allFolders }
         val freshKey = Triple(query.backendId, cwd, query.allFolders)
-        val store = sessionSnapshots
         val memRows = store?.peek(query.backendId, cwd)?.let { cached ->
             if (cwd == null) cached else cached.filter {
                 it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
@@ -542,7 +591,7 @@ class AgentController(
                         it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                     }
                 } ?: return@launch
-                if (read == historyRead) {
+                if (current()) {
                     mutable.update { state ->
                         val current = state.history
                         if (current != null && current.loading && current.sessions.isEmpty() && current.backendId == query.backendId) {
@@ -554,25 +603,33 @@ class AgentController(
         }
         scope.launch {
             val history = try {
-                val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang)
-                if (read != historyRead || !isActive) return@launch
+                val rows = operations.sessions(query.backendId, cwd = cwd, lang = lang, catalogScope = expected)
+                if (!current() || !isActive) return@launch
                 val filtered = if (cwd == null) rows else rows.filter {
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                 }
                 store?.save(query.backendId, cwd, filtered)
+                if (!current() || !isActive) return@launch
                 historyFreshKey = freshKey
                 historyFreshAt = System.currentTimeMillis()
                 query.copy(loading = false, sessions = filtered)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                if (!current()) return@launch
+                if (error.invalidatesAgentHistory()) {
+                    catalog?.reject(query.backendId, store)
+                    historyFreshAt = 0L
+                    mutable.update { it.copy(history = query.copy(loading = false, failed = true, sessions = emptyList(), catalog = null)) }
+                    return@launch
+                }
                 val unsupported = (error as? DshRemoteException)?.code == "agent-backends/unsupported"
                 val kept = mutable.value.history?.takeIf {
                     !unsupported && it.backendId == query.backendId && it.workspace == query.workspace && it.allFolders == query.allFolders
                 }?.sessions.orEmpty()
                 query.copy(loading = false, sessions = kept, failed = !unsupported, unsupported = unsupported)
             }
-            if (read == historyRead) {
+            if (current()) {
                 mutable.update { state ->
                     val current = state.history
                     if (current != null && current.backendId == query.backendId &&
@@ -634,8 +691,21 @@ class AgentController(
 
     fun resume(session: AgentSessionSummary, backendId: String) {
         historyFreshAt = 0L
+        val store = sessionSnapshots?.get(backendId)
+        val expected = catalogScope(backendId)
         openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
-            operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang)
+            if (store?.active == false) throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
+            val opened = try {
+                operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang, catalogScope = expected)
+            } catch (error: Exception) {
+                if (error.invalidatesAgentHistory()) sessionSnapshots?.reject(backendId, store)
+                throw error
+            }
+            if (store?.active == false) {
+                discard(opened.session.key)
+                throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
+            }
+            opened
         }
     }
 
@@ -676,6 +746,8 @@ class AgentController(
     private fun changeSessions(block: suspend (Int) -> Unit) {
         if (mutable.value.changingSessions) return
         val owner = generation
+        val catalog = sessionSnapshots
+        val started = catalog?.revision ?: 0L
         historyRead++
         mutable.update { it.copy(changingSessions = true, sessionChangeNotice = null) }
         fun changeFailed(note: AgentNotice) = mutable.update { it.copy(notice = note, sessionChangeNotice = note) }
@@ -685,6 +757,7 @@ class AgentController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (error.invalidatesAgentHistory()) catalog?.rejectAll(started)
                 if (owner == generation) {
                     val changed = (error as? DshRemoteException)?.code in setOf(
                         "agent-backends/not-live", "agent-backends/session-changed", "agent-backends/session-live",
@@ -705,12 +778,13 @@ class AgentController(
 
     internal fun renameLive(shown: AgentChat, title: String) {
         val key = shown.key ?: return
+        val store = sessionSnapshots?.get(shown.backendId)
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200 || !activity.ownsComposer(shown)) return
         changeSessions { owner ->
             operations.rename(key, trimmed, shown.instanceId)
             if (owner == generation && activity.ownsComposer(shown)) updateChat(owner) { it.copy(title = trimmed) }
-            shown.sessionId?.let { sessionSnapshots?.change(shown.backendId, it, trimmed) }
+            shown.sessionId?.let { store?.change(shown.backendId, it, trimmed) }
         }
     }
 
@@ -726,12 +800,16 @@ class AgentController(
     internal fun renameSession(backendId: String, sessionId: String, title: String, cwd: String?, instanceId: String?) {
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200) return
+        val store = sessionSnapshots?.get(backendId)
+        val expected = catalogScope(backendId)
         changeSessions { owner ->
-            operations.renameSession(backendId, sessionId, trimmed, cwd, instanceId)
+            if (store?.active == false) return@changeSessions
+            operations.renameSession(backendId, sessionId, trimmed, cwd, instanceId, expected)
+            if (store?.active == false) return@changeSessions
             if (owner == generation && mutable.value.chat?.isEditedSession(backendId, sessionId, cwd, instanceId) == true) {
                 updateChat(owner) { it.copy(title = trimmed) }
             }
-            sessionSnapshots?.change(backendId, sessionId, trimmed)
+            store?.change(backendId, sessionId, trimmed)
         }
     }
 
@@ -780,6 +858,8 @@ class AgentController(
     internal fun deleteSession(
         backendId: String, sessionId: String, cwd: String?, confirmed: AgentLiveSession?, inactiveOnly: Boolean,
     ) {
+        val store = sessionSnapshots?.get(backendId)
+        val expected = catalogScope(backendId)
         changeSessions { owner ->
             val instanceId = confirmed?.instanceId
             if (confirmed != null) {
@@ -792,11 +872,13 @@ class AgentController(
                     return@changeSessions
                 }
             }
-            operations.deleteSession(backendId, sessionId, cwd, instanceId, inactiveOnly)
+            if (store?.active == false) return@changeSessions
+            operations.deleteSession(backendId, sessionId, cwd, instanceId, inactiveOnly, expected)
+            if (store?.active == false) return@changeSessions
             if (owner == generation && mutable.value.chat?.isEditedSession(backendId, sessionId, cwd, instanceId) == true) {
                 leaveChat()
             }
-            sessionSnapshots?.change(backendId, sessionId, null)
+            store?.change(backendId, sessionId, null)
         }
     }
 
@@ -2189,7 +2271,13 @@ class AgentController(
                 }
                 val quotaScope = if (account == null) chat.quotaScope else
                     account.text("quotaScope")?.takeIf { it.isNotBlank() && it.length <= 128 }
-                if (account != null && (!push.reset || quotaScope != chat.quotaScope)) activity.invalidateQuota()
+                if (account != null && (!push.reset || quotaScope != chat.quotaScope)) {
+                    activity.invalidateQuota()
+                    sessionSnapshots?.let { catalog ->
+                        catalog.reject(chat.backendId, catalog[chat.backendId])
+                        refreshCatalog()
+                    }
+                }
                 if (push.reset) timeline.reset()
                 else if (turn != null && target != null && target != turn) timeline.retireStall()
                 val priorTurn = timeline.turnRevision

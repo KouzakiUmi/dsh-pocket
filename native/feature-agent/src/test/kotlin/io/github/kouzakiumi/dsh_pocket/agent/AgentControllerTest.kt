@@ -766,6 +766,24 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun scopedHistoryCarriesTheVerifiedGuardOnReadsOpensAndChanges() {
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"current"}]}""" }
+        replies["sessions"] = { """{"sessions":[{"id":"s1","cwd":"/work","title":"Saved"}]}""" }
+        replies["session-rename"] = { """{"id":"s1","title":"Updated"}""" }
+        replies["session-delete"] = { """{"action":"deleted"}""" }
+        replies["open"] = { inWork() }
+        controller.refresh()
+        controller.openHistory("claude")
+        val row = checkNotNull(controller.state.value.history).sessions.single()
+        controller.renameSession("claude", row.id, "Updated", row.cwd, null)
+        controller.deleteSession("claude", row.id, row.cwd, null, inactiveOnly = false)
+        controller.resume(row, "claude")
+        for (op in listOf("sessions", "open", "session-rename", "session-delete")) {
+            assertTrue(ops(op) > 0)
+            assertTrue(sent.filter { it.first == op }.all { it.second["catalogScope"]?.jsonPrimitive?.content == "current" })
+        }
+    }
+
     @Test fun historyScopesTheHostQueryRejectsLateResultsAndAllowsAllFolders() {
         controller.newChatCwd = { "/work/" }
         val rows = """{"sessions":[{"id":"a","cwd":"/work"},{"id":"b","cwd":"/other"},{"id":"c","cwd":"/worker"}]}"""

@@ -180,8 +180,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     connection.agentCarrier.allowsEndpoint("agentBackends/call")
             },
             readLive = { language ->
-                AgentOperations(sharedAgentChannel()).list(language, only = emptyList()).live
+                AgentOperations(sharedAgentChannel()).list(language, only = emptyList())
             },
+            sessionSnapshots = view.hostId?.let { AgentSessionCatalog(prefs, it.replaceFirst(':', '.')) },
         ) { language, refresh ->
             AgentOperations(sharedAgentChannel()).list(language, refresh)
         }

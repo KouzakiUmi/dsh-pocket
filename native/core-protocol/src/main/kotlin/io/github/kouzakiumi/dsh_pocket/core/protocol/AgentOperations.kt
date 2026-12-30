@@ -68,10 +68,13 @@ class AgentOperations(private val channel: AgentChannel) {
         )
 
     /** A backend's saved sessions. */
-    suspend fun sessions(backend: String, cwd: String? = null, lang: String = "zh"): List<AgentSessionSummary> {
+    suspend fun sessions(
+        backend: String, cwd: String? = null, lang: String = "zh", catalogScope: String? = null,
+    ): List<AgentSessionSummary> {
         requireText(backend, "backend")
         val reply = send("sessions", 45.seconds) {
             put("backend", backend)
+            if (catalogScope != null) put("catalogScope", catalogScope)
             if (cwd != null) put("cwd", cwd)
             put("lang", lang)
         }
@@ -103,9 +106,10 @@ class AgentOperations(private val channel: AgentChannel) {
         cwd: String? = null,
         lang: String = "zh",
         mode: String? = null,
+        catalogScope: String? = null,
     ): AgentAttachment {
         requireText(sessionId, "sessionId")
-        return open(backend, sessionId, cwd, lang, mode)
+        return open(backend, sessionId, cwd, lang, mode, catalogScope = catalogScope)
     }
 
     /** Manual recovery only. Old Hosts must reject this instead of treating it as an ordinary open. */
@@ -460,11 +464,13 @@ class AgentOperations(private val channel: AgentChannel) {
 
     suspend fun renameSession(
         backend: String, sessionId: String, title: String, cwd: String? = null, instanceId: String? = null,
+        catalogScope: String? = null,
     ) {
         val trimmed = title.trim()
         require(trimmed.isNotEmpty() && trimmed.length <= 200) { "title must be 1 to 200 characters" }
         val reply = send("session-rename", 20.seconds) {
             sessionTarget(backend, sessionId, cwd, instanceId)
+            if (catalogScope != null) put("catalogScope", catalogScope)
             put("title", trimmed)
         }.agentObjectOrEmpty()
         if (reply.agentString("id") != sessionId || reply.agentString("title") != trimmed) {
@@ -475,7 +481,7 @@ class AgentOperations(private val channel: AgentChannel) {
     /** Use the advertised command exactly once. Never retry an archive as a deletion. */
     suspend fun deleteSession(
         backend: String, sessionId: String, cwd: String? = null, instanceId: String? = null,
-        inactiveOnly: Boolean = false,
+        inactiveOnly: Boolean = false, catalogScope: String? = null,
     ): String {
         require(backend == "claude" || backend == "codex")
         require(!inactiveOnly || instanceId == null)
@@ -483,6 +489,7 @@ class AgentOperations(private val channel: AgentChannel) {
         val op = if (inactiveOnly && archive) "session-archive" else "session-delete"
         val reply = send(op, 30.seconds) {
             sessionTarget(backend, sessionId, cwd, instanceId)
+            if (catalogScope != null) put("catalogScope", catalogScope)
         } as? JsonObject ?: throw DshProtocolException("agent-backends: missing session change result")
         val expected = if (archive) "archived" else "deleted"
         if (reply.agentString("action") != expected && !(inactiveOnly && reply.isEmpty())) {
@@ -574,12 +581,14 @@ class AgentOperations(private val channel: AgentChannel) {
         lang: String,
         mode: String?,
         retiredInstance: String? = null,
+        catalogScope: String? = null,
     ): AgentAttachment {
         requireText(backend, "backend")
         return AgentAttachment.fromJson(
             send(if (retiredInstance == null) "open" else "resume-retired") {
                 put("backend", backend)
                 if (retiredInstance != null) put("instanceId", retiredInstance)
+                if (catalogScope != null) put("catalogScope", catalogScope)
                 putJsonObject("target") {
                     put("kind", if (sessionId == null) "create" else "resume")
                     if (sessionId != null) put("sessionId", sessionId)

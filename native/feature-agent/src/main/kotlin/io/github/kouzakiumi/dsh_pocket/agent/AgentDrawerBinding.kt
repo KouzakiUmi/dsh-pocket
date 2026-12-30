@@ -8,8 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
+import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingApproval
@@ -25,7 +26,7 @@ import java.time.Instant
 class AgentDrawerBinding(
     internal val backendId: String,
     private val workspace: String?,
-    private val snapshots: AgentSessionSnapshotStore? = null,
+    private val catalog: AgentSessionCatalog? = null,
 ) {
     private var published by mutableStateOf<ChatAgentDrawerSource?>(null)
 
@@ -44,12 +45,14 @@ class AgentDrawerBinding(
         val active by rememberUpdatedState(current)
         val chat = state.chat
         val backend = state.backends.singleOrNull { it.id == backendId }
+        val snapshots = catalog?.get(backendId)
+        val unconfirmed = catalog != null && snapshots == null
         val detecting = state.loading && state.detection == 0
-        val unavailable = !detecting && (backend == null || !backend.installed || backend.unchecked || backend.stale)
-        val canCreate = !state.listFailed && backend != null && (!backend.signInMissing || backend.loginInSession || chat != null)
+        val unavailable = !detecting && (unconfirmed || backend == null || !backend.installed || backend.unchecked || backend.stale)
+        val canCreate = !unconfirmed && !state.listFailed && backend != null && (!backend.signInMissing || backend.loginInSession || chat != null)
         val retryCurrent = chat?.connection == AgentConnection.Disconnected || chat?.connection == AgentConnection.Ended
         // Keep the same owner across background detection bumps so AgentDrawerCache is never wiped.
-        val owner = remember(this, controller, channel) { Any() }
+        val owner = remember(this, controller, channel, snapshots, backend?.catalogScope) { Any() }
         val visit = chat?.id
         val running = chat?.timeline?.running == true
         val pending = when {
@@ -80,14 +83,27 @@ class AgentDrawerBinding(
         val installed = backend?.installed == true
         val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed,
             canRename, canArchive, canDelete, canChangeLive, inactiveOnly, revision, changing, issue, state.live) {
-            fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
+            fun owns(): Boolean = published?.owner === owner && active() && catalog?.get(backendId) === snapshots &&
+                controller.state.value.let { latest ->
                 (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
             }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == summary?.id }
             fun select(row: AgentSessionSummary, live: List<AgentLiveSession>) {
-                if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id) {
+                val current = controller.state.value.chat
+                if (owns() && !detecting && !unavailable && sameVisit() &&
+                    (current?.backendId != backendId || current.sessionId != row.id)) {
                     controller.selectSession(row, backendId, live)
+                }
+            }
+            suspend fun sessions(folder: String?): List<AgentSessionSummary> {
+                check(owns() && !detecting && !unavailable)
+                return try {
+                    AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
+                        catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope)
+                } catch (error: Exception) {
+                    if (owns() && error.invalidatesAgentHistory()) catalog?.reject(backendId, snapshots)
+                    throw error
                 }
             }
             fun canChange() = owns() && sameVisit() && controller.state.value.let { now ->
@@ -100,14 +116,8 @@ class AgentDrawerBinding(
             }
             ChatAgentDrawerSource(
                 owner, backendId, workspace, strings, active = ::owns, sameVisit = ::sameVisit,
-                load = {
-                    check(owns() && !detecting && !unavailable)
-                    AgentOperations(channel).sessions(backendId, cwd = workspace, lang = strings.locale.tag)
-                },
-                loadAll = if (workspace == null) null else ({
-                    check(owns() && !detecting && !unavailable)
-                    AgentOperations(channel).sessions(backendId, cwd = null, lang = strings.locale.tag)
-                }),
+                load = { sessions(workspace) },
+                loadAll = if (workspace == null) null else ({ sessions(null) }),
                 onResume = { row -> select(row, state.live) },
                 onSelect = ::select,
                 onNew = {
@@ -138,9 +148,11 @@ class AgentDrawerBinding(
                 onRetryCurrent = if (!retryCurrent) null else ({
                     if (owns() && sameVisit()) controller.retryCurrentSession()
                 }),
-                current = summary, running = running, pending = pending,
+                current = summary.takeUnless { unconfirmed }, running = running, pending = pending,
                 retryDetection = if (!unavailable) null else ({
-                    if (owns() && !controller.state.value.loading) controller.refresh()
+                    if (owns() && !controller.state.value.loading) {
+                        if (unconfirmed) controller.refreshCatalog() else controller.refresh()
+                    }
                 }),
                 snapshot = snapshots?.peek(backendId, workspace),
                 readSnapshot = snapshots?.let { store -> { store.load(backendId, workspace) } },

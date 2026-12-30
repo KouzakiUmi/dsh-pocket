@@ -55,6 +55,8 @@ data class AgentBackendInfo(
     /** Upstream supports only saved sessions and separates archive from delete. */
     val inactiveRemovalOnly: Boolean = false,
     val canGuardSessionMutations: Boolean = false,
+    /** Opaque Host-issued history identity. Never derive it from a key or an account label. */
+    val catalogScope: String? = null,
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
@@ -86,6 +88,7 @@ data class AgentBackendInfo(
             return AgentBackendInfo(
                 id = id,
                 label = map.agentString("label") ?: id,
+                catalogScope = map.agentString("catalogScope")?.takeIf { it.isNotBlank() && it.length <= 128 },
                 acp = map.agentString("kind") == "acp",
                 installed = map.agentBoolean("installed") ?: false,
                 unchecked = map.agentBoolean("unknown") == true,

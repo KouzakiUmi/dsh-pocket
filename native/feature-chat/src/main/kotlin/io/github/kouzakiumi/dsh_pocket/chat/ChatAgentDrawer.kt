@@ -223,6 +223,7 @@ internal class AgentDrawerCache {
             currentCoroutineContext().ensureActive()
             if (!active || !source.active()) return
             lastSuccess = null
+            if (failure.invalidatesAgentHistory()) page = AgentDrawerPage(emptyList())
             val code = (failure as? DshRemoteException)?.code
             error = when {
                 code == "agent-backends/unsupported" -> source.strings.agentBackendHistoryUnsupported

@@ -1,9 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.runtime.mutableStateMapOf
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import java.time.Instant
 import java.util.Collections
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -22,10 +28,66 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
+fun Throwable.invalidatesAgentHistory(): Boolean = this is DshCarrierRefusedException ||
+    this is DshHttpException && requiresSignIn || this is DshRemoteException && code.substringAfterLast('/') in setOf(
+        "catalog-stale", "forbidden", "owner-required", "unauthorized", "unauthenticated", "access-denied", "permission-denied",
+    )
+
+/** Shared by the pages of a single authenticated directory. Access changes on the main thread. */
+class AgentSessionCatalog internal constructor(
+    private val hostKey: String, private val readPref: (String) -> String?,
+    private val writePref: (String, String) -> Boolean, private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    constructor(store: PrefsStore, hostKey: String) : this(hostKey, store::string, store::putString)
+
+    private val entries = mutableStateMapOf<String, AgentSessionSnapshotStore>()
+    private val rejected = mutableSetOf<String>()
+    private var retired = false
+    var revision: Long = 0
+        private set
+
+    operator fun get(backend: String) = entries[backend]
+
+    /** A late probe cannot reinstate a directory superseded by a newer list or a refusal. */
+    fun confirm(rows: List<AgentBackendInfo>, started: Long) {
+        if (retired || started != revision) return
+        val unique = rows.groupBy { it.id }.mapNotNull { (id, matches) -> matches.singleOrNull()?.let { id to it } }.toMap()
+        for (id in entries.keys.toList()) if (id !in unique) reject(id, entries[id])
+        for ((id, row) in unique) {
+            val old = entries[id]
+            val route = if (row.catalogScope == null) row.copy(unchecked = false, stale = false).modelRoute() else null
+            if (old != null && old.catalogScope == row.catalogScope && old.legacyRoute == route) continue
+            old?.retire()
+            entries[id] = AgentSessionSnapshotStore(hostKey, readPref, writePref, io,
+                lifetime = UUID.randomUUID().toString(), catalogScope = row.catalogScope,
+                legacyRoute = route, allowDiskRead = id !in rejected)
+            revision++
+        }
+    }
+
+    fun reject(id: String, shown: AgentSessionSnapshotStore?) {
+        if (entries[id] !== shown) return
+        entries.remove(id)?.retire()
+        rejected.add(id)
+        revision++
+    }
+
+    fun rejectAll(started: Long) {
+        if (started != revision) return
+        revision++
+        for (id in entries.keys.toList()) reject(id, entries[id])
+    }
+
+    fun retire() {
+        retired = true
+        rejectAll(revision)
+    }
+}
+
 /**
- * Persistent local snapshots for Agent session lists, compatible with Flutter's
- * `agent_sessions_v1.<kind>.<id>.<backend>` preference format (100 rows per folder,
- * 6 most-recent folders per backend).
+ * Authorized routes use v2 with a Host scope, or memory alone when no scope is advertised.
+ * Standalone legacy readers retain the Flutter v1 format. Both formats limit disk snapshots
+ * to 100 rows per folder and the 6 most recent folders per backend.
  */
 class AgentSessionSnapshotStore internal constructor(
     private val hostKey: String,
@@ -33,16 +95,46 @@ class AgentSessionSnapshotStore internal constructor(
     private val writePref: (String, String) -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val lifetime: String? = null,
+    val catalogScope: String? = null,
+    internal val legacyRoute: AgentModelRoute? = null,
+    @Volatile private var allowDiskRead: Boolean = true,
 ) {
     constructor(store: PrefsStore, hostKey: String) :
         this(hostKey, store::string, store::putString)
 
-    private fun prefKey(backendId: String) = "$PREFIX.$hostKey.$backendId"
-    private fun memKey(backendId: String, cwd: String?) = "$hostKey\n$backendId\n${cwd.orEmpty()}"
+    @Volatile var active: Boolean = true
+        private set
+    private val persistent get() = lifetime == null || catalogScope != null
+    private fun prefKey(backendId: String) = if (lifetime == null) "$PREFIX.$hostKey.$backendId"
+        else "agent_sessions_v2.$hostKey.$backendId"
+    private fun memKey(backendId: String, cwd: String?) = "${lifetime ?: hostKey}\n$backendId\n${cwd.orEmpty()}"
+
+    internal fun retire() {
+        active = false
+        synchronized(memory) { memory.keys.removeAll { it.startsWith("$lifetime\n") } }
+    }
+
+    private fun readScopes(backend: String): JsonObject? {
+        if (!active || !persistent || !allowDiskRead) return null
+        val root = readPref(prefKey(backend))?.let { Json.parseToJsonElement(it).jsonObject } ?: return null
+        if (lifetime == null) return root
+        if ((root["catalogScope"] as? JsonPrimitive)?.contentOrNull != catalogScope) return null
+        return root["folders"] as? JsonObject
+    }
+
+    private fun writeScopes(backend: String, scopes: JsonObject) {
+        if (!active || !persistent) return
+        val value = if (lifetime == null) scopes else buildJsonObject {
+            put("catalogScope", catalogScope)
+            put("folders", scopes)
+        }
+        if (active && writePref(prefKey(backend), value.toString())) allowDiskRead = true
+    }
 
     /** Zero-latency synchronous hit from process memory. */
     fun peek(backendId: String, cwd: String?): List<AgentSessionSummary>? {
-        if (hostKey.isBlank() || backendId.isBlank()) return null
+        if (!active || hostKey.isBlank() || backendId.isBlank()) return null
         return memory[memKey(backendId, cwd)]
     }
 
@@ -50,14 +142,14 @@ class AgentSessionSnapshotStore internal constructor(
     suspend fun load(backendId: String, cwd: String?): List<AgentSessionSummary>? {
         if (hostKey.isBlank() || backendId.isBlank()) return null
         peek(backendId, cwd)?.let { return it }
+        if (!active || !persistent) return null
         return try {
             serial.withLock {
                 val loaded = withContext(io) {
-                    val raw = readPref(prefKey(backendId)) ?: return@withContext null
-                    decodeScope(raw, cwd.orEmpty())
+                    readScopes(backendId)?.let { decodeScope(it, cwd.orEmpty()) }
                 }
                 val key = memKey(backendId, cwd)
-                synchronized(memory) { memory[key] ?: loaded?.also { memory[key] = it } }
+                synchronized(memory) { if (!active) null else memory[key] ?: loaded?.also { memory[key] = it } }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -72,15 +164,17 @@ class AgentSessionSnapshotStore internal constructor(
         val kept = rows
             .filter { it.id.isNotBlank() }
             .sortedByDescending { it.updatedAt ?: Instant.EPOCH }
-        memory[memKey(backendId, cwd)] = kept
+        synchronized(memory) {
+            if (!active) return
+            memory[memKey(backendId, cwd)] = kept
+        }
+        if (!persistent) return
         val stamp = nowMs()
         val scope = cwd.orEmpty()
         try {
             serial.withLock {
                 withContext(io) {
-                    val existing = runCatching {
-                        readPref(prefKey(backendId))?.let { Json.parseToJsonElement(it).jsonObject }
-                    }.getOrNull().orEmpty()
+                    val existing = runCatching { readScopes(backendId) }.getOrNull().orEmpty()
                     val merged = existing.toMutableMap()
                     merged[scope] = encodeScope(kept.take(MAX_ROWS), stamp)
                     val trimmedKeys = merged.entries
@@ -93,7 +187,7 @@ class AgentSessionSnapshotStore internal constructor(
                     val payload = buildJsonObject {
                         for ((k, v) in merged) if (k in trimmedKeys) put(k, v)
                     }
-                    writePref(prefKey(backendId), payload.toString())
+                    writeScopes(backendId, payload)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -105,7 +199,7 @@ class AgentSessionSnapshotStore internal constructor(
 
     /** Update both the folder and all-projects views without making an old snapshot fresh. */
     suspend fun change(backendId: String, sessionId: String, title: String?) {
-        if (hostKey.isBlank() || backendId.isBlank() || sessionId.isBlank()) return
+        if (!active || hostKey.isBlank() || backendId.isBlank() || sessionId.isBlank()) return
         val prefix = memKey(backendId, null)
         try {
             serial.withLock {
@@ -117,9 +211,7 @@ class AgentSessionSnapshotStore internal constructor(
                     }
                 }
                 withContext(io) {
-                    val key = prefKey(backendId)
-                    val raw = readPref(key) ?: return@withContext
-                    val scopes = Json.parseToJsonElement(raw).jsonObject
+                    val scopes = readScopes(backendId) ?: return@withContext
                     val result = scopes.mapValues { (_, value) ->
                         val folder = value as? JsonObject ?: return@mapValues value
                         val rows = folder["rows"] as? JsonArray ?: return@mapValues value
@@ -130,7 +222,7 @@ class AgentSessionSnapshotStore internal constructor(
                         }
                         JsonObject(folder + ("rows" to JsonArray(updated)))
                     }
-                    writePref(key, JsonObject(result).toString())
+                    writeScopes(backendId, JsonObject(result))
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -154,8 +246,10 @@ class AgentSessionSnapshotStore internal constructor(
 
         fun clearMemory() = memory.clear()
 
-        internal fun decodeScope(raw: String, scope: String): List<AgentSessionSummary>? {
-            val root = Json.parseToJsonElement(raw).jsonObject
+        internal fun decodeScope(raw: String, scope: String): List<AgentSessionSummary>? =
+            decodeScope(Json.parseToJsonElement(raw).jsonObject, scope)
+
+        private fun decodeScope(root: JsonObject, scope: String): List<AgentSessionSummary>? {
             val entry = root[scope] as? JsonObject ?: return null
             val rows = entry["rows"] as? JsonArray ?: return null
             return rows.mapNotNull { item ->

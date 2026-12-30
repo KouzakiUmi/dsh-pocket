@@ -766,11 +766,7 @@ private fun HostDestinations(
                         else -> true
                     }
                 }
-                val standaloneSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
-                    model.chatView?.hostId?.let {
-                        AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
-                    }
-                }
+                val standaloneSnapshots = model.agentDirectory?.sessionSnapshots
                 val standaloneQuotaSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
                     model.chatView?.hostId?.let {
                         io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(
@@ -1908,12 +1904,7 @@ private fun ChatListContent(
         val agentOwner = embeddedStore.owner(view.engine, agentSocket)
         val selectedCwd = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }?.path
         val agentDrawer = engineChoice?.takeIf { shell.workspaceId == null || selectedCwd != null }?.let { id ->
-            val appContext = LocalContext.current.applicationContext
-            val snapshotStore = remember(model.loginIdentity, model.chatView?.hostId) {
-                model.chatView?.hostId?.let {
-                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(appContext), it.replaceFirst(':', '.'))
-                }
-            }
+            val snapshotStore = directory?.sessionSnapshots
             remember(model.loginIdentity, view, agentVisit, agentSocket, id, selectedCwd, snapshotStore) {
                 AgentDrawerBinding(id, selectedCwd, snapshotStore)
             }
@@ -2774,11 +2765,7 @@ private fun EmbeddedAgentSurface(
                     AgentModeDefaults(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'), model.agentCommandInventory)
                 }
             },
-            sessionSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
-                model.chatView?.hostId?.let {
-                    AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
-                }
-            },
+            sessionSnapshots = model.agentDirectory?.sessionSnapshots,
             quotaSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
                 model.chatView?.hostId?.let {
                     io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(

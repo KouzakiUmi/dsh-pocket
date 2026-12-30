@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -11,6 +12,70 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentSessionSnapshotStoreTest {
+    @Test fun snapshotsNeedTheSameConfirmedScopeAndNeverReadLegacyRowsOnAnAuthorizedRoute(): Unit = runBlocking {
+        AgentSessionSnapshotStore.clearMemory()
+        val prefs = mutableMapOf<String, String>()
+        fun login() = AgentSessionCatalog("ssh.host", { prefs[it] }, { k, v -> prefs[k] = v; true }, Dispatchers.Unconfined)
+        fun row(scope: String?) = AgentBackendInfo("claude", "Claude", false, true, catalogScope = scope)
+        val rows = listOf(AgentSessionSummary("id", "Private", "/work"))
+        val legacy = AgentSessionSnapshotStore("ssh.host", { prefs[it] }, { k, v -> prefs[k] = v; true }, Dispatchers.Unconfined)
+        legacy.save("claude", null, rows)
+        val first = login()
+        assertNull(first["claude"])
+        first.confirm(listOf(row("a")), first.revision)
+        val active = checkNotNull(first["claude"])
+        assertNull(active.load("claude", null))
+        active.save("claude", null, rows)
+        first.confirm(listOf(row("a")), first.revision)
+        assertTrue(active === first["claude"])
+        assertEquals(rows, active.peek("claude", null))
+        val second = login()
+        second.confirm(listOf(row("a")), second.revision)
+        val sameScope = checkNotNull(second["claude"])
+        assertNull(sameScope.peek("claude", null))
+        assertEquals(rows, sameScope.load("claude", null))
+        val before = second.revision
+        second.confirm(listOf(row("b")), before)
+        second.confirm(listOf(row("a")), before)
+        val changed = checkNotNull(second["claude"])
+        assertEquals("b", changed.catalogScope)
+        assertNull(changed.load("claude", null))
+        assertNull(sameScope.peek("claude", null))
+        changed.save("claude", null, rows.map { it.copy(title = "Current") })
+        sameScope.save("claude", null, rows)
+        AgentSessionSnapshotStore.clearMemory()
+        assertEquals("Current", changed.load("claude", null)?.single()?.title)
+        second.reject("claude", changed)
+        second.confirm(listOf(row("b")), second.revision)
+        assertNull(second["claude"]?.load("claude", null))
+        second.retire()
+        second.confirm(listOf(row("a")), second.revision)
+        assertNull(second["claude"])
+    }
+
+    @Test fun oldHostsOnlyReuseMemoryUntilTheGrantOrRouteIsReplaced(): Unit = runBlocking {
+        var diskCalls = 0
+        fun login() = AgentSessionCatalog("phone", { diskCalls++; null }, { _, _ -> diskCalls++; true }, Dispatchers.Unconfined)
+        val backend = AgentBackendInfo("codex", "Codex", false, true)
+        val first = login()
+        first.confirm(listOf(backend), first.revision)
+        val rows = listOf(AgentSessionSummary("same", "Saved", "/work"))
+        val store = checkNotNull(first["codex"])
+        store.save("codex", null, rows)
+        first.confirm(listOf(backend.copy(unchecked = true)), first.revision)
+        assertEquals(rows, first["codex"]?.load("codex", null))
+        val second = login()
+        second.confirm(listOf(backend), second.revision)
+        assertNull(second["codex"]?.load("codex", null))
+        val key = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive("work"))
+        }
+        first.confirm(listOf(backend.copy(activeChannel = key)), first.revision)
+        assertNull(first["codex"]?.load("codex", null))
+        assertNull(store.peek("codex", null))
+        assertEquals(0, diskCalls)
+    }
+
     @Test fun changesReachEveryFolderButOnlyTheConfirmedHostAndBackend() = runBlocking {
         AgentSessionSnapshotStore.clearMemory()
         val prefs = mutableMapOf<String, String>()

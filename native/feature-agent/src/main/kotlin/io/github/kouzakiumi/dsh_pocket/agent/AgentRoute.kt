@@ -234,7 +234,7 @@ fun AgentRoute(
     takeLoginChoice: (String) -> Boolean = { false },
     agentDrawer: AgentDrawerBinding? = null,
     modeDefaults: AgentModeDefaults? = null,
-    sessionSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore? = null,
+    sessionSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog? = null,
     quotaSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore? = null,
     initialBackends: List<AgentBackendInfo>? = null,
     pluginPane: AgentPluginPane? = null,
@@ -249,6 +249,8 @@ fun AgentRoute(
     key(controller) {
         controller.composerDrafts = drafts ?: controller.localDrafts
         val state by controller.state.collectAsStateWithLifecycle()
+        val shownHistory = state.history
+        val catalog = shownHistory?.let { sessionSnapshots?.get(it.backendId) }
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
         val providers by rememberUpdatedState(onProviders)
@@ -260,6 +262,15 @@ fun AgentRoute(
         DisposableEffect(controller, sessionSnapshots) {
             controller.sessionSnapshots = sessionSnapshots
             onDispose { if (controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
+        }
+        LaunchedEffect(controller, sessionSnapshots) {
+            // Workspace authorization can change while the route and carrier survive.
+            val previous = controller.state.value
+            if (sessionSnapshots != null && previous.detection > 0 && !previous.loading && active() &&
+                previous.backends.any { sessionSnapshots[it.id] == null }) controller.refreshCatalog()
+        }
+        LaunchedEffect(controller, sessionSnapshots, shownHistory?.backendId, catalog, shownHistory?.catalog) {
+            if (shownHistory != null && shownHistory.catalog !== catalog) controller.historyOwnerChanged(shownHistory)
         }
         DisposableEffect(controller, quotaSnapshots) {
             controller.activity.quotaSnapshots = quotaSnapshots
@@ -458,7 +469,10 @@ fun AgentRoute(
                     perAgentBusySend,
                     hostBusyEnter ?: if (busySteer) "steer" else null,
                 )
-            val screen = if (scope == null) state.copy(backends = visible) else state.copy(
+            val shown = if (shownHistory != null && shownHistory.catalog !== catalog) {
+                state.copy(history = shownHistory.copy(sessions = emptyList(), loading = true))
+            } else state
+            val screen = if (scope == null) shown.copy(backends = visible) else shown.copy(
                 backends = visible.filter { it.id == scope }, live = state.live.filter { it.backendId == scope },
             )
             AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current,
@@ -536,7 +550,8 @@ internal fun AgentController.actions(
     onCloseHistory = this::closeHistory,
     onResume = { session, backend ->
         val history = state.value.history
-        if (current() && history?.backendId == backend && history.sessions.any { it === session }) {
+        if (current() && history?.backendId == backend && history.catalog === sessionSnapshots?.get(backend) &&
+            history.sessions.any { it === session }) {
             selectSession(session, backend, state.value.live)
         }
     },
