@@ -297,6 +297,20 @@ class TerminalControllerTest {
         assertTrue(calls("hostTerminal/write").isEmpty())
     }
 
+    @Test fun legacyDraftReusesTheRunningTabInItsVerifiedWorkspaceWithoutWritingCd() = runBlocking {
+        carrier = FakeCarrier().apply {
+            hostCapability = DshRpcResult.Ok(buildJsonObject { put("hostTerminal", false) })
+            listed = """[{"id":"other","cwd":"/alpha"},{"id":"old","cwd":"/beta","state":"exited"},
+                {"id":"t1","cwd":"/beta"}]"""
+        }
+        openAgent(agentTerminal(carrier, "/beta", current = { true }, legacyOwnsFolder = true) { "draft" })
+        assertEquals("draft", calls("terminal/list").single().second.text("sessionId"))
+        assertEquals("t1", tab.id)
+        assertTrue(calls("terminal/create").isEmpty())
+        assertTrue(calls("terminal/write").isEmpty())
+        assertTrue(link.sent.isEmpty())
+    }
+
     @Test fun legacyHostUsesOneFreshTabAndNeverReplaysItsQuotedFolder() = runBlocking {
         carrier = FakeCarrier().apply {
             hostCapability = DshRpcResult.Error(DshRemoteException("gateway/method-not-found", "old"))

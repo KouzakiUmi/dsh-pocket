@@ -77,7 +77,6 @@ import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ProviderSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
 import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
-import io.github.kouzakiumi.dsh_pocket.terminal.canRequestAgentTerminal
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
@@ -145,6 +144,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal object JobsRoute
 @Serializable internal object ExportRoutePage
 @Serializable internal object TerminalRoutePage
+@Serializable internal object DraftTerminalPage
 @Serializable internal object SubagentTerminalPage
 @Serializable internal data class ScheduleSettingsPage(val task: String? = null)
 @Serializable internal object McpSettingsPage
@@ -1192,20 +1192,15 @@ private fun HostDestinations(
                 SubagentTerminal(route, carrier, model.hostSessions, strings, ::current, ::leave)
             } else LaunchedEffect(entry) { leave() }
         }
+        composable<DraftTerminalPage> { entry ->
+            DraftTerminal(model, carrier, strings, current = { nav.currentBackStackEntry === entry },
+                back = { if (nav.currentBackStackEntry === entry) back() })
+        }
         composable<TerminalRoutePage> { entry ->
-            val selected = model.selection
-            if (selected != null) TerminalRoute(carrier, selected.id, strings, back)
-            else if (carrier.canRequestAgentTerminal()) {
-                val active = { model.owns(carrier) && nav.currentBackStackEntry === entry }
-                val terminal = rememberAgentTerminal(model, carrier, active)
-                LaunchedEffect(terminal) {
-                    terminal.open(model.defaultCwd.orEmpty(), active)
-                }
-                if (terminal.showing) terminal.Screen(strings, onDismiss = back)
-                else Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    terminal.Notice(strings, onDismiss = back)
-                }
-            } else LaunchedEffect(Unit) { back() }
+            val selected = remember(entry) { model.selection }
+            if (selected != null && model.selection === selected && model.owns(carrier)) {
+                TerminalRoute(carrier, selected.id, strings) { if (nav.currentBackStackEntry === entry) back() }
+            } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<SkillSettingsPage> { entry ->
             val selected = remember(entry) { model.selection }
@@ -1777,7 +1772,7 @@ private fun ChatListContent(
             when (id) {
                 "session-detail" -> resumePanel()
                 "files" -> navigate(WorkspaceBrowserPage)
-                "terminal" -> navigate(TerminalRoutePage)
+                "terminal" -> navigate(if (model.selection == null) DraftTerminalPage else TerminalRoutePage)
                 "export" -> navigate(ExportRoutePage)
                 "jobs" -> navigate(JobsRoute)
                 "artifacts" -> navigate(ArtifactsRoute)
@@ -2241,7 +2236,7 @@ private fun ChatListContent(
                                     }
                                 }
                                 NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images, hostLabel = hostLabel,
-                                    openCall = { call = true }, openTerminal = { navigate(TerminalRoutePage) },
+                                    openCall = { call = true }, openTerminal = { navigate(DraftTerminalPage) },
                                     drawer = if (shell.sidebarPersistent) null else drawer, memberBack = memberBack,
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { memberBack?.invoke() ?: visit(RoomsRoute(it)) } },

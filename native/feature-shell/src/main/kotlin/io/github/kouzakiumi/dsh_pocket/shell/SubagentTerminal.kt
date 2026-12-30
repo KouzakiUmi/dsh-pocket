@@ -16,6 +16,7 @@ import io.github.kouzakiumi.dsh_pocket.terminal.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 internal fun SubagentVisitRoute.canOfferTerminal(carrier: DshCarrier, rows: List<SessionSummary>) =
     mode == "continuable" && id.isNotBlank() && id != HOST_TERMINAL_OWNER && childRow(rows) != null &&
@@ -52,8 +53,20 @@ internal fun SubagentTerminal(
 ) {
     val folder = remember { route.childRow(rows)?.cwd }
     val available = route.canOfferTerminal(carrier, rows) && route.childRow(rows)?.cwd == folder
+    CheckedTerminal(strings, current, back, available) { active ->
+        val owner = route.readTerminalOwner(carrier, folder, active)
+        sessionTerminal(carrier, owner, active)
+    }
+}
+
+@Composable
+internal fun CheckedTerminal(
+    strings: L10n, current: () -> Boolean, back: () -> Unit, available: Boolean,
+    open: suspend (() -> Boolean) -> AgentTerminal,
+) {
     val live by rememberUpdatedState(current)
     val allowed by rememberUpdatedState(available)
+    val scope = rememberCoroutineScope()
     var attempt by remember { mutableIntStateOf(0) }
     var terminal by remember { mutableStateOf<AgentTerminal?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -62,10 +75,10 @@ internal fun SubagentTerminal(
         failed = !available
         if (!available) return@LaunchedEffect
         val ticket = attempt
-        fun active() = live() && allowed && attempt == ticket
+        fun active() = scope.isActive && live() && allowed && attempt == ticket
         try {
-            val owner = route.readTerminalOwner(carrier, folder, ::active)
-            terminal = sessionTerminal(carrier, owner, ::active)
+            val result = open(::active)
+            if (active()) terminal = result
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

@@ -42,6 +42,7 @@ fun sessionTerminal(carrier: DshCarrier, owner: String, current: () -> Boolean):
  */
 suspend fun agentTerminal(
     carrier: DshCarrier, cwd: String?, command: String? = null, current: () -> Boolean,
+    legacyOwnsFolder: Boolean = false,
     legacySession: suspend () -> String?,
 ): AgentTerminal {
     suspend fun checkOwner() {
@@ -66,6 +67,15 @@ suspend fun agentTerminal(
         return AgentTerminal(carrier, HOST_TERMINAL_OWNER, folder, command, current)
     }
     if (!carrier.sessionTerminalEndpoints()) throw DshRemoteException("TERMINAL_DISABLED", "Conversation terminal unavailable")
+    // A DSH draft can own a session in its exact workspace. Reuse that session's tabs
+    // without sending a shell command. Agent login still needs its own fresh tab below.
+    if (legacyOwnsFolder) {
+        require(command == null)
+        val owner = legacySession()
+        checkOwner()
+        require(!owner.isNullOrBlank() && owner != HOST_TERMINAL_OWNER)
+        return AgentTerminal(carrier, owner, folder, null, current)
+    }
     val input = buildString {
         // POSIX single-quote escaping. Never accept line breaks or terminal control sequences.
         if (folder != null) {

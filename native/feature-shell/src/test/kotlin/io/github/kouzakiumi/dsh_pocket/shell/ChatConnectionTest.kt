@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import java.util.concurrent.TimeUnit
@@ -170,6 +171,63 @@ class ChatConnectionTest {
                 SessionCreated("other")
             }
         }
+    }
+
+    @Test fun blankTerminalHonorsTheDisplayedWorkspaceAndReusesOnlyItsOwnLegacyDraft(): Unit = runBlocking {
+        val workspaces = listOf(Workspace("a", "/alpha", "Alpha", emptyList()),
+            Workspace("b", "/beta", "Beta", emptyList(), java.time.Instant.ofEpochSecond(1)))
+        val folder = checkNotNull(draftTerminalFolder("b", "/default", workspaces, emptyList()))
+        assertEquals("/beta", folder.cwd)
+        assertEquals("b", folder.id)
+        assertFalse(folder.matches("a", workspaces))
+        assertFalse(folder.matches("b", listOf(workspaces.last().copy(path = "/moved"))))
+        assertNull(draftTerminalFolder("gone", "/default", workspaces, emptyList()))
+        assertNull(draftTerminalFolder("b", "/default", workspaces + workspaces.last(), emptyList()))
+        assertEquals("/default", draftTerminalFolder(null, "/default", workspaces, emptyList())?.cwd)
+        assertEquals("/beta", draftTerminalFolder(null, null, workspaces, emptyList())?.cwd)
+        val calls = mutableListOf<String>()
+        var modern = true
+        var live = true
+        var retireDuringHandshake = false
+        var directory = "/beta"
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no streams before showing the terminal")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls += endpoint
+                val reply = when (endpoint) {
+                    "hostTerminal/capabilities" -> {
+                        if (retireDuringHandshake) live = false
+                        buildJsonObject { put("hostTerminal", modern) }
+                    }
+                    "session/create" -> {
+                        assertEquals(buildJsonObject { put("workspaceId", "b") }, args.getValue("request"))
+                        buildJsonObject { put("sessionId", "draft-owner") }
+                    }
+                    "session/list" -> Json.parseToJsonElement(
+                        """{"items":[{"sessionId":"draft-owner","cwd":"$directory"}]}""")
+                    else -> error("unexpected operation: $endpoint")
+                }
+                return DshRpcResult.Ok(reply)
+            }
+        }
+        val draft = NewConversation("unsent")
+        folder.open(carrier, draft) { live }
+        assertEquals(listOf("hostTerminal/capabilities"), calls)
+        modern = false
+        retireDuringHandshake = true
+        assertTrue(runCatching { folder.open(carrier, draft) { live } }.isFailure)
+        assertFalse("session/create" in calls)
+        live = true
+        retireDuringHandshake = false
+        repeat(2) { folder.open(carrier, draft) { live } }
+        assertEquals(1, calls.count { it == "session/create" })
+        assertEquals(2, calls.count { it == "session/list" })
+        assertEquals("draft-owner", draft.allocate("b", null) { error("first send must reuse its owner") })
+        assertEquals("unsent", draft.field.text.toString())
+        directory = "/alpha"
+        assertTrue(runCatching { folder.open(carrier, draft) { live } }.isFailure)
+        assertEquals(1, calls.count { it == "session/create" })
     }
 
     @Test fun sameCarrierGrantReplacementInvalidatesThePluginDirectoryAndWebBridgeTogether() {

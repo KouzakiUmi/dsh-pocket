@@ -30,6 +30,45 @@ import org.junit.Test
 class SettingsMenuNavigationTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun backingOutOfADraftTerminalHandshakeCannotStartALegacySession() {
+        val release = CompletableDeferred<Unit>()
+        val calls = mutableListOf<String>()
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no terminal")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls += endpoint
+                check(endpoint == "hostTerminal/capabilities")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                return DshRpcResult.Ok(buildJsonObject { put("hostTerminal", false) })
+            }
+        }
+        val draft = NewConversation("keep draft")
+        val folder = DraftTerminalFolder("b", "b", "/beta")
+        lateinit var nav: NavHostController
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                nav = rememberNavController()
+                NavHost(nav, startDestination = ChatListRoute()) {
+                    composable<ChatListRoute> { Text(draft.field.text.toString()) }
+                    composable<DraftTerminalPage> { entry ->
+                        CheckedTerminal(L10n.forTag("en"), { nav.currentBackStackEntry === entry },
+                            { nav.popBackStack() }, true) { live -> folder.open(carrier, draft, live) }
+                    }
+                }
+            }
+        }
+        try {
+            rule.runOnIdle { nav.navigate(DraftTerminalPage) }
+            rule.onNodeWithTag("terminal-opening-back").performClick()
+            rule.onNodeWithText("keep draft").assertIsDisplayed()
+        } finally {
+            release.complete(Unit)
+        }
+        rule.runOnIdle { assertEquals(listOf("hostTerminal/capabilities"), calls) }
+        rule.onNodeWithTag("terminal-opening").assertDoesNotExist()
+    }
+
     @Test fun subagentBackFollowsVisitsAndParentActionFollowsTheTree() {
         val member = SubagentNode("root", "builder", "Builder", null, "continuable", 0, false, null)
         val grandchild = member.copy(parent = member.id, id = "review", label = "Review", depth = 1)

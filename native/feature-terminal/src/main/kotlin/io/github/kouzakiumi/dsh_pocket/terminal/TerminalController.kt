@@ -126,6 +126,10 @@ class TerminalController(
                     preferencesRead = true
                 }
                 val limits = api.environment(owner)
+                val folder = origin?.cwd
+                if (owner != HOST_TERMINAL_OWNER && folder != null && limits.cwd.isNotBlank()) {
+                    check(limits.cwd == folder)
+                }
                 val listed = api.list(owner)
                 if (read != epoch) return@launch
                 environment = limits
@@ -135,9 +139,12 @@ class TerminalController(
                 mutable.update { it.copy(loading = false, tabs = tabs, selected = null, cwd = limits.cwd) }
                 tabs.forEach { hold(it.id) }
                 val text = origin?.takeInput()
-                val folder = origin?.cwd
                 val existing = if (folder == null) tabs.firstOrNull()
-                    else tabs.firstOrNull { it.info?.running == true && it.info.cwd == folder }
+                    else tabs.firstOrNull {
+                        val info = it.info
+                        info?.running == true && (info.cwd == folder ||
+                            owner != HOST_TERMINAL_OWNER && info.cwd.isNullOrBlank() && limits.cwd == folder)
+                    }
                 when {
                     text != null -> createTab(null, text)
                     existing == null -> create()
