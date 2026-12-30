@@ -42,7 +42,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierLostException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -197,10 +200,22 @@ private fun ChatAgentDrawerSource.hasActiveTurn(allFolders: Boolean) =
     running || pending != null || live.any { it.backendId == backendId &&
         (it.status == "running" || it.status == "requires-action") && (allFolders || it.cwd.inFolder(workspace)) }
 
+internal enum class AgentDrawerFailure { Read, Unsupported, BackgroundRefresh, ManualRefresh }
+
+private fun Exception.temporaryHistoryFailure() = when (this) {
+    is DshHttpException -> statusCode == 408 || statusCode == 429 || statusCode in 500..599
+    is DshTransportException, is DshCarrierLostException, is java.io.IOException -> true
+    is DshRemoteException -> code.substringAfterLast('/') in setOf("timeout", "offline", "unavailable", "catalog-unavailable")
+    else -> false
+}
+
 internal class AgentDrawerCache {
     val scroll = LazyListState()
     var page by mutableStateOf<AgentDrawerPage?>(null)
-    var error by mutableStateOf<String?>(null)
+    var failure by mutableStateOf<AgentDrawerFailure?>(null)
+        private set
+    var denied by mutableStateOf(false)
+        private set
     var loading by mutableStateOf(false)
     var pulled by mutableStateOf(false)
         private set
@@ -218,7 +233,7 @@ internal class AgentDrawerCache {
         allFolders = all
         pulled = false
         page = null
-        error = null
+        failure = null
         lastSuccess = null
         request++
     }
@@ -241,29 +256,35 @@ internal class AgentDrawerCache {
         val started = turns
         val fetchAll = allFolders && source.loadAll != null
         loading = true
-        error = null
+        failure = null
         try {
             val rows = if (fetchAll) checkNotNull(source.loadAll).invoke() else source.load()
             currentCoroutineContext().ensureActive()
             if (!active || !source.active()) return
+            denied = false
             page = AgentDrawerPage(rows)
             if (started == turns) lastSuccess = System.nanoTime()
             if (fetchAll) source.saveAllSnapshot?.invoke(rows) else source.saveSnapshot?.invoke(rows)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (!active || !source.active()) return
             lastSuccess = null
-            if (failure.invalidatesAgentHistory()) page = AgentDrawerPage(emptyList())
-            val code = (failure as? DshRemoteException)?.code
-            error = when {
-                code == "agent-backends/unsupported" -> source.strings.agentBackendHistoryUnsupported
+            if (error.invalidatesAgentHistory()) {
+                denied = true
+                page = AgentDrawerPage(emptyList())
+            }
+            val code = (error as? DshRemoteException)?.code
+            failure = when {
+                denied -> AgentDrawerFailure.Read
+                code == "agent-backends/unsupported" -> AgentDrawerFailure.Unsupported
                 // Some ACP peers serialize session/list with the active prompt. Keep
                 // the current row/snapshot and let turn completion trigger one refresh.
                 (running || source.hasActiveTurn(fetchAll)) && code in setOf("agent-backends/busy", "agent-backends/catalog-unavailable",
                     "agent-backends/failed") -> null
-                else -> source.strings.agentBackendHistoryFailed
+                error.temporaryHistoryFailure() -> if (pulled) AgentDrawerFailure.ManualRefresh else AgentDrawerFailure.BackgroundRefresh
+                else -> AgentDrawerFailure.Read
             }
         } finally {
             pulled = false
@@ -280,7 +301,7 @@ internal class AgentDrawerList(
 ) {
     private val page = cache.page
     val titles = agentSessionTitles(rows.map { it.session.title }, source.strings.commonUntitledChat)
-    val canOpen: Boolean get() = cache.active && !source.detecting && source.retryDetection == null
+    val canOpen: Boolean get() = cache.active && !cache.denied && !source.detecting && source.retryDetection == null
     val canCreate: Boolean get() = canOpen && source.canCreate
     private fun current() = canOpen && source.active() && source.sameVisit()
 
@@ -306,7 +327,9 @@ internal class AgentDrawerList(
     }
 
     fun retry(manual: Boolean = false) {
-        if (cache.active && source.active()) source.retryDetection?.invoke() ?: cache.refresh(manual)
+        if (cache.active && source.active() && source.sameVisit() && cache.page === page) {
+            source.retryDetection?.invoke() ?: cache.refresh(manual)
+        }
     }
 }
 
@@ -324,7 +347,7 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     // Revisit the same login's local store independently of the network and its freshness timer.
     LaunchedEffect(visible, source.owner, source.backendId, source.workspace, allFolders, source.catalogRevision,
         source.current?.id, if (allFolders) null else source.snapshot) {
-        if (!visible || !cache.active || !source.active()) return@LaunchedEffect
+        if (!visible || !cache.active || cache.denied || !source.active()) return@LaunchedEffect
         val page = cache.page
         val stored = if (allFolders) source.readAllSnapshot?.invoke() else source.readSnapshot?.invoke()
         currentCoroutineContext().ensureActive()
@@ -351,7 +374,10 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
         }
     }
     val page = cache.page
-    return remember(source, page, allFolders) { AgentDrawerList(source, cache, agentDrawerRows(source, page?.history.orEmpty(), allFolders)) }
+    val denied = cache.denied
+    return remember(source, page, allFolders, denied) {
+        AgentDrawerList(source, cache, if (denied) emptyList() else agentDrawerRows(source, page?.history.orEmpty(), allFolders))
+    }
 }
 
 /** Shared by the conversation's actions and the drawer. A title is often
@@ -408,10 +434,11 @@ internal fun AgentSessionList(
     val cache = list?.cache
     val source = list?.source
     val visit = source?.current?.id
-    var confirmEndAll by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<List<AgentLiveSession>?>(null) }
-    var renaming by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
-    var endingLive by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentLiveSession?>(null) }
-    var removing by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
+    val grant = source?.owner.takeUnless { cache?.denied == true }
+    var confirmEndAll by remember(grant, visit, cache?.allFolders) { mutableStateOf<List<AgentLiveSession>?>(null) }
+    var renaming by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
+    var endingLive by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentLiveSession?>(null) }
+    var removing by remember(grant, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
     // Keep original positions for duplicate titles and original row identities for resume.
     val matches = remember(list, query) {
         list?.rows?.indices?.filter { index ->
@@ -497,7 +524,15 @@ internal fun AgentSessionList(
             }
         }
     }
-    val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
+    // Re-evaluate after a late local snapshot. A search with no matches is still a usable list.
+    val hasRows = !list?.rows.isNullOrEmpty()
+    val issue = if (source?.retryDetection != null && !source.detecting) AgentDrawerFailure.Read else cache?.failure
+    val failure = when (issue) {
+        null -> null
+        AgentDrawerFailure.Unsupported -> source?.strings?.agentBackendHistoryUnsupported
+        AgentDrawerFailure.Read -> source?.strings?.agentBackendHistoryFailed
+        else -> source?.strings?.agentBackendHistoryFailed.takeUnless { hasRows }
+    }
     PullToRefreshBox(isRefreshing = cache?.pulled == true && cache.loading,
         onRefresh = { list?.retry(manual = true) }, modifier = modifier) {
         LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = cache?.scroll ?: remember { LazyListState() },
@@ -526,13 +561,23 @@ internal fun AgentSessionList(
                     }
                 }
             }
-            if (matches.isEmpty() && cache?.page == null && failure == null) {
+            if (!hasRows && cache?.page == null && failure == null) {
                 item(key = "agent-loading") { AgentSessionSkeleton(labels.loading) }
                 return@LazyColumn
             }
             if (source != null) item(key = "agent-heading") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SectionTitle(source.strings.agentBackendHistoryTitle(label)) }
+                    if (hasRows && issue == AgentDrawerFailure.ManualRefresh) {
+                        // Reuse the section heading's line. Never move the row under the user's finger.
+                        Row(Modifier.weight(1f).testTag("home-agent-refresh-retry")
+                            .clickable(role = Role.Button, onClickLabel = labels.retry) { list.retry(manual = true) }
+                            .padding(start = 20.dp, top = 16.dp, bottom = 6.dp, end = 10.dp)) {
+                            Text(source.strings.readListFailed, Modifier.weight(1f, fill = false),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium, color = DshThemeTokens.colors.textTertiary)
+                            Text(" · " + labels.retry, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                    } else Box(Modifier.weight(1f)) { SectionTitle(source.strings.agentBackendHistoryTitle(label)) }
                     if (visibleLive.size > 1 && source.onCloseAllLive != null) {
                         TextButton(
                             enabled = !source.changingSessions && list.canOpen,
@@ -555,7 +600,7 @@ internal fun AgentSessionList(
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(failure, style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
                     if (failure != source?.strings?.agentBackendHistoryUnsupported) {
-                        TextButton(onClick = { list?.retry() }, modifier = Modifier.testTag("home-agent-retry")) { Text(labels.retry) }
+                        TextButton(onClick = { list?.retry(manual = true) }, modifier = Modifier.testTag("home-agent-retry")) { Text(labels.retry) }
                     }
                 }
             } else if (matches.isEmpty() && source != null) item(key = "agent-empty") {

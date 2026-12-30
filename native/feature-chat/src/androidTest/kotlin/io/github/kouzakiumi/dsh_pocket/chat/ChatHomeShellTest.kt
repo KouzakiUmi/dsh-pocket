@@ -68,7 +68,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatArchived
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -572,6 +574,57 @@ class ChatHomeShellTest {
         compose.runOnIdle { assertEquals(1, reads); agent = agent.copy(live = emptyList()) }
         compose.waitUntil(5_000) { reads == 2 }
         tag("home-agent-session-after").assertIsDisplayed()
+        assertTrue(recorded().isEmpty())
+    }
+
+    @Test fun transientHistoryReadsKeepRowPositionsAndOnlyManualRefreshOffersInlineRetry() {
+        val first = CompletableDeferred<Unit>()
+        val saved = AgentSessionSummary("saved", "Saved", "/work")
+        var reads = 0
+        val agent = agentSource {
+            when (++reads) {
+                1 -> { first.await(); throw DshTransportException("timed out") }
+                2 -> throw DshHttpException(503, "unavailable")
+                else -> listOf(saved.copy(title = "Updated"))
+            }
+        }.copy(current = AgentSessionSummary("here", "Working", "/work"), running = true, snapshot = listOf(saved))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        val old = tag("home-agent-session-saved")
+        val top = old.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { first.complete(Unit) }
+        tag("home-agent-retry").assertDoesNotExist()
+        tag("home-agent-refresh-retry").assertDoesNotExist()
+        assertEquals(top, old.fetchSemanticsNode().boundsInRoot.top, 1f)
+        tag(ChatHomeTags.SessionList).performTouchInput { swipeDown() }
+        compose.waitUntil(5_000) { reads == 2 }
+        tag("home-agent-retry").assertDoesNotExist()
+        tag("home-agent-session-here").assertIsSelected()
+        val retry = tag("home-agent-refresh-retry").assertIsDisplayed()
+        assertEquals(top, old.fetchSemanticsNode().boundsInRoot.top, 1f)
+        retry.performClick()
+        tag("home-agent-refresh-retry").assertDoesNotExist()
+        compose.onNodeWithText("Updated").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(3, reads) }
+        assertTrue(recorded().isEmpty())
+    }
+
+    @Test fun refusingHistoryHidesCachedAndAttachedRowsEvenWhileWorking() {
+        val first = CompletableDeferred<Unit>()
+        val agent = agentSource {
+            first.await()
+            throw DshHttpException(403, "forbidden")
+        }.copy(current = AgentSessionSummary("here", "Working", ""), running = true,
+            snapshot = listOf(AgentSessionSummary("saved", "Saved", "")))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        tag("home-agent-session-here").assertIsSelected()
+        tag("home-agent-session-saved").assertExists()
+        compose.runOnIdle { first.complete(Unit) }
+        tag("home-agent-retry").assertIsDisplayed()
+        tag("home-agent-session-here").assertDoesNotExist()
+        tag("home-agent-session-saved").assertDoesNotExist()
+        tag("home-agent-refresh-retry").assertDoesNotExist()
         assertTrue(recorded().isEmpty())
     }
 
