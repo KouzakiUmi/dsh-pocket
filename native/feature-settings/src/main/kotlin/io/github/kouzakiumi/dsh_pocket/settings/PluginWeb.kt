@@ -50,8 +50,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 /** Implemented by the existing Android SelectedFileBudget. No file capability without that host policy. */
 interface PluginFileBudget {
@@ -231,6 +233,15 @@ class PluginWebHost(
         .retryOnConnectionFailure(false)
         .build()
     private val cacheLock = Any()
+
+    // OkHttp can follow a 503 with Retry-After: 0 even with connection retries disabled.
+    // The bridge may already have acted on a command, file upload or picker completion.
+    private fun oneShot(body: RequestBody) = object : RequestBody() {
+        override fun isOneShot() = true
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+    }
 
     private data class CatalogCacheKey(
         val owner: PresetOwnerKey, val locale: String, val local: Boolean,
@@ -421,7 +432,7 @@ class PluginWebHost(
 
         fun invoke(body: JsonObject): JsonObject {
             val payload = body.toString().toRequestBody("application/json".toMediaType())
-            val request = request("dsh-go/v1/invoke", true).post(payload).build()
+            val request = request("dsh-go/v1/invoke", true).post(oneShot(payload)).build()
             // Repeating a POST could execute the same command twice.
             val client = http.newBuilder().retryOnConnectionFailure(false).callTimeout(8, TimeUnit.SECONDS).build()
             check(current())
@@ -466,7 +477,7 @@ class PluginWebHost(
                 require(status in setOf("selected", "cancelled", "error"))
                 JsonObject(mapOf("status" to JsonPrimitive(status))).toString().toRequestBody("application/json".toMediaType())
             }
-            val request = request("dsh-go/v1/files/$token/$operation", true, query).post(payload).build()
+            val request = request("dsh-go/v1/files/$token/$operation", true, query).post(oneShot(payload)).build()
             val client = http.newBuilder().retryOnConnectionFailure(false)
                 .callTimeout(if (file == null) 8L else 30L, TimeUnit.SECONDS).build()
             check(current())

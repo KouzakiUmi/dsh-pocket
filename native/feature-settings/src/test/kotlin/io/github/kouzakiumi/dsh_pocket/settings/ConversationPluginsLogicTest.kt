@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -508,19 +509,59 @@ class ConversationPluginsLogicTest {
             val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
             val scope = PaneScope(PresetOwnerKey(carrier), "session-1", "en", false, "ssh:1", "2.3.44")
             val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Meter", true, true, false)
-            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"recovered"}}"""))
             val doc = web.pluginView(scope, panel) { true }
             assertEquals("recovered", doc.view.field("text"))
             assertEquals(2, server.requestCount)
-            server.request()
-            server.request()
+            repeat(2) {
+                val read = server.request()
+                assertEquals("GET", read.method)
+                assertEquals("/dsh-go/v1/views/@acme/meter/usage", read.requestUrl?.encodedPath)
+                assertEquals(scope.session, read.requestUrl?.queryParameter("sessionId"))
+            }
 
-            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+            // A pooled connection can carry the POST. Drop its response after the server
+            // has accepted the request, regardless of whether a new socket was opened.
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             server.enqueue(MockResponse().setBody("""{}"""))
             val call = PluginInvocation(panel.pkg, panel.id, "panel", scope.target(panel), "en", "run")
-            assertTrue(runCatching { web.pluginInvoke(false, call) { true } }.isFailure)
+            val failure = runCatching { web.pluginInvoke(false, call) { true } }.exceptionOrNull()
+            assertTrue(failure is java.io.IOException)
             assertEquals(3, server.requestCount)
+            val write = server.request()
+            assertEquals("POST", write.method)
+            assertEquals("/dsh-go/v1/invoke", write.path)
+        }
+    }
+
+    @Test fun retryAfterZeroNeverReplaysPluginCommandsUploadsOrPickerCompletions(): Unit = runBlocking {
+        suspend fun verifyOnce(path: String, send: suspend (PluginWebHost) -> Unit) {
+            MockWebServer().use { server ->
+                server.start()
+                val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+                server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+                server.enqueue(MockResponse().setBody("""{"v":1,"file":{"id":"second"}}"""))
+                val failure = runCatching { send(web) }.exceptionOrNull()
+                assertEquals(path, 1, server.requestCount)
+                val request = server.request()
+                assertEquals("POST", request.method)
+                assertEquals(path, request.requestUrl?.encodedPath)
+                assertTrue(path, request.bodySize > 0)
+                assertTrue(path, failure is IllegalStateException)
+            }
+        }
+        val token = "A-Z_".repeat(8)
+        val file = PluginUpload("usage.txt", "text/plain", "selected".encodeToByteArray())
+        verifyOnce("/dsh-go/v1/invoke") { web ->
+            val call = PluginInvocation("@acme/meter", "usage", "panel", pluginScope(null), "en", "run")
+            web.pluginInvoke(false, call) { true }
+        }
+        verifyOnce("/dsh-go/v1/files/$token/upload") { web ->
+            web.picked(false, token, "stream", null, file) { true }
+        }
+        verifyOnce("/dsh-go/v1/files/$token/complete") { web ->
+            web.picked(false, token, "stream", "selected", null) { true }
         }
     }
 }
