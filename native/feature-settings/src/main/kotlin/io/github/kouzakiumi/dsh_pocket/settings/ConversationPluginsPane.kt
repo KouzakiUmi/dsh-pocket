@@ -33,8 +33,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 
@@ -63,6 +65,49 @@ internal class VisibleConversationPlugins(val scope: PaneScope, val panes: Conve
 
 internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
 
+/** A cold host may be reachable before either the bundle list or its panel
+ * registrations. Allow one follow-up per initial sidebar visit, never per frame. */
+internal suspend fun readPaneCatalog(
+    scope: PaneScope, host: PresetHost, web: PluginWebHost, panelsOnly: Boolean, initial: Boolean,
+    readHidden: () -> String?,
+): ConversationPlugins {
+    host.verify()
+    val gateway = CarrierPluginSettingsGateway(host.carrier, host::live)
+    if (!gateway.capabilities().canListBundles) return ConversationPlugins()
+    var followUp = panelsOnly && initial
+    var installed = readWhenReady(host::live, gateway::listBundles)
+    if (followUp && installed.isEmpty()) {
+        followUp = false
+        delay(500)
+        installed = readWhenReady(host::live, gateway::listBundles)
+    }
+    val bundles = installed.filter { it.canOpenInPane() }
+    if (bundles.isEmpty()) return ConversationPlugins()
+    val hidden = withContext(Dispatchers.IO) {
+        val raw = readHidden()
+        (extensionSurfaces + "panels" + TURN_NOTE).associateWith {
+            hiddenConversationPanels(raw, scope.preferenceHost, it)
+        }
+    }
+    val hiddenPanels = hidden.getValue("panels")
+    suspend fun read(): ConversationPlugins {
+        host.verify()
+        val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, !panelsOnly, scope.backend, host::live)
+        return all.copy(
+            panels = all.panels.filterNot { it.pkg in hiddenPanels },
+            pluginPanels = all.pluginPanels.filterNot { it.pkg in hiddenPanels },
+            pendingPanels = all.pendingPanels.filterNot { it.pkg in hiddenPanels },
+            actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
+            turnNotes = all.turnNotes.filterKeys { it !in hidden.getValue(TURN_NOTE) },
+        ).bindStripPanels()
+    }
+    val first = read()
+    if (!followUp || first.panels.any { it.sessionScoped } ||
+        !first.awaitingCatalog && first.pendingPanels.isEmpty()) return first
+    delay(500)
+    return read()
+}
+
 /** Only the mounted detail tab publishes its preloaded list. It belongs to one login,
  * session and locale, and is retired even when a new carrier compares equal. */
 @Composable
@@ -72,44 +117,28 @@ internal fun loadPanes(
 ): PanelLoad {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
-    val result by produceState(PanelLoad(), retry, revision, deferLoad) {
+    val first = remember(scope, web, revision, panelsOnly) {
+        PanelLoad(web.cachedPanes(scope, revision, panelsOnly))
+    }
+    val result by produceState(first, retry, revision, deferLoad) {
         val loaded = web.visiblePanes
         if (!panelsOnly && !publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live() &&
             loaded.revision == revision) {
             value = PanelLoad(loaded.panes)
             return@produceState
         }
-        if (retry == 0) {
-            val cached = web.cachedPanes(scope, revision, panelsOnly)
-            if (cached != null) {
-                value = PanelLoad(cached)
-                return@produceState
-            }
+        if (retry == 0 && first.panes != null) {
+            value = first
+            return@produceState
         }
         if (deferLoad) return@produceState
+        if (retry != 0 && panelsOnly && value.panes?.panels.isNullOrEmpty()) value = PanelLoad()
         try {
-            host.verify()
-            val gateway = CarrierPluginSettingsGateway(host.carrier, host::live)
-            val panes = if (!gateway.capabilities().canListBundles) ConversationPlugins() else {
-                val bundles = gateway.listBundles().filter { it.canOpenInPane() }
-                if (bundles.isEmpty()) ConversationPlugins() else {
-                    val hidden = withContext(Dispatchers.IO) {
-                        val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
-                        (extensionSurfaces + "panels" + TURN_NOTE).associateWith {
-                            hiddenConversationPanels(raw, scope.preferenceHost, it)
-                        }
-                    }
-                    host.verify()
-                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, !panelsOnly, scope.backend, host::live)
-                    all.copy(
-                        panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
-                        pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
-                        actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
-                        turnNotes = all.turnNotes.filterKeys { it !in hidden.getValue(TURN_NOTE) },
-                    )
-                }
+            val panes = readPaneCatalog(scope, host, web, panelsOnly, initial = retry == 0) {
+                FlutterSharedPrefsStore(context).string("native_plugins.off")
             }
             host.verify()
+            if (revision != pluginSurfaceRevision.longValue) return@produceState
             web.cachePanes(scope, revision, panelsOnly, panes)
             value = PanelLoad(panes)
         } catch (cancel: CancellationException) {
@@ -169,7 +198,7 @@ fun hasSessionPlugins(
 
 private class OpenPane(val plugin: String?, val page: ConversationWebPage? = null, val sidebar: Boolean = false)
 
-/** Resolve the sidebar from one declaration read, without the DSH editor, actions or global seats.
+/** Resolve the sidebar without the DSH editor, actions or global seats.
  * Creating the view, subscribing and sharing the session id wait for an explicit tab selection. */
 @Composable
 fun rememberAgentPluginPane(
@@ -180,19 +209,34 @@ fun rememberAgentPluginPane(
         safeMode || web == null || !current()) return null
     val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost, backend)
     val revision = pluginSurfaceRevision.longValue
+    // A changed declaration revokes the old runtime immediately. Retain the tab
+    // during the new read so the sidebar does not silently switch to Overview.
+    var keepTab by remember(scope, web) { mutableStateOf(false) }
+    var picked by remember(scope, web) { mutableStateOf<String?>(null) }
     return key(scope, web, revision) {
         val discovery = rememberPaneHost(carrier) { current() && pluginSurfaceRevision.longValue == revision }
         val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
-        val catalog = loadPanes(scope, discovery, web, publish = false, panelsOnly = true).panes
-        val panes = remember(catalog, seats) { catalog?.agentPanels(seats) }
-        val content: (@Composable () -> Unit)? = if (panes == null || panes.panels.isEmpty()) null else ({
-            // Retire outstanding callbacks when leaving the tab, even if the sidebar stays open.
-            key(discovery, panes) {
-                val host = rememberPaneHost(carrier, discovery::live)
-                val runtime = rememberPluginRuntime(host, scope, web, strings, panes)
-                var picked by remember { mutableStateOf<String?>(null) }
-                ConversationPluginContent(panes, strings, picked, select = { if (host.live()) picked = it },
-                    onPlugins = {}, onWeb = {}) { panel -> NativeConversationPanel(panel, runtime) }
+        var retry by remember { mutableIntStateOf(0) }
+        val result = loadPanes(scope, discovery, web, publish = false, retry = retry, panelsOnly = true)
+        val panes = remember(result.panes, seats) { result.panes?.agentPanels(seats) }
+        val recheck: () -> Unit = { if (discovery.live()) retry++ }
+        val showTab = result.failed || retry > 0 || if (panes == null) keepTab else
+            panes.panels.isNotEmpty() || panes.awaitingCatalog || panes.pendingPanels.isNotEmpty()
+        SideEffect { keepTab = showTab }
+        val content: (@Composable () -> Unit)? = if (!showTab) null else ({
+            when {
+                result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings, recheck)
+                panes == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                panes.panels.isEmpty() -> PluginReadFailure(strings.shellPanelNoPlugins, strings, recheck)
+                // Retire callbacks on tab dismissal, but keep drafts across a passive recheck.
+                else -> key(discovery) {
+                    val host = rememberPaneHost(carrier, discovery::live)
+                    val runtime = rememberPluginRuntime(host, scope, web, strings, panes, recheckPanels = recheck)
+                    ConversationPluginContent(panes, strings, picked, select = { if (host.live()) picked = it },
+                        onPlugins = {}, onWeb = {}) { panel -> NativeConversationPanel(panel, runtime, recheckPanels = recheck) }
+                }
             }
         })
         content

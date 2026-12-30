@@ -63,6 +63,9 @@ internal data class ConversationPlugins(
     val issues: Map<String, List<String>> = emptyMap(),
     val probeBoot: String? = null,
     val modelOptions: List<ConversationWebPage> = emptyList(),
+    // Registration can trail the first Agent sidebar read. These rows never grant a view or an action.
+    val pendingPanels: List<ConversationPanelEntry> = emptyList(),
+    val awaitingCatalog: Boolean = false,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -80,12 +83,13 @@ internal data class ConversationPlugins(
     /** External sidebars have no web or global fallback. A chat.panel is an independent placement,
      * even if a host has reassigned the same plugin's session.tab seat. */
     fun agentPanels(seats: PluginSeats): ConversationPlugins {
-        val allowed = panels.filter {
-            it.sessionScoped && (it.chatPanel || it.sessionTab && seats.native(TAB, it.pkg))
-        }
+        fun visible(entry: ConversationPanelEntry) = entry.sessionScoped &&
+            (entry.chatPanel || entry.sessionTab && seats.native(TAB, entry.pkg))
+        val allowed = panels.filter(::visible)
         val packages = allowed.mapTo(mutableSetOf()) { it.pkg }
         return ConversationPlugins(panels = allowed, filePlugins = filePlugins.intersect(packages),
-            media = media.filterKeys { it in packages }, offered = offered, revision = revision)
+            media = media.filterKeys { it in packages }, offered = offered, revision = revision,
+            pendingPanels = pendingPanels.filter(::visible), awaitingCatalog = awaitingCatalog)
     }
 }
 
@@ -137,6 +141,8 @@ internal fun conversationPluginsFrom(
     val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
     val panels = linkedMapOf<String, ConversationPanelEntry>()
     val pluginPanels = linkedMapOf<String, ConversationPanelEntry>()
+    val pendingPanels = mutableListOf<ConversationPanelEntry>()
+    val agent = !backend.isNullOrEmpty() && backend != "dsh"
     val actions = mutableListOf<PluginActionSpec>()
     val files = mutableSetOf<String>()
     val media = mutableMapOf<String, PluginCapabilities>()
@@ -161,9 +167,14 @@ internal fun conversationPluginsFrom(
                 note.field("id")?.takeIf { note.flag("ready") && note.supportsPluginBackend(backend) && panelId.matches(it) }
             }?.let { id -> notes[pkg] = id }
             actions.addAll(pluginActions(pkg, source, plugin, caps.features, bundle.meta?.icon, backend))
-            for (panel in plugin.nested("contributes").rows("panels").filter {
-                it["ready"].presetFlag() != false && it.supportsPluginBackend(backend) && it.supportsPluginRequirements(caps.features)
-            }.take(4)) {
+            var readyCount = 0
+            var pendingCount = 0
+            for (panel in plugin.nested("contributes").rows("panels")) {
+                if (!panel.supportsPluginBackend(backend) || !panel.supportsPluginRequirements(caps.features)) continue
+                val ready = "ready" !in panel || panel.flag("ready")
+                if (ready) {
+                    if (++readyCount > 4) break
+                } else if (!agent || ++pendingCount > 4) continue
                 val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
                 val placements = when (val raw = panel["placement"]) {
                     null -> listOf("session.tab")
@@ -177,6 +188,10 @@ internal fun conversationPluginsFrom(
                     panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels }, available,
                     icon = panel.field("icon")?.takeIf { pluginGlyph(it) != null } ?: icon,
                     chatPanel = "chat.panel" in placements)
+                if (!ready) {
+                    if (scoped) pendingPanels.add(entry)
+                    continue
+                }
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
                 if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }
@@ -184,9 +199,10 @@ internal fun conversationPluginsFrom(
     }
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
         pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media, offered = available,
-        turnNotes = notes, issues = issues, probeBoot = inventory?.seatProbeBoot())
+        turnNotes = notes, issues = issues, probeBoot = inventory?.seatProbeBoot(), pendingPanels = pendingPanels,
+        awaitingCatalog = agent && enabled.isNotEmpty() && native?.rows("plugins").isNullOrEmpty()).bindStripPanels()
     // The legacy web inventory has no per-item backend opt-in.
-    if (!backend.isNullOrEmpty() && backend != "dsh" || inventory == null || inventory.nested("occupancy").flag("stale") ||
+    if (agent || inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared
     check(inventory["v"].presetNumber() == 1L)

@@ -23,6 +23,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -123,6 +124,37 @@ class ConversationPluginsTest {
         compose.onNodeWithTag("pane-find-plugins").performClick()
         assertEquals(2, clicks.get())
         assertEquals(0, calls.get())
+    }
+
+    @Test fun agentSidebarCanRetryAFailedDirectoryWithoutReloadingOnEveryFrame() {
+        val calls = AtomicInteger()
+        val frame = mutableStateOf(0)
+        val carrier = object : DshCarrier {
+            override val kind = "fixture"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected follow")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                check(endpoint == CarrierPluginSettingsGateway.EP_LIST_BUNDLES)
+                if (calls.incrementAndGet() == 1) error("directory unavailable")
+                return DshRpcResult.Ok(JsonArray(emptyList()))
+            }
+        }
+        val web = PluginWebHost(1, "dsh-auth-fixture=test")
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                Column {
+                    Text(frame.value.toString())
+                    rememberAgentPluginPane(carrier, "codex", "s", strings, { true }, true, web,
+                        false, "local:local")?.invoke()
+                }
+            }
+        }
+        compose.onNodeWithText(strings.pluginsListReadFailed).assertExists()
+        repeat(3) { compose.runOnIdle { frame.value++ } }
+        assertEquals(1, calls.get())
+        compose.onNodeWithText(strings.commonRetry).performClick()
+        compose.onNodeWithText(strings.shellPanelNoPlugins).assertExists()
+        compose.onNodeWithText(strings.pluginsListReadFailed).assertDoesNotExist()
+        assertEquals(2, calls.get())
     }
 
     @Test fun onePanelFillsThePaneAndMultiplePanelsSwitchByStableId() {

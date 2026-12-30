@@ -343,6 +343,35 @@ class PluginExtensionsTest {
         assertTrue(runCatching { island.copy(slot = "conversation.input.model.pane").target() }.isFailure)
     }
 
+    @Test fun legacyQuotaLinksRequireAnAvailablePanelInTheSamePackageAndBackend() {
+        val bundles = listOf("router", "other").map { PluginBundle(it, enabled = true, installed = true) }
+        fun catalog(ready: Boolean, backend: String, link: Boolean = true): ConversationPlugins {
+            val target = if (link) ",\"panel\":\"quota\"" else ""
+            val raw = json("""{"v":1,"plugins":[
+                {"pkg":"router","contributes":{
+                    "composer.strip":[{"id":"usage","text":"72%","backends":["*"],"tappable":true$target}],
+                    "panels":[{"id":"quota","ready":$ready,"backends":["$backend"],"placement":"chat.panel"}]}},
+                {"pkg":"other","contributes":{"panels":[{"id":"quota","ready":true,"backends":["*"]}]}}
+            ]}""")
+            return conversationPluginsFrom(bundles, null, raw, "en", backend = "codex")
+        }
+        val active = catalog(true, "codex")
+        val linked = active.actions.single()
+        assertTrue(linked.tappable)
+        assertEquals("quota", linked.panel)
+        val hidden = active.copy(panels = active.panels.filterNot { it.pkg == "router" }).bindStripPanels()
+        for (panes in listOf(catalog(false, "codex"), catalog(true, "dsh"), hidden)) {
+            val strip = panes.actions.single()
+            assertEquals("72%", pluginStripLine(strip, null).text)
+            assertFalse(strip.tappable)
+            assertNull(strip.panel)
+        }
+        // Current bridges omit the link when an independent strip handler can respond.
+        val handler = catalog(false, "codex", link = false).actions.single()
+        assertTrue(handler.tappable)
+        assertNull(handler.panel)
+    }
+
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val native = json("""{"v":1,"plugins":[

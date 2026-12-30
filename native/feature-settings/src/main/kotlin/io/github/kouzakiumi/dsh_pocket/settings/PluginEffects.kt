@@ -11,6 +11,17 @@ internal data class PluginActionSpec(
     val key = "$surface|$pkg|$id"
 }
 
+/** Older bridges marked a strip tappable as soon as it named a panel. Bind the
+ * link only to an available declaration in this package and backend. With a
+ * missing target, "tappable" alone does not prove a separate handler exists. */
+internal fun ConversationPlugins.bindStripPanels(): ConversationPlugins {
+    if (actions.none { it.panel != null }) return this
+    return copy(actions = actions.map { action ->
+        if (action.panel == null || openedPanel(action.pkg, action.panel, hasSession = true) != null) action
+        else action.copy(panel = null, tappable = false)
+    })
+}
+
 internal fun JsonElement?.pluginEffects(): List<JsonObject> = when (this) {
     is JsonObject -> listOf(this)
     is JsonArray -> filterIsInstance<JsonObject>()

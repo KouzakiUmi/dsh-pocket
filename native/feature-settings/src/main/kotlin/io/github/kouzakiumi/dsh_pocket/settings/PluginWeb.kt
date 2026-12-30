@@ -248,7 +248,7 @@ class PluginWebHost(
         val preferenceHost: String?, val backend: String?, val revision: Long,
     )
 
-    private data class CachedCatalog(val panes: ConversationPlugins, val hasExtensions: Boolean)
+    private data class CachedCatalog(val panes: ConversationPlugins, val hasExtensions: Boolean, val readAt: Long)
 
     private data class PanelCacheKey(
         val owner: PresetOwnerKey, val session: String, val backend: String?,
@@ -263,12 +263,23 @@ class PluginWebHost(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, PluginDocument>?) = size > 16
     }
 
-    internal fun cachedPanes(scope: PaneScope, revision: Long, panelsOnly: Boolean): ConversationPlugins? =
+    internal fun cachedPanes(
+        scope: PaneScope, revision: Long, panelsOnly: Boolean, now: Long = System.nanoTime(),
+    ): ConversationPlugins? =
         synchronized(cacheLock) {
             val key = CatalogCacheKey(scope.owner, scope.locale, scope.local, scope.preferenceHost, scope.backend, revision)
             val entry = catalogCache[key] ?: return null
             if (!panelsOnly && !entry.hasExtensions) return null
-            entry.panes
+            val panes = entry.panes
+            // The plugin service and individual handlers start after login. A missing
+            // declaration must not hide a panel for the entire lifetime of the login.
+            if (panes.awaitingCatalog || panes.pendingPanels.isNotEmpty()) return null
+            val empty = if (panelsOnly) panes.panels.none { it.sessionScoped } else panes.choices == 0 &&
+                panes.pluginPanels.isEmpty() && panes.actions.isEmpty() && panes.turnNotes.isEmpty() &&
+                panes.overlays.isEmpty() && panes.modelOptions.isEmpty()
+            val age = now - entry.readAt
+            if (age < 0L || age >= TimeUnit.SECONDS.toNanos(if (empty) 2L else 60L)) return null
+            panes
         }
 
     internal fun cachePanes(scope: PaneScope, revision: Long, panelsOnly: Boolean, panes: ConversationPlugins) {
@@ -277,7 +288,7 @@ class PluginWebHost(
             val existing = catalogCache[key]
             val hasExtensions = !panelsOnly
             if (existing != null && existing.hasExtensions && !hasExtensions) return
-            catalogCache[key] = CachedCatalog(panes, hasExtensions)
+            catalogCache[key] = CachedCatalog(panes, hasExtensions, System.nanoTime())
         }
     }
 

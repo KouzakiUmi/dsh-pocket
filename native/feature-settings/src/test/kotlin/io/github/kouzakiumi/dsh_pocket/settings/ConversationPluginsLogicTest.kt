@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.chat.parseHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +110,68 @@ class ConversationPluginsLogicTest {
         assertEquals(listOf("sidebar", "both"), read("codex").agentPanels(reassigned).panels.map { it.id })
         assertEquals(listOf("sidebar", "both", "other"), read("acp:agy").agentPanels(PluginSeats()).panels.map { it.id })
         assertTrue(read("dsh").panels.any { it.id == "quota" })
+    }
+
+    @Test fun coldAgentSidebarRechecksEmptyAndPendingContributionsWithoutOpeningAView(): Unit = runBlocking {
+        val carrier = PresetTestCarrier { endpoint, _ ->
+            assertEquals(CarrierPluginSettingsGateway.EP_LIST_BUNDLES, endpoint)
+            Json.parseToJsonElement("""[{"name":"tools","enabled":true,"installed":true}]""")
+        }
+        val host = PresetHost(carrier) { true }
+        val scope = PaneScope(PresetOwnerKey(carrier), "private-session", "en", false, "ssh:1", null, "codex")
+        val pending = """{"v":1,"plugins":[{"pkg":"tools","contributes":{"panels":[
+            {"id":"quota","ready":false,"placement":"chat.panel","backends":["codex"]}]}}]}"""
+        val ready = pending.replace("false", "true")
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            for (first in listOf("""{"v":1,"plugins":[]}""", pending)) {
+                server.enqueue(MockResponse().setBody(first))
+                server.enqueue(MockResponse().setBody(ready))
+                val panes = readPaneCatalog(scope, host, web, panelsOnly = true, initial = true) { null }
+                assertEquals("quota", panes.agentPanels(PluginSeats()).panels.single().id)
+                repeat(2) {
+                    val read = server.request()
+                    assertEquals("GET", read.method)
+                    assertEquals("/dsh-go/v1/contributions", read.requestUrl?.encodedPath)
+                    assertNull(read.requestUrl?.queryParameter("sessionId"))
+                }
+            }
+            assertEquals(2, carrier.calls.size)
+            assertEquals(4, server.requestCount)
+            server.enqueue(MockResponse().setBody(pending))
+            val retry = readPaneCatalog(scope, host, web, panelsOnly = true, initial = false) { null }
+            assertTrue(retry.panels.isEmpty())
+            assertEquals("quota", retry.pendingPanels.single().id)
+            web.cachePanes(scope, 1L, true, retry)
+            assertNull(web.cachedPanes(scope, 1L, true))
+            // A local hide or another backend must not expose even an unready tab.
+            server.enqueue(MockResponse().setBody(pending))
+            val hidden = readPaneCatalog(scope, host, web, panelsOnly = true, initial = true) {
+                """{"ssh:1|tools":["panels"]}"""
+            }
+            assertTrue(hidden.pendingPanels.isEmpty())
+            server.enqueue(MockResponse().setBody(pending))
+            val other = readPaneCatalog(scope.copy(backend = "claude"), host, web, true, true) { null }
+            assertTrue(other.pendingPanels.isEmpty())
+            assertFalse(other.awaitingCatalog)
+            assertEquals(7, server.requestCount)
+        }
+    }
+
+    @Test fun emptyBundleRetryStopsWhenTheAgentSidebarIsRetired(): Unit = runBlocking {
+        val carrier = PresetTestCarrier { _, _ -> Json.parseToJsonElement("[]") }
+        val host = PresetHost(carrier) { true }
+        val scope = PaneScope(PresetOwnerKey(carrier), "s", "en", true, "local:local", null, "codex")
+        val web = PluginWebHost(1, "dsh-auth-test=fixture")
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { readPaneCatalog(scope, host, web, panelsOnly = true, initial = true) { null } }
+        }
+        assertEquals(1, carrier.calls.size)
+        host.retire()
+        assertTrue(pending.await().isFailure)
+        assertEquals(1, carrier.calls.size)
+        assertNull(web.cachedPanes(scope, pluginSurfaceRevision.longValue, true))
     }
 
     @Test fun staticViewsOnlyOfferPassiveStreamsAfterAProtectedCapabilityRead(): Unit = runBlocking {
@@ -484,12 +548,15 @@ class ConversationPluginsLogicTest {
         val slim = ConversationPlugins()
         web.cachePanes(scopeA, revision = 1L, panelsOnly = true, panes = slim)
         assertEquals(slim, web.cachedPanes(scopeB, revision = 1L, panelsOnly = true))
+        assertNull(web.cachedPanes(scopeB, 1L, true, now = System.nanoTime() + 3_000_000_000L))
         assertNull(web.cachedPanes(scopeB, revision = 1L, panelsOnly = false))
         web.cachePanes(scopeA, revision = 1L, panelsOnly = false, panes = full)
         // A panels-only write must never downgrade a cached full catalog.
         web.cachePanes(scopeA, revision = 1L, panelsOnly = true, panes = slim)
         assertEquals(full, web.cachedPanes(scopeB, revision = 1L, panelsOnly = false))
         assertEquals(full, web.cachedPanes(scopeB, revision = 1L, panelsOnly = true))
+        assertEquals(full, web.cachedPanes(scopeB, 1L, true, now = System.nanoTime() + 3_000_000_000L))
+        assertNull(web.cachedPanes(scopeB, 1L, true, now = System.nanoTime() + 61_000_000_000L))
         assertNull(web.cachedPanes(scopeB, revision = 2L, panelsOnly = true))
 
         val doc = PluginDocument(json("""{"type":"text","text":"cached"}"""), json("{}"), null, live = false)

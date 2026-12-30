@@ -126,9 +126,14 @@ internal class PluginRuntime(
     private fun clipboard() = checkNotNull(context.getSystemService(ClipboardManager::class.java))
 
     suspend fun tap(spec: PluginActionSpec, draft: String?, message: String?, messageId: String?, turnId: String?) {
-        fun current() = host.live() && panes.value?.actions?.contains(spec) == true
+        fun current() = host.live() && panes.value?.let {
+            it.revision == pluginSurfaceRevision.longValue && spec in it.actions
+        } == true
         if (!current() || !spec.tappable) return
-        if (spec.panel != null) return open(spec.pkg, spec.panel)
+        if (spec.panel != null) {
+            panes.value?.openedPanel(spec.pkg, spec.panel, scope.session.isNotBlank())?.let { openPanel = it }
+            return
+        }
         if (spec.effects.isNotEmpty()) {
             for (raw in spec.effects) {
                 if (!current()) return
