@@ -1715,7 +1715,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         val revision = chat.editorRevision
         chat.busy = true
-        chat.runOperation(actions, failure, { chat.busy = false }) {
+        chat.runOperation(actions, failure, { chat.sendingPrompt = null; chat.busy = false }) {
             if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
             val line = resolved ?: draft.text.trim()
             val token = line.drop(1).takeWhile { !it.isWhitespace() }
@@ -1732,6 +1732,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     return@runOperation
                 }
                 chat.retry = attempt
+                chat.sendingPrompt = attempt
                 attempt.started(draft)
                 val frame = chat.session.state.value
                 try {
@@ -1744,6 +1745,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     throw cancelled
                 } catch (e: Exception) {
                     checkCurrent(chat, actions)
+                    if (chat.sendingPrompt !== attempt || chat.acceptSendingEcho(tray,
+                            editor?.field?.text?.toString() ?: chat.draft)) return@runOperation
                     if (uncertainDelivery(e, false)) {
                         // The shelf offers an exact receipt check. A generic retry only restarts the reader.
                         if (chat.heldPrompts.none { it.attempt === attempt }) {
@@ -1813,10 +1816,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         val revision = chat.editorRevision
         chat.retry = attempt
+        chat.sendingPrompt = attempt
         chat.busy = true
-        chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
+        chat.runOperation(actions, strings.stateSendFailed, { chat.sendingPrompt = null; chat.busy = false }) {
             if (!settlePicks(chat, actions, strings)) return@runOperation
-            fun observed() = chat.session.state.value.let { attempt.hasReceipt(it.items, it.inbox) }
+            fun observed() = chat.sendingPrompt !== attempt ||
+                chat.session.state.value.let { attempt.hasReceipt(it.items, it.inbox) }
             if (observed() || !stillMatches()) return@runOperation
             val delivery = ChatPromptDelivery(checkNotNull(carrier), actions, attempt, files, images, strings,
                 { current(chat, actions) }, ::observed)
@@ -1868,7 +1873,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 checkCurrent(chat, actions)
                 val uncertain = uncertainDelivery(e, ids.isNotEmpty())
-                if (observed()) return@runOperation
+                if (chat.sendingPrompt !== attempt || chat.acceptSendingEcho(tray,
+                        editor?.field?.text?.toString() ?: chat.draft)) return@runOperation
                 if (!uncertain) {
                     chat.settlePrompt(attempt)
                     attempt.rejected()
@@ -1901,7 +1907,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     /** A lost reply can still be proven by its exact request id in this registration. Never re-issue it. */
     fun reconcileReceipt(chat: Conversation, actions: SessionActions, images: ChatImageInput, strings: L10n,
                          editorText: String = chat.draft) {
-        if (!current(chat, actions) || chat.busy) return
+        if (!current(chat, actions)) return
+        if (chat.busy) {
+            chat.acceptSendingEcho(images, editorText)
+            return
+        }
         val frame = chat.session.state.value
         chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
         if (host?.replyPrompts?.observed(chat.id, frame.items, frame.inbox) == true &&
@@ -2548,6 +2558,8 @@ internal class Conversation private constructor(
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     val acceptedPrompts = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    var sendingPrompt by mutableStateOf<Attempt?>(null)
+    var withdrawingPrompt by mutableStateOf<HeldPrompt?>(null)
     var busy by mutableStateOf(false)
     var stopping by mutableStateOf(false)
     var loading by mutableStateOf(false)

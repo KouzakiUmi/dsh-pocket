@@ -88,7 +88,7 @@ internal fun WithReplyVersions(
     LaunchedEffect(chat, owner, frame.artifactLog ?: frame.items, frame.inbox, chat.busy, chat.heldPrompts) {
         if (owner == null || model.selection !== chat || !chat.owns(owner)) return@LaunchedEffect
         versions.observe(chat.id, frame.items)
-        if (!chat.busy) model.reconcileReceipt(chat, owner, images, strings,
+        model.reconcileReceipt(chat, owner, images, strings,
             editorText = editor.field?.text?.toString() ?: chat.draft)
     }
     RevealVersion(model, chat, frame, timeline, anchors, strings)

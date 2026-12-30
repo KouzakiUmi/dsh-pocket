@@ -50,6 +50,11 @@ internal suspend fun Conversation.stopForDelivery(owner: SessionActions, current
     }
 }
 
+internal fun QueuedPrompt.inTranscript(items: List<ChatItem>): Boolean {
+    val request = requestId?.takeIf(String::isNotBlank) ?: return false
+    return message.source.isHuman && items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == request }
+}
+
 /** A host inbox id cannot be reused as a send id. Keep the new id only for an unresolved response. */
 internal class QueueDelivery(
     val source: QueuedPrompt,
@@ -64,9 +69,7 @@ internal class QueueDelivery(
     val preview get() = (payload?.attachments.orEmpty().map { it.name } + display).filter { it.isNotBlank() }.joinToString(" · ")
 
     fun delivered(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
-        attempt.observed(items, queue) || source.requestId?.let { id ->
-            items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == id }
-        } == true
+        attempt.observed(items, queue) || source.inTranscript(items)
 
     fun retry(edited: String): QueueDelivery? {
         val body = edited.trim()
