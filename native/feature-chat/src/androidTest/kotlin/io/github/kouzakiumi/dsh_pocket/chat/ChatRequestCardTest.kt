@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
@@ -200,7 +202,7 @@ class ChatRequestCardTest {
                     sessionId = "s",
                     toolName = "bash",
                     reason = "Needs network",
-                    raw = JSONObject().put("command", "echo hi"),
+                    raw = JSONObject().put("command", "echo hi\none\ntwo\nthree\nfour\nfive\nsix\nseven\nlast"),
                 ),
             ),
         )
@@ -218,6 +220,13 @@ class ChatRequestCardTest {
         }
 
         rule.onNodeWithTag("chat_request_approval_card").assertIsDisplayed()
+        val en = L10n.of(L10nLocale.En)
+        rule.onNodeWithContentDescription(en.agentCustomCopyCommand).assertExists()
+        rule.onNodeWithText("three").assertDoesNotExist()
+        rule.onNodeWithTag("step-output-full").performClick()
+        rule.onNodeWithText("three").assertIsDisplayed()
+        rule.onNodeWithContentDescription(en.commonClose).performClick()
+        assertTrue(outcomes.isEmpty())
         rule.onNodeWithTag("chat_request_allow_once").assertHeightIsAtLeast(44.dp).performClick()
         rule.runOnIdle { pack = ThemePack.TERMINAL_NOIR }
         rule.onNodeWithTag("chat_request_reject").assertHeightIsAtLeast(44.dp)

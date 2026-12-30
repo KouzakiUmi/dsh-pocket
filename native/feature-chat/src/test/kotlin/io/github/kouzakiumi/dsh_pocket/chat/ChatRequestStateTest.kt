@@ -12,6 +12,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.QuestionOption
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
@@ -127,6 +129,26 @@ class ChatRequestStateTest {
         assertTrue(initial[0].customOpen)
         assertFalse(ChatRequestLogic.isComplete(req, listOf(initial[0].copy(customText = "   "))))
         assertNotNull(ChatRequestLogic.buildAnswers(req, listOf(initial[0].copy(customText = "Pocket"))))
+    }
+
+    @Test
+    fun commandPreviewsRetainWhitespaceAndOnlyUseTheirOwnPendingTool() {
+        val request = ApprovalRequest("e", "s", "exec_command", callId = "c")
+        val tool = ToolChatItem("c", "shell", """{"cmd":"  cat <<EOF\ntext\nEOF\n"}""",
+            ToolStatus.AWAITING_APPROVAL, pendingApproval = request)
+        val preview = checkNotNull(ChatRequestLogic.approvalInput(request, tool))
+        assertTrue(preview.command)
+        assertEquals("  cat <<EOF\ntext\nEOF\n", preview.text)
+        assertNull(ChatRequestLogic.approvalInput(ApprovalRequest("e", "s", "exec_command", "c"), tool))
+        val argv = ApprovalRequest("a", "s", "pwsh", raw = JSONObject(
+            """{"path":"cwd","arguments":{"argv":["cat","a b",""]}}"""))
+        assertEquals("cat 'a b' ''", ChatRequestLogic.approvalPreview(argv))
+        val editor = ApprovalRequest("f", "s", "str_replace_editor", raw = JSONObject(
+            """{"command":"create","path":"app.txt"}"""))
+        assertEquals("app.txt", ChatRequestLogic.approvalPreview(editor))
+        assertFalse(checkNotNull(ChatRequestLogic.approvalInput(editor, null)).command)
+        val malformed = ApprovalRequest("g", "s", "bash", raw = JSONObject("""{"command":[1],"title":"pwd"}"""))
+        assertNull(ChatRequestLogic.approvalPreview(malformed))
     }
 
     @Test

@@ -10,12 +10,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatToolInput
 import io.github.kouzakiumi.dsh_pocket.chat.formatAllowAlwaysLabel
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -176,13 +176,14 @@ private fun HiveAskCard(
                     Icon(DshIcons.ChevronRight, strings.hiveOpenChat, Modifier.size(16.dp))
                 }
             }
-            Text(ask.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (ask.title.isNotBlank() && (!permission || ask.title != ask.text)) {
+                Text(ask.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    maxLines = if (permission) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+            }
             if (!ask.text.isNullOrBlank()) {
-                if (permission) Surface(color = colors.surfaceVariant.copy(alpha = .4f)) {
-                    Text(ask.text, Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                } else Text(ask.text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                // The room protocol supplies an opaque permission detail, not typed command arguments.
+                if (permission) ChatToolInput(ask.text, strings, command = false)
+                else Text(ask.text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
             if (other.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in other) OutlinedButton(

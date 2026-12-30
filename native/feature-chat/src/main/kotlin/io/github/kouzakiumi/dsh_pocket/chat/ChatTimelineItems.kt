@@ -539,7 +539,7 @@ private fun ToolMessage(
         replies.isNotEmpty() -> null
         media != null && language != null -> media.description(language)
         pluginCard?.title != null && (!expanded || cardOutside) -> pluginCard.title
-        command?.text != null && chatToolName(item.name) in setOf("bash", "pwsh") -> null
+        command?.text != null && summary.detail == toolSummaryLine(command.text) -> null
         else -> summary.detail
     }
     Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
@@ -721,10 +721,10 @@ private fun ToolMessage(
                     }
                 }
                 item.failure?.let { failure ->
-                    Text(
-                        text = listOf(failure.name, failure.code, failure.reason)
-                            .filterNot { it.isNullOrBlank() }
-                            .joinToString(" · "),
+                    val message = listOf(failure.name, failure.code, failure.reason)
+                        .filterNot { it.isNullOrBlank() || (terminal && it == output.text) }.joinToString(" · ")
+                    if (message.isNotBlank()) Text(
+                        text = if (terminal) chatMaskedText(message) else message,
                         style = MaterialTheme.typography.bodySmall,
                         color = DshThemeTokens.colors.danger,
                     )

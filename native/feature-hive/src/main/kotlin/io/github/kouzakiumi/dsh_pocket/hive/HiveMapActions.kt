@@ -5,6 +5,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import io.github.kouzakiumi.dsh_pocket.chat.chatToolLabel
+import io.github.kouzakiumi.dsh_pocket.chat.chatToolName
+import io.github.kouzakiumi.dsh_pocket.chat.commandSummary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -104,8 +106,11 @@ internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.curr
         if (n != null && limit != null) return s.commonRetry + " $n/$limit"
     }
     val path = arg("path") ?: arg("file_path")
-    val detail = path?.substringAfterLast('/')?.substringAfterLast('\\') ?: arg("command")
-        ?: arg("cmd") ?: arg("pattern") ?: arg("query") ?: arg("url") ?: arg("description")
+    val command = if (chatToolName(call.name) in setOf("bash", "pwsh")) {
+        commandSummary(call.args)
+    } else null
+    val detail = path?.substringAfterLast('/')?.substringAfterLast('\\') ?: arg("command") ?: arg("cmd")
+        ?: arg("pattern") ?: arg("query") ?: arg("url") ?: arg("description")
     val verb = when (call.name.lowercase()) {
         "peers_work" -> when {
             "title" in call.args -> peersWorkOpen
@@ -129,7 +134,8 @@ internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.curr
             if (label.equals(call.name, ignoreCase = true)) call.title ?: call.name else label
         }
     }
-    return listOfNotNull(verb, detail?.let(::hiveHeadline)?.takeUnless { it in verb }).joinToString(" ")
+    val summary = command ?: detail?.let(::hiveHeadline)
+    return listOfNotNull(verb, summary?.takeUnless { it in verb }).joinToString(" ")
 }
 
 @Composable

@@ -126,7 +126,8 @@ internal fun SessionOutputBlock(
         Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
     }
 
-    val clipped = if (compact) doc.rowCount > 8 || doc.chars > 440 else doc.rowCount > 18 || doc.chars > 8000
+    // A single physical line can otherwise push the approval actions several screens away.
+    val clipped = if (compact) doc.rowCount > 8 || doc.chars > 240 else doc.rowCount > 18 || doc.chars > 8000
     val row: @Composable (Int, Boolean) -> Unit = { index, preview ->
         val line = remember(doc, index, color, palette) { doc.renderRow(index, color.toArgb(), palette) }
         Row(Modifier.fillMaxWidth()) {
@@ -147,7 +148,8 @@ internal fun SessionOutputBlock(
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (clipped) TextButton({ full = true }, Modifier.widthIn(max = 112.dp).testTag("step-output-full")) {
+            if (clipped) TextButton({ full = true }, Modifier.widthIn(max = 112.dp).testTag("step-output-full"),
+                contentPadding = PaddingValues(horizontal = 6.dp)) {
                 Text(s.chatOutputViewAll, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             IconButton(::copy) { Icon(MarkdownIcons.Copy, copyLabel) }

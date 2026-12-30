@@ -101,6 +101,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlGoalBudget
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRestoreDraftBusy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWithdrawFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
@@ -922,11 +923,12 @@ class AgentScreenTest {
         val prompt = AgentPermissionRequest("r", "bash", "npm test", listOf(
             AgentPermissionChoice("once", "allow-once", "Once"),
             AgentPermissionChoice("always", "allow-always", "Always allow: npm test"),
-        ), displayReason = mapOf("zh" to "需要授权"), description = "Run checks")
+        ), displayReason = mapOf("zh" to "需要授权"), description = "Run checks", command = true)
         fun showing(request: AgentPermissionRequest) = AgentUiState(
             chat = chat(AgentTimelineSnapshot(permissions = listOf(request))))
         show(showing(prompt))
         compose.onNodeWithText(strings.chatApproveCommand).assertExists()
+        compose.onNodeWithContentDescription(strings.agentCustomCopyCommand).assertExists()
         compose.onNodeWithText("npm test").assertExists()
         compose.onNodeWithText("Run checks").assertExists()
         compose.onNodeWithText("需要授权").assertExists()

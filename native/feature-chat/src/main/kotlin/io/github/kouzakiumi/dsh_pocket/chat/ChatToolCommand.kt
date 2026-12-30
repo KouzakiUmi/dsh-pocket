@@ -31,6 +31,11 @@ fun commandText(value: JsonElement?): String? = when (value) {
     else -> null
 }
 
+/** A one-line room status is informational only. Leave shell punctuation intact. */
+fun commandSummary(args: JsonObject): String? =
+    commandText(args["command"] ?: args["cmd"] ?: (args["argv"] as? JsonArray))
+        ?.let(::toolSummaryLine)
+
 internal class ToolCommand(
     val text: String?, val parameters: String?, val original: String?, val description: String? = null,
 )

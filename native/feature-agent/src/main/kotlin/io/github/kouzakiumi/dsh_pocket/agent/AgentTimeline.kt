@@ -42,6 +42,8 @@ data class AgentPermissionRequest(
     val description: String? = null,
     val reason: String? = null,
     val displayReason: Map<String, String> = emptyMap(),
+    /** True only for a command field of an identified terminal tool. */
+    val command: Boolean = false,
 )
 
 private fun permissionToolName(name: String) = when (name) {
@@ -54,17 +56,23 @@ private fun permissionToolName(name: String) = when (name) {
     else -> name
 }
 
+private class PermissionDetail(val text: String, val command: Boolean = false)
+
 /** Never use the truncated one-line tool summary as the command a person is authorizing. */
-private fun JsonObject.permissionDetail(name: String): String? {
+private fun JsonObject.permissionDetail(name: String?): PermissionDetail? {
     if (name == "apply_patch") {
         text("input")?.let { patch ->
             val paths = chatPatchPaths(patch)
-            if (paths.isNotEmpty()) return paths.joinToString("\n")
+            if (paths.isNotEmpty()) return PermissionDetail(paths.joinToString("\n"))
         }
     }
-    commandText(this["command"] ?: this["cmd"] ?: (this["argv"] as? JsonArray))?.let { return it }
+    val command = commandText(this["command"] ?: this["cmd"] ?: (this["argv"] as? JsonArray))
+    if (command != null && name != null && chatToolName(name) in setOf("bash", "pwsh")) {
+        return PermissionDetail(command, true)
+    }
     return listOf("file_path", "notebook_path", "path", "url", "query", "pattern")
         .firstNotNullOfOrNull { text(it)?.takeIf(String::isNotBlank) }
+        ?.let { PermissionDetail(it) } ?: command?.let { PermissionDetail(it) }
 }
 
 private fun AgentPermissionRequest.withToolContext(
@@ -74,9 +82,11 @@ private fun AgentPermissionRequest.withToolContext(
     val args = if (tool.arguments.trimEnd().endsWith('}')) {
         runCatching { Json.parseToJsonElement(tool.arguments) as? JsonObject }.getOrNull()
     } else null
+    val input = args?.permissionDetail(tool.name)
     val next = copy(
         title = permissionToolName(tool.name.ifBlank { title }),
-        detail = args?.permissionDetail(tool.name) ?: detail,
+        detail = input?.text ?: detail,
+        command = input?.command ?: command,
         description = args?.text("description")?.takeIf(String::isNotBlank) ?: description,
         ticket = previous.ticket,
     )
@@ -575,10 +585,14 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         val name = request.text("toolName")?.takeIf(String::isNotBlank)
         val label = request.text("title") ?: request.text("displayName")
         val title = permissionToolName(name ?: label ?: "tool")
+        val direct = request.permissionDetail(name)
+        val nested = input?.permissionDetail(name)
+        val detail = direct?.takeIf { it.command } ?: nested?.takeIf { it.command } ?: direct ?: nested
         val prompt = AgentPermissionRequest(
             requestId = id,
             title = title,
-            detail = request.permissionDetail(title) ?: input?.permissionDetail(title) ?: request.text("blockedPath"),
+            detail = detail?.text ?: request.text("blockedPath"),
+            command = detail?.command == true,
             description = input?.text("description") ?: label?.takeIf { name != null && it != name },
             reason = request.text("description") ?: request.text("reason"),
             displayReason = (request["displayReason"] as? JsonObject).orEmpty().mapNotNull { (language, value) ->

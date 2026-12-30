@@ -214,6 +214,9 @@ class HiveRoomModelTest {
         val first = host.sessions.first()
         assertTrue(s.hiveNowText(first)!!.endsWith(" only.kt"))
         assertFalse(s.hiveNowText(first)!!.contains("C:/work"))
+        val args = Json.parseToJsonElement("""{"argv":["cat","a__b c"]}""").jsonObject
+        val shell = first.copy(doing = HiveHostDoing("exec_command", args, "truncated title"))
+        assertTrue(s.hiveNowText(shell)!!.endsWith(" cat 'a__b c'"))
         assertTrue(s.hiveNowText(host.sessions.last())!!.endsWith(" 2/5"))
         assertEquals(s.hiveStill(2), s.hiveNowText(first.copy(still = 1L), now = 120_001L))
     }

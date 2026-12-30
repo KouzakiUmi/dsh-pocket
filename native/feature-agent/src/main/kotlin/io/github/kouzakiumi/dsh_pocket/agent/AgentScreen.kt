@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +92,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatRequestLogic
+import io.github.kouzakiumi.dsh_pocket.chat.ChatToolInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
@@ -1445,29 +1445,11 @@ private fun PermissionCard(
             request.description?.takeIf { it.isNotBlank() && it != reason && it != request.detail }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val surfaces = DshThemeTokens.surfaces
             request.detail?.takeIf(String::isNotBlank)?.let { detail ->
-                val wellBg = when {
-                    surfaces.wallpaperGuarded -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
-                    surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
-                    else -> colors.codeWellBg
-                }
-                val wellBorder = if (surfaces.hasWallpaper) colors.codeWellBorder.copy(alpha = 0.55f) else colors.codeWellBorder
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
-                    color = wellBg,
-                    border = BorderStroke(style.borderWidth, wellBorder),
-                ) {
-                    SelectionContainer(Modifier.heightIn(max = 148.dp).verticalScroll(rememberScrollState())) {
-                        Text(detail, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            color = colors.codeWellFg, style = style.codeTextStyle(MaterialTheme.typography.bodySmall))
-                    }
-                }
+                ChatToolInput(detail, strings, request.command)
             }
             if (reason != null && reason != request.detail) {
-                Text(reason, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(reason, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
             }
             val choices = permissionChoices(request)
             fun respond(choice: Pair<AgentPermissionDecision, String?>) {

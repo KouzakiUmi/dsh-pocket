@@ -13,9 +13,12 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
@@ -31,6 +34,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAllDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveViewOf
 import kotlinx.serialization.json.Json
@@ -368,7 +373,8 @@ class HiveRoomScreenTest {
         """))!!)
         val peer = HiveHostView.fromJson(Json.parseToJsonElement("""
             {"id":"desk","name":"Desktop","sessions":[{"key":"codex/1","room":"room-1","seat":"s2",
-              "waiting":true,"asks":[{"id":"peer","kind":"permission","title":"Private command","options":[
+              "waiting":true,"asks":[{"id":"peer","kind":"permission","title":"Private command",
+                "text":"details\none\ntwo\nprivate line\nfour\nfive\nsix\nseven\nlast","options":[
                 {"id":"once","kind":"allow-once"},{"id":"reject","kind":"reject"}]}]}]}
         """).jsonObject, rooms = mapOf("room-1" to room))
         val peerAsk = peer.sessions.single().asks.single()
@@ -392,10 +398,16 @@ class HiveRoomScreenTest {
         val held = rule.onNodeWithTag("hive-held-codex/1")
         held.assertExists()
         rule.onNodeWithText("Private command").assertDoesNotExist()
+        rule.onNodeWithText("details").assertDoesNotExist()
         rule.runOnIdle { owners = mapOf("desk" to HiveConnection("desk")) }
         held.assertDoesNotExist()
         rule.onNodeWithText("Private command").assertExists()
         fun click(tag: String) { rule.onNodeWithTag(tag).performScrollTo().performClick() }
+        rule.onNodeWithContentDescription(en.agentCustomCopyCommand).assertDoesNotExist()
+        click("step-output-full")
+        rule.onNodeWithText("private line").assertIsDisplayed()
+        rule.onNode(hasContentDescription(en.commonClose) and hasAnyAncestor(hasTestTag("step-output-reader"))).performClick()
+        rule.runOnIdle { assertTrue(answers.isEmpty() && grants.isEmpty()) }
         click("hive-ask-open-peer")
         click("hive-allow-room-peer")
         rule.onNodeWithTag("hive-risk-confirm").assertExists()

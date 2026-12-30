@@ -144,10 +144,11 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
         ?: args?.nonBlankString("title")
         ?: args?.nonBlankString("name")
         ?: file
-    return ChatToolSummary(tool.name, detail?.let {
-        chatMaskedText(it.take(SUMMARY_LIMIT + 256).lineSequence().first()).take(SUMMARY_LIMIT)
-    })
+    return ChatToolSummary(tool.name, detail?.let(::toolSummaryLine))
 }
+
+internal fun toolSummaryLine(text: String): String =
+    chatMaskedText(text.take(SUMMARY_LIMIT + 256).lineSequence().first()).take(SUMMARY_LIMIT)
 
 /** Rows start with the unified diff marker. A preview never becomes a patch. */
 data class ChatFileHunk(

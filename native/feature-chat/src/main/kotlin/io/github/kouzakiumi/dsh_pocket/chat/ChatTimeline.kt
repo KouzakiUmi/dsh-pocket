@@ -404,7 +404,7 @@ fun ChatTimeline(
                                     Modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()
                                         .padding(top = 4.dp, bottom = 4.dp).testTag("chat-attached-approval"),
                                 ) {
-                                    InlineRequestCard(ticket, requestActions)
+                                    InlineRequestCard(ticket, requestActions, item)
                                 }
                             }
                         }
@@ -473,13 +473,14 @@ fun ChatTimeline(
 }
 
 @Composable
-private fun InlineRequestCard(ticket: PendingHostRequest, actions: ChatTimelineRequestActions) {
+private fun InlineRequestCard(ticket: PendingHostRequest, actions: ChatTimelineRequestActions, tool: ToolChatItem? = null) {
     val hold = actions.onHold
     val watch = actions.watchTimeout
     val claim = actions.claimWait
     ChatRequestCard(
         request = ticket,
         strings = actions.strings,
+        approvalTool = tool,
         enabled = actions.enabled,
         onQuestionEdit = { actions.onQuestionEdit(ticket) },
         onAllowForChat = actions.onAllowForChat?.let { allow -> { allow(ticket) } },

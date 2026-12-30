@@ -54,12 +54,9 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -89,6 +86,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
@@ -168,6 +166,7 @@ fun ChatRequestCard(
     claimWait: ((QuestionTimeoutListener) -> Closeable?)? = null,
     busyResetToken: Any? = null,
     riskSilenceStore: RiskSilenceStore? = null,
+    approvalTool: ToolChatItem? = null,
 ) {
     val currentOnRespond by rememberUpdatedState(onRespond)
     val context = LocalContext.current
@@ -204,6 +203,7 @@ fun ChatRequestCard(
         when (val event = request.event) {
             is ApprovalRequestedEvent -> ApprovalRequestCardBody(
                 request = event.request,
+                tool = approvalTool,
                 strings = strings,
                 passLabel = passLabel,
                 onAllowForChat = onAllowForChat,
@@ -238,6 +238,7 @@ fun ChatRequestCard(
 @OptIn(ExperimentalMaterial3Api::class)
 private fun ApprovalRequestCardBody(
     request: ApprovalRequest,
+    tool: ToolChatItem?,
     strings: L10n,
     passLabel: String,
     onAllowForChat: (() -> Unit)?,
@@ -252,7 +253,7 @@ private fun ApprovalRequestCardBody(
     val style = DshThemeTokens.style
     val scheme = MaterialTheme.colorScheme
     val title = ChatRequestLogic.approvalTitle(request, strings)
-    val preview = remember(request) { ChatRequestLogic.approvalPreview(request) }
+    val preview = remember(request, tool) { ChatRequestLogic.approvalInput(request, tool) }
     val reason = remember(request, strings.locale) {
         ChatRequestLogic.approvalReason(request, strings.locale.tag)
     }
@@ -288,49 +289,13 @@ private fun ApprovalRequestCardBody(
                 )
             }
 
-            if (preview != null) {
-                val surfaces = DshThemeTokens.surfaces
-                val dark = DshThemeTokens.isDark
-                val wellFill = when {
-                    surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = 0.045f)
-                    surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
-                    else -> colors.codeWellBg
-                }
-                val wellBorder = when {
-                    surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
-                    surfaces.hasWallpaper -> colors.codeWellBorder.copy(alpha = 0.55f)
-                    else -> colors.codeWellBorder
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
-                    color = wellFill,
-                    border = BorderStroke(style.borderWidth, wellBorder),
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = preview,
-                        style = style.codeTextStyle(
-                            TextStyle(
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                color = colors.codeWellFg,
-                            ),
-                        ),
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                    )
-                }
-            }
+            if (preview != null) ChatToolInput(preview.text, strings, preview.command)
 
-            if (reason != null) {
+            if (reason != null && reason != preview?.text) {
                 Text(
                     text = reason,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textTertiary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

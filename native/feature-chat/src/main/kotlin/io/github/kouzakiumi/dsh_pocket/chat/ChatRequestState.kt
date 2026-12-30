@@ -11,9 +11,14 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import java.util.IdentityHashMap
+import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** UI draft for one question inside a [UserQuestionRequest]. */
 data class QuestionDraft(
@@ -135,7 +140,7 @@ object ChatRequestLogic {
         }
     }
 
-    fun approvalTitle(request: ApprovalRequest, strings: L10n): String = when (request.toolName) {
+    fun approvalTitle(request: ApprovalRequest, strings: L10n): String = when (chatToolName(request.toolName)) {
         "bash", "pwsh" -> strings.chatApproveCommand
         "write" -> strings.chatApproveWrite
         "edit", "apply_patch", "str_replace_editor" -> strings.chatApproveEdit
@@ -156,16 +161,34 @@ object ChatRequestLogic {
         return candidate?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    /** Extracts a concise command or path preview from the raw approval payload if present. */
-    fun approvalPreview(request: ApprovalRequest): String? {
-        val command = request.raw.optString("command").trim()
-        if (command.isNotEmpty()) return command
-        val path = request.raw.optString("path").trim()
-        if (path.isNotEmpty()) return path
-        val args = request.raw.optJSONObject("arguments") ?: return null
-        val argCmd = args.optString("command").trim()
-        if (argCmd.isNotEmpty()) return argCmd
-        return args.optString("path").trim().takeIf { it.isNotEmpty() }
+    internal class ApprovalInput(val text: String, val command: Boolean)
+
+    fun approvalPreview(request: ApprovalRequest): String? = approvalInput(request, null)?.text
+
+    /** Never borrow input from a previous delivery, even on a reused call/event id. */
+    internal fun approvalInput(request: ApprovalRequest, tool: ToolChatItem?): ApprovalInput? {
+        val name = chatToolName(request.toolName)
+        val shell = name == "bash" || name == "pwsh"
+        val sources = listOfNotNull(request.raw, request.raw.optJSONObject("arguments"), request.raw.optJSONObject("input"))
+        val command = sources.firstNotNullOfOrNull { source ->
+            when (val value = source.opt("command") ?: source.opt("cmd") ?: source.optJSONArray("argv")) {
+                is String -> value.takeIf(String::isNotBlank)
+                is JSONArray -> runCatching { commandText(Json.parseToJsonElement(value.toString())) }.getOrNull()
+                else -> null
+            }
+        }
+        if (shell) {
+            if (command != null) return ApprovalInput(command, true)
+            if (tool != null && tool.pendingApproval === request && tool.status == ToolStatus.AWAITING_APPROVAL &&
+                tool.callId.isNotBlank() && tool.callId == request.callId && chatToolName(tool.name) == name
+            ) {
+                tool.toolCommand()?.text?.let { return ApprovalInput(it, true) }
+            }
+        }
+        val path = sources.firstNotNullOfOrNull { source ->
+            listOf("path", "file_path").firstNotNullOfOrNull { (source.opt(it) as? String)?.takeIf(String::isNotBlank) }
+        }
+        return (path ?: command)?.let { ApprovalInput(it, false) }
     }
 }
 

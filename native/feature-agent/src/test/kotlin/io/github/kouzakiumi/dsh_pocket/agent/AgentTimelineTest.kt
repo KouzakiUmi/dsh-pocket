@@ -610,6 +610,7 @@ class AgentTimelineTest {
         assertEquals("{}", rows[1].arguments)
         assertEquals("!abbreviated…", chatToolSummary(rows[1]).detail)
         assertEquals("cat 'a b' ''", state.permissions.single().detail)
+        assertTrue(state.permissions.single().command)
         val input = (rows[2].meta as Map<*, *>)[AgentShellInput.KEY] as AgentShellInput
         assertEquals("""{"argv":["cat","a b",""]}""", input.arguments)
     }
@@ -718,6 +719,7 @@ class AgentTimelineTest {
         val next = timeline.snapshot().permissions.single()
         assertEquals("edit", next.title)
         assertEquals("notes.ipynb", next.detail)
+        assertFalse(next.command)
         apply(call)
         assertTrue(next === timeline.snapshot().permissions.single())
     }
