@@ -157,6 +157,50 @@ class PluginControlsComposeTest {
         compose.runOnIdle { assertEquals(1, writes); assertEquals(1, refreshes) }
     }
 
+    @Test fun teamWithoutARosterDistinguishesEnabledRestartRequiredAndARealReadFailure() {
+        val enabled = mutableStateOf(true)
+        val failed = mutableStateOf(false)
+        val local = mutableStateOf(true)
+        var writes = 0
+        var refreshes = 0
+        val host = object : DshCarrier {
+            override val kind = "test"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                DshRpcResult.Ok(when (endpoint) {
+                    "pluginManager/listBundles" -> buildJsonArray {
+                        addJsonObject { put("name", TEAM_PROFILE); put("enabled", enabled.value) }
+                    }
+                    "pluginManager/setBundleEnabled" -> {
+                        writes++
+                        buildJsonObject { put("application", "restart-required"); put("enabled", true) }
+                    }
+                    else -> error("unexpected endpoint")
+                })
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.key(enabled.value) {
+                    TeamPlugin(host, strings, local.value, false, failed.value, { true }) { refreshes++ }
+                }
+            }
+        }
+        compose.onNodeWithText(strings.pluginsEnabled).assertExists()
+        compose.onNodeWithText(strings.botsTeamCreateHint).assertExists()
+        compose.onNodeWithTag("team-plugin-retry").assertDoesNotExist()
+        compose.runOnIdle { failed.value = true }
+        compose.onNodeWithText(strings.botsTeamReadFailed).assertExists()
+        compose.onNodeWithTag("team-plugin-retry").performClick()
+        compose.runOnIdle { enabled.value = false; failed.value = false }
+        compose.onNodeWithTag("team-plugin-enable").performClick()
+        compose.onNodeWithText(strings.pluginsEnabledRestartLocal).assertExists()
+        compose.onNodeWithTag("team-plugin-enable").assertDoesNotExist()
+        compose.onNodeWithTag("team-plugin-retry").assertDoesNotExist()
+        compose.runOnIdle { local.value = false }
+        compose.onNodeWithText(strings.pluginsEnabledRestartRemote(strings.commonRemoteHost)).assertExists()
+        compose.runOnIdle { assertEquals(1, writes); assertEquals(1, refreshes) }
+    }
+
     @Test fun listeningNamesThePluginAndDenialDoesNotImplyAGrant() {
         val answers = mutableListOf<Boolean?>()
         compose.setContent {

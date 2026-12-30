@@ -31,7 +31,7 @@ internal suspend fun PluginSettingsGateway.enableTeam(
     check(current() && canEnableTeam(row, safeMode))
     check(teamProfile() == row && current() && canEnableTeam(row, safeMode))
     val result = setBundleEnabled(TEAM_PROFILE, true)
-    check(result.succeeded && current())
+    check(result.succeeded && result.enabled != false && current())
     if (!result.needsRestart) check(teamProfile()?.enabled == true)
     return result
 }
@@ -48,7 +48,8 @@ fun TeamPlugin(
     var enabling by remember { mutableStateOf(false) }
     var readFailed by remember { mutableStateOf(false) }
     var bundle by remember { mutableStateOf<PluginBundle?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var restart by remember { mutableStateOf(false) }
+    var enableFailed by remember { mutableStateOf(false) }
     LaunchedEffect(gateway) {
         try {
             bundle = gateway.teamProfile()
@@ -65,9 +66,17 @@ fun TeamPlugin(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
             loading -> CircularProgressIndicator()
-            readFailed || row?.enabled == true || (row == null && failed) || notice != null -> {
-                Text(notice ?: strings.botsTeamReadFailed, textAlign = TextAlign.Center)
+            restart -> Text(
+                if (local) strings.pluginsEnabledRestartLocal else strings.pluginsEnabledRestartRemote(strings.commonRemoteHost),
+                textAlign = TextAlign.Center, modifier = Modifier.testTag("team-plugin-restart"),
+            )
+            readFailed || enableFailed || failed && (row == null || row.enabled) -> {
+                Text(if (enableFailed) strings.pluginsEnableFailed else strings.botsTeamReadFailed, textAlign = TextAlign.Center)
                 TextButton(refresh, Modifier.testTag("team-plugin-retry")) { Text(strings.commonRetry) }
+            }
+            row?.enabled == true -> {
+                Text(strings.pluginsEnabled, style = MaterialTheme.typography.titleMedium)
+                Text(strings.botsTeamCreateHint, textAlign = TextAlign.Center)
             }
             row == null -> Text(strings.botsNoTeamOnHost, textAlign = TextAlign.Center)
             else -> {
@@ -75,21 +84,22 @@ fun TeamPlugin(
                 Text(strings.botsTeamDescription, textAlign = TextAlign.Center)
                 if (gateway.canEnableTeam(row, safeMode)) Button(
                     onClick = {
-                        if (active() && !enabling && notice == null) {
+                        if (active() && !enabling && !enableFailed && !restart && row === bundle) {
                             enabling = true
                             scope.launch {
                                 try {
                                     val result = gateway.enableTeam(row, safeMode) { active() && row === bundle }
                                     if (active()) {
-                                        if (result.needsRestart) {
-                                            notice = if (local) strings.pluginsEnabledRestartLocal
-                                                else strings.pluginsEnabledRestartRemote(strings.commonRemoteHost)
-                                        } else refresh()
+                                        restart = result.needsRestart
+                                        if (!restart) {
+                                            bundle = row.copy(enabled = true)
+                                            refresh()
+                                        }
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (_: Exception) {
-                                    if (active()) notice = strings.pluginsEnableFailed
+                                    if (active()) enableFailed = true
                                 } finally {
                                     enabling = false
                                 }
