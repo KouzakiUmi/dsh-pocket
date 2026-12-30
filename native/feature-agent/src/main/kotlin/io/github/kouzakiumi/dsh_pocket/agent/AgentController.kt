@@ -1135,7 +1135,7 @@ class AgentController(
             if (selectedTurn == null || selectedTurn !== chat.interruptOwner || !interrupt() || mutable.value.history != null) return
         } else if (selectedTurn != null && (selectedTurn !== chat.sendModeOwner || steer && !chat.steers)) return
         // A message must not overtake a switch of the model it should run on.
-        if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
+        if (chat.sending || chat.stopping || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
         val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
@@ -1200,7 +1200,8 @@ class AgentController(
                     val live = mutable.value.chat ?: return false
                     if (replacing != null && dispatched == null && (!outbox.has(replacing) || !replacing.ownsRetry(live) ||
                         mutable.value.history != null || mutable.value.changingSessions)) return false
-                    return currentSubmission() && grant == commandGrant && live.key == key && live.connection == AgentConnection.Connected &&
+                    return currentSubmission() && (interrupt != null || !live.stopping) && grant == commandGrant &&
+                        live.key == key && live.connection == AgentConnection.Connected &&
                         live.quotaScope == source.quotaScope && live.timeline.usage.accountRevision == source.timeline.usage.accountRevision &&
                         live.activity.attachment === source.activity.attachment && live.capabilities == source.capabilities &&
                         (selectedTurn == null || live.activity.inputTurn === selectedTurn)
@@ -1570,26 +1571,30 @@ class AgentController(
         val warning = chat.timeline.stall
         fun ownsTurn(live: AgentChat) = owner == generation && live.key == key && live.instanceId == chat.instanceId &&
             live.activity.attachment === chat.activity.attachment && live.activity.inputTurn === chat.activity.inputTurn
-        fun current(): Boolean {
+        fun current(requireWarning: Boolean = false): Boolean {
             val live = mutable.value.chat ?: return false
             return ownsTurn(live) && grant == commandGrant && live.connection == AgentConnection.Connected && live.timeline.running &&
                 live.quotaScope == chat.quotaScope && live.timeline.usage.accountRevision == chat.timeline.usage.accountRevision &&
-                (warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
+                (!requireWarning || warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
         }
         clearStopNotice()
         updateChat(owner) { it.copy(stopping = true) }
         scope.launch {
             try {
-                if (!current()) return@launch
+                if (!current(requireWarning = true)) return@launch
                 // A list reply can arrive after progress, a new turn, or even a new process at the same key.
                 val resolved = target ?: lookupTurn(key)
-                if (!current()) return@launch
+                if (!current(requireWarning = true)) return@launch
                 if ((resolved == null && (warning != null || chat.instanceId != null)) ||
                     (resolved != null && chat.instanceId != null && resolved.instanceId != chat.instanceId)) {
                     notice(AgentNotice.SessionChanged)
                     return@launch
                 }
                 operations.cancel(key, resolved)
+                // The Host may acknowledge a cancellation while the Agent is still working.
+                // A fresh delta dismisses a stall warning, but cannot end this wait.
+                val ended = withTimeoutOrNull(stopWaitMs) { state.first { !current() } }
+                if (ended == null && current()) notice(AgentNotice.StopUnconfirmed)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {

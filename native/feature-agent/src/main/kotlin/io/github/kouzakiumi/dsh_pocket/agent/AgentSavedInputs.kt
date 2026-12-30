@@ -57,7 +57,7 @@ internal fun AgentSavedInputs(
     val typed by remember(editor) { derivedStateOf { editor.field.text.isNotEmpty() } }
     val hasDraft = typed || editor.quote.value != null || images.attachments.isNotEmpty()
     if (!hasDraft && rows.isEmpty()) return
-    val enabled = !images.busy && !chat.sending && !chat.stopping && !chat.configuring
+    val enabled = !images.busy && !chat.sending && !chat.configuring
     fun current() = enabled && actions.ownsComposer(chat) && !images.busy && editor.key == chat.storageKey
     if (full) AlertDialog(onDismissRequest = { full = false },
         text = { Text(s.chatHoldFull) },

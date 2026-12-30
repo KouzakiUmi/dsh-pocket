@@ -1147,6 +1147,25 @@ class AgentScreenTest {
         compose.onNodeWithText(diagnostic).assertExists()
     }
 
+    @Test fun plainStopKeepsTheComposerWritableAndAllowsHoldingButNotSending() {
+        val active = chat(AgentTimelineSnapshot(running = true)).copy(stopping = true)
+        show(AgentUiState(chat = active))
+        val key = compose.onNodeWithTag(ChatComposerTags.Primary)
+        key.assertIsNotEnabled()
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("for later")
+        key.assertIsNotEnabled()
+        compose.onNodeWithTag("agent-hold").performClick()
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-restore-0").performClick()
+        field.assertTextContains("for later")
+        key.assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(chat = active.copy(stopping = false, timeline = AgentTimelineSnapshot())) }
+        field.assertTextContains("for later")
+        key.assertIsEnabled()
+        assertTrue(recorded().isEmpty())
+    }
+
     @Test fun holdingAndRestoringAnAgentMessageDoesNotSubmitOrOverwriteAnotherDraft() {
         show(AgentUiState(chat = chat()))
         compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("hold this")

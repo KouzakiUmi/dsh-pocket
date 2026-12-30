@@ -960,6 +960,7 @@ private fun BoxWithConstraintsScope.ChatPage(
     }
 
     fun send() {
+        if (chat.stopping) return
         val query = slashQuery(draft.text)
         if (query == null || actions.palette == null || answer != null || quote != null || images.attachments.isNotEmpty()) {
             submitPrompt()
@@ -1040,7 +1041,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             }))
                     }
                     turnLayout.items.isEmpty() && log.running && pending == 0 ->
-                        Text(strings.chatReplying, Modifier.padding(contentPadding))
+                        Text(if (chat.stopping) strings.chatStoppingTurn else strings.chatReplying, Modifier.padding(contentPadding))
                     else -> CompositionLocalProvider(
                         LocalChatSecondLook provides review,
                         LocalChatTurnLayout provides turnLayout,
@@ -1239,6 +1240,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                         focusRequester = focus,
                         placeholder = strings.agentBackendPlaceholder(backend),
                         waitHint = when {
+                            chat.stopping -> strings.chatStoppingTurn
                             log.permissions.isNotEmpty() -> null
                             answer != null -> strings.chatAnswerHint
                             log.questions.isNotEmpty() -> strings.commonWaitingAnswer
@@ -1263,7 +1265,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             connected = chat.connection == AgentConnection.Connected || chat.connection == AgentConnection.Ended,
                             sessionReady = chat.connection != AgentConnection.Opening,
                             running = chat.timeline.running,
-                            busy = chat.sending || chat.configuring || images.busy ||
+                            busy = chat.sending || chat.stopping || chat.configuring || images.busy ||
                                 (answer != null && answer.requestId in chat.answering),
                             stopping = chat.stopping,
                             waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),

@@ -2620,6 +2620,44 @@ class AgentControllerTest {
         assertEquals(AgentNotice.Failed("current error"), controller.state.value.notice)
     }
 
+    @Test fun acknowledgedStopWaitsThroughLateOutputAndBlocksAnotherStopAndQueue() {
+        val key = "acp:pi/s1"
+        replies["open"] = { attachment("acp:pi").replace("\"capabilities\":{}", "\"capabilities\":{\"queues\":true}") }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        controller.startNew("acp:pi")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":8}"""))
+        controller.stop()
+        assertTrue(chat.stopping && !chat.sending)
+        pushes.tryEmit(events("""{"type":"assistant.delta","attemptId":"a","delta":{"kind":"text","text":"still here"}}""", key = key))
+        assertTrue(chat.stopping)
+        controller.stop()
+        controller.send("wait")
+        assertEquals(1, ops("cancel"))
+        assertEquals(0, ops("submit"))
+        pushes.tryEmit(events("""{"type":"turn.end"}""", key = key))
+        assertFalse(chat.stopping || chat.timeline.running)
+        assertEquals(0, ops("submit"))
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test fun ordinaryStopTimeoutOffersAReadWithoutSendingAnotherCancel() {
+        val pi = AgentController(AgentOperations(channel), pushes, scope, "zh", reattachDelays = longArrayOf(0), stopWaitMs = 0)
+        val key = "acp:pi/s1"
+        replies["open"] = { attachment("acp:pi") }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        pi.startNew("acp:pi")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":9}"""))
+        pi.stop()
+        assertEquals(AgentNotice.StopUnconfirmed, pi.state.value.notice)
+        assertFalse(requireNotNull(pi.state.value.chat).stopping)
+        replies["attach"] = { attachment("acp:pi") }
+        pi.reconnect()
+        assertNull(pi.state.value.notice)
+        assertEquals(1, ops("attach"))
+        assertEquals(1, ops("cancel"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun stopNamesTheTurnThatWasSeen() {
         open()
         replies["cancel"] = { """{"outcome":"confirmed"}""" }
