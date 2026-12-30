@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.chat.CachedAgentQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
@@ -100,20 +102,24 @@ internal fun AgentUsagePanel(
             }
             DshSheetGroup(title = "$source · ${strings.activityQuotaTitle}") {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (openDetails != null) {
-                        val cached = remember(chat.activity.attachment, chat.instanceId, chat.channelName, usage.accountRevision) {
-                            actions.peekQuota(chat)?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }
-                        }
-                        if (cached != null) {
-                            Text(strings.chatTimelineUpdated(clock.format(cached.updatedAt)),
-                                Modifier.testTag("agent-quota-updated"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            QuotaBuckets(cached.value, strings, clock)
-                        }
-                        TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
-                    } else key(chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName, usage.accountRevision) {
-                        AccountQuota(chat, strings, actions, clock)
+                    key(actions, chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName,
+                        chat.quotaScope, usage.accountRevision) {
+                        if (openDetails != null) {
+                            // Disk only. Opening the quick panel must not start a CLI quota query.
+                            val revision by actions.quotaRevision.collectAsState()
+                            var cached by remember(revision) { mutableStateOf(actions.peekQuota(chat)) }
+                            LaunchedEffect(revision) {
+                                if (cached == null) cached = actions.loadCachedQuota(chat)
+                            }
+                            cached?.let { reading ->
+                                Text(strings.chatTimelineUpdated(clock.format(reading.updatedAt)),
+                                    Modifier.testTag("agent-quota-updated"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                QuotaBuckets(reading.value, strings, clock)
+                            }
+                            TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
+                        } else AccountQuota(chat, strings, actions, clock)
                     }
                 }
             }
@@ -123,7 +129,7 @@ internal fun AgentUsagePanel(
                 val live = agentContextFraction(usage.used, usage.max)
                 if (live != null) UsageMeter(live, "${usage.used} / ${usage.max}")
                 if (openDetails == null && chat.capabilities.context) {
-                    key(usage.revision) {
+                    key(usage.revision, usage.accountRevision, chat.capabilities.model) {
                         AgentRead(
                             strings,
                             strings.chatReadFailed,
@@ -192,14 +198,14 @@ internal fun AgentUsagePanel(
     }
 }
 
-/** One snapshot per visible attachment and account. A manual refresh preserves
- * the last reading only until the CLI answers, including an explicit refusal. */
+/** Only a transient failure may leave the last verified reading on screen. */
 @Composable
 private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityController, clock: DateTimeFormatter) {
     val initial = remember { actions.peekQuota(chat) }
-    val initiallyFresh = remember { initial != null && actions.isQuotaFresh(chat, initial) }
+    val initiallyFresh = remember { initial?.isFresh() == true }
     var attempt by remember { mutableIntStateOf(0) }
-    var reading by remember { mutableStateOf<AgentActivityController.QuotaReading?>(initial) }
+    var reading by remember { mutableStateOf<CachedAgentQuota?>(initial) }
+    var warning by remember(attempt) { mutableStateOf<AgentAccountQuota.Status?>(null) }
     var loading by remember(attempt) { mutableStateOf(!(attempt == 0 && initiallyFresh)) }
     LaunchedEffect(attempt) {
         if (attempt == 0 && initiallyFresh) {
@@ -216,7 +222,7 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
             }
             if (disk != null) {
                 reading = disk
-                if (actions.isQuotaFresh(chat, disk)) {
+                if (disk.isFresh()) {
                     loading = false
                     return@LaunchedEffect
                 }
@@ -229,14 +235,15 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
         } catch (_: Exception) {
             null
         }
-        val previous = reading
-        reading = if (attempt == 0 && previous?.value?.status == AgentAccountQuota.Status.Reported &&
-            (result == null || result.value.status == AgentAccountQuota.Status.Unavailable)
-        ) previous else result
+        val status = result?.value?.status ?: AgentAccountQuota.Status.Unavailable
+        if (status == AgentAccountQuota.Status.Unavailable || status == AgentAccountQuota.Status.Limited) {
+            reading = actions.peekQuota(chat)
+            warning = status
+        } else reading = result
         loading = false
     }
     val quota = reading?.value
-    val message = when (quota?.status) {
+    val message = when (warning ?: quota?.status) {
         null -> strings.activityQuotaUnavailable
         AgentAccountQuota.Status.Api -> strings.activityQuotaApi(when (chat.backendId) {
             "claude" -> "Claude"

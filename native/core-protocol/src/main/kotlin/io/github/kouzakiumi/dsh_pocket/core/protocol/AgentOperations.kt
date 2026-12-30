@@ -484,10 +484,11 @@ class AgentOperations(private val channel: AgentChannel) {
 
     suspend fun account(key: String): JsonObject = session("account", key).agentObjectOrEmpty()
 
-    suspend fun accountQuota(key: String, instanceId: String): AgentAccountQuota {
+    suspend fun accountQuota(key: String, instanceId: String, quotaScope: String? = null): AgentAccountQuota {
         requireText(instanceId, "instanceId")
         return AgentAccountQuota.fromJson(session("account-quota", key, timeout = 20.seconds) {
             put("instanceId", instanceId)
+            quotaScope?.let { put("quotaScope", it) }
         }, backendId = key.substringBefore('/'))
     }
 

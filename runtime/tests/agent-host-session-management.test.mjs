@@ -258,6 +258,65 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.deepEqual(f.hub.liveSessions().map(row => row.key), [caller]);
   });
 
+  test(`${name}: quota identity survives discovery, rotates on login and fences stale calls for every live observer`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-quota-scope-'));
+    const emits = new Map(), pushes = [];
+    const old = Promise.withResolvers();
+    let calls = 0;
+    const codex = {
+      id: 'codex', descriptor: { label: 'Codex' }, detect: async () => ({ installed: true }),
+      open: async ({ sessionId }) => ({
+        ref: { backendId: 'codex', sessionId }, cwd: root, status: 'idle',
+        capabilities: {
+          accountQuota: { read: async () => ++calls === 1 ? old.promise : { kind: 'ok', buckets: [{ balance: '2' }] } },
+          auth: { login: async () => {} },
+        },
+        subscribe: send => { emits.set(sessionId, send); return () => {}; },
+        history: async () => [], dispose: async () => {},
+      }),
+    };
+    const hub = new Hub({
+      dataRoot: root, maxLive: 2,
+      load: async () => ({ claudeBackend: { id: 'claude', descriptor: { label: 'Claude' } }, codexBackend: codex, ACP_PRESETS: [] }),
+    });
+    t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+    const ops = commands(hub);
+    const open = sessionId => hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId, cwd: root } });
+    const key = await open('a'), other = await open('b');
+    const first = hub.attach(key, msg => pushes.push(msg));
+    const second = hub.attach(other, msg => pushes.push(msg));
+    assert.match(first.quotaScope, /^[a-f0-9-]{36}$/);
+    assert.notEqual(first.quotaScope, second.quotaScope);
+    ok(await run(ops, { op: 'list', only: ['codex'], refresh: true }));
+    assert.equal((await hub.view(key)).quotaScope, first.quotaScope);
+    assert.equal(calls, 0);
+    assert.equal(pushes.length, 0);
+
+    const read = quotaScope => run(ops, { op: 'account-quota', key, instanceId: first.instanceId, quotaScope });
+    const pending = read(first.quotaScope);
+    assert.equal(calls, 1);
+    emits.get('a')([{ type: 'account.changed' }]);
+    const changed = await hub.view(key);
+    assert.notEqual(changed.quotaScope, first.quotaScope);
+    assert.notEqual((await hub.view(other)).quotaScope, second.quotaScope);
+    assert.equal(changed.instanceId, first.instanceId);
+    assert.equal(pushes.length, 2);
+    for (const msg of pushes) {
+      assert.deepEqual(msg.events, [{ type: 'account.changed', quotaScope: (await hub.view(msg.key)).quotaScope }]);
+    }
+    failed(await read(first.quotaScope), 'account-changed');
+    assert.equal(ok(await read(changed.quotaScope)).buckets[0].balance, '2');
+    old.resolve({ kind: 'ok', buckets: [{ balance: '1' }] });
+    assert.deepEqual(ok(await pending), { kind: 'unavailable' });
+    assert.equal(calls, 2);
+    await hub.auth(key, 'login');
+    const reattached = hub.attach(key, () => {});
+    assert.notEqual(reattached.quotaScope, changed.quotaScope);
+    assert.equal(reattached.quotaScope, (await hub.view(key)).quotaScope);
+    assert.equal(reattached.events.at(-1).quotaScope, reattached.quotaScope);
+    assert.equal(calls, 2);
+  });
+
   test(`${name}: concurrent account-quota calls share one in-flight read while sequential calls reread`, async t => {
     const root = mkdtempSync(join(tmpdir(), 'agent-quota-dedup-'));
     let calls = 0;

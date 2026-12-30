@@ -621,10 +621,25 @@ export class AgentHub {
     if (id === 'codex') this.#codexCopies.clear();
   }
 
-  #accountChanged(id) {
+  #accountChanged(id, notify = true) {
     if (id === 'acp:agy') this.#clearAgyOauth();
     if (id === 'acp:kiro') this.#clearKiroOauth();
     this.#invalidateBackend(id);
+    if (notify) this.#rotateQuota(id);
+  }
+
+  // Opaque and specific to one live process. Neither a channel label nor the
+  // number of account events in a bounded replay identifies a subscription.
+  #rotateQuota(id, source) {
+    if (!QUOTA_BACKENDS.has(id)) return;
+    for (const live of this.#live.values()) {
+      if (live.backendId !== id || !live.quotaScope) continue;
+      live.quotaScope = randomUUID();
+      live.quotaPending = undefined;
+      if (live !== source) {
+        this.#publish(live, [{ type: 'account.changed', quotaScope: live.quotaScope }], true);
+      }
+    }
   }
 
   #probe(backend, host) {
@@ -687,7 +702,7 @@ export class AgentHub {
   }
 
   async saveApiKey(backendId, raw) {
-    return this.#changeApiKeys(backendId, (module, dir) => saveApiKey(module, backendId, dir, raw, this.#debug));
+    return this.#changeApiKeys(backendId, (module, dir) => saveApiKey(module, backendId, dir, raw, this.#debug), true);
   }
 
   /** `id` null clears the host-managed key override. */
@@ -699,15 +714,17 @@ export class AgentHub {
     return this.#changeApiKeys(backendId, (module, dir) => removeApiKey(module, backendId, dir, id, this.#debug));
   }
 
-  #changeApiKeys(backendId, change) {
+  #changeApiKeys(backendId, change, replace = false) {
     // Keep writes out of a confirmed fork, but let them invalidate a pending
     // session open immediately, even while the old CLI is loading history.
-    if (backendId !== 'codex') return this.#writeApiKeys(backendId, change);
-    return this.#queueChannel(() => this.#writeApiKeys(backendId, change));
+    if (backendId !== 'codex') return this.#writeApiKeys(backendId, change, replace);
+    return this.#queueChannel(() => this.#writeApiKeys(backendId, change, replace));
   }
 
-  async #writeApiKeys(backendId, change) {
+  async #writeApiKeys(backendId, change, replace) {
     const { module, backends } = await this.#backends();
+    const selected = () => QUOTA_BACKENDS.has(backendId) && activeApiKey(this.#dataDir(backendId), backendId)?.id;
+    const before = selected();
     // A later write can fail after the token or active route already changed.
     try { return change(module, this.#dataDir(backendId)); }
     finally {
@@ -715,6 +732,7 @@ export class AgentHub {
       // resolved at list time. A changed key already excludes borrowing the old
       // connection, and a missing token must fail before any version probe.
       if (backends.has(backendId)) this.#invalidateBackend(backendId, { resetAcp: false });
+      if (before !== selected() || (replace && before)) this.#rotateQuota(backendId);
     }
   }
 
@@ -932,7 +950,7 @@ export class AgentHub {
         if (backendId === 'acp:pi') this.#gateway?.notifyRouteChange(`acp:pi:${result.channel.id}`);
       }
       return result;
-    });
+    }, undefined, raw?.channelId);
   }
 
   useChannel(id, backendId, on, options) {
@@ -1037,7 +1055,7 @@ export class AgentHub {
       for (const backendId of targetIdsOf(backends)) this.#gateway?.notifyRouteChange(backendId);
       this.#gateway?.notifyRouteChange(`acp:pi:${id}`);
       return result;
-    });
+    }, undefined, id);
   }
 
   channelDsh(id, route) {
@@ -1070,8 +1088,25 @@ export class AgentHub {
   }
 
   /** Detection read the routes a change may replace. */
-  async #changeChannels(run, target) {
-    try { return await this.#channelOp(run); }
+  async #changeChannels(run, target, edited) {
+    try {
+      return await this.#channelOp(async (channels, backends) => {
+        // Replacing the key of the same channel matters too. Do not invalidate
+        // unrelated subscriptions on a catalog refresh or an unused edit.
+        const selected = id => activeChannelSummary(join(this.#dataRoot, 'model-channels.json'),
+          backend => this.#dataDir(backend), id)?.id;
+        const before = new Map();
+        for (const { backendId: id, quotaScope } of this.#live.values()) {
+          if (quotaScope && (!target || target === id) && !before.has(id)) before.set(id, selected(id));
+        }
+        try { return await run(channels, backends); }
+        finally {
+          for (const [id, previous] of before) {
+            if (previous !== selected(id) || (edited && previous === edited)) this.#rotateQuota(id);
+          }
+        }
+      });
+    }
     finally {
       // Editing or removing a shared channel can change multiple backends.
       // Selecting it for one agent leaves other catalog reads valid.
@@ -1606,6 +1641,8 @@ export class AgentHub {
       model: null, title: null,
       desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
+      quotaScope: QUOTA_BACKENDS.has(backendId) && typeof session.capabilities?.accountQuota?.read === 'function'
+        ? randomUUID() : undefined,
       tellsContext: false, contextReads: 0, commandRevision: 0,
     };
     // Events that arrive while the history loads wait for it; their seq
@@ -2170,31 +2207,32 @@ export class AgentHub {
   }
 
   /** Only the process backing this attachment can answer. Never borrow a default account. */
-  async accountQuota(key, instanceId) {
+  async accountQuota(key, instanceId, expectedScope) {
     const live = this.#require(key);
     if (instanceId !== live.instanceId) throw new AgentError('not-live', 'the session instance changed');
+    const scope = live.quotaScope;
+    if (expectedScope !== undefined && expectedScope !== scope) throw new AgentError('account-changed', 'the account changed');
     const quota = live.session.capabilities.accountQuota;
     if (!QUOTA_BACKENDS.has(live.backendId) || typeof quota?.read !== 'function') return { kind: 'unsupported' };
     if (live.viaGateway || live.activeChannel) return { kind: 'api' };
     const owner = this.#catalogOwner(live.backendId);
     const pending = live.quotaPending;
-    const flight = pending && pending.quota === quota && pending.ownerScopes === owner.scopes
+    const flight = pending && pending.quota === quota && pending.ownerScopes === owner.scopes && pending.scope === scope
       ? pending
       : (() => {
         const promise = (async () => {
           try { return await quota.read(); }
           catch { return { kind: 'unavailable' }; }
         })();
-        const created = { quota, ownerScopes: owner.scopes, promise };
+        const created = { quota, ownerScopes: owner.scopes, scope, promise };
         live.quotaPending = created;
-        promise.finally(() => {
-          if (live.quotaPending === created) live.quotaPending = undefined;
-        });
         return created;
       })();
-    const result = await flight.promise;
+    let result;
+    try { result = await flight.promise; }
+    finally { if (live.quotaPending === flight) live.quotaPending = undefined; }
     if (this.#live.get(key) !== live || this.#disposed) throw new AgentError('not-live', 'the session instance changed');
-    if (!owner.current() || live.session.capabilities.accountQuota !== quota) return { kind: 'unavailable' };
+    if (scope !== live.quotaScope || !owner.current() || live.session.capabilities.accountQuota !== quota) return { kind: 'unavailable' };
     if (live.viaGateway || live.activeChannel) return { kind: 'api' };
     return result;
   }
@@ -2376,13 +2414,15 @@ export class AgentHub {
     const auth = this.#capability(key, 'auth', 'reports no sign-in state');
     const login = typeof auth.login === 'function';
     // Claude signs in through a browser callback on the host itself.
-    const { backendId } = this.#require(key);
+    const live = this.#require(key);
+    const { backendId, quotaScope } = live;
     const onHost = !login && backendId === 'claude';
     if (action === 'status') return { ...await auth.status(), login, ...(onHost ? { command: 'claude login' } : {}) };
     if (onHost) throw new AgentError('login-required', 'run claude login on the host, then close and resume this session');
     if (!login) throw new AgentError('unsupported', 'this session has no login flow');
     await auth.login();
-    this.#accountChanged(backendId);
+    // Some adapters already sent account.changed during login.
+    this.#accountChanged(backendId, live.quotaScope === quotaScope);
     return {};
   }
 
@@ -2534,6 +2574,7 @@ export class AgentHub {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
       instanceId: live.instanceId,
+      ...(live.quotaScope ? { quotaScope: live.quotaScope } : {}),
       activeTurn: live.activeTurn,
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,
@@ -2548,6 +2589,11 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return;
     batch = this.#filterModeEvents(live, batch);
     if (batch.length === 0 && live.session.status !== 'disposed') return;
+    const account = event => event.type === 'account.changed' && event.parentCallId == null;
+    if (live.quotaScope && batch.some(account)) {
+      this.#rotateQuota(live.backendId, live);
+      batch = batch.map(event => account(event) ? { ...event, quotaScope: live.quotaScope } : event);
+    }
     this.#updateTurns(live, batch);
     this.#updateMetadata(live, batch);
     this.#updateAsks(live, batch);
@@ -2744,9 +2790,9 @@ export class AgentHub {
   }
 
   /** Log events and push them, with the session's current turn, to its clients. */
-  #publish(live, batch) {
+  #publish(live, batch, passive = false) {
     if (this.#live.get(live.key) !== live) return;
-    live.lastActive = Date.now();
+    if (!passive) live.lastActive = Date.now();
     const events = batch.map(event => this.#relay(live, event));
     for (const event of events) this.#log(live, event);
     const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot(), events };
@@ -2755,6 +2801,7 @@ export class AgentHub {
       if (this.#live.get(live.key) !== live) break;
       client(message);
     }
+    if (passive) return; // A quota invalidation is not user activity or a turn boundary.
     // Prompt preparation may restore idle without a backend event; receipts observe it too.
     if (this.#idleMs === 0 && live.session.status === 'idle') this.#reap();
     this.#peers?.rested(live.key);

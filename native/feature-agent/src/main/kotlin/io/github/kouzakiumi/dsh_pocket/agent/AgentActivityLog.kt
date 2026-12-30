@@ -228,6 +228,7 @@ internal class AgentActivityLog {
                 event.count("contextWindow")?.let { usage = usage.copy(max = it) }
             }
             "context.usage" -> usage = usage.copy(used = event.count("used"), max = event.count("max") ?: usage.max)
+            "model.changed" -> usage = usage.copy(revision = usage.revision + 1)
             "account.changed" -> usage = usage.copy(limits = emptyList(), accountRevision = usage.accountRevision + 1)
             "rate-limit" -> {
                 val info = event["info"] as? JsonObject ?: return

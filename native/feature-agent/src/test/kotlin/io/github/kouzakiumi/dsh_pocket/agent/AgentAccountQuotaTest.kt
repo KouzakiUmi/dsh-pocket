@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaScope
+import io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -12,6 +14,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -115,10 +118,12 @@ class AgentAccountQuotaTest {
     @Test fun lateReadsCannotCrossAttachmentOrPanelReplacement() = runBlocking {
         val state = MutableStateFlow(AgentUiState(chat = chat))
         val reply = CompletableDeferred<JsonElement>()
+        val started = CompletableDeferred<Unit>()
         val calls = mutableListOf<Pair<String, JsonObject>>()
         val actions = AgentActivityController(AgentOperations(object : AgentChannel {
             override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
                 calls += op to args
+                started.complete(Unit)
                 return reply.await()
             }
         }), this, state) {}
@@ -127,6 +132,7 @@ class AgentAccountQuotaTest {
         actions.open(chat, AgentPanel.Usage)
         val shown = checkNotNull(state.value.chat)
         val pending = async(start = CoroutineStart.UNDISPATCHED) { actions.quota(shown) }
+        withTimeout(5_000) { started.await() }
         assertEquals("account-quota", calls.single().first)
         assertEquals(json("""{"key":"codex/thread","instanceId":"process"}"""), calls.single().second)
         state.value = state.value.copy(chat = shown.copy(instanceId = "replacement"))
@@ -195,7 +201,7 @@ class AgentAccountQuotaTest {
     }
 
     @Test fun diskQuotaSnapshotServesWarmOpenWithZeroRpc() = runBlocking {
-        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        AgentQuotaSnapshotStore.clearMemory()
         val prefs = object : PrefsStore {
             val values = mutableMapOf<String, String>()
             override fun string(key: String) = values[key]
@@ -220,17 +226,21 @@ class AgentAccountQuotaTest {
             override fun changes(keys: Set<String>?) = error("unexpected listener")
         }
         val now = Instant.now()
-        val store = io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(prefs, "local.local")
+        val store = AgentQuotaSnapshotStore(prefs, "local.local")
+        val live = chat.copy(instanceId = "3aee4768-d3f7-486e-a15a-000000000001",
+            quotaScope = "a32e169c-a4bb-4133-a9b7-7564ecf94509")
+        val identity = checkNotNull(AgentQuotaScope.from(live.backendId, live.instanceId, live.quotaScope))
         val saved = AgentAccountQuota(
             AgentAccountQuota.Status.Reported,
             listOf(AgentAccountQuota.Bucket("codex", emptyList(), "5.5", false)),
         )
-        store.save("codex", null, saved, now)
-        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        store.save(identity, saved, now)
+        AgentQuotaSnapshotStore.clearMemory()
         var reads = 0
-        val state = MutableStateFlow(AgentUiState(chat = chat))
+        val state = MutableStateFlow(AgentUiState(chat = live))
         val actions = AgentActivityController(AgentOperations(object : AgentChannel {
             override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                assertEquals(json("\"${live.quotaScope}\""), args["quotaScope"])
                 reads++
                 return json("""{"kind":"ok","buckets":[{"balance":"6.0"}]}""")
             }
@@ -249,18 +259,42 @@ class AgentAccountQuotaTest {
             AgentAccountQuota.Status.Reported,
             listOf(AgentAccountQuota.Bucket("codex", emptyList(), "4.2", false)),
         )
-        store.save("codex", null, stale, staleAt)
-        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        store.save(identity, stale, staleAt)
+        AgentQuotaSnapshotStore.clearMemory()
+        var reply = """{"kind":"ok","buckets":[{"balance":"7.0"}]}"""
         val freshActions = AgentActivityController(AgentOperations(object : AgentChannel {
             override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
                 reads++
-                return json("""{"kind":"ok","buckets":[{"balance":"7.0"}]}""")
+                return json(reply)
             }
         }), this, state) {}.also { it.quotaSnapshots = store }
         val loadedStale = freshActions.loadCachedQuota(shown())
         assertEquals("4.2", loadedStale?.value?.buckets?.single()?.balance)
-        assertFalse(freshActions.isQuotaFresh(shown(), checkNotNull(loadedStale), now))
+        assertFalse(checkNotNull(loadedStale).isFresh(now))
         assertEquals(1, reads)
+        assertEquals("7.0", freshActions.quota(shown())?.value?.buckets?.single()?.balance)
+        assertEquals(2, reads)
+
+        // Replaying a trimmed log must not decide which account owns the snapshot.
+        val active = shown()
+        for (other in listOf(active.copy(instanceId = "3aee4768-d3f7-486e-a15a-000000000002"),
+            active.copy(quotaScope = "b32e169c-a4bb-4133-a9b7-7564ecf94509"),
+            active.copy(quotaScope = null))) {
+            state.value = state.value.copy(chat = other)
+            assertNull(freshActions.loadCachedQuota(shown()))
+        }
+        state.value = state.value.copy(chat = active)
+        reply = """{"kind":"unavailable"}"""
+        assertEquals(AgentAccountQuota.Status.Unavailable, freshActions.quota(shown(), refresh = true)?.value?.status)
+        assertEquals("7.0", freshActions.peekQuota(shown())?.value?.buckets?.single()?.balance)
+        for (status in listOf("denied", "signed-out", "api", "unsupported", "auth")) {
+            store.save(identity, saved, now)
+            reply = """{"kind":"$status"}"""
+            assertEquals(AgentAccountQuota.fromJson(json(reply)), freshActions.quota(shown(), refresh = true)?.value)
+            assertNull(freshActions.peekQuota(shown()))
+            AgentQuotaSnapshotStore.clearMemory()
+            assertNull(freshActions.loadCachedQuota(shown()))
+        }
     }
 
     @Test fun contextInventoryLaneHistoryAndFinishedTaskOutputReuseCacheAndInvalidateProperly() = runBlocking {
@@ -300,6 +334,9 @@ class AgentAccountQuotaTest {
         assertEquals(1, calls["context"])
         assertEquals(2L, actions.context(shown(), refresh = true)?.used)
         assertEquals(2, calls["context"])
+        state.value = state.value.copy(chat = shown().copy(capabilities = shown().capabilities.copy(model = "different")))
+        assertNull(actions.peekContext(shown()))
+        assertEquals(3L, actions.context(shown())?.used)
 
         // Inventory cache, refresh & invalidation on MCP toggle
         val inv1 = checkNotNull(actions.inventory(shown()))

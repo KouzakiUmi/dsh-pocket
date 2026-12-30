@@ -448,7 +448,8 @@ export function createAgentCommands(hub, {
     async 'account-quota'(message) {
       const key = str(message.key, 1024), instanceId = str(message.instanceId, 128);
       if (!key || !instanceId) throw bad('key and instanceId are required');
-      return hub.accountQuota(key, instanceId);
+      if (message.quotaScope !== undefined && !str(message.quotaScope, 128)) throw bad('invalid quota scope');
+      return hub.accountQuota(key, instanceId, message.quotaScope);
     },
     async goal(message) {
       if (!GOAL_ACTIONS.has(message.action)) throw bad('action must be set, pause, resume or clear');

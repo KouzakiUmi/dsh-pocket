@@ -144,6 +144,8 @@ data class AgentChat(
     val draftOrigin: String = agentDraftKey(backendId, key, sessionId),
     val modeDefault: AgentModeDefault? = null,
     val codexCopy: CodexCopyState? = null,
+    /** Authoritative on attach, advanced by a live account change. Never derived from replay length. */
+    val quotaScope: String? = null,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -246,6 +248,7 @@ class AgentController(
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     // A workspace or credential renewal can leave both controller and attachment intact.
     private var commandGrant = 0L
+    private var detachedQuotaGrant: Pair<AgentWorkId, Any>? = null
     private var retiredCommandChat: Int? = null
     internal var sessionSnapshots: AgentSessionSnapshotStore? = null
     // A standalone route has no login-level store. Its editor and sender still need
@@ -260,8 +263,16 @@ class AgentController(
             val previous = shown?.let { field?.commands(it.backendId) }
             val replacement = shown?.let { value?.commands(it.backendId) }
             val retired = previous != null && previous !== replacement
+            // Compose clears a route's defaults on every disposal. Wait for the next grant
+            // to distinguish a normal return from a real credential/workspace change.
+            if (shown != null && replacement != null) {
+                val prior = previous ?: detachedQuotaGrant?.takeIf { it.first === shown.activity.attachment }?.second
+                if (prior != null && prior !== replacement) activity.invalidateQuota()
+                detachedQuotaGrant = null
+            } else if (shown != null && previous != null) {
+                detachedQuotaGrant = shown.activity.attachment to previous
+            }
             if (retired) {
-                activity.invalidateQuota()
                 commandGrant++
                 commandRead++
                 retiredCommandChat = generation
@@ -1963,6 +1974,7 @@ class AgentController(
                 sessionId = session.sessionId.ifEmpty { it.sessionId },
                 key = session.key,
                 instanceId = session.instanceId,
+                quotaScope = session.quotaScope,
                 cwd = session.cwd.ifBlank { it.cwd },
                 channelName = session.activeChannel?.text("name"),
                 title = snapshot.title ?: session.title ?: it.title,
@@ -2100,6 +2112,12 @@ class AgentController(
                 val instance = push.turn?.text("instanceId")
                 if (chat.instanceId != null && instance != null && instance != chat.instanceId) return
                 val target = turnTarget(push.turn)
+                val account = push.events.lastOrNull {
+                    it.text("parentCallId") == null && it.text("type") == "account.changed"
+                }
+                val quotaScope = if (account == null) chat.quotaScope else
+                    account.text("quotaScope")?.takeIf { it.isNotBlank() && it.length <= 128 }
+                if (account != null && (!push.reset || quotaScope != chat.quotaScope)) activity.invalidateQuota()
                 if (push.reset) timeline.reset()
                 else if (turn != null && target != null && target != turn) timeline.retireStall()
                 val priorTurn = timeline.turnRevision
@@ -2127,6 +2145,7 @@ class AgentController(
                 updateChat(owner) {
                     it.copy(
                         timeline = snapshot,
+                        quotaScope = quotaScope,
                         stopping = it.stopping && !reset && !changedTurn && snapshot.running == it.timeline.running,
                         title = snapshot.title ?: it.title,
                         answering = if (reset) emptySet() else it.answering intersect open,
