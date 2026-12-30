@@ -145,6 +145,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal object JobsRoute
 @Serializable internal object ExportRoutePage
 @Serializable internal object TerminalRoutePage
+@Serializable internal object SubagentTerminalPage
 @Serializable internal data class ScheduleSettingsPage(val task: String? = null)
 @Serializable internal object McpSettingsPage
 @Serializable internal data class PluginSettingsPage(val plugin: String? = null, val initialBundle: String? = null)
@@ -1030,16 +1031,14 @@ private fun HostDestinations(
         }
         composable<SubagentVisitRoute> { entry ->
             val route = entry.toRoute<SubagentVisitRoute>()
-            val selected = model.selection
-            if (selected != null && selected.id == route.rootId && model.owns(carrier)) {
+            val selected = remember(entry) { model.selection }
+            if (selected != null && selected === model.selection && selected.id == route.rootId && model.owns(carrier)) {
                 val frame by selected.session.state.collectAsStateWithLifecycle()
-                val nodes = io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, model.hostSessions)
-                val fromTeam = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<TeamRoute>() == true }
-                fun leaveSubagent() {
-                    if (nav.currentBackStackEntry !== entry) return
-                    if (fromTeam) back()
-                    else if (!nav.popBackStack<ChatListRoute>(inclusive = false)) back()
+                val rows = model.hostSessions
+                val nodes = remember(route.rootId, rows) {
+                    io.github.kouzakiumi.dsh_pocket.agent.subagentLineage(route.rootId, rows)
                 }
+                fun current() = model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry
                 WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
                     val packBackground = !wallpaper && hasThemeBackdrop()
                     if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
@@ -1076,31 +1075,33 @@ private fun HostDestinations(
                         }
                         io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
                             carrier, nodes, frame, address, strings,
-                            current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
-                            drafts = model.childDrafts, back = ::leaveSubagent,
+                            current = ::current,
+                            drafts = model.childDrafts, back = { nav.leaveSubagent(entry) },
                             quickPanelEnabled = quick.canOpen(true),
                             quickPanel = { slide ->
                                 SubagentQuickPanel(
                                     slide = slide,
-                                    selected = nodes.singleOrNull { it.id == address.id && it.parent == address.parent } ?: address,
-                                    parentTitle = frame.title?.takeIf(String::isNotBlank)
-                                        ?: model.sessions.firstOrNull { it.sessionId == selected.id }?.title,
-                                    workspace = frame.cwd ?: model.sessions.firstOrNull { it.sessionId == selected.id }?.cwd,
+                                    selected = if (address.teamMember) address else nodes.singleOrNull {
+                                        it.id == address.id && it.parent == address.parent && it.mode == address.mode
+                                    } ?: address,
+                                    parentTitle = route.parentTitle(nodes, rows, frame.title),
+                                    workspace = route.childRow(rows)?.cwd,
                                     nodes = nodes,
                                     s = strings,
                                     host = hostLabel,
                                     shortcuts = subagentShortcuts,
-                                    onBackToParent = ::leaveSubagent,
+                                    onBackToParent = {
+                                        if (current() && rows === model.hostSessions)
+                                            nav.openSubagentParent(entry, nodes, ::returnToChat)
+                                    },
                                     onOpenSubagent = { node ->
-                                        if (model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry) {
+                                        if (current() && rows === model.hostSessions && node in nodes && node.mode != "external") {
                                             nav.navigate(subagentRouteOf(selected.id, node))
                                         }
                                     },
-                                    onTerminal = {
-                                        if (model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry) {
-                                            nav.navigate(TerminalRoutePage)
-                                        }
-                                    },
+                                    onTerminal = if (route.canOfferTerminal(carrier, rows)) ({
+                                        if (current() && rows === model.hostSessions) nav.navigate(SubagentTerminalPage)
+                                    }) else null,
                                     onOpenShortcut = ::openSubagentShortcut,
                                 )
                             })
@@ -1175,6 +1176,21 @@ private fun HostDestinations(
             if (selected != null && selected === model.selection && model.owns(carrier)) {
                 SessionExportPage(carrier, selected.id, strings, back, ::current)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
+        }
+        composable<SubagentTerminalPage> { entry ->
+            val route = remember(entry) {
+                nav.previousBackStackEntry?.takeIf { it.destination.hasRoute<SubagentVisitRoute>() }
+                    ?.toRoute<SubagentVisitRoute>()
+            }
+            val selected = remember(entry) { model.selection }
+            val login = remember(entry) { model.loginIdentity }
+            val revision = remember(entry) { model.modelRevision }
+            fun current() = model.loginIdentity == login && model.modelRevision == revision &&
+                model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry
+            fun leave() { if (nav.currentBackStackEntry === entry) back() }
+            if (route != null && selected?.id == route.rootId && current()) {
+                SubagentTerminal(route, carrier, model.hostSessions, strings, ::current, ::leave)
+            } else LaunchedEffect(entry) { leave() }
         }
         composable<TerminalRoutePage> { entry ->
             val selected = model.selection

@@ -237,6 +237,17 @@ class TerminalControllerTest {
         controller.load()
     }
 
+    @Test fun verifiedChildOnlyUsesThatSessionsTerminalEndpoints() {
+        carrier = FakeCarrier()
+        assertTrue(runCatching { sessionTerminal(carrier, HOST_TERMINAL_OWNER) { true } }.isFailure)
+        assertTrue(runCatching { sessionTerminal(carrier, "child") { false } }.isFailure)
+        assertTrue(carrier.calls.isEmpty())
+        openAgent(sessionTerminal(carrier, "child") { true })
+        assertEquals("child", calls("terminal/environment").single().second.text("agentId"))
+        assertEquals("child", calls("terminal/list").single().second.text("sessionId"))
+        assertTrue(carrier.calls.none { it.first.startsWith("hostTerminal/") })
+    }
+
     @Test fun agentLoginOnlyPrefillsThePermittedTerminalOnceWithoutSubmitting() = runBlocking {
         carrier = FakeCarrier()
         carrier.denied = setOf("hostTerminal/capabilities")

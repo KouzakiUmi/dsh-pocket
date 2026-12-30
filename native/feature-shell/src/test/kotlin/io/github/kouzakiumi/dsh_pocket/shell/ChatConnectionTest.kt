@@ -6,6 +6,13 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionReadRecord
+import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import kotlin.time.Duration
+import kotlinx.serialization.json.*
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -229,5 +236,65 @@ class ChatConnectionTest {
         val plain = team.copy(teamMember = false, mode = "live")
         assertEquals(plain, subagentRouteOf("root", plain).subagentAddress())
         assertFalse(subagentRouteOf("root", plain).subagentAddress().teamMember)
+    }
+
+    @Test fun nestedPanelAndTerminalUseTheVerifiedChildAndNeverTheRootOrASibling(): Unit = runBlocking {
+        val calls = mutableListOf<String>()
+        val roster = """{"items":[{"sessionId":"root","cwd":"/root"},
+            {"sessionId":"parent","origin":"subagent","parentSessionId":"root","cwd":"/parent",
+              "projections":{"values":{"title":"Builder","subagent":{"mode":"continuable"}}}},
+            {"sessionId":"child","origin":"subagent","parentSessionId":"parent","cwd":"/child",
+              "projections":{"values":{"subagent":{"mode":"continuable"}}}}]}"""
+        var data = roster
+        var active = true
+        var retire = false
+        var team = """{"values":{"agentTeam":{"enabled":true,"members":[{"id":"parent"}]}}}"""
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("only read ownership")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls += endpoint
+                if (retire) active = false
+                return DshRpcResult.Ok(Json.parseToJsonElement(when (endpoint) {
+                    "session/list" -> data
+                    "session/projections" -> {
+                        assertEquals("root", args.getValue("request").jsonObject.getValue("sessionId").jsonPrimitive.content)
+                        team
+                    }
+                    else -> error("unexpected call: $endpoint")
+                }))
+            }
+        }
+        val rows = SessionDirectory.from(carrier).listSessions()
+        val nodes = subagentLineage("root", rows)
+        val route = subagentRouteOf("root", nodes.single { it.id == "child" })
+        val member = subagentRouteOf("root", nodes.single { it.id == "parent" }.copy(teamMember = true))
+        assertEquals("Builder", route.parentTitle(nodes, rows, "Main"))
+        assertEquals("Main", member.parentTitle(nodes, rows, "Main"))
+        assertEquals("/child", route.childRow(rows)?.cwd)
+        assertNull(route.childRow(rows.filterNot { it.sessionId == "child" }))
+        assertTrue(route.canOfferTerminal(carrier, rows))
+        assertFalse(route.copy(mode = "one-shot").canOfferTerminal(carrier, rows))
+        assertEquals("child", route.readTerminalOwner(carrier, "/child") { active })
+        assertEquals("parent", member.readTerminalOwner(carrier, "/parent") { active })
+        team = """{"values":{"agentTeam":{"enabled":false}}}"""
+        assertTrue(runCatching { member.readTerminalOwner(carrier, "/parent") { active } }.isFailure)
+        suspend fun refused() = assertTrue(runCatching {
+            route.readTerminalOwner(carrier, "/child") { active }
+        }.isFailure)
+        for (other in listOf(
+            roster.replace("/child", "/sibling"),
+            roster.replace(""""parentSessionId":"parent"""", """"parentSessionId":"other""""),
+            roster.replace(""""parentSessionId":"root"""", """"parentSessionId":"elsewhere""""),
+            roster.replace(""""items":[""", """"items":[{"sessionId":"child"},"""),
+            roster.replace("continuable", "external"),
+        )) {
+            data = other
+            refused()
+        }
+        data = roster
+        retire = true
+        refused()
+        assertTrue(calls.all { it == "session/list" || it == "session/projections" })
     }
 }

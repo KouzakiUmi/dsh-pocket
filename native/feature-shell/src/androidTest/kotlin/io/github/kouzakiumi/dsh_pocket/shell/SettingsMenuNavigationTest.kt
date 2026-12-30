@@ -12,6 +12,8 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import io.github.kouzakiumi.dsh_pocket.agent.SubagentNode
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -27,6 +29,56 @@ import org.junit.Test
 
 class SettingsMenuNavigationTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun subagentBackFollowsVisitsAndParentActionFollowsTheTree() {
+        val member = SubagentNode("root", "builder", "Builder", null, "continuable", 0, false, null)
+        val grandchild = member.copy(parent = member.id, id = "review", label = "Review", depth = 1)
+        val sibling = grandchild.copy(id = "other", label = "Other")
+        val nodes = listOf(member, grandchild, sibling)
+        lateinit var nav: NavHostController
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        rule.setContent {
+            back = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            nav = rememberNavController()
+            NavHost(nav, startDestination = ChatListRoute()) {
+                composable<ChatListRoute> { Text("Main") }
+                composable<TeamRoute> { Text("Roster") }
+                composable<SubagentVisitRoute> { entry ->
+                    val visit = entry.toRoute<SubagentVisitRoute>()
+                    androidx.activity.compose.BackHandler { nav.leaveSubagent(entry) }
+                    Column {
+                        Text(if (visit.teamMember) "Team member" else visit.id)
+                        androidx.compose.material3.TextButton(onClick = {
+                            nav.openSubagentParent(entry, nodes) { nav.popBackStack<ChatListRoute>(false) }
+                        }) { Text("Parent") }
+                    }
+                }
+            }
+        }
+        fun open(row: SubagentNode) = rule.runOnIdle { nav.navigate(subagentRouteOf("root", row)) }
+        fun visible(label: String) = rule.onNodeWithText(label).assertIsDisplayed()
+        rule.runOnIdle { nav.navigate(TeamRoute) }
+        open(member.copy(teamMember = true))
+        open(grandchild)
+        val previous = rule.runOnIdle { checkNotNull(nav.currentBackStackEntry) }
+        open(sibling)
+        rule.runOnIdle { nav.leaveSubagent(previous) }
+        visible("other")
+        rule.runOnIdle { back.onBackPressed() }
+        visible("review")
+        open(sibling)
+        rule.onNodeWithText("Parent").performClick()
+        visible("Team member")
+        rule.runOnIdle { back.onBackPressed() }
+        visible("Roster")
+        rule.runOnIdle { back.onBackPressed() }
+        visible("Main")
+        open(grandchild)
+        rule.onNodeWithText("Parent").performClick()
+        visible("builder")
+        rule.onNodeWithText("Parent").performClick()
+        visible("Main")
+    }
 
     @Test fun coveredHomeAndAccountShareTheCurrentWatchUntilTheMenuIsPopped() {
         val source = AccountCarrier()

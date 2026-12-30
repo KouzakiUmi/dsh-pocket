@@ -84,6 +84,31 @@ fun SubagentRow(
 internal fun List<SubagentNode>.visited(before: SubagentNode): SubagentNode? =
     singleOrNull { it.id == before.id && it.parent == before.parent && it.mode == before.mode && it.mode != "external" }
 
+/** A directory label or a catalog-only preview is insufficient to open an interactive shell.
+ * Require an unambiguous chain of stored children all the way to the current main chat. */
+fun verifiedSubagentOwner(
+    root: String, address: SubagentNode, rows: List<SessionSummary>, team: JsonObject? = null,
+): SessionSummary? {
+    if (address.mode != "continuable" || address.id == root || root.isBlank()) return null
+    val sessions = rows.groupBy { it.sessionId }
+    val owner = sessions[root]?.singleOrNull()?.takeUnless { it.isSubagent } ?: return null
+    val child = sessions[address.id]?.singleOrNull() ?: return null
+    if (!confirmedChild(address.parent, address.id, rows, forModel = address.teamMember)) return null
+    if (address.teamMember) {
+        val board = teamBoard(root, team ?: owner.projections.values, rows.associateBy { it.sessionId })
+        return child.takeIf { board?.visited(address) != null }
+    }
+    val nodes = subagentLineage(root, rows)
+    var node = nodes.visited(address) ?: return null
+    while (node.parent != root) {
+        val parent = node.parent
+        node = nodes.singleOrNull { it.id == parent } ?: return null
+        val row = sessions[node.id]?.singleOrNull() ?: return null
+        if (!row.isSubagent || row.parentSessionId != node.parent) return null
+    }
+    return child
+}
+
 /** A full-screen destination, never a pane inside the details pager. Team membership
  * must still be observed after the roster has been popped off the back stack. */
 @Composable

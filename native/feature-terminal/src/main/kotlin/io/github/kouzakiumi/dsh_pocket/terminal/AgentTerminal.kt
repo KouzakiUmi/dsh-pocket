@@ -22,12 +22,19 @@ private val missingCapability = setOf("gateway/method-not-found", "remote/method
 
 internal fun DshCarrier.hostTerminalEndpoints() = hostOperations.all { allowsEndpoint("hostTerminal/$it") }
 
-private fun DshCarrier.legacyTerminalEndpoints() = TerminalApi(this).supported &&
+fun DshCarrier.sessionTerminalEndpoints() = TerminalApi(this).supported &&
     listOf("list", "create", "retain", "environment").all { allowsEndpoint("terminal/$it") }
 
 /** Passive permission check. The capability RPC and terminal creation require an explicit tap. */
 fun DshCarrier.canRequestAgentTerminal(): Boolean = allowsEndpoint("hostTerminal/capabilities") &&
-    (hostTerminalEndpoints() || legacyTerminalEndpoints())
+    (hostTerminalEndpoints() || sessionTerminalEndpoints())
+
+/** An explicitly verified session never negotiates a different owner, including @host. */
+fun sessionTerminal(carrier: DshCarrier, owner: String, current: () -> Boolean): AgentTerminal {
+    require(owner.isNotBlank() && owner != HOST_TERMINAL_OWNER)
+    check(current() && carrier.sessionTerminalEndpoints())
+    return AgentTerminal(carrier, owner, null, null, current)
+}
 
 /**
  * Only an explicit legacy Host can borrow the current DSH terminal owner. A denied capability,
@@ -58,7 +65,7 @@ suspend fun agentTerminal(
         if (!carrier.hostTerminalEndpoints()) throw DshRemoteException("TERMINAL_DISABLED", "Host terminal unavailable")
         return AgentTerminal(carrier, HOST_TERMINAL_OWNER, folder, command, current)
     }
-    if (!carrier.legacyTerminalEndpoints()) throw DshRemoteException("TERMINAL_DISABLED", "Conversation terminal unavailable")
+    if (!carrier.sessionTerminalEndpoints()) throw DshRemoteException("TERMINAL_DISABLED", "Conversation terminal unavailable")
     val input = buildString {
         // POSIX single-quote escaping. Never accept line breaks or terminal control sequences.
         if (folder != null) {

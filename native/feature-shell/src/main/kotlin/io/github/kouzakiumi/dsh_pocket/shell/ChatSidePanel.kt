@@ -378,7 +378,9 @@ internal fun SubagentQuickPanel(
     onOpenShortcut: (QuickPanelDestination) -> Unit,
 ) {
     val style = DshThemeTokens.style
-    val related = remember(nodes, selected.id) { nodes.filter { it.id != selected.id } }
+    val related = remember(nodes, selected.id, selected.parent) {
+        nodes.filter { it.id != selected.id && it.id != selected.parent }
+    }
     val status = when {
         selected.mode == "external" -> null
         selected.running -> s.commonRunning
