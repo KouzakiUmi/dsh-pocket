@@ -1222,6 +1222,25 @@ class AgentControllerTest {
         assertEquals(AgentNotice.AlreadyAccepted, controller.state.value.notice)
     }
 
+    @Test fun aLegacyWatchMayOmitTheIdButCannotDisagreeWithItsOriginalBackendAndKey() {
+        val minimal = """{"key":"codex/s1","backendId":"codex","capabilities":{},"events":[]}"""
+        replies["open"] = { minimal }
+        replies["attach"] = { minimal }
+        controller.startNew("codex")
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertNull(chat.sessionId)
+        for (wrong in listOf(minimal.replace("codex/s1", "codex/s2"),
+            minimal.replace("\"codex\"", "\"claude\""), minimal.dropLast(1) + ""","sessionId":"s2"}""")) {
+            replies["attach"] = { wrong }
+            controller.reconnect()
+            assertEquals(AgentConnection.Disconnected, chat.connection)
+            assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        }
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun aRefusedReattachStopsAtDisconnected() {
         open()
         replies["attach"] = { throw DshRemoteException("agent-backends/no-session", "gone") }

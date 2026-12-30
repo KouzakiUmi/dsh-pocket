@@ -2282,6 +2282,9 @@ class AgentController(
             updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
             return
         }
+        // Some older snapshots only contain backendId and the canonical live key.
+        // Use its suffix for comparison only, never as a new saved-session address.
+        val id = chat.sessionId ?: key.substringAfter('/', "")
         for (wait in reattachDelays) {
             delay(wait)
             if (owner != generation) return
@@ -2290,8 +2293,10 @@ class AgentController(
                 val grant = commandGrant
                 val attachment = operations.attach(key)
                 if (owner != generation || !scope.isActive) return
-                if (attachment.session.key != key || attachment.session.backendId != chat.backendId ||
-                    attachment.session.sessionId != chat.sessionId || attachment.session.status == "disposed" ||
+                if (id.isBlank() || key != chat.backendId + "/" + id ||
+                    attachment.session.key != key || attachment.session.backendId != chat.backendId ||
+                    (attachment.session.sessionId.isNotEmpty() && attachment.session.sessionId != id) ||
+                    attachment.session.status == "disposed" ||
                     !sameDirectory(chat.cwd, attachment.session.cwd) ||
                     (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope) ||
                     (chat.instanceId != null && chat.instanceId != attachment.session.instanceId)
