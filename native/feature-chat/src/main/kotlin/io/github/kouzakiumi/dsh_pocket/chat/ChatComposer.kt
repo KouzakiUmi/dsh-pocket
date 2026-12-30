@@ -822,6 +822,7 @@ fun ChatComposerActionKey(
         label = label,
         tag = tag,
         enabled = enabled,
+        action = mode,
         onTap = onTap,
         onHold = onHold,
         onHoldEnd = onHoldEnd,
@@ -906,8 +907,13 @@ private fun ComposerKeyBox(
     onHoldEnd: ((interrupted: Boolean) -> Unit)? = null,
     holdLabel: String? = null,
     preview: ((Boolean) -> Unit)? = null,
+    action: ComposerKeyMode? = null,
     content: @Composable () -> Unit,
 ) {
+    // A draft or attachment can change the action while a finger is down.
+    // Keep a started mic hold alive so its original release still runs.
+    val owner = remember(action, enabled, tag) { Any() }
+    val currentOwner by rememberUpdatedState(owner)
     val isEnabled by rememberUpdatedState(enabled)
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
@@ -922,10 +928,16 @@ private fun ComposerKeyBox(
                 if (!enabled) {
                     disabled()
                 } else {
-                    if (onTap != null) onClick { tap?.invoke(); true }
+                    if (onTap != null) onClick {
+                        if (currentOwner !== owner) return@onClick false
+                        (tap ?: return@onClick false).invoke()
+                        true
+                    }
                     if (onHold != null) onLongClick(label = holdLabel) {
+                        if (currentOwner !== owner) return@onLongClick false
                         // An accessibility action has no matching pointer-up to release the microphone.
-                        if (onHoldEnd != null) tap?.invoke() else hold?.invoke()
+                        val perform = if (onHoldEnd != null) tap else hold
+                        (perform ?: return@onLongClick false).invoke()
                         true
                     }
                 }
@@ -935,6 +947,7 @@ private fun ComposerKeyBox(
                     val down = awaitFirstDown()
                     down.consume()
                     if (!isEnabled) return@awaitEachGesture
+                    val started = currentOwner
                     val long = hold
                     val end = holdEnd
                     var settled = false
@@ -948,8 +961,9 @@ private fun ComposerKeyBox(
                         up = waitForUpOrCancellation()?.also { it.consume() } != null
                         settled = true
                     }
+                    if (currentOwner !== started || !isEnabled) return@awaitEachGesture
                     if (settled) {
-                        if (up && isEnabled) tap?.invoke()
+                        if (up) tap?.invoke()
                     } else if (preview != null) {
                         // Unlike the microphone, + previews on hold and commits only on lift.
                         preview(true)
@@ -958,7 +972,7 @@ private fun ComposerKeyBox(
                         } finally {
                             preview(false)
                         }
-                        if (released && isEnabled) hold?.invoke()
+                        if (released && isEnabled && currentOwner === started) hold?.invoke()
                     } else {
                         long?.invoke()
                         var released = false
