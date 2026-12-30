@@ -7,9 +7,24 @@ internal const val SUBAGENT_PARENT_MODEL = "allowParentModel"
 internal const val MESSAGES_SEARCH = "web-search-deepseek"
 internal const val API_SEARCH = "web-deepseek-api"
 internal const val SHARED_MODEL_KEY = "DEEPSEEK_API_KEY"
+internal const val SESSION_LOG_NS = "session-log-deepseek"
+
+// Match the built-in module ids across settings/describe, pluginManager and pluginInventory.
+// In particular, session-log-download, session-log-export and third-party quota panels are unrelated.
+private val uploadModules = setOf(
+    SESSION_LOG_NS, "ui-settings-session-log", "client-ui-settings-session-log",
+    "session-telemetry-otel", "host-product-telemetry-otel",
+    "product-telemetry-otel", "desktop-product-telemetry", "product-analytics", "client-product-analytics",
+    "plugin-package-inventory-deepseek",
+)
+
+internal fun dshUploadModule(id: String?): Boolean {
+    val name = id?.removePrefix("include:")?.removePrefix("@deepseek-ai/")?.removePrefix("dsh-") ?: return false
+    return name in uploadModules
+}
 
 internal val enginePages = linkedMapOf(
-    "general" to listOf("ui-settings", "ui-chat", "ui-conversation", "session-log-deepseek"),
+    "general" to listOf("ui-settings", "ui-chat", "ui-conversation"),
     "web" to listOf("web", MESSAGES_SEARCH, API_SEARCH),
     "subagent" to listOf("subagent", SUBAGENT_MODELS),
     "agent-loop" to listOf("agent-loop", "system-prompt", "action-cards"),
@@ -115,6 +130,7 @@ private fun overlay(value: JsonElement?, base: JsonElement?, user: JsonElement?)
 /** Project a redacted namespace once. Never expose raw documents or credential-reference rows to the UI. */
 internal fun readEngineSections(
     data: JsonObject, locale: String, mediaOnly: Boolean = false, scoped: Set<String>? = null,
+    remoteLogOptOut: Boolean = false,
 ): Map<String, EngineSection> {
     val records = data["namespaces"] as? JsonArray ?: engineFailure(EngineIssue.Malformed)
     val sections = linkedMapOf<String, EngineSection>()
@@ -123,6 +139,8 @@ internal fun readEngineSections(
         val row = record as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val ns = row.engineText("ns")?.takeIf(::validEngineKey) ?: engineFailure(EngineIssue.Malformed)
         if (scoped != null && ns !in scoped) continue
+        val optOut = remoteLogOptOut && ns == SESSION_LOG_NS && scoped == setOf(SESSION_LOG_NS)
+        if (dshUploadModule(ns) && !optOut) continue
         if (!all.add(ns)) engineFailure(EngineIssue.Malformed)
         val mediaName = ns == "media" || ns == "dsh-media"
         if (ns in privateNamespaces && !(mediaOnly && mediaName) || ns.startsWith("llm-")) continue
@@ -156,6 +174,7 @@ internal fun readEngineSections(
             val refs = group.members.filterValues { it.role == "credential-ref" }
             for ((name, spec) in group.members) {
                 if (spec.kind == EngineKind.Hidden) continue
+                if (optOut && (path.isNotEmpty() || name != "enabled" || spec.kind != EngineKind.Switch)) continue
                 val item = path + name
                 val folded = collapsed || spec.collapsed
                 val slot = slots[item]

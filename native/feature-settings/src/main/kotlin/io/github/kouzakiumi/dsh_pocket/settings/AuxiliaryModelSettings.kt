@@ -202,7 +202,7 @@ internal fun AuxiliaryModelSettings(
             val notice = when (task?.notice) {
                 "history" -> s.auxiliaryHistory
                 "fullAccess" -> s.auxiliaryAccess
-                "sessionLog" -> s.auxiliarySessionLog
+                "sessionLog" -> s.titleProviderNotice
                 else -> null
             }
             val saved = section["model"]?.value ?: JsonPrimitive(task?.defaultModel ?: "automatic")

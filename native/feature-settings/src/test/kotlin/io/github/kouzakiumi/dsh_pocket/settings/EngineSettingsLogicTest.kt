@@ -136,6 +136,40 @@ class EngineSettingsLogicTest {
     private val peer = SettingsPeer()
     private val api = EngineSettingsApi(peer, "en")
 
+    @Test fun uploadModulesCannotReappearInGeneratedSettingsOrOrdinaryEdits(): Unit = runBlocking {
+        val logger = peer.sections.getValue(SESSION_LOG_NS)
+        val blocked = listOf(SESSION_LOG_NS, "session-telemetry-otel", "desktop-product-telemetry", "product-analytics",
+            "client-product-analytics", "product-telemetry-otel", "host-product-telemetry-otel",
+            "ui-settings-session-log", "client-ui-settings-session-log", "plugin-package-inventory-deepseek")
+        val keep = listOf("session-log-download", "session-log-export", "usage", "custom-analytics")
+        for (ns in blocked + keep) peer.sections[ns] = JsonObject(logger + ("ns" to JsonPrimitive(ns)))
+        val local = EngineSettingsApi(peer, "en", local = true)
+        val settings = local.load()
+        assertTrue(blocked.none { it in settings.sections })
+        assertTrue(keep.all { it in settings.sections })
+        assertFalse(SESSION_LOG_NS in enginePages.getValue("general"))
+        assertFalse(SESSION_LOG_NS in api.load().sections)
+        val scope = setOf(SESSION_LOG_NS)
+        assertTrue(EngineSettingsApi(peer, "en", local = true, scoped = scope).load().sections.isEmpty())
+        val enable = listOf(EngineChange("enabled", JsonPrimitive(true)))
+        fails(EngineIssue.ReadOnly) { local.save(settings, SESSION_LOG_NS, enable) }
+        // Do not convert explicit opt-out to an unset even if the current default is false.
+        peer.sections[SESSION_LOG_NS] = JsonObject(logger + mapOf(
+            "base" to buildJsonObject { put("enabled", false) }, "user" to buildJsonObject { put("enabled", true) },
+        ))
+        val remote = EngineSettingsApi(peer, "en", scoped = scope)
+        val before = remote.load()
+        assertTrue(before.sections.getValue(SESSION_LOG_NS).enabled("enabled"))
+        fails(EngineIssue.ReadOnly) { remote.save(before, SESSION_LOG_NS, enable) }
+        fails(EngineIssue.ReadOnly) { remote.save(before, SESSION_LOG_NS, listOf(EngineChange("enabled", null))) }
+        assertTrue(peer.mutations.isEmpty())
+        val after = remote.save(before, SESSION_LOG_NS, listOf(EngineChange("enabled", JsonPrimitive(false))))
+        assertFalse(after.sections.getValue(SESSION_LOG_NS).enabled("enabled"))
+        fails(EngineIssue.ReadOnly) { remote.save(after, SESSION_LOG_NS, enable) }
+        assertEquals(1, peer.mutations.size)
+        assertEquals(JsonPrimitive(false), peer.mutations.single().getValue("ops").jsonArray.single().jsonObject["value"])
+    }
+
     private fun interrupted(endpoint: String) = DshTransportException(endpoint, java.io.EOFException())
 
     @Test fun modelRetryRechecksBothTheLoginAndItsAdvertisedCapabilities(): Unit = runBlocking {

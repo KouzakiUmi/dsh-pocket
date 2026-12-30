@@ -68,7 +68,6 @@ internal class EngineScreen(
     var saved by mutableStateOf(false)
     var problem by mutableStateOf<EngineIssue?>(null)
     var edit by mutableStateOf<EngineEdit?>(null)
-    var confirmLogs by mutableStateOf<EngineEdit?>(null)
     var pendingModels by mutableStateOf(false)
     var denied by mutableStateOf<Set<String>>(emptySet())
 
@@ -234,13 +233,15 @@ fun EngineSettings(
 @Composable
 private fun EngineScope(
     carrier: DshCarrier, strings: L10n, local: Boolean, initialNamespace: String?, current: () -> Boolean,
+    remoteLogOptOut: Boolean = false,
     content: @Composable (EngineScreen, EngineSnapshot?) -> Unit,
 ) {
-    key(EngineOwner(carrier), local, initialNamespace, strings.locale) {
+    key(EngineOwner(carrier), local, initialNamespace, strings.locale, remoteLogOptOut) {
         val scope = rememberCoroutineScope()
         val currentHost by rememberUpdatedState(current)
         val state = remember {
-            EngineScreen(EngineSettingsApi(carrier, strings.locale.tag, local) { currentHost() }, scope, initialNamespace)
+            val scoped = if (remoteLogOptOut) setOf(SESSION_LOG_NS) else null
+            EngineScreen(EngineSettingsApi(carrier, strings.locale.tag, local, scoped = scoped) { currentHost() }, scope, initialNamespace)
         }
         DisposableEffect(state) { onDispose { state.api.retire() } }
         LaunchedEffect(state) { state.load() }
@@ -260,43 +261,52 @@ private fun EngineDialogs(state: EngineScreen, data: EngineSnapshot?, strings: L
             onSubmit = { state.submit(edit, it) },
         )
     }
-    state.confirmLogs?.let { target ->
-        DshConfirmDialog(
-            title = strings.engineChatLogTitle,
-            message = strings.engineChatLogUpload,
-            confirmLabel = strings.commonConfirm, dismissLabel = strings.commonCancel,
-            onDismiss = { state.confirmLogs = null },
-            onConfirm = {
-                state.confirmLogs = null
-                state.change(target.snapshot, target.section, listOf(EngineChange(target.field.path, JsonPrimitive(true))))
-            },
-        )
-    }
 }
 
-/** Original Interface and Privacy pages embed only the fields served by this login. */
+/** The bundled engine has no logging control. A remote host can still have an active uploader. */
 @Composable
 fun InlineEngineSettings(
     carrier: DshCarrier, strings: L10n, local: Boolean, privacy: Boolean, current: () -> Boolean,
 ) {
-    EngineScope(carrier, strings, local, "general", current) { state, data ->
-        if (data != null) {
+    if (privacy && local) return
+    EngineScope(carrier, strings, local, "general", current, remoteLogOptOut = privacy) { state, data ->
+        if (privacy) {
+            val section = data?.sections?.get(SESSION_LOG_NS)
+            val field = section?.get("enabled")
+            if (data != null && section != null && field != null && field.value == JsonPrimitive(true)) {
+                val editable = state.canEdit(data, section, field)
+                DshSettingsSection(title = strings.remoteHostFallback) {
+                    DshSettingsRow(
+                        strings.stopRemoteLogUpload, Modifier.testTag("engine.remote-log-stop"), enabled = editable,
+                        subtitle = when {
+                            section.locked -> strings.engineFieldLocked
+                            !state.busy && !editable -> strings.engineSettingsReadOnly
+                            else -> null
+                        },
+                        onClick = {
+                            if (current() && state.canEdit(data, section, field)) {
+                                state.change(data, section, listOf(EngineChange(field.path, JsonPrimitive(false))))
+                            }
+                        },
+                    )
+                }
+            }
+        } else if (data != null) {
             for (ns in enginePages.getValue("general")) {
-                if ((ns == "session-log-deepseek") != privacy) continue
                 val section = data.sections[ns] ?: continue
                 if (section.fields.isEmpty()) continue
                 val footer = when {
                     section.locked || ns in state.denied -> strings.engineFieldLocked
                     !section.writable -> strings.engineSettingsReadOnly
-                    !privacy -> strings.engineGeneralWebOnlyHint
-                    else -> null
+                    else -> strings.engineGeneralWebOnlyHint
                 }
                 DshSettingsSection(title = strings.enginePageTitle(ns, section.title), footer = footer) {
                     for (field in section.fields) EngineRow(strings, data, section, field, state) {}
                 }
             }
         }
-        EngineNotice(strings, state)
+        if (!privacy || data != null || state.problem == EngineIssue.Unconfirmed ||
+            state.problem == EngineIssue.Conflict) EngineNotice(strings, state)
         EngineDialogs(state, data, strings)
     }
 }
@@ -450,8 +460,7 @@ private fun EngineRow(
         DshSettingsSwitchRow(
             label, checked = field.value == JsonPrimitive(true), modifier = modifier, subtitle = detail, enabled = enabled,
             onCheckedChange = { next ->
-                if (section.ns == "session-log-deepseek" && next) state.confirmLogs = EngineEdit(data, section, field)
-                else state.change(data, section, listOf(EngineChange(field.path, JsonPrimitive(next))))
+                state.change(data, section, listOf(EngineChange(field.path, JsonPrimitive(next))))
             },
         )
     } else {

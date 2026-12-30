@@ -23,7 +23,11 @@ internal data class PluginChange(
     val name = imported?.archive?.name ?: entry?.name ?: requireNotNull(before).name
     val updating = before?.installed == true && entry != null
     val removing = entry == null && imported == null
-    val allowed = imported != null || (entry?.allowsInstall(before) ?: (before?.canRemove == true && validPluginName(name)))
+    val allowed = when {
+        removing -> before?.canRemove == true && validPluginName(name)
+        imported != null -> !dshUploadModule(name)
+        else -> entry?.allowsInstall(before) == true
+    }
 
     suspend fun apply(
         gateway: CarrierPluginSettingsGateway, approved: List<String>, requestId: String,

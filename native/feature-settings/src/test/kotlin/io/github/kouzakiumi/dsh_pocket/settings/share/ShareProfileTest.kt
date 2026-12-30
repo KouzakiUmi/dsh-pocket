@@ -32,6 +32,24 @@ class ShareProfileTest {
         assertTrue(options.review(buildJsonObject { put("baseUrl", "https://new.example") })!!.sensitive)
     }
 
+    @Test fun oldProfilesCannotBringBackCloudLoggingOrItsPlugin() {
+        val logger = "@deepseek-ai/dsh-session-log-deepseek"
+        val bundle = ProfileBundle.decode(buildJsonObject {
+            putJsonObject("settings") {
+                putJsonObject(SESSION_LOG_NS) { put("enabled", true) }
+                putJsonObject("session-log-export") { put("enabled", true) }
+            }
+            putJsonArray("plugins") {
+                for (name in listOf(logger, "local-panel")) addJsonObject {
+                    put("name", name)
+                    put("source", "official")
+                }
+            }
+        }, null)
+        assertEquals(setOf("session-log-export"), bundle.settings.keys)
+        assertEquals("local-panel", bundle.plugins.single().getValue("name").jsonPrimitive.content)
+    }
+
     @Test fun profileWireIncludesOnlySelectedItemsAndPresetsFollowTheirOwner() {
         val plugin = buildJsonObject {
             put("name", "sample")

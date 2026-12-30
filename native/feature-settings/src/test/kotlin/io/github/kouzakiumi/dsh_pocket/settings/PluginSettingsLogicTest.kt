@@ -253,6 +253,42 @@ class PluginSettingsLogicTest {
         }
     }
 
+    @Test fun uploadersAreInspectableButCannotBeEnabledOrEditedAsPlugins(): Unit = runBlocking {
+        val logger = PluginBundle("@deepseek-ai/dsh-session-log-deepseek", official = true, installed = true,
+            rows = listOf(PluginBundleRow("include:opaque", SESSION_LOG_NS, entryId = "opaque")))
+        val vendor = PluginBundle("@vendor/dsh-session-log-deepseek", enabled = true,
+            error = PluginManagerError("broken"))
+        val panel = PluginEntry("vendor", "session-log-export")
+        var toggles = 0
+        val gateway = FakeGateway(
+            bundles = listOf(logger, vendor),
+            plugins = listOf(PluginEntry("opaque", "loader"), PluginEntry("indirect", "loader"), panel),
+            configSummaries = listOf(PluginConfigEntrySummary("indirect", "@deepseek-ai/dsh-product-analytics", configurable = true)),
+            onToggleBundle = { _, _ -> toggles++; error("unexpected activation") },
+            onTogglePlugin = { _, _ -> toggles++; error("unexpected activation") },
+        )
+        val controller = PluginSettingsController(gateway, this, initialConfig = "include:dsh-client-ui-settings-session-log")
+        controller.load()
+        val state = controller.state.first { !it.loading }
+        assertTrue(state.canChangeBundle && state.canChangeEntry)
+        assertEquals(gateway.bundles, state.bundles)
+        assertEquals(gateway.plugins, state.plugins)
+        assertEquals(listOf(vendor), state.filteredBundles("en"))
+        assertEquals(listOf(panel), state.filteredPlugins("en"))
+        controller.openDetail(logger.name)
+        controller.toggleBundle(logger.name, true)
+        assertFalse(state.uploadEntry("include:session-log-download"))
+        for (id in listOf("opaque", "indirect", "include:session-telemetry-otel", "include:ui-settings-session-log")) {
+            controller.openConfig(id)
+            controller.togglePlugin(id, true)
+        }
+        yield()
+        assertEquals(PluginScreenPage.List, controller.state.value.page)
+        assertEquals(0, gateway.readConfigCalls + toggles)
+        assertNull(PluginConfigEntryDetail.fromJson(Json.parseToJsonElement(
+            """{"v":1,"entryId":"opaque","package":"@deepseek-ai/dsh-product-analytics","schema":{},"revision":"r"}""")))
+    }
+
     @Test fun firstFrameReflectsTheRequestedPageBeforeHostReadsStart(): Unit = runBlocking {
         val gateway = FakeGateway()
         val inventory = PluginSettingsController(gateway, this)

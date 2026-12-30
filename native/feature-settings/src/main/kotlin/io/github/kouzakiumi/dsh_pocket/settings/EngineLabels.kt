@@ -11,6 +11,24 @@ import kotlinx.serialization.json.intOrNull
 private fun engineName(key: String) = key.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
     .replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
 
+internal val L10n.stopRemoteLogUpload: String get() = when (locale) {
+    L10nLocale.Zh -> "停止向 DeepSeek 上传远程会话日志"
+    L10nLocale.En -> "Stop uploading remote chat logs to DeepSeek"
+    L10nLocale.Ja -> "リモートのチャットログを DeepSeek に送信しない"
+    L10nLocale.Ko -> "DeepSeek로 원격 대화 로그 전송 중지"
+    L10nLocale.Ru -> "Остановить отправку журналов удалённых чатов в DeepSeek"
+    L10nLocale.Es -> "Dejar de enviar registros de chats remotos a DeepSeek"
+}
+
+internal val L10n.titleProviderNotice: String get() = when (locale) {
+    L10nLocale.Zh -> "标题请求可能会发送给其他提供商。"
+    L10nLocale.En -> "Another provider may receive title requests."
+    L10nLocale.Ja -> "タイトル生成の依頼が別のプロバイダーに送られる場合があります。"
+    L10nLocale.Ko -> "제목 요청이 다른 제공업체로 전송될 수 있어요."
+    L10nLocale.Ru -> "Запросы на создание заголовков могут передаваться другому провайдеру."
+    L10nLocale.Es -> "Otro proveedor podría recibir solicitudes de títulos."
+}
+
 internal fun L10n.enginePageTitle(key: String, title: String? = null) = when (key) {
     "general" -> engineGeneralTitle
     "web" -> engineSearchTitle
@@ -19,7 +37,6 @@ internal fun L10n.enginePageTitle(key: String, title: String? = null) = when (ke
     "shell" -> engineShellTitle
     "cot-translation" -> engineThinkingTranslationTitle
     "plugin-market" -> enginePluginIndexesTitle
-    "session-log-deepseek" -> engineGeneralData
     "ui-settings", "ui-chat" -> engineGeneralWebDisplay
     "ui-conversation" -> engineGeneralWebSending
     "system-prompt" -> enginePersonaTitle
@@ -38,7 +55,6 @@ internal fun L10n.fieldTitle(ns: String, field: EngineField): String {
         "system-prompt.personaPrefix" -> enginePersonaPrefix
         "system-prompt.personaSuffix" -> enginePersonaSuffix
         "action-cards.enabled" -> engineActionCards
-        "session-log-deepseek.enabled" -> engineChatLogUpload
         "ui-settings.enabled" -> engineGeneralShowCodingView
         "ui-chat.transcriptView" -> engineGeneralWorkDetails
         "ui-chat.collapseTiming" -> engineGeneralCollapseTiming

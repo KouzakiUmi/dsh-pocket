@@ -74,7 +74,8 @@ internal data class PluginHostCatalog(
             }
         }
 
-        val forms = configs.filter { it.configurable && it.entryId.isNotBlank() }.groupBy { config ->
+        val uploadIds = uploadEntryIds(bundles, configs)
+        val forms = configs.filter { it.configurable && it.entryId.isNotBlank() && it.entryId !in uploadIds }.groupBy { config ->
             config.packageName ?: bundles.firstOrNull { b ->
                 b.name == config.entryId || b.rows.any { it.entryId == config.entryId }
             }?.name
@@ -100,6 +101,7 @@ internal data class PluginHostCatalog(
                 if (mode == "hidden") continue
                 val bundle = enabled.getValue(pkg)
                 val cell = item.field("cell").orEmpty()
+                if (dshUploadModule(cell.substringAfterLast('#')) || cell.substringAfterLast('#') in uploadIds) continue
                 if (slot != GENERAL_ITEM && (mode == "native" || mode == null && !web)) {
                     val matched = forms[pkg].orEmpty().filter {
                         when (slot) {

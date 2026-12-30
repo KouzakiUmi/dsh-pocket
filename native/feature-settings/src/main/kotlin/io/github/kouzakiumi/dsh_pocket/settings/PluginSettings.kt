@@ -203,7 +203,7 @@ fun PluginSettings(
 
     LaunchedEffect(controller) {
         controller.load()
-        initialConfig?.let(controller::openConfig)
+        if (!dshUploadModule(initialBundle)) initialConfig?.let(controller::openConfig)
     }
     DisposableEffect(controller) {
         onDispose { controller.cancel() }
@@ -622,7 +622,7 @@ internal fun PluginSettingsContent(
                     if (bundle.rows.isNotEmpty()) {
                         pluginGroup("detail-rows", strings.pluginsTitle, bundle.rows, { it.rowId }) { row ->
                             val entryId = row.entryId
-                            val cfg = entryId?.let { state.configSummaries[it] }
+                            val cfg = entryId?.takeUnless(state::uploadEntry)?.let { state.configSummaries[it] }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

@@ -40,6 +40,7 @@ internal class EngineSettingsApi(
     private val owner = Any()
     private val retired = AtomicBoolean()
     private val serial = Mutex()
+    private val remoteLogOptOut = !local && scoped == setOf(SESSION_LOG_NS)
 
     fun retire() { retired.set(true) }
 
@@ -62,7 +63,9 @@ internal class EngineSettingsApi(
 
     private suspend fun describe(readCredentials: Boolean = true): EngineSnapshot {
         val response = call("settings/describe") as? JsonObject ?: engineFailure(EngineIssue.Malformed)
-        val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale, mediaOnly, scoped) }
+        val sections = withContext(Dispatchers.Default) {
+            readEngineSections(response, locale, mediaOnly, scoped, remoteLogOptOut)
+        }
         checkLive()
         val refs = sections.values.flatMap { section -> section.fields.mapNotNull { it.credential } }.distinct()
         val statuses = if (scoped != null || !readCredentials || refs.isEmpty() ||
@@ -110,6 +113,7 @@ internal class EngineSettingsApi(
 
     fun writable(snapshot: EngineSnapshot, section: EngineSection, field: EngineField, clear: Boolean = false): Boolean {
         if (snapshot.owner !== owner || !snapshot.writable || !section.canWrite || !field.editable) return false
+        if (dshUploadModule(section.ns) && (!remoteLogOptOut || clear || field.value != JsonPrimitive(true))) return false
         val ref = field.credential
         if (!field.secret || ref == null) return carrier.allowsEndpoint("settings/mutate")
         return !shared(field) && snapshot.credentials[ref]?.writable == true &&
@@ -153,6 +157,12 @@ internal class EngineSettingsApi(
     ): EngineSnapshot = serial.withLock {
         if (snapshot.owner !== owner) engineFailure(EngineIssue.Host)
         if (edits.isEmpty() || edits.distinctBy { it.path }.size != edits.size) invalidEngine()
+        // A previously enabled remote logger can only be stopped by its owner. Never restore an
+        // inherited value, accept a profile import, or offer an enable operation through the generic API.
+        if (dshUploadModule(ns) && (!remoteLogOptOut || ns != SESSION_LOG_NS || secret ||
+                edits.singleOrNull()?.path != listOf("enabled") || edits.single().value != JsonPrimitive(false))) {
+            engineFailure(EngineIssue.ReadOnly)
+        }
         if (ns == "web" && edits.map { it.path }.toSet() != setOf(listOf("searchProvider"), listOf("fetchProvider"))) {
             invalidEngine()
         }
@@ -203,7 +213,7 @@ internal class EngineSettingsApi(
                 val field = fields[index]
                 when {
                     defaultRoute && sameEngineValue(edit.value, field.user) -> null
-                    secret || ns == "web" || ns == SUBAGENT_MODELS || scoped != null && ns.startsWith("auxiliary-model") ||
+                    remoteLogOptOut || secret || ns == "web" || ns == SUBAGENT_MODELS || scoped != null && ns.startsWith("auxiliary-model") ||
                         mediaOnly && field.spec.kind == EngineKind.Json -> edit
                     edit.value == null || sameEngineValue(edit.value, field.inherited) ->
                         if (field.modified) EngineChange(edit.path, null) else null

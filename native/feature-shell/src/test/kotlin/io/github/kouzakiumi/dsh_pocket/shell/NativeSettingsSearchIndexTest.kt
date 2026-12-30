@@ -36,7 +36,9 @@ class NativeSettingsSearchIndexTest {
         fun result(query: String, title: String) = index.search(query).first { it.title == title }
         assertEquals(ShellPage.Interface, result(en.hubInterfaceOpenWeb, s.hubInterfaceOpenWeb).targetPage())
         assertEquals(ShellPage.Interface, result(en.engineGeneralBusySend, s.engineGeneralBusySend).targetPage())
-        assertEquals(ShellPage.Privacy, result(en.engineChatLogUpload, s.engineChatLogUpload).targetPage())
+        for (query in listOf(en.engineChatLogUpload, s.engineChatLogUpload, "telemetry", "上传日志")) {
+            assertTrue(index.search(query).none { it.id == "Privacy/engineChatLogUpload" || it.title == s.engineChatLogUpload })
+        }
         assertEquals(ShellPage.Privacy, result(en.hubSettingsShareConfig, s.hubSettingsShareConfig).targetPage())
         assertEquals(ShellPage.Engine, result(en.phoneEngineReset, s.phoneEngineReset).targetPage())
         assertEquals(ShellPage.Phone, result(en.phoneAutoCollapse, s.phoneAutoCollapse).targetPage())

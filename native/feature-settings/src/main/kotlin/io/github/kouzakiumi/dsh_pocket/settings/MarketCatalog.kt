@@ -52,7 +52,7 @@ internal data class MarketEntry(
 ) {
     val version get() = target.version
     fun allowsInstall(over: PluginBundle?): Boolean {
-        if (!sourceReady || needsApp != null || version in withdrawn) return false
+        if (dshUploadModule(name) || !sourceReady || needsApp != null || version in withdrawn) return false
         if (over == null) return true
         if (over.name != name || over.readOnlyReason != null) return false
         if (!over.installed && over.availability == "missing") {
