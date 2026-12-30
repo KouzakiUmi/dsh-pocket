@@ -336,6 +336,15 @@ private fun Header(
     HorizontalDivider()
 }
 
+private fun expiredPreviewText(strings: L10n): String = when (strings.locale) {
+    L10nLocale.Zh -> "预览已失效，请从当前账号的历史会话中重新打开。"
+    L10nLocale.En -> "This preview expired. Reopen the chat from the current account’s history."
+    L10nLocale.Ja -> "プレビューの有効期限が切れました。現在のアカウントの履歴から会話を開き直してください。"
+    L10nLocale.Ko -> "미리보기가 만료됐습니다. 현재 계정의 기록에서 대화를 다시 열어 주세요."
+    L10nLocale.Ru -> "Предпросмотр устарел. Снова откройте чат в истории текущего аккаунта."
+    L10nLocale.Es -> "La vista previa caducó. Vuelve a abrir el chat desde el historial de la cuenta actual."
+}
+
 /** Localize connection failures only. Tool output and messages may quote the same diagnostics. */
 internal fun agentFailureText(message: String, strings: L10n): String = when (message) {
     "busy", "agent-backends/busy" -> strings.stateChatAgentBusy
@@ -1020,10 +1029,20 @@ private fun BoxWithConstraintsScope.ChatPage(
                     ) {
                         Text(chat.title?.takeIf { it.isNotBlank() } ?: strings.agentBackendHistoryTitle(backend),
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (chat.codexCopy == null) Text(strings.agentBackendHistoryFailed, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        actions.onOpenDrawer?.let { open ->
-                            TextButton(onClick = open) { Text(strings.agentBackendHistoryTitle(backend)) }
+                        if (chat.previewExpired) {
+                            Text(expiredPreviewText(strings), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (actions.sessionNavigation) {
+                                TextButton({ actions.onHistory(chat.backendId) }, Modifier.testTag("agent-refresh-history")) {
+                                    Text(strings.agentBackendHistory)
+                                }
+                            } else TextButton(actions.onLeaveChat) { Text(strings.commonBack) }
+                        } else {
+                            if (chat.codexCopy == null) Text(strings.agentBackendHistoryFailed, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            actions.onOpenDrawer?.let { open ->
+                                TextButton(onClick = open) { Text(strings.agentBackendHistoryTitle(backend)) }
+                            }
                         }
                     }
                     welcome -> Box(Modifier.fillMaxSize().padding(contentPadding)) {
@@ -1140,7 +1159,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                     notice is AgentNotice.Failed && isAgentAuthenticationFailure(notice.message)
                 }
                 if (!controls) NoticeBar(
-                    notice, strings, actions.onDismissNotice,
+                    notice.takeUnless { chat.previewExpired && it == AgentNotice.SessionChanged }, strings, actions.onDismissNotice,
                     onRetry = when {
                         authSettings != null -> authSettings
                         notice != null && bound?.id != null && actions.onRetrySend != null &&
@@ -1183,11 +1202,11 @@ private fun BoxWithConstraintsScope.ChatPage(
                 }
                 if (disconnected && chat.codexCopy != null) {
                     CodexCopyBar(chat, chat.codexCopy, strings, actions, minOf(280.dp, available * 0.45f))
-                } else if (disconnected && notice == AgentNotice.SessionChanged && actions.sessionNavigation) {
+                } else if (disconnected && !chat.previewExpired && notice == AgentNotice.SessionChanged && actions.sessionNavigation) {
                     TextButton({ actions.onHistory(chat.backendId) }, Modifier.testTag("agent-refresh-history")) {
                         Text(strings.agentBackendHistory)
                     }
-                } else if (disconnected && notice !is AgentNotice.Failed) {
+                } else if (disconnected && !chat.previewExpired && notice !is AgentNotice.Failed) {
                     AgentReadError(if (failedHistory) strings.chatReadFailed else strings.agentBackendOffline, strings, actions.onReconnect)
                 }
                 if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)

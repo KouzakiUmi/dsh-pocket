@@ -263,6 +263,10 @@ fun AgentRoute(
             controller.sessionSnapshots = sessionSnapshots
             onDispose { if (controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
         }
+        val previewCatalog = state.chat?.let { sessionSnapshots?.get(it.backendId) }
+        LaunchedEffect(controller, sessionSnapshots, previewCatalog) {
+            controller.checkPreviewAccess()
+        }
         LaunchedEffect(controller, sessionSnapshots) {
             // Workspace authorization can change while the route and carrier survive.
             val previous = controller.state.value
@@ -278,7 +282,11 @@ fun AgentRoute(
         }
         DisposableEffect(controller) {
             controller.newChatCwd = { directory() }
-            onDispose { controller.newChatCwd = { null } }
+            controller.previewVisit = { active() }
+            onDispose {
+                controller.newChatCwd = { null }
+                controller.previewVisit = null
+            }
         }
         // Only a handoff to this exact live member can start a local projection.
         // Never follow a subsequently opened backend from the same list page.

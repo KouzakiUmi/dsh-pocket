@@ -1531,6 +1531,86 @@ class AgentControllerTest {
         controller.resume(savedCodex, "codex")
     }
 
+    @Test fun changedAccountRetiresThePreviewAndTheConfirmedCopyEvenWithTheSameSessionId() {
+        var account = "a"
+        replies["list"] = { """{"backends":[{"id":"codex","installed":true,"catalogScope":"$account"}]}""" }
+        controller.refresh()
+        openMismatch()
+        val perform = checkNotNull(controller.actions {}.onCodexCopy)
+        perform(chat, CodexCopyAction.Request)
+        val ready = chat
+        assertEquals(CopyPhase.Confirm, ready.codexCopy?.phase)
+        assertEquals(listOf("saved"), texts())
+        assertEquals("a", sent.single { it.first == "preview" }.second.text("catalogScope"))
+        assertEquals("a", sent.single { it.first == "codex-fork-offer" }.second.text("catalogScope"))
+        account = "b"
+        controller.refresh()
+        perform(ready, CodexCopyAction.Confirm)
+        assertTrue(texts().isEmpty())
+        assertTrue(chat.previewExpired)
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("codex-fork"))
+        openMismatch()
+        perform(chat, CodexCopyAction.Request)
+        replies["codex-fork"] = { copyReceipt }
+        replies["open"] = { codexAttachment("s2").dropLast(1) + ""","catalogScope":"b"}""" }
+        perform(chat, CodexCopyAction.Confirm)
+        assertEquals("b", sent.single { it.first == "codex-fork" }.second.text("catalogScope"))
+        assertEquals("s2", chat.sessionId)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun browsingHistoryDoesNotRevokeTheCurrentVisitOrRestartItsPreview() {
+        val delayed = CompletableDeferred<String>()
+        replies["open"] = { mismatch() }
+        replies["preview"] = { delayed.await() }
+        replies["sessions"] = { """{"sessions":[]}""" }
+        controller.resume(savedCodex, "codex")
+        controller.openHistory("codex")
+        controller.closeHistory()
+        delayed.complete("""{"events":[${message("saved")}]}""")
+        assertEquals(listOf("saved"), texts())
+        assertFalse(chat.previewExpired)
+        assertEquals(1, ops("open"))
+        assertEquals(1, ops("preview"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun anOlderPreviewCannotShowOrOfferACopyAfterTheDirectoryIsReplacedWithTheSameScope() {
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
+            null
+        } as PrefsStore
+        controller.sessionSnapshots = AgentSessionCatalog(prefs, "temporary")
+        replies["list"] = { """{"backends":[{"id":"codex","installed":true,"catalogScope":"a"}]}""" }
+        controller.refresh()
+        val delayed = CompletableDeferred<String>()
+        replies["open"] = { mismatch() }
+        replies["preview"] = { delayed.await() }
+        controller.resume(savedCodex, "codex")
+        val original = chat
+        controller.sessionSnapshots = AgentSessionCatalog(prefs, "temporary")
+        controller.refresh()
+        delayed.complete("""{"events":[${message("previous")}]}""")
+        controller.codexCopy(original, CodexCopyAction.Request) { true }
+        assertTrue(texts().isEmpty())
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("codex-fork-offer"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aDeniedPreviewNeverFallsBackToAnUnguardedReadOrAProviderCopy() {
+        replies["open"] = { mismatch() }
+        replies["preview"] = { throw DshRemoteException("agent-backends/forbidden", "private") }
+        controller.resume(savedCodex, "codex")
+        assertTrue(texts().isEmpty())
+        assertNull(chat.codexCopy)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(listOf("open", "preview"), sent.map { it.first })
+    }
+
     @Test fun providerMismatchKeepsReadOnlyHistoryAndNormalRetryOnlyResumesTheSource() {
         openMismatch()
         val original = chat

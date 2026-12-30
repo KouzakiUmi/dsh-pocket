@@ -223,6 +223,39 @@ class AgentInitialSessionTest {
         assertEquals(AgentConnection.Connected, selected.state.value.chat?.connection)
     }
 
+    @Test fun aSleepingMemberCannotBorrowAnIdenticalKeyFromAnotherAccountsRoster() {
+        val selected = controller()
+        list = { """{"backends":[{"id":"codex","catalogScope":"first"}],"live":[]}""" }
+        selected.refresh()
+        list = { """{"backends":[{"id":"codex","catalogScope":"second"}],"live":[]}""" }
+        val room = AgentEntryTarget("codex", room = AgentSessionSummary("s", "", "/room")) { true }
+        entry.enter(selected, "codex/s", room) {}
+        assertNull(selected.state.value.chat)
+        assertEquals(AgentNotice.SessionChanged, selected.state.value.notice)
+        assertEquals(listOf("list", "list"), calls.map { it.first })
+    }
+
+    @Test fun aSleepingMemberUsesTheOriginalCatalogAndNeverPublishesAfterLeavingItsRoom() {
+        list = { """{"backends":[{"id":"codex","catalogScope":"room-a"}],"live":[]}""" }
+        val delayed = CompletableDeferred<String>()
+        preview = {
+            assertEquals("room-a", it.text("catalogScope"))
+            delayed.await()
+        }
+        var current = true
+        val room = AgentEntryTarget("codex", room = AgentSessionSummary("s", "", "/room")) { current }
+        val selected = controller()
+        entry.enter(selected, "codex/s", room) {}
+        current = false
+        delayed.complete("""{"events":[{"type":"assistant.message","blocks":[{"type":"text","text":"old room"}]}]}""")
+        val chat = requireNotNull(selected.state.value.chat)
+        assertTrue(chat.timeline.items.isEmpty())
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(AgentNotice.SessionChanged, selected.state.value.notice)
+        selected.send("never sent")
+        assertEquals(listOf("list", "preview"), calls.map { it.first })
+    }
+
     @Test fun sleepingRoomEntryRejectsReusedKeysAndLatePreviewsCannotReplaceANewVisit() {
         val room = AgentEntryTarget("codex", room = AgentSessionSummary("s", "", "")) { true }
         list = { """{"live":[$session,$session]}""" }

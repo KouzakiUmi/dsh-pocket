@@ -38,6 +38,7 @@ class CodexForkOffer internal constructor(
     internal val target: JsonObject,
     internal val token: String,
     val providerLabel: String,
+    internal val catalogScope: String? = null,
 ) {
     internal val consumed = AtomicBoolean()
 }
@@ -82,7 +83,9 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     /** Recent history without starting the agent; null when the Host cannot read it. */
-    suspend fun preview(backend: String, sessionId: String, cwd: String? = null, limit: Int? = null): AgentSessionPreview? {
+    suspend fun preview(
+        backend: String, sessionId: String, cwd: String? = null, limit: Int? = null, catalogScope: String? = null,
+    ): AgentSessionPreview? {
         requireText(backend, "backend")
         requireText(sessionId, "sessionId")
         val reply = send("preview", 20.seconds) {
@@ -90,6 +93,7 @@ class AgentOperations(private val channel: AgentChannel) {
             put("sessionId", sessionId)
             if (cwd != null) put("cwd", cwd)
             if (limit != null) put("limit", limit)
+            if (catalogScope != null) put("catalogScope", catalogScope)
         } ?: return null
         if (reply is JsonNull) return null
         val map = reply.agentObjectOrEmpty()
@@ -125,7 +129,7 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     /** Ask which provider will receive a copy. This operation cannot create a thread. */
-    suspend fun codexForkOffer(sessionId: String, cwd: String?): CodexForkOffer {
+    suspend fun codexForkOffer(sessionId: String, cwd: String?, catalogScope: String? = null): CodexForkOffer {
         require(codexSessionId.matches(sessionId))
         require(cwd == null || cwd.length <= 4096 && cwd.none { it.isISOControl() })
         val target = buildJsonObject {
@@ -136,6 +140,7 @@ class AgentOperations(private val channel: AgentChannel) {
         val reply = send("codex-fork-offer", 20.seconds) {
             put("backend", "codex")
             put("target", target)
+            if (catalogScope != null) put("catalogScope", catalogScope)
         }.agentObjectOrEmpty()
         val token = reply.agentString("token")
         val label = reply.agentString("providerLabel")
@@ -143,7 +148,7 @@ class AgentOperations(private val channel: AgentChannel) {
             !codexProviderLabel.matches(label) || sensitiveLabel.containsMatchIn(label)) {
             throw DshProtocolException("Invalid Codex copy offer")
         }
-        return CodexForkOffer(this, target, token, label)
+        return CodexForkOffer(this, target, token, label, catalogScope)
     }
 
     /** Only after explicit consent. A lost response must never cause a second fork. */
@@ -153,6 +158,7 @@ class AgentOperations(private val channel: AgentChannel) {
             put("backend", "codex")
             put("target", offer.target)
             put("token", offer.token)
+            if (offer.catalogScope != null) put("catalogScope", offer.catalogScope)
         }.agentObjectOrEmpty()
         val id = reply.agentString("sessionId")
         val cwd = reply.agentString("cwd")

@@ -1305,12 +1305,15 @@ export class AgentHub {
   }
 
   /** A saved session's recent history read from disk: no agent starts and nothing here is kept. */
-  async preview(backendId, sessionId, { cwd, limit } = {}) {
+  async preview(backendId, sessionId, { cwd, limit, catalogScope } = {}) {
+    // A stale tap can arrive after account replacement, even before discovery starts.
+    const selected = catalogScope === undefined ? null : this.#catalogOwner(backendId, catalogScope);
     const backend = (await this.#backends()).backends.get(backendId);
+    selected?.check();
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (backend.catalog?.preview === undefined) throw new AgentError('unsupported', `${backendId} cannot preview a saved session`);
-    const owner = this.#catalogOwner(backendId);
+    const owner = selected ?? this.#catalogOwner(backendId);
     let preview;
     try { preview = await backend.catalog.preview(sessionId, { cwd, limit }); }
     finally { owner.check(); }
@@ -1487,28 +1490,29 @@ export class AgentHub {
     });
   }
 
-  #codexCopy(target) {
+  #codexCopy(target, catalogScope) {
     const record = this.#codexCopies.get(target.sessionId);
     if (this.#disposed || !record?.owner.current() || record.cwd !== target.cwd ||
+        (catalogScope !== undefined && catalogScope !== record.owner.scope) ||
         performance.now() >= record.until || this.#live.has('codex/' + target.sessionId)) {
       throw new AgentError('codex-fork-expired', 'Reopen the original chat to verify the current channel.');
     }
     return record;
   }
 
-  codexForkOffer(target) {
-    const record = this.#codexCopy(target);
+  codexForkOffer(target, catalogScope) {
+    const record = this.#codexCopy(target, catalogScope);
     record.token = randomUUID();
     return { token: record.token, providerLabel: record.label };
   }
 
-  forkCodex(target, token, locale) {
+  forkCodex(target, token, locale, catalogScope) {
     // Same lock order as open and channel selection. No implicit target creation
     // on older adapters, failed verification, duplicate requests or lost replies.
     return this.#withOpening(async () => {
       const { backends } = await this.#backends();
       return this.#queueChannel(async () => {
-        const record = this.#codexCopy(target);
+        const record = this.#codexCopy(target, catalogScope);
         if (!token || token !== record.token) {
           throw new AgentError('codex-fork-expired', 'Review the current channel again.');
         }

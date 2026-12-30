@@ -183,13 +183,14 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal((await socket.request({...offer, id: 1})).error.code, 'codex-fork-expired');
     const refused = await socket.request({...request, op: 'open', feed: true, id: 2});
     assert.equal(refused.error.code, 'codex-provider-mismatch');
+    assert.equal((await socket.request({...offer, catalogScope: 'previous', id: 20})).error.code, 'codex-fork-expired');
     const first = (await socket.request({...offer, id: 3})).result;
     const confirmed = (await socket.request({...offer, id: 4})).result;
     assert.equal(confirmed.token.length, 36);
     assert.deepEqual(confirmed, {providerLabel: 'Home proxy', token: confirmed.token});
     assert.notEqual(confirmed.token, first.token);
     const copy = { ...request, op: 'codex-fork', token: confirmed.token };
-    for (const replacement of [{backend:'claude'}, {target:{...target, cwd:'/other'}}, {token:first.token},
+    for (const replacement of [{catalogScope:'previous'}, {backend:'claude'}, {target:{...target, cwd:'/other'}}, {token:first.token},
       {target:{...target, sessionId:'wrong'}}, {target:{kind:'create', cwd:'/w'}}, {token:''}]) {
       assert.equal((await socket.request({...copy, ...replacement, id: 5})).ok, false);
     }

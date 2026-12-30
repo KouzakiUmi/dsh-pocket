@@ -108,8 +108,15 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     const selected = await read();
     assert.notEqual(selected.codex, initial.codex);
     assert.equal(selected.claude, initial.claude);
+    const preview = { op: 'preview', backend: 'codex', sessionId: 'old' };
+    let reads = 0;
+    f.backends.get('codex').catalog.preview = async () => {
+      reads++;
+      return { events: [{ type: 'notice', text: 'current account' }] };
+    };
     for (const fields of [
       { op: 'sessions' }, { op: 'sessions', cached: true },
+      preview,
       { op: 'open', target: { kind: 'resume', sessionId: 'old', cwd: '/fixture' } },
       { op: 'session-rename', sessionId: 'old', title: 'No' },
       { op: 'session-archive', sessionId: 'old' }, { op: 'session-delete', sessionId: 'old' },
@@ -118,6 +125,10 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       assert.equal(result.error?.code, 'catalog-stale', JSON.stringify(result));
     }
     assert.equal(f.calls.length, 0);
+    assert.equal((await socket.request({ ...preview, catalogScope: null })).error?.code, 'bad-request');
+    assert.equal(reads, 0, 'a stale row never touches the new account even if it has the same session id');
+    assert.equal((await socket.request({ ...preview, catalogScope: selected.codex })).result.events[0].text, 'current account');
+    assert.equal(reads, 1);
     assert.deepEqual(ids(await request(socket, { catalogScope: selected.codex })), ['old:codex:*']);
     await f.hub.saveChannel({ channelId: saved.channel.id, name: 'Fixture',
       endpoints: { responses: 'https://example.invalid/v1' }, models: ['fixture'], key: 'replacement-key' });

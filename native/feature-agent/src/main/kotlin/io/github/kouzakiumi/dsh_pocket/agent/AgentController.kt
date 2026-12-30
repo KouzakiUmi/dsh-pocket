@@ -167,6 +167,7 @@ data class AgentChat(
     val legacyDraftScope: String? = null,
     /** Unlike cwd, this does not change when the Host resolves its default folder. */
     val originDirectory: String = cwd,
+    val previewExpired: Boolean = false,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -279,6 +280,9 @@ class AgentController(
     /** A still-running conversation can outlive its login or channel. */
     internal var conversationCatalog: AgentSessionSnapshotStore? = null
         private set
+    // The same controller may survive both a page visit and a replacement login.
+    internal var previewVisit: (() -> Boolean)? = null
+    private var previewId: Int? = null
     private fun catalogScope(id: String) = if (sessionSnapshots == null) {
         mutable.value.backends.singleOrNull { it.id == id }?.catalogScope
     } else sessionSnapshots?.get(id)?.catalogScope
@@ -442,6 +446,8 @@ class AgentController(
     internal fun loadList(initialSessionKey: String?, refresh: Boolean = false, target: AgentEntryTarget? = null) {
         val read = ++listRead
         val catalog = sessionSnapshots
+        // Hive has no standalone catalog. Preserve a known owner before the list request can suspend.
+        val roomScope = target?.takeIf { it.room != null }?.let { catalogScope(it.backend) }
         val owner = generation
         val history = historyRead
         mutable.update { it.copy(loading = true, listFailed = false) }
@@ -470,6 +476,7 @@ class AgentController(
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
                 mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live, detection = read) }
+                checkPreviewAccess()
                 if (owner != generation || history != historyRead) return@launch
                 if (target != null && !target.current()) return@launch
                 if (target != null && target.room == null) {
@@ -503,6 +510,8 @@ class AgentController(
                 }
                 val saved = target?.room
                 when {
+                    roomScope != null && roomScope != target?.let { catalogScope(it.backend) } ->
+                        notice(AgentNotice.SessionChanged)
                     session != null -> attach(session)
                     // A validated room can still point at a sleeping session after a Host restart.
                     // Never treat a duplicate live key, malformed binding or ordinary list tap as one.
@@ -525,6 +534,7 @@ class AgentController(
                         historyRead++
                         historyFreshAt = 0L
                         mutable.update { it.copy(backends = emptyList(), live = emptyList(), history = null) }
+                        mutable.value.chat?.takeIf { previewId == it.id || it.codexCopy != null }?.let { discardPreview(it.id) }
                     }
                     mutable.update { it.copy(loading = false, listFailed = true) }
                 }
@@ -537,21 +547,12 @@ class AgentController(
         val owner = ++generation
         val chat = AgentChat(entry.backend, id = owner, sessionId = saved.id, key = key,
             title = saved.title, cwd = saved.cwd, catalogScope = catalogScope(entry.backend)).bindDraft()
+        conversationCatalog = sessionSnapshots?.get(entry.backend)
         mutable.update { it.copy(chat = chat, history = null, notice = null) }
-        val preview = try {
-            operations.preview(entry.backend, saved.id, cwd = saved.cwd.ifBlank { null })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Older Hosts and some backends do not support preview.
-            null
-        }
-        if (owner != generation) return
-        timeline.reset()
-        timeline.apply(preview?.events.orEmpty())
-        val transcript = timeline.snapshot().copy(running = false, permissions = emptyList(), questions = emptyList())
-        updateChat(owner) {
-            it.copy(connection = AgentConnection.Ended, title = transcript.title ?: saved.title, timeline = transcript)
+        readPreview(owner, chat, commandGrant, previewVisit, entry) { transcript ->
+            updateChat(owner) {
+                it.copy(connection = AgentConnection.Ended, title = transcript.title ?: saved.title, timeline = transcript)
+            }
         }
     }
 
@@ -1012,6 +1013,7 @@ class AgentController(
     /** Tries to read the open session again after it was lost. */
     fun reconnect() {
         val chat = mutable.value.chat ?: return
+        if (chat.previewExpired) return
         if (chat.codexCopy?.busy == true) return
         if (chat.connection == AgentConnection.Ended) return retryCurrentSession()
         if (chat.connection == AgentConnection.Opening || chat.connection == AgentConnection.Reconnecting) return
@@ -1033,14 +1035,18 @@ class AgentController(
         val source = shown.sessionId ?: return
         val previous = shown.codexCopy ?: return
         val owner = shown.id
+        val grant = commandGrant
+        val visit = previewVisit
         fun owns(step: CodexCopyState): Boolean {
             val page = mutable.value
             val live = page.chat ?: return false
             return owner == generation && live.codexCopy === step && live.backendId == "codex" &&
                 live.sessionId == source && live.cwd == shown.cwd && live.draftKey == shown.draftKey &&
                 live.connection == AgentConnection.Disconnected && !live.sending && !live.configuring &&
-                page.history == null && current()
+                page.history == null && current() && ownsSavedHistory(live) &&
+                grant == commandGrant && visit === previewVisit && visit?.invoke() != false
         }
+        checkPreviewAccess()
         if (!owns(previous)) return
         val pending = when (action) {
             CodexCopyAction.Request -> {
@@ -1064,7 +1070,7 @@ class AgentController(
             try {
                 if (!owns(pending)) return@launch
                 if (action == CodexCopyAction.Request) {
-                    val offer = operations.codexForkOffer(source, shown.cwd)
+                    val offer = operations.codexForkOffer(source, shown.cwd, shown.catalogScope)
                     if (owns(pending)) finish(CodexCopyState(CopyPhase.Confirm, offer))
                 } else {
                     val copy = operations.codexFork(checkNotNull(previous.offer))
@@ -1073,7 +1079,7 @@ class AgentController(
                     // While the fork has no title of its own, its row must be distinguishable
                     // from the original. A real title from the watch still takes precedence.
                     val sourceTitle = shown.title?.takeIf { it.isNotBlank() } ?: "Codex"
-                    val target = catalogScope("codex")
+                    val target = shown.catalogScope
                     openChat(AgentChat("codex", sessionId = copy.sessionId, title = strings.featuresPresetCopyName(sourceTitle),
                         cwd = copy.cwd, catalogScope = target),
                         entry = AgentEntryTarget("codex", current = current), copied = true) {
@@ -1083,6 +1089,11 @@ class AgentController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (owns(pending) && error.invalidatesAgentHistory()) {
+                    sessionSnapshots?.reject(shown.backendId, conversationCatalog)
+                    discardPreview(owner)
+                    return@launch
+                }
                 if (owns(pending)) finish(CodexCopyState(when ((error as? DshRemoteException)?.code) {
                     "agent-backends/codex-fork-expired" -> CopyPhase.Expired
                     "agent-backends/codex-fork-failed" -> CopyPhase.Unknown
@@ -1090,6 +1101,7 @@ class AgentController(
                 }))
             } finally {
                 // The route may have lost ownership without a change to its chat id.
+                checkPreviewAccess()
                 finish(pending.invalidate())
             }
         }
@@ -2048,6 +2060,7 @@ class AgentController(
         mutable.update { it.copy(chat = chat.copy(id = owner), history = null, notice = null) }
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
+        val visit = previewVisit
         fun invalidRecovery(session: AgentLiveSession): Boolean {
             if (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed") return true
             // Some older create replies contain only the complete key. An
@@ -2165,7 +2178,7 @@ class AgentController(
                         ?: { openChat(confirmed, opened, entry, copied = copied) { operations.attach(opened.key) } }
                 }
                 if (opened == null && expected == null && providerMismatch(owner, chat, error, grant)) {
-                    if (chat.timeline.items.isEmpty()) previewFailedResume(owner, chat)
+                    if (chat.timeline.items.isEmpty()) previewFailedResume(owner, chat, grant, visit, entry)
                     return@launch
                 }
                 val tooMany = chat.sessionId == null &&
@@ -2175,7 +2188,7 @@ class AgentController(
                 if (opened == null && expected == null && chat.sessionId != null &&
                     (error as? DshRemoteException)?.code in setOf("agent-backends/resume-failed", "agent-backends/open-failed",
                         "agent-backends/failed", "agent-backends/too-many-sessions")) {
-                    previewFailedResume(owner, chat)
+                    previewFailedResume(owner, chat, grant, visit, entry)
                 }
             }
         }
@@ -2195,21 +2208,75 @@ class AgentController(
         return true
     }
 
-    /** The host may still allow a transcript read when a CLI cannot resume.
-     * Never surface pending approvals, update the live reducer, or send from this preview. */
-    private suspend fun previewFailedResume(owner: Int, original: AgentChat) {
+    private fun ownsSavedHistory(chat: AgentChat): Boolean {
+        if (chat.catalogScope != catalogScope(chat.backendId)) return false
+        val original = conversationCatalog
+        val directory = sessionSnapshots ?: return original == null
+        return original != null && original.active && directory[chat.backendId] === original
+    }
+
+    /** Retained live conversations can outlast a switch. A saved preview cannot. */
+    internal fun checkPreviewAccess() {
+        val chat = mutable.value.chat ?: return
+        if (!chat.previewExpired && (previewId == chat.id || chat.codexCopy != null) && !ownsSavedHistory(chat)) {
+            discardPreview(chat.id)
+        }
+    }
+
+    private fun discardPreview(owner: Int) {
+        if (owner != generation) return
+        previewId = null
+        retryOpen = null
+        // Keep the original editor separate. Never replay a read, fork or submit in the new catalog.
+        updateChat(owner) { chat ->
+            chat.copy(key = null, title = null, timeline = AgentTimelineSnapshot(), connection = AgentConnection.Disconnected,
+                liveOnly = true, previewExpired = true,
+                codexCopy = chat.codexCopy?.invalidate()?.takeIf { it.phase == CopyPhase.Unknown })
+        }
+        notice(AgentNotice.SessionChanged)
+    }
+
+    /** A room and a failed resume both read saved events without waking a process.
+     * A legacy Host may omit preview support. It must still pass the original visit checks. */
+    private suspend fun readPreview(
+        owner: Int, original: AgentChat, grant: Long, visit: (() -> Boolean)?, entry: AgentEntryTarget?,
+        limit: Int? = null, show: (AgentTimelineSnapshot) -> Unit,
+    ) {
         val sessionId = original.sessionId ?: return
-        try {
-            val preview = operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null }, limit = 60)
-                ?: return
-            if (owner != generation || preview.events.isEmpty()) return
-            val readOnly = AgentTimeline().apply { apply(preview.events) }.snapshot().readOnly()
-            updateChat(owner) { if (it.connection == AgentConnection.Disconnected) it.copy(timeline = readOnly) else it }
+        if (generation != owner || mutable.value.chat?.draftKey != original.draftKey) return
+        previewId = owner
+        fun current(): Boolean {
+            val chat = mutable.value.chat ?: return false
+            if (generation != owner || previewId != owner || chat.draftKey != original.draftKey) return false
+            if (grant == commandGrant && visit === previewVisit && visit?.invoke() != false &&
+                entry?.current?.invoke() != false && ownsSavedHistory(original)) return true
+            discardPreview(owner)
+            return false
+        }
+        if (!current()) return
+        val transcript = try {
+            val preview = operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null },
+                limit = limit, catalogScope = original.catalogScope)
+            if (!current()) return
+            AgentTimeline(strings = strings).apply { apply(preview?.events.orEmpty()) }.snapshot().readOnly()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            // Keep the original resume error and retry action with older hosts.
+        } catch (failure: Exception) {
+            if (!current()) return
+            if (failure.invalidatesAgentHistory()) {
+                sessionSnapshots?.reject(original.backendId, conversationCatalog)
+                discardPreview(owner)
+                return
+            }
+            AgentTimelineSnapshot()
         }
+        show(transcript)
+    }
+
+    private suspend fun previewFailedResume(
+        owner: Int, original: AgentChat, grant: Long, visit: (() -> Boolean)?, entry: AgentEntryTarget?,
+    ) = readPreview(owner, original, grant, visit, entry, limit = 60) { transcript ->
+        updateChat(owner) { if (it.connection == AgentConnection.Disconnected) it.copy(timeline = transcript) else it }
     }
 
     /** Some older Hosts ignore mode at open; apply saved mode, model and effort once before the first send. */
@@ -2372,6 +2439,7 @@ class AgentController(
 
     private fun adopt(owner: Int, attachment: AgentAttachment, grant: Long, restore: AgentChatDefaults? = null) {
         val session = attachment.session
+        previewId = null
         conversationCatalog = conversationCatalog?.takeIf { it.accepts(session) }
         val retired = grant != commandGrant
         // The attachment states the configuration; an older request no longer applies.
@@ -2442,6 +2510,7 @@ class AgentController(
         // Explicitly restarting on a new channel is a new editor, even for the same host session id.
         val chat = if (restart == null || (expected != null && expected == original.catalogScope)) original else
             original.copy(catalogScope = expected,
+                title = null, timeline = AgentTimelineSnapshot(),
                 legacyDraftScope = if (expected == null) sessionSnapshots?.get(original.backendId)?.lifetime
                     ?: UUID.randomUUID().toString() else null,
                 draftKey = UUID.randomUUID().toString(),
@@ -2455,11 +2524,20 @@ class AgentController(
             return null
         }
         if (restart == null && chat.liveOnly || expected == null && original.catalogScope != null) return changed()
+        if (restart != null) {
+            conversationCatalog = sessionSnapshots?.get(chat.backendId)
+            if (sessionSnapshots == null) mutable.update { it.copy(backends = restart.backends, live = restart.live) }
+        }
+        if (previewId == owner && !ownsSavedHistory(chat)) {
+            discardPreview(owner)
+            return null
+        }
         buffered = mutableListOf()
         updateChat(owner) {
             (if (chat === original) it else chat.copy(configuring = it.configuring)).copy(connection = AgentConnection.Opening)
         }
         val grant = commandGrant
+        val visit = previewVisit
         try {
             val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang,
                 catalogScope = expected)
@@ -2473,7 +2551,6 @@ class AgentController(
                 detach(attachment.session.key)
                 return changed()
             }
-            if (restart != null) conversationCatalog = sessionSnapshots?.get(chat.backendId)
             adopt(owner, attachment, grant)
             return attachment.session.key
         } catch (error: Exception) {
@@ -2495,7 +2572,7 @@ class AgentController(
                     }
                     // Don't keep the previous send or restart busy while the transcript loads.
                     if (chat.timeline.items.isEmpty()) scope.launch {
-                        if (owner == generation) previewFailedResume(owner, chat)
+                        if (owner == generation) previewFailedResume(owner, chat, grant, visit, entry = null)
                     }
                     return null
                 }
