@@ -56,6 +56,7 @@ class HiveWatchClientTest {
         var failNextSend = false
         var linkCount = 0
         var initialFrames = emptyList<String>()
+        var linkReady: CompletableDeferred<Unit>? = null
         var linkClosedCount = 0
         var transportClosed = false
         private var frameHandler: ((JsonElement) -> Unit)? = null
@@ -69,6 +70,7 @@ class HiveWatchClientTest {
             linkCount += 1
             frameHandler = onFrame
             initialFrames.forEach(::emitFrame)
+            linkReady?.await()
             return AgentFeedLink(host, { frame ->
                 if (failNextSend) {
                     failNextSend = false
@@ -87,8 +89,10 @@ class HiveWatchClientTest {
             pushChannel.close()
         }
 
-        fun emitFrame(json: String) {
-            frameHandler?.invoke(Json.parseToJsonElement(json))
+        fun emitFrame(json: String) = emitFrame(Json.parseToJsonElement(json))
+
+        fun emitFrame(frame: JsonElement) {
+            frameHandler?.invoke(frame)
         }
 
         fun openChannelFor(feedName: String): Int {
@@ -432,6 +436,39 @@ class HiveWatchClientTest {
             assertEquals(2, transport.rpcs.size)
         } finally {
             client.close()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun firstNodeCardReachesTheRoomOwnerWhenTheLinkIsInstalledDuringDecode() = runBlocking {
+        val mesh = HiveMesh()
+        val origin = FakeTransport("origin")
+        val ready = CompletableDeferred<Unit>()
+        val desk = FakeTransport("desk").apply { linkReady = ready }
+        fun watch(t: FakeTransport) = HiveWatchClient(t,
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), selfNodeId = mesh.id, mesh = mesh)
+        val first = watch(origin)
+        val second = watch(desk)
+        try {
+            first.start()
+            second.start()
+            assertFalse(second.connected.value)
+            val card = Json.parseToJsonElement("""["node","desk",1,["${mesh.id}"],"boot"]""").jsonArray
+            // Finish link() just as the first card's sender is read. An idle peer may never
+            // repeat this frame, even though its own direct presence feed is already readable.
+            desk.emitFrame(JsonArray(object : AbstractList<JsonElement>() {
+                override val size: Int get() = card.size
+                override fun get(index: Int): JsonElement {
+                    if (index == 1) ready.complete(Unit)
+                    return card[index]
+                }
+            }))
+            assertTrue(second.connected.value)
+            assertEquals(origin.sentFrames.toString(), 1, origin.sentFrames.count { it == card })
+        } finally {
+            ready.complete(Unit)
+            second.close()
+            first.close()
         }
     }
 
