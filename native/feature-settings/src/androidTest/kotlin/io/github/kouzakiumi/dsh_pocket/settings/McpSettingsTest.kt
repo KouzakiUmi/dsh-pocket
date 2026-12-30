@@ -20,6 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -285,6 +288,58 @@ class McpSettingsTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+
+    @Test fun lostImportAndFailedRescanKeepTheSourceAndPicksWithoutReplayingTheWrite() {
+        val watch = manager("""{"available":true,"revision":"1","servers":[]}""", "", "", mutableListOf())
+        val scan = Json.parseToJsonElement("""[
+            {"kind":"codex","path":"one","state":"read","servers":[
+                {"id":"a","digest":"aa","name":"Unchecked","disabled":false}]},
+            {"kind":"claude-code","path":"two","state":"read","servers":[
+                {"id":"b","digest":"bb","name":"Selected","disabled":true}]}
+        ]""")
+        var reads = 0
+        val writes = mutableListOf<JsonObject>()
+        val gate = CompletableDeferred<Unit>()
+        val carrier = object : DshCarrier by watch {
+            override fun allowsEndpoint(endpoint: String) = endpoint.startsWith("connectors/")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                return when (endpoint) {
+                    "connectors/scanImports" -> {
+                        if (++reads == 2) throw DshTransportException("scan offline")
+                        if (reads == 3) gate.await()
+                        DshRpcResult.Ok(scan)
+                    }
+                    "connectors/importServers" -> {
+                        writes.add(args)
+                        throw DshTransportException("lost reply")
+                    }
+                    else -> error("unexpected request")
+                }
+            }
+        }
+        val gateway = CarrierMcpSettingsGateway(carrier)
+        rule.setContent { DshTheme(darkTheme = false) { McpImportSheet(gateway, en) {} } }
+        rule.onNodeWithText("Unchecked").assertIsOn().performClick()
+        rule.onNodeWithText("Claude Code").performClick()
+        rule.onNodeWithText("Selected").assertIsOff().performClick()
+        rule.onNodeWithTag("mcp-import-confirm").performClick()
+        rule.onNodeWithText(en.hostCardUnconfirmed).assertIsDisplayed()
+        rule.onNodeWithText("Selected").assertIsOn()
+        rule.onNodeWithTag("mcp-import-confirm").assertDoesNotExist()
+        rule.onNodeWithTag("mcp-import-rescan").performClick()
+        rule.onNodeWithText("Selected").assertIsOn()
+        rule.onNodeWithTag("mcp-import-rescan").performClick()
+        rule.onNodeWithText("Selected").assertIsOn().assertIsNotEnabled()
+        rule.runOnIdle { gate.complete(Unit) }
+        rule.onNodeWithText("Selected").assertIsOn().assertIsEnabled()
+        rule.onNodeWithTag("mcp-import-confirm").assertIsEnabled()
+        rule.onNodeWithText("Codex").performClick()
+        rule.onNodeWithText("Unchecked").assertIsOff()
+        rule.runOnIdle {
+            assertEquals(3, reads)
+            assertEquals(listOf(Json.parseToJsonElement("""{"picks":[{"id":"b","digest":"bb"}]}""")), writes)
+        }
+    }
 
     @Test
     fun hostFormHandsOffAnExistingAuthorizationOnlyOnExplicitTapWithoutConnectorExports() {

@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
@@ -26,6 +27,10 @@ internal class McpImportItem(
 ) {
     val folded = name.lowercase().replace("-", "").replace("_", "")
     fun pick() = buildJsonObject { put("id", id); put("digest", digest) }
+
+    fun samePick(other: McpImportItem): Boolean = block == null && other.block == null &&
+        id == other.id && digest == other.digest && name == other.name && disabled == other.disabled &&
+        project == other.project && command == other.command
 
     fun blockedText(s: L10n): String? = when (block) {
         null -> null
@@ -53,6 +58,15 @@ internal class McpImportPlan private constructor(val sources: List<McpImportSour
     val all = sources.flatMap { it.servers }
     val defaults = all.filter { it.block == null && !it.disabled && it.project == null }
         .distinctBy { it.folded }.mapTo(mutableSetOf()) { it.id }.toSet()
+
+    /** Fresh defaults would silently undo both checked and unchecked choices. */
+    fun retainPicks(previous: McpImportPlan, selected: Set<String>): Set<String> = buildSet {
+        for (source in sources) {
+            val old = previous.sources.singleOrNull { it.kind == source.kind && it.path == source.path } ?: continue
+            val prior = old.servers.filter { it.id in selected }.associateBy { it.id }
+            for (item in source.servers) if (prior[item.id]?.samePick(item) == true) add(item.id)
+        }
+    }
 
     fun toggle(picked: Set<String>, item: McpImportItem): Set<String> {
         if (item !in all || item.block != null) return picked
@@ -107,9 +121,18 @@ internal class McpImportPlan private constructor(val sources: List<McpImportSour
     }
 }
 
+private fun recheckLabel(s: L10n) = when (s.locale) {
+    L10nLocale.Zh -> "重新扫描"
+    L10nLocale.En -> "Scan again"
+    L10nLocale.Ja -> "再スキャン"
+    L10nLocale.Ko -> "다시 스캔"
+    L10nLocale.Ru -> "Проверить снова"
+    L10nLocale.Es -> "Volver a buscar"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: () -> Unit) {
+internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: () -> Unit) = key(gateway) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
@@ -118,22 +141,42 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var results by remember { mutableStateOf<Map<String, String>?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(true) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    fun fail(failure: Exception, message: String) {
+        if (failure.revokesPluginAccess()) {
+            plan = null
+            shown = null
+            picked = emptySet()
+            results = null
+        }
+        problem = message
+    }
+    fun scanAgain() {
+        if (!saving && !scanning) {
+            scanning = true
+            refresh++
+        }
+    }
     DisposableEffect(gateway) { onDispose { gateway.dismissImport() } }
     LaunchedEffect(gateway, refresh) {
-        failed = false
-        picked = emptySet()
-        plan = null
-        shown = null
+        val previous = plan
+        val source = shown
         try {
-            val snapshot = gateway.scanImports()
+            val snapshot = gateway.scanImports(allowEnable = refresh == 0)
             ensureActive()
+            val wanted = picked.filterNot { results?.get(it) == "imported" }.toSet()
+            picked = if (previous == null) snapshot.defaults else snapshot.retainPicks(previous, wanted)
+            shown = snapshot.sources.firstOrNull { it.kind == source?.kind }
+                ?: snapshot.sources.firstOrNull { it.servers.isNotEmpty() } ?: snapshot.sources.firstOrNull()
             plan = snapshot
-            picked = snapshot.defaults
-            shown = snapshot.sources.firstOrNull { it.servers.isNotEmpty() } ?: snapshot.sources.firstOrNull()
+            problem = null
+            results = null
         } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) { failed = true }
+            if (!isActive) throw cancelled
+            problem = s.connectorsFailed
+        } catch (failure: Exception) { fail(failure, s.connectorsFailed) }
+        finally { scanning = false }
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true,
         confirmValueChange = { value -> value != SheetValue.Hidden || !saving })
@@ -147,11 +190,8 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Text(s.mcpImportNote, style = MaterialTheme.typography.bodySmall) }
                 when {
-                    failed -> item {
-                        Text(s.connectorsFailed, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { refresh++ }) { Text(s.commonRetry) }
-                    }
-                    snapshot == null -> item { CircularProgressIndicator() }
+                    snapshot == null && scanning -> item { CircularProgressIndicator() }
+                    snapshot == null -> Unit
                     report != null -> items(snapshot.all.filter { it.id in report }) { item ->
                         Text(item.name, style = MaterialTheme.typography.titleSmall)
                         Text(when (report[item.id]) {
@@ -166,7 +206,7 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 snapshot.sources.forEach { tab ->
                                     FilterChip(tab === source, { shown = tab },
-                                        { Text(importClients.getValue(tab.kind)) }, enabled = !saving)
+                                        { Text(importClients.getValue(tab.kind)) }, enabled = !saving && !scanning)
                                 }
                             }
                         }
@@ -175,10 +215,10 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
                             source.state == "unreadable" -> item { Text(s.mcpImportUnreadable(source.path)) }
                             source.servers.isEmpty() -> item { Text(if (source.held > 0) s.mcpImportHeld else s.mcpImportEmpty) }
                             else -> items(source.servers) { row ->
-                                val enabled = !saving && row.block == null
+                                val enabled = !saving && !scanning && row.block == null
                                 val checked = row.id in picked
                                 Row(Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Checkbox) {
-                                    if (!saving && plan === snapshot) picked = snapshot.toggle(picked, row)
+                                    if (!saving && !scanning && plan === snapshot) picked = snapshot.toggle(picked, row)
                                 }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Checkbox(checked, null, enabled = enabled)
                                     Column(Modifier.weight(1f)) {
@@ -195,10 +235,18 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
                     }
                 }
             }
-            if (report != null) Button(close, Modifier.fillMaxWidth()) { Text(s.commonDone) }
-            else if (!failed && snapshot != null) Button(
+            if (report != null || problem != null) {
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(::scanAgain, Modifier.weight(1f).testTag("mcp-import-rescan"), enabled = !scanning) {
+                        if (scanning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text(if (snapshot == null) s.commonRetry else recheckLabel(s))
+                    }
+                    if (report != null) Button(close, Modifier.weight(1f)) { Text(s.commonDone) }
+                }
+            } else if (snapshot != null) Button(
                 onClick = {
-                    if (!saving && picked.isNotEmpty() && plan === snapshot && results == null) {
+                    if (!saving && !scanning && problem == null && picked.isNotEmpty() && plan === snapshot && results == null) {
                         saving = true
                         val selected = picked
                         scope.launch {
@@ -210,12 +258,16 @@ internal fun McpImportSheet(gateway: CarrierMcpSettingsGateway, s: L10n, close: 
                                         Toast.makeText(context, s.mcpImportDone(selected.size.toLong()), Toast.LENGTH_SHORT).show()
                                         close()
                                     }
-                                    outcomes.values.all { it == "skipped" } -> { plan = null; refresh++ }
+                                    outcomes.values.all { it == "skipped" } -> problem = s.mcpImportSkipped
+                                    outcomes.values.all { it == "failed" } -> problem = s.dsImportFailed
                                     else -> results = outcomes
                                 }
                             } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) { failed = true } finally { saving = false }
+                                if (!isActive) throw cancelled
+                                problem = s.hostCardUnconfirmed
+                            } catch (failure: Exception) {
+                                fail(failure, if (failure is DshRemoteException) s.dsImportFailed else s.hostCardUnconfirmed)
+                            } finally { saving = false }
                         }
                     }
                 },

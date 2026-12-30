@@ -373,12 +373,15 @@ internal class CarrierMcpSettingsGateway(
     private var preview: McpImportPlan? = null
     val canImport: Boolean get() = carrier.allowsEndpoint(EP_SCAN) && carrier.allowsEndpoint(EP_IMPORT)
 
-    suspend fun scanImports(): McpImportPlan {
+    suspend fun scanImports(allowEnable: Boolean = true): McpImportPlan {
         preview = null
-        if (!current() || !canImport || enable()?.available != true) throw DshClosedException()
+        if (!current() || !canImport) throw DshClosedException()
+        // Rechecking an uncertain import must be read-only, even if Connectors disappeared.
+        val list = if (allowEnable) enable() else listCustomServers()
+        if (list?.available != true) invalidMcp()
         val value = call(EP_SCAN, buildJsonObject {})
         currentCoroutineContext().ensureActive()
-        if (!current()) throw DshClosedException()
+        if (!current() || !canImport) throw DshClosedException()
         return McpImportPlan.fromJson(value).also { preview = it }
     }
 
@@ -391,7 +394,7 @@ internal class CarrierMcpSettingsGateway(
         preview = null
         val value = call(EP_IMPORT, args)
         currentCoroutineContext().ensureActive()
-        if (!current()) throw DshClosedException()
+        if (!current() || !canImport) throw DshClosedException()
         return plan.results(picked, value)
     }
 

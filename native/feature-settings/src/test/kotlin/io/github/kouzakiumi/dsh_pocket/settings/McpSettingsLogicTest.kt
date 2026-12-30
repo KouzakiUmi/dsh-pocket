@@ -249,6 +249,24 @@ class McpSettingsLogicTest {
         assertEquals(listOf("connectors/scanImports", "connectors/importServers", "connectors/scanImports"), calls)
     }
 
+    @Test fun importRescanRetainsOnlyTheSameCheckedSourcesAndNeverAddsFreshDefaults() {
+        val raw = """[{"kind":"codex","path":"one","state":"read","servers":[
+            {"id":"a","digest":"a1","name":"auto","disabled":false},
+            {"id":"b","digest":"b1","name":"manual","disabled":true},
+            {"id":"c","digest":"c1","name":"change","disabled":false}]}]"""
+        fun scan(json: String) = McpImportPlan.fromJson(Json.parseToJsonElement(json))
+        val old = scan(raw)
+        val pick = setOf("b", "c") // removed the default and manually checked the disabled row
+        val fresh = scan(raw.replace("c1", "c2"))
+        assertEquals(setOf("a", "c"), fresh.defaults)
+        assertEquals(setOf("b"), fresh.retainPicks(old, pick))
+        assertEquals(emptySet<String>(), scan(raw.replace("one", "another")).retainPicks(old, pick))
+        assertEquals(emptySet<String>(), scan(raw.replace("codex", "zcode")).retainPicks(old, pick))
+        assertEquals(setOf("c"), scan(raw.replace("manual", "renamed")).retainPicks(old, pick))
+        assertEquals(setOf("c"), scan(raw.replace("true}", """true,"blocked":{"kind":"name-taken"}}"""))
+            .retainPicks(old, pick))
+    }
+
     @Test fun importAcceptsAllRc1SourcesAndDistinguishesAlreadyAddedServers() {
         val kinds = listOf("codex", "claude-code", "kimi-code", "zcode", "antigravity")
         val raw = kinds.joinToString(",", "[", "]") {
