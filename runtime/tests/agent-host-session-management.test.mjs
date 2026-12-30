@@ -55,7 +55,11 @@ function fixture(t, Hub, commands, run) {
   const hub = new Hub({
     dataRoot: root,
     maxLive: 4,
-    load: async () => ({ claudeBackend: claude, codexBackend: codex, ACP_PRESETS: [acp] }),
+    load: async () => ({
+      claudeBackend: claude, codexBackend: codex,
+      ACP_PRESETS: [{ key: 'demo', label: 'Demo', command: 'demo', args: ['acp'] }],
+      createAcpBackend: spec => { assert.equal(spec.key, 'demo'); return acp; },
+    }),
   });
   const ops = commands(hub);
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
@@ -158,12 +162,13 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     const hub = new Hub({
       dataRoot: root,
       maxLive: 2,
-      load: async () => ({ codexBackend: codex, ACP_PRESETS: [] }),
+      load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: codex, ACP_PRESETS: [] }),
     });
     const ops = commands(hub);
     t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
-    const opened = await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'q1', cwd: root } });
-    const req = { op: 'account-quota', key: opened.key, instanceId: opened.instanceId };
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'q1', cwd: root } });
+    const { instanceId } = await hub.view(key);
+    const req = { op: 'account-quota', key, instanceId };
     const p1 = run(ops, req);
     const p2 = run(ops, req);
     release({ kind: 'ok', buckets: [{ label: 'codex', windows: [], balance: '1' }] });

@@ -209,8 +209,8 @@ export function createAgentCommands(hub, {
     async 'api-key-remove'(message) {
       return hub.removeApiKey(str(message.backend, 128) ?? '', str(message.keyId, 128) ?? '');
     },
-    async 'agy-models'() {
-      return hub.agyModels();
+    async 'agy-models'(message) {
+      return hub.agyModels({ refresh: message?.refresh === true });
     },
     async 'agy-settings'(message) {
       const { planner, executor, useG1Credits, orchestrator } = message;

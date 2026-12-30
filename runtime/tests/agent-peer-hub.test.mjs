@@ -1,12 +1,14 @@
 // What a hub adds for its agents to take part together: DSH as an agent of its own where
 // DSH does not run the host, and sessions that start as the person's own new ones do.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { createAgentCommands as hostCommands } from '../agent-host/lib/agents/commands.js';
+import { createAgentCommands as bridgeCommands } from '../bridge/dsh-go-bridge/lib/agents/commands.js';
 
 function fakeModule() {
   const set = []; let next = 0;
@@ -64,24 +66,78 @@ test("sessions agents open for each other start with the person's picks, also af
 for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeHub]]) {
   test(`${name}: fixed agy command groups thought levels without opening a chat or exposing stderr`, async t => {
     const bin = mkdtempSync(join(tmpdir(), 'agy-cli-'));
-    const original = process.env.PATH;
-    process.env.PATH = bin + delimiter + original;
-    t.after(() => { process.env.PATH = original; rmSync(bin, { recursive: true, force: true }); });
-    const cli = join(bin, 'agy');
-    writeFileSync(cli, `#!/bin/sh
-[ "$#" = 1 ] && [ "$1" = models ] || exit 1
-printf 'loading...\\ngemini-helium-high\\tGemini Helium (High)\\ngemini-helium-low\\tGemini Helium (Low)\\ngemini-pro-orchestrator-neon\\tOrchestrator (Neon)\\n'
-`, { mode: 0o755 });
+    // Run the fixed command against a local fixture even on Windows. The fake
+    // executable is Node itself, with only the "models" script in its cwd.
+    const win = process.platform === 'win32';
+    const home = win ? 'USERPROFILE' : 'HOME';
+    const originalPath = process.env.PATH, originalHome = process.env[home];
+    t.after(() => {
+      process.env.PATH = originalPath;
+      if (originalHome === undefined) delete process.env[home];
+      else process.env[home] = originalHome;
+      rmSync(bin, { recursive: true, force: true, maxRetries: 5 });
+    });
+    process.env.PATH = bin;
+    process.env[home] = bin;
+    const cli = join(bin, win ? 'agy.exe' : 'agy');
+    if (win) {
+      try { linkSync(process.execPath, cli); } catch { copyFileSync(process.execPath, cli); }
+    } else symlinkSync(process.execPath, cli);
+    const script = join(bin, 'models');
+    const output = 'loading...\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-low\tGemini Helium (Low)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\n';
+    const good = () => writeFileSync(script, [
+      'if (process.argv.length !== 2) process.exit(1);',
+      "require('node:fs').appendFileSync('runs', 'x');",
+      'process.stdout.write(' + JSON.stringify(output) + ');',
+    ].join('\n'));
+    good();
     const fake = fakeModule();
     fake.module.ACP_PRESETS = [{ key: 'agy', label: 'AGY', command: 'agy', args: ['acp'] }, { key: 'gemini', label: 'retired' }];
     const hub = hubs(t, Hub)(fake);
-    assert.deepEqual(await hub.agyModels(), { models: [
+    const commands = (Hub === AgentHub ? hostCommands : bridgeCommands)(hub);
+    const read = refresh => commands['agy-models']({ refresh });
+    const expected = { models: [
       { id: 'gemini-helium', label: 'Gemini Helium', efforts: ['high', 'low'] },
       { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', efforts: [] },
-    ] });
+    ] };
+    assert.deepEqual(await Promise.all([read(), read()]), [expected, expected]);
+    assert.equal(readFileSync(join(bin, 'runs'), 'utf8'), 'x');
+    assert.deepEqual(hub.liveSessions(), []);
     await assert.rejects(hub.start({ backendId: 'acp:gemini', target: { kind: 'create', cwd: bin } }), /unknown|no such|not found/i);
-    writeFileSync(cli, '#!/bin/sh\necho secret >&2\nexit 1\n');
-    await assert.rejects(hub.agyModels(), e => e.code === 'catalog-unavailable' && !e.message.includes('secret'));
+    writeFileSync(script, "console.error('secret'); process.exit(1);");
+    assert.deepEqual(await read(), expected, 'a fresh result should be reused');
+    await assert.rejects(read(true), e => e.code === 'catalog-unavailable' && !e.message.includes('secret'));
+    good();
+    assert.deepEqual(await read(), expected, 'failed refresh cannot republish the old cache');
+    assert.equal(readFileSync(join(bin, 'runs'), 'utf8'), 'xx');
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 60_001);
+    assert.deepEqual(await read(), expected);
+    assert.equal(readFileSync(join(bin, 'runs'), 'utf8'), 'xxx');
+  });
+
+  test(`${name}: changing the AGY account retires a pending model lookup`, async t => {
+    const fake = fakeModule();
+    const create = fake.module.createAcpBackend;
+    fake.module.ACP_PRESETS = [{ key: 'agy', label: 'AGY', command: 'agy', args: ['acp'] }];
+    fake.module.createAcpBackend = spec => {
+      const backend = create(spec), open = backend.open;
+      backend.open = async target => {
+        const session = await open(target);
+        session.capabilities.auth = { login: async () => {} };
+        return session;
+      };
+      return backend;
+    };
+    const hub = hubs(t, Hub)(fake);
+    const key = await hub.start({ backendId: 'acp:agy', target: { kind: 'create', cwd: '/work' } });
+    const originalPath = process.env.PATH;
+    t.after(() => { process.env.PATH = originalPath; });
+    process.env.PATH = '';
+    const change = hub.auth(key, 'login');
+    const stale = hub.agyModels();
+    await change;
+    await assert.rejects(stale, e => e.code === 'catalog-stale');
   });
 
   test(`${name}: new agy peers honor advertised Helium, manual settings, legacy ids and resumed sessions`, async t => {

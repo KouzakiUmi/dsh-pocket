@@ -844,34 +844,49 @@ export class AgentHub {
   }
 
   /** A fixed, read-only agy request on the same route as a new chat. */
-  async agyModels() {
-    if (this.#agyModelsCache && Date.now() - this.#agyModelsCache.at < 60_000) {
-      return this.#agyModelsCache.value;
-    }
+  async agyModels({ refresh = false } = {}) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (this.#agyModelsPending) return this.#agyModelsPending;
-    const gen = this.#detectSeq.get('acp:agy') ?? 0;
+    const cached = this.#agyModelsCache;
+    const age = cached ? Date.now() - cached.at : 0;
+    if (!refresh && cached && age >= 0 && age < 60_000) return cached.value;
+    this.#agyModelsCache = null;
+    // The account/route generation survives an unrelated detection probe. A login
+    // or gateway switch invalidates both the stored result and outstanding reads.
+    const owner = this.#catalogOwner('acp:agy');
+    const check = () => {
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      owner.check();
+    };
     const task = (async () => {
       const { module, backends } = await this.#backends();
+      check();
       const command = commandPathOnPath('agy');
       if (!command || !backends.has('acp:agy')) throw new AgentError('not-installed', 'agy is not installed');
       const env = typeof module.fileChannelTokens !== 'function' ? process.env : await this.#channelOp(async channels => {
+        check();
         await channels.syncGatewayForBackend('acp:agy', target => this.#ensureGateway(target));
         return { ...process.env, ...this.#resolveAgyEnv(module) };
       });
+      check();
       const { stdout } = await runFile(command, ['models'], {
         cwd: homedir(), env, timeout: 12000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024, windowsHide: true,
-      }).catch(() => { throw new AgentError('catalog-unavailable', 'could not read agy models'); });
+        signal: this.#statusStop.signal,
+      }).catch(() => {
+        check();
+        throw new AgentError('catalog-unavailable', 'could not read agy models');
+      });
+      check();
       const catalog = agyCatalog(stdout);
-      if (!this.#disposed && (this.#detectSeq.get('acp:agy') ?? 0) === gen) {
-        this.#agyModelsCache = { value: catalog, at: Date.now() };
-      }
+      this.#agyModelsCache = { value: catalog, at: Date.now() };
       return catalog;
     })();
     this.#agyModelsPending = task;
-    task.finally(() => {
+    // Observe the rejection on the same chain returned to the command caller.
+    try { return await task; }
+    finally {
       if (this.#agyModelsPending === task) this.#agyModelsPending = null;
-    });
-    return task;
+    }
   }
 
   /** User-level AGY CLI settings (`orchestrator.planner`, `orchestrator.executor`, `useG1Credits`). */
