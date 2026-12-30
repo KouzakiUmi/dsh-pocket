@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import kotlinx.serialization.json.*
 
 internal const val SUBAGENT_MODELS = "subagent-model-selection-settings"
+internal const val SUBAGENT_PARENT_MODEL = "allowParentModel"
 internal const val MESSAGES_SEARCH = "web-search-deepseek"
 internal const val API_SEARCH = "web-deepseek-api"
 internal const val SHARED_MODEL_KEY = "DEEPSEEK_API_KEY"
@@ -246,16 +247,41 @@ internal data class EngineRoute(val provider: String, val model: String) {
 
 internal fun EngineSection.routes(): List<EngineRoute> =
     (this["allowedModels"]?.value as? JsonArray).orEmpty().map { item ->
-        val raw = item as? JsonObject ?: invalidEngine()
-        EngineRoute(raw.engineText("provider") ?: invalidEngine(), raw.engineText("model") ?: invalidEngine())
+        item.subagentRoute() ?: invalidEngine()
     }
 
+/** A supported but omitted flag means the Host still uses its legacy exact list.
+ * Only a reported boolean opts into the locked default, even when that boolean is false. */
+internal fun EngineSection.parentModelSetting(): EngineField? = this[SUBAGENT_PARENT_MODEL]?.takeIf { field ->
+    this[SUBAGENT_DEFAULT_MODEL] != null && field.spec.kind == EngineKind.Switch && field.spec.role == null &&
+        listOfNotNull(field.current, field.inherited, field.user).all {
+            it == JsonPrimitive(true) || it == JsonPrimitive(false)
+        }
+}
+
+internal val EngineSection.includesDefaultModel get() = parentModelSetting()?.current != null
+
+internal val EngineSection.fixedAuthorization get() =
+    if (includesDefaultModel) this[SUBAGENT_DEFAULT_MODEL]?.value?.subagentRoute() else null
+
+/** Selecting or clearing a provider changes only visible, nondefault routes.
+ * Preserve unavailable manual grants and any manual selection underneath a fixed default. */
+internal fun providerModelChanges(
+    section: EngineSection, offered: List<EngineRoute>, select: Boolean,
+): List<EngineChange> {
+    val fixed = section.fixedAuthorization
+    val selectable = offered.filterNot { it == fixed }.toSet()
+    val saved = section.routes().toMutableSet()
+    if (select) saved.addAll(selectable) else saved.removeAll(selectable)
+    if (saved.isEmpty() && section.enabled("enabled") && !section.includesDefaultModel) engineFailure(EngineIssue.KeepModel)
+    return listOf(EngineChange("allowedModels", JsonArray(saved.map(EngineRoute::json))))
+}
+
 internal fun modelChanges(section: EngineSection, choice: EngineRoute, pending: Boolean): List<EngineChange> {
-    val routes = section.routes()
-    val next = if (choice in routes) routes - choice else routes + choice
-    if (next.isEmpty() && section.enabled("enabled")) engineFailure(EngineIssue.KeepModel)
+    if (choice == section.fixedAuthorization) engineFailure(EngineIssue.Locked)
+    val adding = choice !in section.routes()
     return buildList {
-        if (pending && !section.enabled("enabled") && choice !in routes) add(EngineChange("enabled", JsonPrimitive(true)))
-        add(EngineChange("allowedModels", JsonArray(next.map(EngineRoute::json))))
+        if (pending && !section.enabled("enabled") && adding) add(EngineChange("enabled", JsonPrimitive(true)))
+        addAll(providerModelChanges(section, listOf(choice), adding))
     }
 }

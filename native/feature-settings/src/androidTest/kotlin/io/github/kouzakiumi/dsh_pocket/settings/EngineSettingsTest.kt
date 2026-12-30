@@ -143,6 +143,37 @@ class EngineSettingsTest {
         assertEquals(1, first.writes.size)
     }
 
+    @Test fun parentAccessAndProviderBatchDoNotAddTheLockedDefaultToTheManualList() {
+        first.hasDefault = true
+        first.supportsParent = true
+        first.defaultRoute = EngineRoute("p", "m").json()
+        show("subagent")
+        tap("engine.models.toggle")
+        visible("engine.saved")
+        assertEquals(2, first.writes.single().getValue("ops").jsonArray.size)
+        assertEquals(false, first.parent)
+        val fixed = "engine.route.p.m"
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(fixed))
+        rule.onNodeWithTag(fixed).assertIsOn().assertIsNotEnabled()
+        tap("engine.models.parent")
+        rule.waitUntil(5_000) { first.parent == true }
+        tap("engine.models.provider.p")
+        rule.waitUntil(5_000) { first.manual.size == 2 }
+        assertEquals(listOf("other", "third"), first.manual.map { it.jsonObject.engineText("model") })
+        tap("engine.models.provider.p")
+        rule.waitUntil(5_000) { first.writes.size == 4 && first.manual.isEmpty() }
+        visible("engine.saved")
+        rule.onNodeWithTag(fixed).assertIsOn().assertIsNotEnabled()
+        tap("engine.models.default")
+        visible("engine-route-policy-0")
+        rule.onNodeWithTag("engine-route-policy-0").performClick()
+        rule.waitUntil(5_000) { first.defaultRoute == null }
+        visible("engine.saved")
+        rule.onNodeWithTag("engine.models.parent").assertIsOn().assertIsNotEnabled()
+        rule.onNodeWithTag(fixed).assertIsOff().assertIsEnabled()
+        assertTrue(first.manual.isEmpty())
+    }
+
     @Test fun subagentDefaultPickerWorksWithChoiceOffAndDoesNotFollowAHandoffToAnotherHost() {
         first.hasDefault = true
         show("subagent")
@@ -324,6 +355,9 @@ private class EngineHost : DshCarrier {
     @Volatile var limit = 2
     private var allow = false
     var hasDefault = false
+    var supportsParent = false
+    @Volatile var parent: Boolean? = null
+    @Volatile var manual = JsonArray(emptyList())
     @Volatile var defaultRoute: JsonElement? = null
     private var useApi = false
 
@@ -351,13 +385,15 @@ private class EngineHost : DshCarrier {
             val initial = """{"enabled":false,"allowedModels":[]}"""
             val route = """{"type":"object","dict":{"provider":{"type":"string"},"model":{"type":"string"}}}"""
             val extra = if (hasDefault) ""","defaultModel":$route""" else ""
+            val policy = if (supportsParent) ""","allowParentModel":{"type":"boolean"}""" else ""
             val current = buildJsonObject {
                 put("enabled", allow)
-                putJsonArray("allowedModels") { if (allow) add(EngineRoute("p", "m").json()) }
+                put("allowedModels", manual)
                 defaultRoute?.let { put("defaultModel", it) }
+                parent?.let { put("allowParentModel", it) }
             }
             add(row(SUBAGENT_MODELS, """{"enabled":{"type":"boolean"},
-                "allowedModels":{"type":"array","inner":$route}$extra}""", current.toString(), initial))
+                "allowedModels":{"type":"array","inner":$route}$extra$policy}""", current.toString(), initial))
         }
     }
 
@@ -372,7 +408,9 @@ private class EngineHost : DshCarrier {
             "credentials/describe" -> Json.parseToJsonElement(
                 """{"DEEPSEEK_API_KEY":{"configured":true,"writable":true,"source":"file"}}""",
             )
-            "models/catalog" -> Json.parseToJsonElement("""{"groups":[{"id":"p","models":[{"id":"m"}]}]}""")
+            "models/catalog" -> Json.parseToJsonElement(if (supportsParent)
+                """{"groups":[{"id":"p","models":[{"id":"m"},{"id":"other"},{"id":"third"}]}]}"""
+                else """{"groups":[{"id":"p","models":[{"id":"m"}]}]}""")
             "settings/mutate" -> {
                 writes.add(args)
                 if (reject) return DshRpcResult.Error(DshRemoteException("settings/rejected", "untrusted detail"))
@@ -380,10 +418,16 @@ private class EngineHost : DshCarrier {
                     "agent-loop" -> limit = args.getValue("ops").jsonArray.single().jsonObject["value"]?.jsonPrimitive?.int ?: 2
                     "web" -> useApi = true
                     SUBAGENT_MODELS -> {
-                        val op = args.getValue("ops").jsonArray.singleOrNull()?.jsonObject
-                        if (op != null && op["path"] == JsonArray(listOf(JsonPrimitive("defaultModel")))) {
-                            defaultRoute = op["value"]
-                        } else allow = true
+                        for (raw in args.getValue("ops").jsonArray) {
+                            val op = raw.jsonObject
+                            when (op.getValue("path").jsonArray.single().jsonPrimitive.content) {
+                                "enabled" -> allow = op.getValue("value").jsonPrimitive.boolean
+                                "allowedModels" -> manual = op.getValue("value").jsonArray
+                                "allowParentModel" -> parent = op.getValue("value").jsonPrimitive.boolean
+                                "defaultModel" -> defaultRoute = op["value"]
+                                else -> error("Unexpected authorization change")
+                            }
+                        }
                     }
                     else -> error("Unexpected mutation")
                 }

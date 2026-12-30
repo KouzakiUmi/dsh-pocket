@@ -480,6 +480,13 @@ private fun LazyListScope.modelSettings(
     val enabled = routes != null && listOf("enabled", "allowedModels").all { key ->
         section[key]?.let { state.canEdit(data, section, it) } == true
     }
+    val parent = section.parentModelSetting()
+    val automatic = section.includesDefaultModel
+    val fixed = section.fixedAuthorization
+    val canSetParent = parent != null && state.canEdit(data, section, parent)
+    // A fresh installation can start with just the default. Existing exact lists are
+    // upgraded only via the separate explicit action, never by editing a manual route.
+    val startWithDefault = !on && !automatic && canSetParent && routes?.isEmpty() == true
     item("model-choice") {
         DshSettingsSection(
             title = s.engineSubagentModelSelection,
@@ -495,13 +502,32 @@ private fun LazyListScope.modelSettings(
             }
             DshSettingsSwitchRow(
                 s.engineSubagentAllowModelChoice, on, modifier = Modifier.testTag("engine.models.toggle"),
+                subtitle = if (startWithDefault) s.subagentIncludeDefault else null,
                 enabled = enabled,
                 onCheckedChange = { next ->
-                    if (next && routes.isNullOrEmpty()) state.pendingModels = true
+                    if (next && startWithDefault) state.change(data, section, listOf(
+                        EngineChange("enabled", JsonPrimitive(true)), EngineChange(SUBAGENT_PARENT_MODEL, JsonPrimitive(false)),
+                    ))
+                    else if (next && routes.isNullOrEmpty() && !automatic) state.pendingModels = true
                     else if (!next && state.pendingModels) state.pendingModels = false
                     else state.change(data, section, listOf(EngineChange("enabled", JsonPrimitive(next))))
                 },
             )
+            if (on && parent != null && !state.pendingModels) {
+                if (!automatic) {
+                    DshSettingsRow(s.subagentIncludeDefault, Modifier.testTag("engine.models.include-default"),
+                        enabled = canSetParent && enabled,
+                        onClick = { state.change(data, section, listOf(EngineChange(SUBAGENT_PARENT_MODEL, JsonPrimitive(false)))) })
+                } else {
+                    DshSettingsSwitchRow(s.subagentParentAccess, fixed == null || section.enabled(SUBAGENT_PARENT_MODEL),
+                        modifier = Modifier.testTag("engine.models.parent"),
+                        subtitle = if (fixed == null) s.engineDefaultModelTitle else null,
+                        enabled = fixed != null && canSetParent && enabled,
+                        onCheckedChange = { next ->
+                            state.change(data, section, listOf(EngineChange(SUBAGENT_PARENT_MODEL, JsonPrimitive(next))))
+                        })
+                }
+            }
         }
     }
     if (!needsCatalog) return
@@ -521,23 +547,34 @@ private fun LazyListScope.modelSettings(
         if (group.models.isEmpty()) continue
         item("provider:$index") {
             DshSettingsSection(title = group.name) {
+                val choices = group.models.map { EngineRoute(it.provider, it.id) }.distinct().filter { it != fixed }
+                if (automatic && choices.size > 1) {
+                    val count = choices.count { it in routes }
+                    val select = count < choices.size
+                    DshSettingsRow(if (select) s.engineProviderSelectAll else s.shellDeselectAll,
+                        Modifier.testTag("engine.models.provider.${group.id}"), value = "$count / ${choices.size}",
+                        showChevron = false, enabled = enabled && !state.loadingModels,
+                        onClick = { state.change(data, section, providerModelChanges(section, choices, select)) })
+                }
                 for (model in group.models) {
                     val route = EngineRoute(model.provider, model.id)
                     DshSettingsSwitchRow(
-                        model.name, route in routes, modifier = Modifier.testTag("engine.route.${model.provider}.${model.id}"),
-                        enabled = enabled && !state.loadingModels,
+                        model.name, route == fixed || route in routes, modifier = Modifier.testTag("engine.route.${model.provider}.${model.id}"),
+                        subtitle = if (route == fixed) s.engineDefaultModelTitle else null,
+                        enabled = route != fixed && enabled && !state.loadingModels,
                         onCheckedChange = { state.pick(data, section, route) },
                     )
                 }
             }
         }
     }
-    val missing = routes.filterNot { it in offered }
+    val missing = (routes + listOfNotNull(fixed)).distinct().filterNot { it in offered }
     if (missing.isNotEmpty() && !state.loadingModels) item("unavailable") {
         DshSettingsSection(title = s.engineSubagentSavedUnavailable) {
             for (route in missing) DshSettingsSwitchRow(
                 route.model, true, { state.pick(data, section, route) },
-                subtitle = route.provider, enabled = enabled,
+                subtitle = listOfNotNull(route.provider, s.engineDefaultModelTitle.takeIf { route == fixed }).joinToString(" · "),
+                enabled = enabled && route != fixed,
             )
         }
     }

@@ -234,7 +234,7 @@ internal class EngineSettingsApi(
                 }
             } catch (error: DshRemoteException) {
                 when {
-                    error.code == "settings/conflict" && scoped == null && !defaultRoute && !secret && !mediaOnly &&
+                    error.code == "settings/conflict" && scoped == null && ns != SUBAGENT_MODELS && !secret && !mediaOnly &&
                         attempt == 0 -> return@repeat
                     error.code == "settings/conflict" -> engineFailure(EngineIssue.Conflict)
                     error.message.contains("overridden by a home patch", true) -> engineFailure(EngineIssue.Locked)
@@ -266,14 +266,18 @@ internal class EngineSettingsApi(
 
     private suspend fun checkModels(before: EngineSection, edits: List<EngineChange>) {
         val changes = edits.associateBy { it.path.singleOrNull() ?: invalidEngine() }
+        val parent = changes[SUBAGENT_PARENT_MODEL]
+        if (parent != null && (before.parentModelSetting() == null ||
+                parent.value != JsonPrimitive(false) && parent.value != JsonPrimitive(true))) invalidEngine()
         val next = changes["allowedModels"]?.let { it.value as? JsonArray ?: invalidEngine() }
         val enabled = changes["enabled"]?.value?.let { it == JsonPrimitive(true) } ?: before.enabled("enabled")
         val previous = before.routes()
-        val routes = next?.map { item ->
-            val row = item as? JsonObject ?: invalidEngine()
-            EngineRoute(row.engineText("provider") ?: invalidEngine(), row.engineText("model") ?: invalidEngine())
-        } ?: previous
-        if (enabled && routes.isEmpty()) engineFailure(EngineIssue.KeepModel)
+        val routes = next?.map { it.subagentRoute() ?: invalidEngine() } ?: previous
+        if (enabled && routes.isEmpty() && parent == null && !before.includesDefaultModel)
+            engineFailure(EngineIssue.KeepModel)
+        before.fixedAuthorization?.let { fixed ->
+            if ((fixed in previous) != (fixed in routes)) engineFailure(EngineIssue.Locked)
+        }
         if (routes.distinct().size != routes.size) invalidEngine()
         val additions = routes - previous.toSet()
         if (additions.isNotEmpty()) {
@@ -288,6 +292,13 @@ internal class EngineSettingsApi(
     ) {
         val section = fresh.sections[previous.ns] ?: engineFailure(EngineIssue.Unconfirmed)
         if (section.revision < previous.revision || section.locked) engineFailure(EngineIssue.Unconfirmed)
+        if (previous.ns == SUBAGENT_MODELS) {
+            // A successful toggle must not silently change the other grants or the default.
+            for (name in listOf("enabled", "allowedModels", SUBAGENT_DEFAULT_MODEL, SUBAGENT_PARENT_MODEL)) {
+                if (operations.none { it.path == listOf(name) } &&
+                    !sameEngineValue(section[name]?.current, previous[name]?.current)) engineFailure(EngineIssue.Unconfirmed)
+            }
+        }
         for (change in operations) {
             val field = section.find(change.path) ?: engineFailure(EngineIssue.Unconfirmed)
             val applied = when {
@@ -296,7 +307,7 @@ internal class EngineSettingsApi(
                 auxiliary -> !field.secret && writable(fresh, section, field) &&
                     field.spec == previous.find(change.path)?.spec && sameEngineValue(field.user, change.value) &&
                     sameEngineValue(field.current, change.value ?: field.inherited)
-                previous.ns == SUBAGENT_MODELS && field.name == SUBAGENT_DEFAULT_MODEL ->
+                previous.ns == SUBAGENT_MODELS && field.name in setOf(SUBAGENT_DEFAULT_MODEL, SUBAGENT_PARENT_MODEL) ->
                     !field.unbound && sameEngineValue(field.user, change.value) &&
                         sameEngineValue(field.current, change.value ?: field.inherited)
                 change.value != null -> sameEngineValue(field.value, change.value)

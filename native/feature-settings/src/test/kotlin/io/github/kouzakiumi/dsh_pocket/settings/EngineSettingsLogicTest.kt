@@ -378,7 +378,10 @@ class EngineSettingsLogicTest {
         fails(EngineIssue.KeepModel) { modelChanges(after, choice, pending = false) }
     }
 
-    private fun subagentDefaults(modelMeta: String = "{}", secrets: String = "[]", base: EngineRoute? = null) {
+    private fun subagentDefaults(
+        modelMeta: String = "{}", secrets: String = "[]", base: EngineRoute? = null, parent: Boolean = false,
+    ) {
+        val permission = if (parent) ""","allowParentModel":7""" else ""
         val initial = buildJsonObject {
             put("enabled", false)
             put("allowedModels", JsonArray(emptyList()))
@@ -387,12 +390,59 @@ class EngineSettingsLogicTest {
         peer.sections[SUBAGENT_MODELS] = Json.parseToJsonElement("""{
             "ns":"$SUBAGENT_MODELS","revision":2,"value":$initial,"base":$initial,"user":{},"secrets":$secrets,
             "schema":{"uid":1,"refs":{
-                "1":{"type":"object","dict":{"enabled":2,"allowedModels":3,"defaultModel":4}},
+                "1":{"type":"object","dict":{"enabled":2,"allowedModels":3,"defaultModel":4$permission}},
                 "2":{"type":"boolean"},"3":{"type":"array","inner":4},
                 "4":{"type":"object","dict":{"provider":5,"model":6}},
-                "5":{"type":"string","meta":{"min":1,"required":true}},"6":{"type":"string","meta":$modelMeta}
+                "5":{"type":"string","meta":{"min":1,"required":true}},"6":{"type":"string","meta":$modelMeta},
+                "7":{"type":"boolean"}
             }}
         }""").jsonObject
+    }
+
+    @Test fun onlyExplicitParentPolicyAllowsAnEmptyListAndProtectsTheFixedDefault(): Unit = runBlocking {
+        val ns = SUBAGENT_MODELS
+        val route = EngineRoute("p", "m")
+        val enable = EngineChange("enabled", JsonPrimitive(true))
+        fun parent(on: Boolean) = EngineChange(SUBAGENT_PARENT_MODEL, JsonPrimitive(on))
+        subagentDefaults()
+        fails(EngineIssue.Invalid) { api.save(api.load(), ns, listOf(enable, parent(false))) }
+        subagentDefaults(parent = true)
+        val first = api.load()
+        assertFalse(first.sections.getValue(ns).includesDefaultModel)
+        fails(EngineIssue.KeepModel) { api.save(first, ns, listOf(enable)) }
+        assertTrue(peer.mutations.isEmpty())
+        val started = api.save(first, ns, listOf(enable, parent(false)))
+        val inherited = started.sections.getValue(ns)
+        assertTrue(inherited.includesDefaultModel)
+        assertTrue(inherited.routes().isEmpty())
+        assertNull(inherited.fixedAuthorization)
+        val picked = api.save(started, ns, modelChanges(inherited, route, false))
+        val fixed = api.save(picked, ns, listOf(EngineChange(SUBAGENT_DEFAULT_MODEL, route.json())))
+        val authorized = fixed.sections.getValue(ns)
+        assertEquals(route, authorized.fixedAuthorization)
+        fails(EngineIssue.Locked) { modelChanges(authorized, route, false) }
+        assertEquals(JsonArray(listOf(route.json())), providerModelChanges(authorized, listOf(route), false).single().value)
+        val allowed = api.save(fixed, ns, listOf(parent(true)))
+        assertTrue(allowed.sections.getValue(ns).enabled(SUBAGENT_PARENT_MODEL))
+        val cleared = api.save(allowed, ns, listOf(EngineChange(SUBAGENT_DEFAULT_MODEL, null)))
+        assertEquals(listOf(route), cleared.sections.getValue(ns).routes())
+        val last = api.save(cleared, ns, modelChanges(cleared.sections.getValue(ns), route, false))
+        assertTrue(last.sections.getValue(ns).routes().isEmpty())
+        assertTrue(last.sections.getValue(ns).includesDefaultModel)
+    }
+
+    @Test fun changingParentAccessVerifiesTheRestOfTheGrantAndNeverRetriesConflicts(): Unit = runBlocking {
+        val ns = SUBAGENT_MODELS
+        subagentDefaults(parent = true, base = EngineRoute("p", "m"))
+        peer.change(ns, "enabled", JsonPrimitive(true))
+        peer.change(ns, SUBAGENT_PARENT_MODEL, JsonPrimitive(false))
+        val change = listOf(EngineChange(SUBAGENT_PARENT_MODEL, JsonPrimitive(true)))
+        peer.conflict = "unrelated"
+        fails(EngineIssue.Conflict) { api.save(api.load(), ns, change) }
+        assertEquals(1, peer.mutations.size)
+        peer.afterMutation = { peer.change(ns, "enabled", JsonPrimitive(false)) }
+        fails(EngineIssue.Unconfirmed) { api.save(api.load(), ns, change) }
+        assertEquals(2, peer.mutations.size)
     }
 
     @Test fun subagentDefaultChangesOneWholeRouteAndClearsWithoutCatalogOrConsent(): Unit = runBlocking {

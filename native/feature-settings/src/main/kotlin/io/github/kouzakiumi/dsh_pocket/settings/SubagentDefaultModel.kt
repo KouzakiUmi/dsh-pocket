@@ -11,6 +11,24 @@ import kotlinx.serialization.json.JsonObject
 
 internal const val SUBAGENT_DEFAULT_MODEL = "defaultModel"
 
+internal val L10n.subagentParentAccess: String get() = when (locale) {
+    L10nLocale.Zh -> "允许使用父代理的模型"
+    L10nLocale.En -> "Allow the parent agent’s model"
+    L10nLocale.Ja -> "親エージェントのモデルを許可"
+    L10nLocale.Ko -> "상위 에이전트의 모델 허용"
+    L10nLocale.Ru -> "Разрешить модель родительского агента"
+    L10nLocale.Es -> "Permitir el modelo del agente principal"
+}
+
+internal val L10n.subagentIncludeDefault: String get() = when (locale) {
+    L10nLocale.Zh -> "始终允许使用默认模型"
+    L10nLocale.En -> "Always allow the default model"
+    L10nLocale.Ja -> "既定のモデルを常に許可"
+    L10nLocale.Ko -> "기본 모델 항상 허용"
+    L10nLocale.Ru -> "Всегда разрешать модель по умолчанию"
+    L10nLocale.Es -> "Permitir siempre el modelo predeterminado"
+}
+
 internal fun JsonElement.subagentRoute(): EngineRoute? {
     val row = this as? JsonObject ?: return null
     if (row.size != 2) return null
@@ -26,7 +44,7 @@ internal fun SubagentDefaultModel(
     val choices = catalog?.models.orEmpty()
     fun label(route: EngineRoute): String {
         val model = choices.firstOrNull { it.provider == route.provider && it.id == route.model }
-        if (model == null && catalog != null) return s.engineSubagentSavedUnavailable
+        if (model == null && catalog != null) return "${route.provider} · ${route.model} · ${s.engineSubagentSavedUnavailable}"
         return "${route.provider} · ${model?.name ?: route.model}"
     }
     val policy = field.inherited?.subagentRoute()?.let { "${s.commonDefault} · ${label(it)}" } ?: s.auxiliaryPrimary

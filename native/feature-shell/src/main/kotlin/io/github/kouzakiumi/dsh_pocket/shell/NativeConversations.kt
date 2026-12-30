@@ -914,16 +914,20 @@ private fun HostDestinations(
             })
         }
         composable<EngineSettingsPage> { entry ->
+            val grant = model.agentDirectory
+            fun current() = nav.currentBackStackEntry === entry && model.owns(carrier) && model.agentDirectory === grant
             fun show(route: Any) {
-                if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(route)
+                if (current()) nav.navigate(route)
             }
-            EngineSettings(
-                carrier, strings, back,
-                onProviders = { show(ProviderSettingsPage) }, onMcp = { show(McpSettingsPage) },
-                onPlugins = { show(PluginSettingsPage()) },
-                initialNamespace = entry.toRoute<EngineSettingsPage>().section,
-                current = { model.owns(carrier) }, local = model.managedLocal,
-            )
+            key(grant) {
+                EngineSettings(
+                    carrier, strings, back,
+                    onProviders = { show(ProviderSettingsPage) }, onMcp = { show(McpSettingsPage) },
+                    onPlugins = { show(PluginSettingsPage()) },
+                    initialNamespace = entry.toRoute<EngineSettingsPage>().section,
+                    current = ::current, local = model.managedLocal,
+                )
+            }
         }
         composable<McpSettingsPage> { entry ->
             McpSettings(carrier, strings, back, current = {
