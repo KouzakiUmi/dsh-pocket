@@ -104,8 +104,9 @@ class ConversationExtensions internal constructor(
             if (notes.size == 2) break
             DisposableEffect(feed, lifecycle) {
                 if (++feed.readers == 1) feed.job = jobs.launch {
+                    val updates = PluginFeed(feed.pkg, feed.id, runtime.scope.target())
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                        runtime.stream.watch(feed.pkg, feed.id, runtime.scope.target(), runtime.host::live,
+                        runtime.stream.watch(updates, runtime.host::live,
                             onData = { feed.data = it }, onStale = { ended -> if (ended) feed.data = null })
                     }
                 }
@@ -129,8 +130,9 @@ class ConversationExtensions internal constructor(
         val lines = remember(this) { mutableStateMapOf<String, PluginStripLine>() }
         for (strip in strips) {
             if (strip.live) LaunchedEffect(this, lifecycle, strip.key) {
+                val updates = PluginFeed(strip.pkg, strip.id, runtime.scope.target())
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    runtime.stream.watch(strip.pkg, strip.id, runtime.scope.target(), runtime.host::live,
+                    runtime.stream.watch(updates, runtime.host::live,
                         onData = { data -> lines[strip.key] = pluginStripLine(strip, data) },
                         onStale = { ended -> if (ended) lines.remove(strip.key) },
                         onChanged = refresh)

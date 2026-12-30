@@ -657,10 +657,12 @@ internal fun NativeConversationPanel(
                             return@LaunchedEffect
                         }
                         drafts.receive(doc.data)
+                        val updates = PluginFeed(panel.pkg, panel.id, target, doc.data, doc.rev)
                         if (feed == PanelFeed.Live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             if (!current()) return@repeatOnLifecycle
-                            runtime.stream.watch(panel.pkg, panel.id, target, ::current, doc.data, doc.rev,
+                            runtime.stream.watch(updates, ::current,
                                 onData = { offline = false; drafts.receive(it) },
+                                onSynced = { offline = false },
                                 onStale = { refresh() }, onChanged = ::refresh,
                                 onLost = { if (current()) offline = true },
                                 onEnd = { reason -> state.fail(read, reason) })

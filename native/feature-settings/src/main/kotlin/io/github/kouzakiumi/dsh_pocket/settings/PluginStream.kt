@@ -57,6 +57,7 @@ internal class PluginStream(
         val onChanged: () -> Unit,
         val lost: () -> Unit = {},
         val onEnd: ((String) -> Unit)? = null,
+        val onSynced: () -> Unit = {},
     )
     private var sequence = 0L
     private var loop: Job? = null
@@ -192,14 +193,13 @@ internal class PluginStream(
     }
 
     suspend fun watch(
-        pkg: String, id: String, scope: JsonObject, current: () -> Boolean,
-        initial: JsonElement = JsonNull, revision: String? = null,
+        feed: PluginFeed, current: () -> Boolean,
         onData: (JsonElement) -> Unit, onStale: (ended: Boolean) -> Unit, onChanged: () -> Unit = {},
-        onLost: () -> Unit = {}, onEnd: ((String) -> Unit)? = null,
+        onLost: () -> Unit = {}, onEnd: ((String) -> Unit)? = null, onSynced: () -> Unit = {},
     ) {
         check(current())
-        val sub = PluginSubscription("s" + ++sequence, pkg, id, scope, initial, revision)
-        val key = add(Watch(current, sub, onData, onStale, onChanged, onLost, onEnd))
+        val sub = PluginSubscription("s" + ++sequence, feed)
+        val key = add(Watch(current, sub, onData, onStale, onChanged, onLost, onEnd, onSynced))
         try { awaitCancellation() } finally { remove(key) }
     }
 
@@ -343,6 +343,7 @@ internal class PluginStream(
                 when (target.receive(frame)) {
                     PluginSubscription.Update.Resubscribe -> socket?.send(target.subscribe().toString())
                     PluginSubscription.Update.Data -> watch.onData(target.data)
+                    PluginSubscription.Update.Sync -> watch.onSynced()
                     PluginSubscription.Update.Stale -> watch.onStale(false)
                     PluginSubscription.Update.End -> {
                         remove(target.sid)

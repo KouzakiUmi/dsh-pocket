@@ -201,38 +201,55 @@ internal fun mergePluginData(previous: JsonElement?, patch: JsonElement, depth: 
     return JsonObject(result)
 }
 
-/** One stream subscription. A patch based on another revision requests a complete snapshot. */
-internal class PluginSubscription(
-    val sid: String, private val pkg: String, private val id: String, private val scope: JsonObject,
+/** Keep the server's data and its opaque revision together for one mounted target.
+ * A foreground return uses a fresh subscription id, never the edited form as a patch base. */
+internal class PluginFeed(
+    val pkg: String, val id: String, val scope: JsonObject,
     var data: JsonElement = JsonNull, var rev: String? = null,
-) {
+)
+
+/** One stream subscription. A patch based on another revision requests a complete snapshot. */
+internal class PluginSubscription(val sid: String, private val feed: PluginFeed) {
+    constructor(
+        sid: String, pkg: String, id: String, scope: JsonObject, data: JsonElement = JsonNull, rev: String? = null,
+    ) : this(sid, PluginFeed(pkg, id, scope, data, rev))
+
+    val data get() = feed.data
+    private val rev get() = feed.rev?.takeIf { it.isNotBlank() && it.length <= 64 }
+
     fun subscribe() = buildJsonObject {
-        scope.checkPluginScope()
+        feed.scope.checkPluginScope()
         put("t", "sub")
         put("sub", sid)
-        put("pkg", pkg)
-        put("id", id)
-        if (scope.isNotEmpty()) put("scope", scope)
+        put("pkg", feed.pkg)
+        put("id", feed.id)
+        if (feed.scope.isNotEmpty()) put("scope", feed.scope)
         rev?.let { put("rev", it) }
     }
 
-    enum class Update { Ignore, Data, Resubscribe, Stale, End }
+    enum class Update { Ignore, Data, Sync, Resubscribe, Stale, End }
 
     fun receive(frame: JsonObject): Update {
         if (frame.field("sub") != sid) return Update.Ignore
         val next = when (frame.field("t")) {
+            "sync" -> return if (rev != null && rev == frame.field("rev")) Update.Sync else Update.Ignore
             "data" -> frame["data"] ?: JsonNull
             "patch" -> {
                 if (rev == null || rev != frame.field("base") || "merge" !in frame) return Update.Resubscribe
                 mergePluginData(data, frame.getValue("merge"))
             }
             "stale" -> return Update.Stale
-            "end" -> return Update.End
+            "end" -> {
+                // A terminated subscription has no display value to acknowledge on resume.
+                feed.data = JsonNull
+                feed.rev = null
+                return Update.End
+            }
             else -> return Update.Ignore
         }
         check(next.toString().toByteArray().size <= 4 * 1024 * 1024)
-        data = next
-        rev = frame.field("rev")
+        feed.data = next
+        feed.rev = frame.field("rev")
         return Update.Data
     }
 }
