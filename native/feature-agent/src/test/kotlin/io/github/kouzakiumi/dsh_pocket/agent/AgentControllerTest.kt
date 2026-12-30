@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
@@ -894,6 +895,53 @@ class AgentControllerTest {
         assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
         assertTrue(chat.timeline.items.isEmpty())
         assertEquals(1, ops("detach"))
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun agyOnlyAcceptsAnOldDriveUriResolvedByTheSameCatalogToTheSameSession() {
+        val cached = "/d%3A/Team%20A/%E5%89%8D%E7%AB%AF+a"
+        val directory = """D:\Team A\前端+a"""
+        fun select(raw: String, expectedScope: String?, actualScope: String?, actual: String, backend: String = "acp:agy") {
+            fun field(scope: String?) = scope?.let { ",\"catalogScope\":\"$it\"" }.orEmpty()
+            replies["list"] = { """{"backends":[{"id":"$backend","installed":true${field(expectedScope)}}]}""" }
+            controller.refresh()
+            val cwd = kotlinx.serialization.json.JsonPrimitive(actual)
+            replies["open"] = {
+                attachment(backend).dropLast(1) + ""","cwd":$cwd${field(actualScope)}}"""
+            }
+            controller.selectSession(AgentSessionSummary("s1", "Saved", raw), backend, emptyList())
+        }
+        select(cached, "a", "a", directory)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(directory, chat.cwd)
+        assertEquals(cached, sent.single { it.first == "open" }.second["target"]?.jsonObject?.text("cwd"))
+        select(cached, "a", "a", """D:\Team A\other""")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, "a", "b", directory)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, null, null, directory)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select(cached, "a", "a", directory, backend = "claude")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select("/D%3A/Team%20A%2Fother", "a", "a", """D:\Team A\other""")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        select("/tmp/Team%20A", "a", "a", "/tmp/Team A")
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun missingAgyFolderExplainsTheRecoveryAndOnlyRetriesTheSelectedAddress() {
+        val cached = AgentSessionSummary("s1", "Saved", "/work")
+        replies["open"] = { throw DshRemoteException("agent-backends/cwd-unavailable", "host details") }
+        controller.resume(cached, "acp:agy")
+        val failed = controller.state.value.notice as AgentNotice.Failed
+        assertTrue(agentFailureText(failed.message, L10n.forTag("zh")).contains("工作目录"))
+        replies["open"] = { inWork().replace("claude", "acp:agy") }
+        controller.retryCurrentSession()
+        assertEquals(AgentConnection.Connected, chat.connection)
+        val opens = sent.filter { it.first == "open" }
+        assertEquals(2, opens.size)
+        assertEquals(opens.first().second, opens.last().second)
         assertEquals(0, ops("submit"))
     }
 

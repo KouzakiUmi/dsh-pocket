@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const pending = () => Promise.withResolvers();
 const row = id => ({ id, title: { text: id }, cwd: '/fixture' });
@@ -45,13 +45,13 @@ class Socket extends EventEmitter {
 }
 
 for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/dsh-go-bridge/']]) {
-  const [{ AgentHub }, { serve }, { createAgentCommands, runAgentCommand }, vendor] = await Promise.all([
+  const [{ AgentHub, agyWorkspace }, { serve }, { createAgentCommands, runAgentCommand }, vendor] = await Promise.all([
     import(new URL(`${path}lib/agents/hub.js`, import.meta.url)),
     import(new URL(`${path}lib/agents/routes.js`, import.meta.url)),
     import(new URL(`${path}lib/agents/commands.js`, import.meta.url)),
     import(new URL(`${path}lib/vendor/agent-backends/agent-backends.mjs`, import.meta.url)),
   ]);
-  function fixture(t, { presets = [], createAcpBackend } = {}) {
+  function fixture(t, { presets = [], createAcpBackend, maxLive } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'catalog-cache-'));
     const savedPiDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = join(root, 'pi');
@@ -67,7 +67,7 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       return value;
     };
     const store = { read: key => tokens.get(key), write: (key, value) => tokens.set(key, value), erase: key => tokens.delete(key) };
-    const hub = new AgentHub({ dataRoot: root, load: async () => ({ ...vendor,
+    const hub = new AgentHub({ dataRoot: root, maxLive, load: async () => ({ ...vendor,
       claudeBackend: backend('claude'), codexBackend: backend('codex'), ACP_PRESETS: presets,
       createAcpBackend: createAcpBackend ?? (spec => backend(`acp:${spec.key}`)),
       fileChannelTokens: () => store,
@@ -82,7 +82,7 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       else process.env.PI_CODING_AGENT_DIR = savedPiDir;
       rmSync(root, { recursive: true, force: true });
     });
-    return { hub, connect, hold, calls, backends, store, setLabel: value => { label = value; },
+    return { root, hub, connect, hold, calls, backends, store, setLabel: value => { label = value; },
       pauseCatalog(id) {
         const backend = backends.get(id), catalog = backend.catalog;
         backend.catalog = undefined;
@@ -91,6 +91,50 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     };
   }
   const request = (socket, fields = {}) => socket.request({ op: 'sessions', backend: 'codex', ...fields });
+
+  test(`${name}: agy decodes a drive URI once and keeps literal path components intact`, async t => {
+    assert.equal(await agyWorkspace('/d%3A/Team%20A/%E5%89%8D%E7%AB%AF+a', 'win32'), 'D:\\Team A\\前端+a');
+    assert.equal(await agyWorkspace('/D:/one%2520two', 'win32'), 'D:\\one%20two');
+    assert.equal(await agyWorkspace('/D%3a/a%2Fb/%2E%2E/a%5Cb', 'win32'), 'D:\\a%2Fb\\%2E%2E\\a%5Cb');
+    assert.equal(await agyWorkspace('D:\\one%20two', 'win32'), 'D:\\one%20two');
+    assert.equal(await agyWorkspace('/other/one%20two', 'win32'), '/other/one%20two');
+    if (process.platform === 'win32') return;
+    const { root } = fixture(t);
+    const raw = join(root, 'source%20tree'), decoded = join(root, 'source tree');
+    mkdirSync(decoded);
+    assert.equal(await agyWorkspace(raw), decoded);
+    mkdirSync(raw);
+    assert.equal(await agyWorkspace(raw), raw, 'an existing literal POSIX directory wins');
+  });
+
+  test(`${name}: an agy resume resolves its catalog URI without evicting a chat for a missing directory`, async t => {
+    const backendId = 'acp:agy';
+    const f = fixture(t, { maxLive: 1, presets: [{ key: 'agy', label: 'AGY', command: process.execPath, args: [] }] });
+    const catalogScope = (await f.hub.list({ only: [] })).find(item => item.id === backendId).catalogScope;
+    const directory = join(f.root, 'Team + 中文');
+    const raw = pathToFileURL(directory).pathname.replace(/^\/([A-Z]):\//i, '/$1%3A/');
+    mkdirSync(directory);
+    const backend = f.backends.get(backendId);
+    backend.catalog.list = async () => [{ ...row('one'), cwd: raw }];
+    const entries = await f.hub.sessions(backendId, { catalogScope });
+    assert.equal(entries[0].cwd, directory);
+    let opened = 0, disposed = 0;
+    backend.open = async target => {
+      opened++;
+      assert.equal(target.cwd, directory);
+      return { ref: { backendId, sessionId: target.sessionId }, cwd: target.cwd, status: 'idle',
+        capabilities: {}, history: async () => [], subscribe: () => () => {}, dispose: async () => { disposed++; } };
+    };
+    const resume = (sessionId, cwd, scope = catalogScope) => f.hub.start({ backendId, catalogScope: scope,
+      target: { kind: 'resume', sessionId, cwd } });
+    const first = await resume('one', raw);
+    assert.equal(await resume('one', raw), first, 'tapping an old cached row joins the existing instance');
+    await assert.rejects(resume('one', raw, 'old-account'), { code: 'catalog-stale' });
+    await assert.rejects(resume('gone', raw + '/missing'), { code: 'cwd-unavailable' });
+    assert.equal(opened, 1);
+    assert.equal(disposed, 0);
+    assert.deepEqual(f.hub.liveSessions().map(item => item.key), [first]);
+  });
 
   test(`${name}: only the current account and route may list, open or mutate the selected catalog`, async t => {
     const f = fixture(t), socket = f.connect();

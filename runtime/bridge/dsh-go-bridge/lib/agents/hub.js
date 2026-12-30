@@ -32,7 +32,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, isAbsolute, join, win32 } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { agyInstallCandidate, planManagedRemoval, removeManagedPaths, verifyAgyInstall } from './agent-uninstall.js';
@@ -185,6 +185,29 @@ function catalogSourceOf(catalog) {
   if (typeof catalog?.snapshotKey !== 'function') return undefined;
   try { return catalog.snapshotKey() ?? null; }
   catch { return null; }
+}
+
+// agy can report URI paths in session/list. Older clients may also send that spelling
+// directly on resume. Keep literal directories and never decode across a path boundary.
+export async function agyWorkspace(cwd, platform = process.platform) {
+  if (typeof cwd !== 'string' || !cwd.startsWith('/')) return cwd;
+  const windows = platform === 'win32';
+  const drive = /^\/([a-z])(?:%3a|:)\//i.exec(cwd);
+  if (windows) {
+    if (!drive) return cwd;
+  } else {
+    if (drive || !cwd.includes('%')) return cwd;
+    // Only a genuinely absent path can be a URI alias. A permission error proves nothing.
+    if (await stat(cwd).then(() => true, error => error.code !== 'ENOENT')) return cwd;
+  }
+  const parts = (windows ? cwd.slice(drive[0].length) : cwd).split('/');
+  const decoded = parts.map(part => {
+    let value;
+    try { value = decodeURIComponent(part); } catch { return part; }
+    return value === '.' || value === '..' || /[/\\\0]/.test(value) || (windows && value.includes(':')) ? part : value;
+  });
+  if (windows && parts.some(part => part === '.' || part === '..' || part.includes('\\'))) return cwd;
+  return windows ? win32.normalize(drive[1].toUpperCase() + ':/' + decoded.join('/')) : decoded.join('/');
 }
 
 // agy models prints one tab-separated row per effort. session/new exposes
@@ -1433,6 +1456,12 @@ export class AgentHub {
         ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }),
         model: row.model,
       }));
+      if (backendId === 'acp:agy') {
+        const paths = new Map();
+        for (const row of rows) if (!paths.has(row.cwd)) paths.set(row.cwd, agyWorkspace(row.cwd));
+        await Promise.all(rows.map(async row => { row.cwd = await paths.get(row.cwd); }));
+        owner.check();
+      }
       if (!this.#disposed && sequence > entry.committed) {
         entry.rows = rows;
         entry.committed = sequence;
@@ -1578,7 +1607,13 @@ export class AgentHub {
   async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired, catalogScope, instanceId }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
-    const expected = catalogScope === undefined ? null : this.#catalogOwner(backendId, catalogScope);
+    const agyResume = backendId === 'acp:agy' && requestedKey && target.cwd;
+    const expected = catalogScope === undefined && !agyResume ? null : this.#catalogOwner(backendId, catalogScope);
+    if (agyResume) {
+      target = { ...target, cwd: await agyWorkspace(target.cwd) };
+      expected.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    }
     const wrongDirectory = session => target.cwd && session.cwd !== target.cwd;
     if (instanceId !== undefined && (!requestedKey || this.#live.get(requestedKey)?.instanceId !== instanceId)) {
       throw new AgentError('session-changed', 'cannot verify the selected session instance');
@@ -1610,6 +1645,15 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    // A missing cwd otherwise looks like a missing executable after we evicted another chat.
+    // Reattaching above needs no new process and can still work after a folder was moved.
+    if (agyResume) {
+      const available = await stat(target.cwd).then(entry => entry.isDirectory(), () => false);
+      retired?.owner.check();
+      expected.check();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (!available) throw new AgentError('cwd-unavailable', 'The working directory is missing or inaccessible');
+    }
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       retired?.owner.check();

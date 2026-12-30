@@ -348,6 +348,14 @@ private fun expiredPreviewText(strings: L10n): String = when (strings.locale) {
 /** Localize connection failures only. Tool output and messages may quote the same diagnostics. */
 internal fun agentFailureText(message: String, strings: L10n): String = when (message) {
     "busy", "agent-backends/busy" -> strings.stateChatAgentBusy
+    "agent-backends/cwd-unavailable", "The working directory is missing or inaccessible" -> when (strings.locale) {
+        L10nLocale.Zh -> "主机无法访问这条会话的工作目录。请恢复目录或访问权限后重试。"
+        L10nLocale.En -> "The host can’t access this chat’s working directory. Restore the folder or access permissions and retry."
+        L10nLocale.Ja -> "ホストがこの会話の作業フォルダーにアクセスできません。フォルダーまたは権限を復元して再試行してください。"
+        L10nLocale.Ko -> "호스트에서 이 대화의 작업 폴더에 접근할 수 없습니다. 폴더나 권한을 복원한 후 다시 시도하세요."
+        L10nLocale.Ru -> "Хост не может открыть рабочую папку чата. Восстановите папку или права доступа и повторите попытку."
+        L10nLocale.Es -> "El host no puede acceder al directorio de trabajo del chat. Restaura la carpeta o sus permisos y vuelve a intentarlo."
+    }
     "agent watch exceeded its buffered byte limit; attach again to reconcile" -> when (strings.locale) {
         L10nLocale.Zh -> "会话接收缓冲区已满，请重试。若每次打开都失败，请确认主机端已更新。"
         L10nLocale.En -> "The session buffer filled up. Retry the connection. If this keeps happening, check for a host update."

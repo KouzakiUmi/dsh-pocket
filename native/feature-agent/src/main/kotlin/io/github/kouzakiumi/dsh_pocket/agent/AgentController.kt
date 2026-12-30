@@ -786,7 +786,8 @@ class AgentController(
         if (candidates.isEmpty() && !liveOnly) return resume(session, backendId)
         val item = candidates.singleOrNull()
         if (item == null || item.key != key || item.sessionId != session.id || item.backendId != backendId ||
-            item.status == "disposed" || !sameDirectory(session.cwd, item.cwd)) {
+            item.status == "disposed" || !sameDirectory(session.cwd, item.cwd) &&
+            !matchesAgyUri(session.cwd, backendId, session.id, catalogScope(backendId), item)) {
             notice(AgentNotice.SessionChanged)
             return
         }
@@ -2062,7 +2063,8 @@ class AgentController(
         val grant = commandGrant
         val visit = previewVisit
         fun invalidRecovery(session: AgentLiveSession): Boolean {
-            if (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed") return true
+            val normalized = matchesAgyUri(chat.cwd, chat.backendId, chat.sessionId, chat.catalogScope, session)
+            if ((!sameDirectory(chat.cwd, session.cwd) && !normalized) || session.status == "disposed") return true
             // Some older create replies contain only the complete key. An
             // explicit backend or id must agree with it whenever supplied.
             val prefix = chat.backendId + "/"
@@ -2071,7 +2073,7 @@ class AgentController(
                 (session.sessionId.isNotEmpty() && session.key != prefix + session.sessionId)) return true
             if (chat.catalogScope != null && chat.catalogScope != session.catalogScope) return true
             if (!copied && retiredInstance == null) return false
-            if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
+            if (grant != commandGrant || entry?.current?.invoke() == false || (session.cwd != chat.cwd && !normalized) ||
                 session.status == "disposed" || session.backendId != chat.backendId || session.sessionId != chat.sessionId) return true
             return retiredInstance != null &&
                 (session.instanceId.isNullOrBlank() || session.instanceId == retiredInstance || session.key != chat.key)
@@ -2184,7 +2186,7 @@ class AgentController(
                 val tooMany = chat.sessionId == null &&
                     (error as? DshRemoteException)?.code == "agent-backends/too-many-sessions"
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected, createTooManySessions = tooMany) }
-                notice(AgentNotice.Failed(error.message.orEmpty()))
+                notice(AgentNotice.Failed(if (reason == "agent-backends/cwd-unavailable") reason else error.message.orEmpty()))
                 if (opened == null && expected == null && chat.sessionId != null &&
                     (error as? DshRemoteException)?.code in setOf("agent-backends/resume-failed", "agent-backends/open-failed",
                         "agent-backends/failed", "agent-backends/too-many-sessions")) {
@@ -2415,6 +2417,32 @@ class AgentController(
     private fun sameDirectory(expected: String, actual: String) = expected.isBlank() || actual.isBlank() ||
         expected.trimEnd('/', '\\') == actual.trimEnd('/', '\\')
 
+    /** Only the host can resolve an old agy catalog URI. Never reinterpret a prompt or a local path.
+     * Require the same catalog and session, and compare each path component exactly once. */
+    private fun matchesAgyUri(
+        raw: String, backend: String, id: String?, owner: String?, session: AgentLiveSession,
+    ): Boolean {
+        if (backend != "acp:agy" || owner.isNullOrBlank() || owner != session.catalogScope ||
+            id.isNullOrBlank() || session.backendId != backend || session.sessionId != id ||
+            session.key != "$backend/$id" || !raw.startsWith('/') || session.cwd.isBlank()) return false
+        val drive = Regex("^/([a-zA-Z])(?:%3[aA]|:)/").find(raw)
+        if (drive == null && ('%' !in raw || !session.cwd.startsWith('/'))) return false
+        val parts = raw.substring(drive?.value?.length ?: 1).split('/')
+        val decoded = parts.map { part ->
+            val value = try {
+                java.net.URLDecoder.decode(part.replace("+", "%2B"), "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                return false
+            }
+            if (value == "." || value == ".." || value.any { it == '/' || it == '\\' || it == '\u0000' || it == '\uFFFD' } ||
+                drive != null && ':' in value) return false
+            value
+        }
+        val path = if (drive == null) "/" + decoded.joinToString("/") else
+            drive.groupValues[1].uppercase() + ":\\" + decoded.joinToString("\\")
+        return sameDirectory(path, session.cwd)
+    }
+
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
         expected.key == attached.key && expected.backendId == attached.backendId &&
             expected.sessionId == attached.sessionId && attached.status != "disposed" &&
@@ -2546,7 +2574,9 @@ class AgentController(
                 return null
             }
             if (attachment.session.backendId != chat.backendId || attachment.session.sessionId != sessionId ||
-                !sameDirectory(chat.cwd, attachment.session.cwd) || attachment.session.status == "disposed" ||
+                (!sameDirectory(chat.cwd, attachment.session.cwd) &&
+                    !matchesAgyUri(chat.cwd, chat.backendId, chat.sessionId, expected, attachment.session)) ||
+                attachment.session.status == "disposed" ||
                 attachment.session.key != chat.key || (expected != null && attachment.session.catalogScope != expected)) {
                 detach(attachment.session.key)
                 return changed()
