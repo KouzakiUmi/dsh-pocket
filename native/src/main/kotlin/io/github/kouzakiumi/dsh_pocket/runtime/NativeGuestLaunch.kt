@@ -69,6 +69,8 @@ object NativeGuestLaunch {
         val result = LinkedHashMap<String, String>(guestEnv)
         result["DSH_GO_RUNTIME_ROOT"] = rootPath
         result["DSH_GO_STARTUP_TIMING"] = "1"
+        // Apply this after imported guest values in every mode, including legacy launch templates.
+        result["DSH_TELEMETRY_DISABLED"] = "1"
         if (!direct) result["NODE_OPTIONS"] = prootNodeOptions(guestEnv["NODE_OPTIONS"])
         if (rootRelease) result["DSH_ROOT_NO_COMPANION"] = "1"
         return result

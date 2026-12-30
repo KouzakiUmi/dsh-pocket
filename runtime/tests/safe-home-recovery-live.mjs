@@ -2,6 +2,7 @@
 // DSH_PREFIX=<a prepared prefix> DSH_EVIDENCE_DIR=<new evidence dir> node runtime/tests/safe-home-recovery-live.mjs
 // DSH_SAFE_MODE_SOURCE may select the unmodified Kotlin source for the same-test red control.
 import assert from 'node:assert/strict';
+import { launchOverlay } from './fixtures/pocket-profiles.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -58,7 +59,7 @@ async function tree(root) {
 }
 try {
   for (const dir of [originalHome, workspace, safeDir, evidence, join(safeDir, 'agents'), join(safeDir, 'bin')]) await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(join(safeDir, 'overlay.patch.yml'), raw('OVERLAY_YAML'));
+  await fs.writeFile(join(safeDir, 'overlay.patch.yml'), await launchOverlay(true, source));
   const helper = join(safeDir, 'bin/dsh-app-plugins');
   // User terminals scrub DSH_* variables. Map only the product's two fixed guest defaults,
   // so this host probe exercises that fallback without touching the host's /root or using chroot.

@@ -18,6 +18,8 @@ python3 -I runtime/tests/test_android_recipe.py
 python3 -I runtime/tests/test_provider_discovery_generator.py
 python3 -I runtime/lib/rtbuild.py patch-dsh --prefix "$DSH_PREFIX" --target android \
   --dsh-version "$version" --patches runtime/patches --target-report "$work/report.json"
+node runtime/tests/root-telemetry.mjs "$DSH_PREFIX"
+node --test runtime/tests/profile-telemetry-compose.test.mjs
 # Leave the checkout untouched and let the media tests resolve this exact host.
 mkdir "$DSH_PREFIX/media"
 cp -R runtime/media/dsh-media "$DSH_PREFIX/media/"

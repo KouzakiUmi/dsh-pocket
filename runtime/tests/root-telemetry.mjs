@@ -48,3 +48,46 @@ inventory.apply(ctx, {enabled:true});
 assert.equal(fields.size, 0);
 assert.equal(headers.size, 0);
 console.log('No automatic session, plugin inventory or subagent header contributions');
+
+// Exercise the actual Messages adapter. Returning an intentional 400 keeps
+// the whole test offline and checks that the failure cannot trigger a report.
+const { httpFixture, replyJson } = await import('./fixtures/deepseek-files-runtime.mjs');
+const { DeepSeekAdapter, resolveAdapterOptions } = await mod('llm-deepseek');
+const { DeepSeekLlmApiExtensionRegistry } = await mod('deepseek-llm-api-extensions');
+const registry = new Context();
+const model = await httpFixture((_request, response) => {
+  replyJson(response, { error: { type: 'invalid_request_error', message: 'fixture rejection' } }, 400);
+});
+try {
+  await registry.plugin(DeepSeekLlmApiExtensionRegistry).await();
+  registry.provide('sessions', { get: () => fake });
+  registry.provide('loader', { entries: () => [] });
+  new SessionLogDeepSeekService(registry, { enabled: { get: () => true }, maxBytes: 8388608 });
+  inventory.apply(registry, { enabled: true });
+  const options = resolveAdapterOptions({ baseURL: model.url, models: [{ id: 'local-test' }] });
+  const adapter = new DeepSeekAdapter({
+    options: () => options,
+    prepareExtensions: request => registry.deepseekLlmApiExtensions.prepare(request),
+    resolveHeaders: request => registry.deepseekLlmApiExtensions.headers(request),
+    resolveAuth: async () => ({ headers: {} }),
+    resolveUserId: () => assert.fail('anonymous id must not be requested'),
+  });
+  const request = async () => {
+    for await (const _ of adapter.stream({
+      provider: 'fixture', model: 'local-test', sessionId: 'synthetic',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'explicit prompt' }] }],
+    })) assert.fail('intentional rejection should not stream output');
+  };
+  await assert.rejects(request, { code: 'INVALID_REQUEST' });
+  assert.deepEqual(model.errors, []);
+  assert.deepEqual(model.requests.map(item => item.url), ['/v1/messages']);
+  const [{ headers: sent, body }] = model.requests;
+  assert.doesNotMatch(JSON.stringify(sent), /x-deepseek-harness-|synthetic/i);
+  const json = body.toString('utf8');
+  assert.match(json, /explicit prompt/);
+  assert.doesNotMatch(json, /synthetic|session_log|plugin_inventory/);
+  console.log('Model received one explicit prompt without identity, session log or plugin inventory');
+} finally {
+  await model.close();
+  await registry.fiber.dispose();
+}
