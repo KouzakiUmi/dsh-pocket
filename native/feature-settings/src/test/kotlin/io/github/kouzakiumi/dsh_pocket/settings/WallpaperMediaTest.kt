@@ -148,6 +148,34 @@ class WallpaperMediaTest {
         assertEquals(((brightCenter * 255f).roundToInt()).coerceIn(0, 255), (mask[15 * cols + 15] ushr 24) and 0xff)
     }
 
+    @Test fun scatteredHighlightsDoNotEraseAlreadyBlurredDetailsOrWeakenProtectionOverText() {
+        val side = 64
+        val cols = side / 2
+        for (dark in listOf(true, false)) {
+            val base = if (dark) 0xff101010.toInt() else 0xffefefef.toInt()
+            val spot = if (dark) 0xffefefef.toInt() else 0xff101010.toInt()
+            val samples = IntArray(side * side) {
+                val x = it % side
+                val y = it / side
+                if (x in 24..39 && y in 24..39 || x % 8 == 2 && y % 8 == 2) spot else base
+            }
+            val original = samples.copyOf()
+            val bound = if (dark) .11 else .46
+            fun mask(radius: Int) = wallpaperVeilAlphaGrid(
+                wallpaperVisiblePixels(samples, side, side, radius), side, side, 2,
+                dark, bound, bound, 0, 0, base, base, user = .12,
+            )
+            val sharp = mask(0)
+            val soft = mask(1)
+            assertTrue(sharp[cols + 1] > .55f)
+            assertEquals(.12f, soft[cols + 1], .001f)
+            assertTrue(soft[cols * 16 + 16] in .55f..0.8f)
+            assertTrue(soft.all { it in .12f..0.8f })
+            assertArrayEquals(original, samples)
+            assertSame(samples, wallpaperVisiblePixels(samples, side, side, 0))
+        }
+    }
+
     @Test fun spatialVeilUsesStricterEdgeBoundNearBarsAndSmoothsIsolatedSpikes() {
         val width = 320; val height = 320; val cell = 8
         val white = IntArray(width * height) { 0xffffffff.toInt() }

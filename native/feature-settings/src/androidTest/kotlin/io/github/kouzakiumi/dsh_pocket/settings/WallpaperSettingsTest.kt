@@ -42,6 +42,51 @@ import org.junit.Test
 class WallpaperSettingsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun reducedMotionVideoProtectsThePosterAndRespectsManualDimming() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val poster = File.createTempFile("wallpaper-poster-", ".png", cache)
+        val clip = File.createTempFile("wallpaper-clip-", ".mp4", cache)
+        try {
+            val bitmap = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(android.graphics.Color.rgb(64, 32, 32))
+                poster.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            // No playable clip: this must only show and sample its cover.
+            val item = WallpaperMedia(MediaSlot.Wallpaper, clip, 80, 80, poster = poster, dim = 0f)
+            val tone = mutableStateOf(0f)
+            val ready = AtomicBoolean()
+            rule.setContent {
+                DshTheme(darkTheme = true) {
+                    Box(Modifier.size(192.dp).testTag("test-poster")) {
+                        WallpaperSurface(
+                            item.copy(dim = tone.value), reducedMotion = true, lightweight = true,
+                            onReady = { ready.set(true) }, onFailure = { error("Failed to load cover") },
+                        )
+                    }
+                }
+            }
+            rule.waitUntil(10_000) {
+                ready.get() && rule.onAllNodes(hasTestTag("wallpaper-guard-mask")).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun centerRed(): Float {
+                val pixels = rule.onNodeWithTag("test-poster").captureToImage().toPixelMap()
+                return pixels[pixels.width / 2, pixels.height / 2].red
+            }
+            val original = centerRed()
+            assertEquals(64f / 255f, original, .025f)
+            rule.runOnIdle { tone.value = .8f }
+            assertTrue(centerRed() < original - .06f)
+            rule.runOnIdle { tone.value = 0f }
+            assertEquals(original, centerRed(), .01f)
+        } finally {
+            poster.delete()
+            clip.delete()
+        }
+    }
+
     @Test fun terminalNoirGuardKeepsTheWallpaperVisibleAndSwitchingOffRestoresItsColors() {
         val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val file = File.createTempFile("wallpaper-guard-", ".png", cache)

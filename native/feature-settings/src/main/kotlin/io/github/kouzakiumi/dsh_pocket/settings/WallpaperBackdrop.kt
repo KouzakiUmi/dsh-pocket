@@ -18,8 +18,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
@@ -159,7 +161,8 @@ internal fun WallpaperSurface(
     // Static files also default to play=true. They have no playback lifecycle to observe.
     val motion = item.motionEnabled(reducedMotion, lightweight)
     val livePlay = motion && wallpaperResumed()
-    val blur = if (item.launch || lightweight || item.blur <= 0f) Modifier else Modifier.blur((24 * item.blur).dp)
+    val blurRadius = if (item.launch || lightweight || Build.VERSION.SDK_INT < 31) 0.dp else (24 * item.blur).dp
+    val blur = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
     Box(Modifier.fillMaxSize().clipToBounds().background(base)) {
         Box(Modifier.fillMaxSize().then(blur).graphicsLayer {
             val frame = item.frame(size.width, size.height)
@@ -186,8 +189,9 @@ internal fun WallpaperSurface(
             val dark = DshThemeTokens.isDark
             val tone = if (dark) item.dim else item.lighten
             val alpha = wallpaperVeilAlpha(dark, tone, item.guard, livePlay)
-            // Only static guarded still wallpapers use the spatial veil; dynamic playback and unguarded paths are unchanged.
-            val spatial = item.guard && !livePlay && !item.video && !item.animated
+            // A disabled animation or video displays a still frame. Protect that frame
+            // just like a photo instead of permanently covering it with the loading tint.
+            val spatial = item.guard && !motion
             if (spatial) {
                 // Match WallpaperLook.forAccent. Pack fallbacks can be opaque charcoal:
                 // their alpha is NOT the amount of white laid over the entire photo.
@@ -198,7 +202,9 @@ internal fun WallpaperSurface(
                 val density = LocalDensity.current
                 var viewport by remember { mutableStateOf(IntSize.Zero) }
                 Box(Modifier.fillMaxSize().onSizeChanged { viewport = it })
-                val insets = WindowInsets.safeDrawing
+                // Match Flutter's viewPadding. The keyboard is above the wallpaper and
+                // must neither move the protected edge nor restart sampling as it animates.
+                val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                 val topPx = insets.getTop(density)
                 val bottomPx = insets.getBottom(density)
                 val cellPx = with(density) { 8.dp.roundToPx() }.coerceAtLeast(4)
@@ -209,14 +215,20 @@ internal fun WallpaperSurface(
                     surfaces.card.fill.alpha, surfaces.card.fallbackFill.alpha,
                     surfaces.pill.fill.alpha, surfaces.pill.fallbackFill.alpha,
                 ) else 0f
-                val grid by key(viewport, item.file, item.zoom, item.alignX, item.alignY, dark, accent) {
-                    produceState<WallpaperGrid?>(null, cellPx, topPx, bottomPx, secondaryLum) {
+                val samples by key(viewport, item.file, item.poster, item.zoom, item.alignX, item.alignY, cellPx, page) {
+                    produceState<WallpaperSamples?>(null) {
                         if (viewport.width == 0 || viewport.height == 0) return@produceState
                         value = withContext(Dispatchers.Default) {
-                            buildStaticWallpaperVeil(
-                                viewport, item, dark, topPx, bottomPx, cellPx,
-                                topArgb, bottomArgb, secondaryLum, lift,
-                            )
+                            sampleWallpaper(viewport, item, cellPx, page.toArgbInt())
+                        }
+                    }
+                }
+                val blurSamples = with(density) { (blurRadius.toPx() * 2 / cellPx).toInt() }
+                val grid by key(samples, dark, accent) {
+                    produceState<WallpaperGrid?>(null, blurSamples, topPx, bottomPx, secondaryLum) {
+                        val source = samples ?: return@produceState
+                        value = withContext(Dispatchers.Default) {
+                            source.veil(dark, topPx, bottomPx, topArgb, bottomArgb, secondaryLum, lift, blurSamples)
                         }
                     }
                 }
@@ -319,7 +331,9 @@ internal fun wallpaperVeilAlphaGrid(
     veilBottomArgb: Int,
     user: Double,
     lift: Double = 0.0,
-    spread: Int = 6,
+    // Keep a one-cell margin for the stretched mask, then feather over 32dp.
+    // A small highlight should not dim a whole neighbouring paragraph.
+    spread: Int = 4,
 ): FloatArray {
     val cols = (width + cellPx - 1) / cellPx
     val rows = (height + cellPx - 1) / cellPx
@@ -495,19 +509,47 @@ private class WallpaperGrid(
     }
 }
 
-private fun buildStaticWallpaperVeil(
-    viewport: IntSize,
-    item: WallpaperMedia,
-    dark: Boolean,
-    topPx: Int,
-    bottomPx: Int,
-    cellPx: Int,
-    topArgb: Int,
-    bottomArgb: Int,
-    secondaryLum: Double,
-    lift: Float,
-): WallpaperGrid? = runCatching {
-    val file = item.file
+/** Approximate the displayed blur on the small, opaque crop before taking cell
+ * maxima. Otherwise a few sharp white pixels can darken an already soft image.
+ * Keep the original samples so dragging the blur slider never reopens the file. */
+internal fun wallpaperVisiblePixels(pixels: IntArray, width: Int, height: Int, radius: Int): IntArray {
+    if (radius <= 0) return pixels
+    val out = IntArray(pixels.size) { 0xff000000.toInt() }
+    for (shift in intArrayOf(16, 8, 0)) {
+        val channel = DoubleArray(pixels.size) { ((pixels[it] ushr shift) and 0xff).toDouble() }
+        val softened = wallpaperBoxBlur(channel, width, height, radius)
+        for (i in out.indices) out[i] = out[i] or ((softened[i] + .5).toInt() shl shift)
+    }
+    return out
+}
+
+private class WallpaperSamples(
+    val pixels: IntArray, val width: Int, val height: Int, val viewHeight: Int,
+) {
+    fun veil(
+        dark: Boolean, topPx: Int, bottomPx: Int, topArgb: Int, bottomArgb: Int,
+        secondaryLum: Double, lift: Float, blurSamples: Int,
+    ): WallpaperGrid {
+        val bound = wallpaperTextBound(secondaryLum, dark)
+        val topLum = wallpaperLiftedLuminance(topArgb, lift.toDouble())
+        val bottomLum = wallpaperLiftedLuminance(bottomArgb, lift.toDouble())
+        val pageLum = if (dark) maxOf(topLum, bottomLum) else minOf(topLum, bottomLum)
+        val edgeBound = (bound + pageLum) / 2.0
+        val veilColors = wallpaperVeilColors(dark, topArgb, bottomArgb)
+        val alphas = wallpaperVeilAlphaGrid(
+            wallpaperVisiblePixels(pixels, width, height, blurSamples), width, height, 2, dark, bound, edgeBound,
+            (topPx.toFloat() * height / viewHeight).toInt(),
+            (bottomPx.toFloat() * height / viewHeight).toInt(),
+            veilColors.first, veilColors.second, 0.0, lift.toDouble(),
+        )
+        return WallpaperGrid(veilColors.first, veilColors.second, alphas, width / 2, height / 2)
+    }
+}
+
+private fun sampleWallpaper(
+    viewport: IntSize, item: WallpaperMedia, cellPx: Int, baseArgb: Int,
+): WallpaperSamples? = runCatching {
+    val file = item.poster ?: item.file
     val viewW = viewport.width
     val viewH = viewport.height
     val cols = (viewW + cellPx - 1) / cellPx
@@ -534,6 +576,7 @@ private fun buildStaticWallpaperVeil(
         val dy = frame.scaleY * h2 / 2
         // Coil applies EXIF before displaying the source. BitmapFactory does not.
         Canvas(scaled).apply {
+            drawColor(baseArgb)
             translate(x, y)
             scale(dx, dy)
             when (orientation) {
@@ -549,19 +592,7 @@ private fun buildStaticWallpaperVeil(
         }
         val px = IntArray(w2 * h2)
         scaled.getPixels(px, 0, w2, 0, 0, w2, h2)
-        val bound = wallpaperTextBound(secondaryLum, dark)
-        val topLum = wallpaperLiftedLuminance(topArgb, lift.toDouble())
-        val bottomLum = wallpaperLiftedLuminance(bottomArgb, lift.toDouble())
-        val pageLum = if (dark) maxOf(topLum, bottomLum) else minOf(topLum, bottomLum)
-        val edgeBound = (bound + pageLum) / 2.0
-        val veilColors = wallpaperVeilColors(dark, topArgb, bottomArgb)
-        val alphas = wallpaperVeilAlphaGrid(
-            px, w2, h2, 2, dark, bound, edgeBound,
-            (topPx.toFloat() * h2 / viewH).toInt(),
-            (bottomPx.toFloat() * h2 / viewH).toInt(),
-            veilColors.first, veilColors.second, 0.0, lift.toDouble(),
-        )
-        WallpaperGrid(veilColors.first, veilColors.second, alphas, cols, rows)
+        WallpaperSamples(px, w2, h2, viewH)
     } finally {
         scaled.recycle()
         src.recycle()
