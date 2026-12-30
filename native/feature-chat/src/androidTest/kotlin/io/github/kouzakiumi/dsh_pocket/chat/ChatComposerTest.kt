@@ -296,6 +296,31 @@ class ChatComposerTest {
         assertEquals("a\n", text())
     }
 
+    @Test fun changingDraftDoesNotTurnAPressIntoStopOrSend() {
+        compose.setContent { Composer(status = ChatComposerStatus(running = true)) }
+        fun change(value: String) = compose.runOnIdle {
+            draft.edit { replace(0, length, value) }
+        }
+        change("pending")
+        val key = primary().assertContentDescriptionEquals(labels.send)
+        val staleSend = checkNotNull(key.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        key.performTouchInput { down(center) }
+        change("")
+        primary().assertContentDescriptionEquals(labels.stop).performTouchInput { up() }
+        compose.runOnIdle { assertTrue(!staleSend()) }
+        assertTrue(userEvents().isEmpty())
+
+        val staleStop = checkNotNull(primary().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        primary().performTouchInput { down(center) }
+        change("restored")
+        primary().assertContentDescriptionEquals(labels.send).performTouchInput { up() }
+        compose.runOnIdle { assertTrue(!staleStop()) }
+        assertTrue(userEvents().isEmpty())
+        assertEquals("restored", text())
+        primary().performClick()
+        assertEquals(listOf("send"), userEvents())
+    }
+
     @Test fun runningStopsByKeyOrDoubleEscape() {
         compose.setContent { Composer(status = ChatComposerStatus(running = true)) }
         primary().assertContentDescriptionEquals(labels.stop).performClick()

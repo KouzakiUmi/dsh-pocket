@@ -506,6 +506,26 @@ class ChatTimelineModelTest {
         assertEquals(listOf(1, 3), open.sourceToRow.toList())
     }
 
+    @Test fun aSingleCommandKeepsItsRowAndGroupedFailuresStayVisibleWhenTheAssistantFinishes() {
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
+            Event(Kind.End, 6, 1000, 3, reason = "completed")))
+        val failed = ToolChatItem("fail", "bash", "{}", ToolStatus.FAILED, seq = 2)
+        val second = ToolChatItem("pwd", "bash", """{"command":"pwd"}""", ToolStatus.SUCCEEDED, seq = 3)
+        val answer = AssistantChatItem("answer", "done", "", seq = 5, isFinalAnswer = true)
+        fun display(vararg calls: ToolChatItem): TimelineRows {
+            val items = calls.toList() + answer
+            return timelineRows(items, chatTimelineKeys(items), turns, false, true, emptySet())
+        }
+        assertEquals(listOf("tfail", "answer"), display(failed).keys)
+        assertEquals(listOf("tpwd", "answer"), display(second).keys)
+        val group = display(failed, second).rows.first().disclosure as TimelineDisclosure.Process
+        val strings = L10n.forTag("zh")
+        val label = processLabel(group, buildChatTimelineLabels(strings))
+        assertEquals(1, label.failures)
+        assertFalse(label.text.contains("已完成"))
+        assertTrue(label.text.contains("2"))
+    }
+
     @Test fun disclosureBoundsUseLazyRowsAndExcludeTheAnswerAndFollowingPrompt() {
         val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
             Event(Kind.End, 6, 1000, 3, reason = "completed")))

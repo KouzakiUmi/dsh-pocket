@@ -119,6 +119,19 @@ internal fun toolGroupLabel(tools: List<ToolChatItem>, s: L10n): ToolGroupLabel 
     return ToolGroupLabel(text, failed)
 }
 
+internal fun processLabel(row: TimelineDisclosure.Process, labels: ChatTimelineLabels): ToolGroupLabel {
+    val s = labels.visualStrings
+    val failures = row.calls.count { it.status == ToolStatus.FAILED }
+    val summary = if (s == null) labels.process else buildList {
+        // The assistant can finish a turn even when a command failed.
+        if (failures == 0) add(s.commonCompleted)
+        if (row.tools > 0) add(s.chatTurnToolCalls(row.tools.toLong()))
+        if (row.messages > 0) add(s.chatTurnMessages(row.messages.toLong()))
+        if (row.tools == 0 && row.messages == 0 && row.thoughts > 0) add(s.chatTurnThoughts(row.thoughts.toLong()))
+    }.joinToString(" · ")
+    return ToolGroupLabel(summary, failures)
+}
+
 @Composable
 internal fun TimelineDisclosureRow(
     row: TimelineDisclosure, key: String, expanded: Boolean, labels: ChatTimelineLabels,
@@ -129,12 +142,7 @@ internal fun TimelineDisclosureRow(
     val feedback = LocalDshFeedback.current
     val summary = remember(row, labels) {
         when (row) {
-            is TimelineDisclosure.Process -> ToolGroupLabel(if (s == null) labels.process else buildList {
-                add(s.commonCompleted)
-                if (row.tools > 0) add(s.chatTurnToolCalls(row.tools.toLong()))
-                if (row.messages > 0) add(s.chatTurnMessages(row.messages.toLong()))
-                if (row.tools == 0 && row.messages == 0 && row.thoughts > 0) add(s.chatTurnThoughts(row.thoughts.toLong()))
-            }.joinToString(" · "), 0)
+            is TimelineDisclosure.Process -> processLabel(row, labels)
             is TimelineDisclosure.Tools -> if (s != null) toolGroupLabel(row.calls, s)
                 else ToolGroupLabel(labels.tool + " · " + row.calls.size, row.calls.count { it.status == ToolStatus.FAILED })
         }
@@ -152,11 +160,15 @@ internal fun TimelineDisclosureRow(
     Column(modifier.widthIn(max = DshSpace.readingWidth).fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).then(action),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TimelineGlyph(if (row is TimelineDisclosure.Process) 0xe053 else 0xe04d, muted)
+            if (summary.failures > 0) TimelineGlyph(0xe060, DshThemeTokens.colors.danger)
+            else TimelineGlyph(if (row is TimelineDisclosure.Process) 0xe053 else 0xe04d, muted)
             Text(summary.text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (summary.failures > 0) Text(summary.failures.toString(), color = DshThemeTokens.colors.danger,
-                style = MaterialTheme.typography.labelMedium)
+            if (summary.failures > 0) {
+                val failed = s?.commonFailed ?: labels.toolStatus[ToolStatus.FAILED].orEmpty()
+                Text("$failed · ${summary.failures}", color = DshThemeTokens.colors.danger,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
             if (!expanded) trailing()
             Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = muted)
         }

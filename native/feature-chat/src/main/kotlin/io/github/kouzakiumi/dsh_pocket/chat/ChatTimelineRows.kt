@@ -308,7 +308,12 @@ internal fun timelineRows(
                     else -> false
                 }
             }.toSet()
-            if (hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
+            // A single shell row already folds its command and result. A second
+            // disclosure hides the command, its status and an open streaming row.
+            val shell = hide.singleOrNull()?.let { items[it] as? ToolChatItem }
+            val oneCommand = shell != null && thoughts == 0 && cards[shell] == null &&
+                chatToolName(shell.name) in setOf("bash", "pwsh")
+            if (!oneCommand && hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
                 val key = header("turn:" + turn.startSeq + ":" + keys[start])
                 val processRow = rows.size
                 val calls = hide.mapNotNull { index -> (items[index] as? ToolChatItem)?.takeUnless { it in cards } }
