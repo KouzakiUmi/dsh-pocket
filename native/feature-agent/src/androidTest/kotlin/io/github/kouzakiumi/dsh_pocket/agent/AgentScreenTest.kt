@@ -5,6 +5,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
@@ -1674,7 +1676,6 @@ class AgentScreenTest {
         compose.onNodeWithTag(AgentTags.Details).assertDoesNotExist()
     }
 
-    @OptIn(ExperimentalTestApi::class)
     @Test fun narrowAgentPanelKeepsTitleAndShortcutsAndGuardsSessionActions() {
         val active = chat().copy(
             instanceId = "first", acceptedCount = 1,
@@ -1682,11 +1683,17 @@ class AgentScreenTest {
         )
         state = AgentUiState(chat = active)
         compose.setContent {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 700.dp))) {
-                DshTheme(darkTheme = true) {
-                    AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
-                        onRenameChat = { _, _ -> events += "rename" }, onCloseChat = { events += "close" },
-                        onTerminal = { _, _ -> events += "terminal" }))
+            // Like a real 320 dp phone, keep the density fixed when the IME shrinks
+            // the available height. ForcedSize rescales the dialog on each IME frame.
+            BoxWithConstraints {
+                val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                    Density(constraints.maxWidth / 320f, fontScale)) {
+                    DshTheme(darkTheme = true) {
+                        AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                            onRenameChat = { _, _ -> events += "rename" }, onCloseChat = { events += "close" },
+                            onTerminal = { _, _ -> events += "terminal" }))
+                    }
                 }
             }
         }
@@ -1701,7 +1708,9 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-pane-rename").performClick()
         val title = compose.onNodeWithTag("agent-pane-rename-input").assertIsDisplayed()
         compose.onNodeWithTag("agent-pane-rename-confirm").assertIsNotEnabled()
-        title.performTextInput("Fresh title")
+        title.performTextInput("F")
+        title.assertTextContains("F")
+        title.performTextInput("resh title")
         title.assertTextContains("Fresh title")
         compose.onNodeWithTag("agent-pane-rename-confirm").assertIsEnabled()
         compose.runOnIdle { state = state.copy(chat = active.copy(instanceId = "replacement")) }
