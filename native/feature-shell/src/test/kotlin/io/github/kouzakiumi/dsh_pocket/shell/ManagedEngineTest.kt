@@ -488,6 +488,11 @@ class ManagedEngineTest {
             test(model, carrier)
         } finally {
             if (model.connected) model.disconnect()
+            // A workspace choice queues a non-cancellable preference write. Its
+            // completion releases the shared lock on Main, which Robolectric
+            // stops pumping as soon as this test returns.
+            shadowOf(Looper.getMainLooper()).idle()
+            waitUntil { !viewPrefsLock.isLocked }
         }
     }
 
