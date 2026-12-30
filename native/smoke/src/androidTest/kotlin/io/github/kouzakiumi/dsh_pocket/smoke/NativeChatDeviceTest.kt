@@ -65,6 +65,7 @@ class NativeChatDeviceTest {
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
     private val loseNextPromptReceipt = AtomicBoolean()
+    private val refuseNextPrompt = AtomicBoolean()
     private val nextMainReceipt = LinkedBlockingQueue<JSONObject>()
     private val queueUpdates = LinkedBlockingQueue<JSONObject>()
     private val loseNextWithdrawalReceipt = AtomicBoolean()
@@ -496,6 +497,12 @@ class NativeChatDeviceTest {
                                 host.modelAtPrompt.add(host.picks[submitted.getString("sessionId")]?.optString("model").orEmpty())
                             }
                             prompts.add(submitted)
+                            if (refuseNextPrompt.getAndSet(false)) {
+                                val refusal = JSONObject().put("ok", false).put("error",
+                                    JSONObject().put("code", "session/agent-busy").put("message", "busy"))
+                                return MockResponse().setBody(JSONObject().put("type", "server-response")
+                                    .put("rpcId", rpc.getString("rpcId")).put("result", refusal).toString())
+                            }
                             if (loseNextPromptReceipt.getAndSet(false)) {
                                 return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                             }
@@ -2127,6 +2134,56 @@ class NativeChatDeviceTest {
         assertEquals(value, args.getJSONObject("outcome").getString("value"))
     }
 
+    @Test fun retryOfARefusedPromptIsBoundToOneErrorAndOneSubmission() = withMainChat(1) {
+        take(followStreams)
+        refuseNextPrompt.set(true)
+        node("composer-field").performTextReplacement("retry me")
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        val first = take(prompts)
+        fun retry() = checkNotNull(enabledNode("chat-status-retry")
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val old = retry()
+        refuseNextPrompt.set(true)
+        compose.runOnIdle { old(); old() }
+        val second = take(prompts)
+        assertEquals(first.getString("requestId"), second.getString("requestId"))
+        assertEquals(first.getString("mode"), second.getString("mode"))
+        assertEquals(first.getJSONArray("content").toString(), second.getJSONArray("content").toString())
+        val current = retry()
+        // Same message, same request id, same error wording, but a different refusal.
+        compose.runOnIdle { old() }
+        compose.waitForIdle()
+        assertTrue(prompts.isEmpty())
+        compose.runOnIdle { current(); current() }
+        val accepted = take(prompts)
+        assertEquals(first.getString("requestId"), accepted.getString("requestId"))
+        assertEquals("main", accepted.getString("sessionId"))
+        compose.waitUntil(10_000) { gone("chat-status-retry") && gone("chat-hold") }
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        assertTrue(prompts.isEmpty() && queueUpdates.isEmpty() && followStreams.isEmpty())
+    }
+
+    @Test fun retryCannotSendAnEditOrReviveAfterTypingTheOldTextAgain() = withMainChat(1) {
+        take(followStreams)
+        refuseNextPrompt.set(true)
+        node("composer-field").performTextReplacement("before")
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        take(prompts)
+        val stale = checkNotNull(enabledNode("chat-status-retry")
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        node("composer-field").performTextReplacement("changed")
+        compose.waitUntil(10_000) { gone("chat-status-retry") }
+        compose.runOnIdle { stale() }
+        node("composer-field").assert(hasText("changed"))
+        node("composer-field").performTextReplacement("before")
+        compose.runOnIdle { stale() }
+        compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
+        assertTrue(prompts.isEmpty() && queueUpdates.isEmpty() && followStreams.isEmpty())
+        node("composer-field").performTextReplacement("intentional")
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("intentional", take(prompts).getJSONArray("content").getJSONObject(0).getString("text"))
+    }
+
     @Test fun checkingDeliveryFromTheTrayClearsTheUneditedDraftOnTheFirstSnapshot() = withMainChat(2) {
         take(followStreams)
         loseNextPromptReceipt.set(true)
@@ -2136,6 +2193,9 @@ class NativeChatDeviceTest {
         assertEquals("main", request.getString("sessionId"))
         enabledNode("chat-hold").assertExists()
         node("composer-field").assert(hasText("lost"))
+        enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertTrue(prompts.isEmpty())
         compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
         compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
         nextMainReceipt.add(JSONObject().put("role", "user").put("id", "arrived")
