@@ -10,11 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
-import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderKeyBinding
-import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderProtocol
-import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
-import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.settings.providerKeyRecord
 import java.io.ByteArrayOutputStream
@@ -23,10 +19,12 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -417,6 +415,80 @@ class ManagedEngineTest {
             prefs.rememberLogin(null)
             assertTrue(store.putBoolean(auto, true))
             assertNull(prefs.previousRemote())
+        }
+    }
+
+    @Test fun draftTerminalSurvivesChatRoutePauseAndRechecksTheSelectedFolderBeforeOpening() {
+        val model = ChatHostModel(app)
+        var path = "/beta"
+        var terminalRequests = 0
+        var directoryReads = 0
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = when (endpoint) {
+                "session/list" -> DshRpcResult.Ok(buildJsonObject { putJsonArray("items") {} })
+                "hostTerminal/capabilities" -> {
+                    terminalRequests++
+                    DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
+                }
+                "session/create" -> error("An available host terminal must not create a chat")
+                else -> DshRpcResult.Error(DshRemoteException("remote/unknown-method", endpoint))
+            }
+            override suspend fun openLink(options: DshMuxOptions) = object : DshMuxLink {
+                private lateinit var receive: DshMuxFrameHandler
+                override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { receive = onFrame }
+                override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+                    check(endpoint == "workspace/follow")
+                    directoryReads++
+                    receive(Json.parseToJsonElement("""{"streamId":"$streamId","type":"item","value":{
+                        "type":"baseline","value":{"items":[
+                         {"workspaceId":"a","title":"Alpha","path":"/alpha","sessionIds":[]},
+                         {"workspaceId":"b","title":"Beta","path":"$path","sessionIds":[]}
+                        ]}}}""").jsonObject)
+                }
+                override fun cancel(streamId: String) = Unit
+                override fun endUplink(streamId: String) = error("no uplink")
+                override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
+                override suspend fun close(code: Int, reason: String) = Unit
+            }
+        }
+        fun waitUntil(ready: () -> Boolean) {
+            val main = shadowOf(Looper.getMainLooper())
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!ready() && System.nanoTime() < deadline) {
+                main.idle()
+                Thread.sleep(5)
+            }
+            assertTrue(ready())
+        }
+        model.foreground(true)
+        assertTrue(model.connectRemote(null) {
+            ChatConnection.relay("terminal-visit", carrier, MutableStateFlow(false), { true }, {})
+        })
+        try {
+            waitUntil { !model.connecting }
+            model.foreground(false)
+            model.foreground(true)
+            waitUntil { model.workspaceActions != null }
+            model.filterWorkspace(checkNotNull(model.workspaceActions), "b")
+            val target = checkNotNull(model.captureDraftTerminal(carrier))
+            assertEquals("/beta", target.folder.cwd)
+            model.foreground(false)
+            assertNull(model.workspaceActions)
+            assertNull(model.drawer?.workspaceId)
+            assertNull(model.captureDraftTerminal(carrier))
+            assertTrue(target.owns(model, carrier))
+            runBlocking { target.open(model, carrier) { true } }
+            assertEquals(1, terminalRequests)
+            path = "/moved"
+            assertTrue(runCatching { runBlocking { target.open(model, carrier) { true } } }.isFailure)
+            assertEquals(3, directoryReads)
+            assertEquals(1, terminalRequests)
+            assertNull(model.selection)
+            model.disconnect()
+            assertFalse(target.owns(model, carrier))
+        } finally {
+            if (model.connected) model.disconnect()
         }
     }
 

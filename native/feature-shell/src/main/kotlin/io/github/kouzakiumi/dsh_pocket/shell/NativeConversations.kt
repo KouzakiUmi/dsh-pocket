@@ -542,6 +542,13 @@ private fun HostDestinations(
                         if (id == null || (!webHome && !model.agentOnly)) return
                     }
                 }
+                val terminal = if (route == DraftTerminalPage) model.captureDraftTerminal(carrier) ?: run {
+                    if (model.owns(carrier) && model.selection == null) {
+                        model.error = strings.remoteWorkspaceErrLoad
+                        if (model.workspaceFailed) model.followWorkspace()
+                    }
+                    return
+                } else null
                 preview = file
                 if (route == AgentRoutePage || route is SelectedBackend) model.setMemberChat(carrier, null)
                 routeLeaving = true
@@ -555,7 +562,12 @@ private fun HostDestinations(
                     nav.currentBackStackEntry?.takeIf { it !== pageEntry }?.let {
                         AgentVisit.of(it).select(agentHost, backend.id, choose = route.chooseAfterLogin)
                     }
-                } else nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
+                } else {
+                    nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
+                    if (terminal != null) nav.currentBackStackEntry?.takeIf { it !== pageEntry }?.let {
+                        DraftTerminalVisit.of(it).target = terminal
+                    }
+                }
             }
             val request = inbox.current?.takeIf { it.routed }
             val page = (request?.entry as? ShellEntry.Page)?.page
@@ -1193,7 +1205,8 @@ private fun HostDestinations(
             } else LaunchedEffect(entry) { leave() }
         }
         composable<DraftTerminalPage> { entry ->
-            DraftTerminal(model, carrier, strings, current = { nav.currentBackStackEntry === entry },
+            DraftTerminal(model, carrier, DraftTerminalVisit.of(entry).target, strings,
+                current = { nav.currentBackStackEntry === entry },
                 back = { if (nav.currentBackStackEntry === entry) back() })
         }
         composable<TerminalRoutePage> { entry ->

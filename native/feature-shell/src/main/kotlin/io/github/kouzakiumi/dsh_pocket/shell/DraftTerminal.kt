@@ -1,12 +1,17 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.NavBackStackEntry
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.terminal.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Resolve exactly the workspace shown above the draft. Never substitute the host default
  * when a chosen workspace disappears during a terminal handshake. */
@@ -46,28 +51,62 @@ internal suspend fun DraftTerminalFolder.open(
     session
 }
 
+/** The chat route retires the drawer's write actions and clears its selection on exit.
+ * Carry only the requested folder and login across that boundary, never those actions. */
+internal fun ChatHostModel.captureDraftTerminal(carrier: DshCarrier): DraftTerminalTarget? {
+    val login = loginIdentity ?: return null
+    val draft = newChat ?: return null
+    val snapshot = workspace ?: return null
+    if (!owns(carrier) || selection != null || draft.busy || workspaceActions == null ||
+        workspaceFailed || status == ChatHomeStatus.SignInRequired) return null
+    val selected = drawer?.workspaceId
+    val folder = draftTerminalFolder(selected, defaultCwd, snapshot.workspaces, sessions) ?: return null
+    return DraftTerminalTarget(login, modelRevision, draft, folder).takeIf { it.owns(this, carrier) }
+}
+
+internal class DraftTerminalTarget(
+    private val login: String, private val revision: Int, private val draft: NewConversation,
+    val folder: DraftTerminalFolder,
+) {
+    fun owns(model: ChatHostModel, carrier: DshCarrier) =
+        model.owns(carrier) && model.loginIdentity == login && model.modelRevision == revision &&
+            model.selection == null && model.newChat === draft && model.status != ChatHomeStatus.SignInRequired &&
+            model.chatView?.state?.prefs?.selected == folder.selected
+
+    suspend fun open(model: ChatHostModel, carrier: DshCarrier, current: () -> Boolean): AgentTerminal {
+        fun active() = current() && owns(model, carrier)
+        check(active() && !draft.busy)
+        if (folder.id != null) {
+            // The drawer's last snapshot is no longer an access grant. Each retry reads
+            // a fresh baseline, and a removed or moved folder must never open the default.
+            check(carrier.allowsEndpoint("workspace/follow"))
+            val registry = withTimeoutOrNull(10_000) { workspaceFeed(carrier).first() }
+            currentCoroutineContext().ensureActive()
+            check(active() && registry != null &&
+                folder.matches(model.chatView?.state?.prefs?.selected, registry.workspaces))
+        }
+        return folder.open(carrier, draft, ::active)
+    }
+}
+
+/** A configuration change may reuse this visit. Process recovery cannot restore an old grant. */
+internal class DraftTerminalVisit : ViewModel() {
+    var target: DraftTerminalTarget? = null
+    companion object {
+        fun of(entry: NavBackStackEntry) = ViewModelProvider(entry)[DraftTerminalVisit::class.java]
+    }
+}
+
 @Composable
 internal fun DraftTerminal(
-    model: ChatHostModel, carrier: DshCarrier, strings: L10n,
+    model: ChatHostModel, carrier: DshCarrier, target: DraftTerminalTarget?, strings: L10n,
     current: () -> Boolean, back: () -> Unit,
 ) {
-    val login = remember { model.loginIdentity }
-    val revision = remember { model.modelRevision }
-    val draft = remember { model.newChat }
-    val actions = remember { model.workspaceActions }
-    val folder = remember {
-        draftTerminalFolder(model.drawer?.workspaceId, model.defaultCwd,
-            model.workspace?.workspaces.orEmpty(), model.sessions)
-    }
-    fun active() = current() && model.owns(carrier) && model.loginIdentity == login &&
-        model.modelRevision == revision && model.workspaceActions === actions &&
-        model.newChat === draft && model.selection == null && model.status != ChatHomeStatus.SignInRequired &&
-        folder?.matches(model.drawer?.workspaceId, model.workspace?.workspaces.orEmpty()) == true
-    if (draft == null || actions == null || folder == null || !active()) {
+    if (target == null || !target.owns(model, carrier) || !current()) {
         LaunchedEffect(Unit) { back() }
         return
     }
-    CheckedTerminal(strings, ::active, back, carrier.canRequestAgentTerminal()) { valid ->
-        folder.open(carrier, draft, valid)
+    CheckedTerminal(strings, current, back, carrier.canRequestAgentTerminal()) { valid ->
+        target.open(model, carrier, valid)
     }
 }
