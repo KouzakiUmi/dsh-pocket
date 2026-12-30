@@ -65,18 +65,34 @@ internal class VisibleConversationPlugins(val scope: PaneScope, val panes: Conve
 
 internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
 
-/** A cold host may be reachable before either the bundle list or its panel
- * registrations. Allow one follow-up per initial sidebar visit, never per frame. */
+/** A handler can register after its manifest becomes visible. Publish other usable
+ * contributions immediately and give the missing handler one chance on a cold visit. */
+internal suspend fun readRegisteredPanels(
+    initial: Boolean, panelsOnly: Boolean = false, requested: String? = null,
+    interim: suspend (ConversationPlugins) -> Unit,
+    read: suspend () -> ConversationPlugins,
+): ConversationPlugins {
+    val first = read()
+    val waiting = first.awaitingCatalog || first.pendingPanels.any { requested == null || it.key == requested }
+    if (!initial || !waiting || (panelsOnly && first.panels.any { it.sessionScoped })) return first
+    if (!panelsOnly && (first.choices > 0 || first.actions.isNotEmpty() || first.turnNotes.isNotEmpty() ||
+        first.pluginPanels.isNotEmpty() || first.modelOptions.isNotEmpty() || first.overlays.isNotEmpty())) interim(first)
+    delay(500)
+    return read()
+}
+
+/** A cold host may be reachable before either the bundle list or its panel registrations. */
 internal suspend fun readPaneCatalog(
     scope: PaneScope, host: PresetHost, web: PluginWebHost, panelsOnly: Boolean, initial: Boolean,
+    interim: suspend (ConversationPlugins) -> Unit = {},
     readHidden: () -> String?,
 ): ConversationPlugins {
     host.verify()
     val gateway = CarrierPluginSettingsGateway(host.carrier, host::live)
     if (!gateway.capabilities().canListBundles) return ConversationPlugins()
-    var followUp = panelsOnly && initial
+    var followUp = initial
     var installed = readWhenReady(host::live, gateway::listBundles)
-    if (followUp && installed.isEmpty()) {
+    if (panelsOnly && followUp && installed.isEmpty()) {
         followUp = false
         delay(500)
         installed = readWhenReady(host::live, gateway::listBundles)
@@ -96,16 +112,12 @@ internal suspend fun readPaneCatalog(
         return all.copy(
             panels = all.panels.filterNot { it.pkg in hiddenPanels },
             pluginPanels = all.pluginPanels.filterNot { it.pkg in hiddenPanels },
-            pendingPanels = all.pendingPanels.filterNot { it.pkg in hiddenPanels },
+            pendingPanels = all.pendingPanels.filter { it.sessionScoped && it.pkg !in hiddenPanels },
             actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
             turnNotes = all.turnNotes.filterKeys { it !in hidden.getValue(TURN_NOTE) },
         ).bindStripPanels()
     }
-    val first = read()
-    if (!followUp || first.panels.any { it.sessionScoped } ||
-        !first.awaitingCatalog && first.pendingPanels.isEmpty()) return first
-    delay(500)
-    return read()
+    return readRegisteredPanels(followUp, panelsOnly, interim = interim, read = ::read)
 }
 
 /** Only the mounted detail tab publishes its preloaded list. It belongs to one login,
@@ -134,7 +146,10 @@ internal fun loadPanes(
         if (deferLoad) return@produceState
         if (retry != 0 && panelsOnly && value.panes?.panels.isNullOrEmpty()) value = PanelLoad()
         try {
-            val panes = readPaneCatalog(scope, host, web, panelsOnly, initial = retry == 0) {
+            val panes = readPaneCatalog(scope, host, web, panelsOnly, initial = retry == 0, interim = { partial ->
+                host.verify()
+                if (revision == pluginSurfaceRevision.longValue && value.panes == null) value = PanelLoad(partial)
+            }) {
                 FlutterSharedPrefsStore(context).string("native_plugins.off")
             }
             host.verify()
@@ -294,6 +309,8 @@ fun ConversationPluginsPane(
             when {
                 result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings) { if (host.live()) retry++ }
                 panes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                panes.choices == 0 && panes.pendingPanels.isNotEmpty() ->
+                    PluginReadFailure(strings.shellPanelNoPlugins, strings, recheck)
                 target != null && views != null -> {
                     val live = { host.live() && opened === target }
                     val close = { opened = null }

@@ -159,6 +159,87 @@ class ConversationPluginsLogicTest {
         }
     }
 
+    @Test fun aPendingDshQuotaCannotHideReadyPanelsOrBecomeACachedEmptyDirectory(): Unit = runBlocking {
+        val pkg = "dsh-unified-router"
+        val carrier = PresetTestCarrier { _, _ ->
+            Json.parseToJsonElement("""[{"name":"$pkg","enabled":true,"installed":true}]""")
+        }
+        val host = PresetHost(carrier) { true }
+        val scope = PaneScope(PresetOwnerKey(carrier), "private-session", "en", false, "ssh:1", null)
+        val pending = """{"v":1,"plugins":[{"pkg":"$pkg","contributes":{"panels":[
+            {"id":"tools","placement":"chat.panel"},
+            {"id":"quota","ready":false,"placement":["chat.panel","session.tab","features"]}]}}]}"""
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            fun reply(manifest: String) {
+                server.enqueue(MockResponse().setBody("""{"v":1}"""))
+                server.enqueue(MockResponse().setBody(manifest))
+            }
+            reply(pending)
+            reply(pending.replace("false", "true"))
+            val partial = mutableListOf<ConversationPlugins>()
+            val complete = readPaneCatalog(scope, host, web, panelsOnly = false, initial = true,
+                interim = { partial.add(it) }) { null }
+            val first = partial.single()
+            assertEquals("tools", first.panels.single().id)
+            assertEquals("quota", first.pendingPanels.single().id)
+            assertNull(first.openedPanel(pkg, "quota", hasSession = true))
+            assertEquals(listOf("tools", "quota"), complete.panels.map { it.id })
+            val revision = pluginSurfaceRevision.longValue
+            web.cachePanes(scope, revision, false, first)
+            assertNull(web.cachedPanes(scope, revision, false))
+            val directory = PluginHostDirectory()
+            directory.publish(scope, web, true, revision, PluginHostCatalog(plugins = first))
+            assertNull(directory.read(scope, web, true, revision))
+            assertEquals(1, carrier.calls.size)
+            assertEquals(4, server.requestCount)
+            repeat(4) {
+                val request = server.request()
+                assertEquals("GET", request.method)
+                assertNull(request.requestUrl?.queryParameter("sessionId"))
+            }
+            reply(pending)
+            assertTrue(readPaneCatalog(scope, host, web, false, false) { null }.pendingPanels.isNotEmpty())
+            reply("""{"v":1,"plugins":[]}""")
+            assertTrue(readPaneCatalog(scope, host, web, false, true) { null }.panels.isEmpty())
+            assertEquals(8, server.requestCount)
+        }
+    }
+
+    @Test fun onlyAnAmbiguousContributions404NegotiatesAndAResourceErrorNeverMeansEmpty(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            fun reply(status: Int, body: String) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            }
+            suspend fun read() = web.conversationPlugins(false, "en", bundles, backend = "codex") { true }
+            reply(404, """{"error":{"code":"route-not-found"}}""")
+            assertTrue(read().panels.isEmpty())
+            for (body in listOf("""{"code":"not-found"}""", """{"error":{"code":"not-found"}}""")) {
+                reply(404, body)
+                assertEquals("not-found", (runCatching { read() }.exceptionOrNull() as? PluginFailure)?.code)
+            }
+            assertEquals(3, server.requestCount)
+            repeat(3) { assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath) }
+            reply(404, "legacy")
+            reply(200, """{"v":1,"bridge":"1","capabilities":[]}""")
+            assertTrue(read().panels.isEmpty())
+            reply(404, "unexpected")
+            reply(200, """{"v":1,"bridge":"1","capabilities":["native-ui"]}""")
+            assertTrue(runCatching { read() }.isFailure)
+            reply(404, "unknown")
+            reply(403, "refused")
+            assertTrue(checkNotNull(runCatching { read() }.exceptionOrNull()).revokesPluginAccess())
+            assertEquals(9, server.requestCount)
+            repeat(3) {
+                assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath)
+                assertEquals("/dsh-go/v1/capabilities", server.request().requestUrl?.encodedPath)
+            }
+        }
+    }
+
     @Test fun emptyBundleRetryStopsWhenTheAgentSidebarIsRetired(): Unit = runBlocking {
         val carrier = PresetTestCarrier { _, _ -> Json.parseToJsonElement("[]") }
         val host = PresetHost(carrier) { true }

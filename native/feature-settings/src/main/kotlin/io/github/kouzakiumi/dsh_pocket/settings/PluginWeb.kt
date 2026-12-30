@@ -374,7 +374,7 @@ class PluginWebHost(
         private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()): okhttp3.Response {
             val response = http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
             // The anonymous probe must be refused. Only classify a refusal after sending credentials.
-            if (starting && signed && (response.code == 401 || response.code == 403)) {
+            if (signed && (response.code == 401 || response.code == 403)) {
                 response.close()
                 throw DshHttpException(response.code, "Plugin access denied")
             }
@@ -429,13 +429,17 @@ class PluginWebHost(
             }
         }
 
-        private fun requireSuccess(response: okhttp3.Response) {
-            if (response.code == 200) return
-            val code = runCatching {
+        private fun errorCode(response: okhttp3.Response): String? =
+            runCatching {
                 val source = checkNotNull(response.body).source()
                 check(!source.request(8193L))
-                Json.parseToJsonElement(source.readUtf8()).jsonObject.nested("error").field("code")
+                val error = Json.parseToJsonElement(source.readUtf8()).jsonObject
+                error.nested("error").field("code") ?: error.field("code")
             }.getOrNull()
+
+        private fun requireSuccess(response: okhttp3.Response) {
+            if (response.code == 200) return
+            val code = errorCode(response)
             if (code != null) throw PluginFailure(code)
             if (response.code == 504) throw PluginFailure("timeout")
             error("Plugin request failed")
@@ -458,10 +462,29 @@ class PluginWebHost(
             }
         }
 
+        // Legacy hosts may send a bare 404 for an absent route. A bridge advertising
+        // native-ui is reporting a resource failure, never an empty plugin directory.
+        private fun verifyMissingRoute(path: String, response: okhttp3.Response) {
+            if (path != "dsh-go/v1/contributions" && path != "dsh-go/v1/capabilities") return
+            when (val code = errorCode(response)) {
+                "route-not-found" -> return
+                null -> if (path == "dsh-go/v1/capabilities") return
+                else -> throw PluginFailure(code)
+            }
+            val bridge = document("dsh-go/v1/capabilities", optional = true) ?: return
+            val capabilities = checkNotNull(bridge["capabilities"] as? JsonArray)
+            check(bridge["v"] == JsonPrimitive(1) && bridge.field("bridge") != null &&
+                capabilities.all { it.presetString() != null })
+            if (JsonPrimitive("native-ui") in capabilities) throw PluginFailure("not-found")
+        }
+
         fun document(path: String, query: Map<String, String> = emptyMap(), optional: Boolean = false): JsonObject? =
             read(path, true, query).use {
                 check(current())
-                if (it.code == 404 && optional) return@use null
+                if (it.code == 404 && optional) {
+                    verifyMissingRoute(path, it)
+                    return@use null
+                }
                 requireSuccess(it)
                 val source = checkNotNull(it.body).source()
                 check(!source.request(4L * 1024 * 1024 + 1))
