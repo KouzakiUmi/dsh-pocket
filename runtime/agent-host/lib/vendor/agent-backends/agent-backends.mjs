@@ -27973,6 +27973,14 @@ function perchModelOf(settings) {
   const tier = typeof settings?.roostChoice === "string" ? settings.roostChoice.trim() : "";
   return { current: tier === "" ? "standard" : tier, manual: false };
 }
+function acpPermissionChoice(options, kind, id, key = "id") {
+  const matches = options.filter(option => option.kind === kind && (id === void 0 || option[key] === id));
+  if (matches.length !== 1) return;
+  const value = matches[0][key];
+  // The response carries only an id, so it must be unique across kinds too.
+  if (typeof value !== "string" || !value.trim() || options.some(option => option !== matches[0] && option[key] === value)) return;
+  return matches[0];
+}
 async function openAcpSession(backendId, launch, target, host, agentKey, discovery) {
   const cwd = target.kind === "create" ? target.cwd : target.cwd ?? host.cwd;
   const paths = { cwd, home: homedir8() };
@@ -28074,7 +28082,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     if (method !== "session/request_permission") return Promise.reject(new AcpRpcError(-32601, `${method} is not supported by this client`));
     const asked = params;
     if (status === "starting" || status === "disposed" || asked?.sessionId !== sessionId) return Promise.resolve({ outcome: { outcome: "cancelled" } });
-    const allow = config.bypassed ? asked.options.find((option) => option.kind === "allow_once") : void 0;
+    const allow = config.bypassed ? acpPermissionChoice(asked.options, "allow_once", void 0, "optionId") : void 0;
     if (allow !== void 0) return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } });
     const requestId = `${asked.toolCall.toolCallId}:${++permissionSeq}`;
     return new Promise((resolve5) => {
@@ -28405,8 +28413,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
         const pending = permissions.get(requestId);
         if (pending === void 0) return;
         permissions.delete(requestId);
-        const wanted = decision.kind === "reject" ? "reject" : decision.kind;
-        const option = decision.kind === "allow-always" && decision.optionId !== void 0 ? pending.view.options.find((o) => o.id === decision.optionId) : pending.view.options.find((o) => o.kind === wanted);
+        const option = acpPermissionChoice(pending.view.options, decision.kind, decision.optionId);
         pending.settle(option === void 0 ? { outcome: "cancelled" } : { outcome: "selected", optionId: option.id });
         emit([{ type: "permission.settled", requestId, outcome: option === void 0 ? "cancelled" : decision.kind === "reject" ? "rejected" : decision.kind }]);
         if (permissions.size === 0 && status === "requires-action") setStatus("running");
