@@ -105,6 +105,7 @@ fun WorkspaceManager(
     onNewConversation: ((Workspace) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     environments: Map<String, WorkspaceEnvironment> = emptyMap(),
+    onRetry: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
@@ -189,9 +190,17 @@ fun WorkspaceManager(
             },
             onMove = { if (pageAvailable()) begin(it) },
             status = {
-                if (pending == null) {
+                if (pending == null) Column {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     error?.let { WorkspaceError(it, Modifier.navigationBarsPadding().padding(DshSpace.lg)) }
+                    if (onRetry != null && !busy) TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("workspaces-retry"),
+                    ) {
+                        Text(if (enabled) strings.shellChatsLoadFailed else strings.remoteWorkspaceErrLoad,
+                            Modifier.testTag("workspaces-failed"))
+                        Text(" · " + strings.commonRetry)
+                    }
                 }
             },
         )
@@ -292,7 +301,7 @@ fun WorkspaceManager(
     if (pending != null) {
         // A successful write may reach the feed before its RPC completes. Keep the
         // in-flight operation, but never reuse a confirmation after a row changed.
-        if (!busy && (!enabled || !pending.currentIn(workspaces))) {
+        if (!busy && !pending.currentIn(workspaces)) {
             LaunchedEffect(pending) {
                 if (editor === pending) editor = null
             }
@@ -300,8 +309,9 @@ fun WorkspaceManager(
             val stale = pending is WorkspaceEdit.Directories &&
                 environments[pending.environment.environmentId] != pending.environment
             WorkspaceEditDialog(
-                pending, strings, enabled && !busy && !stale,
-                if (stale && !busy) strings.workspaceDirectoriesChanged else error,
+                pending, strings, enabled && !busy && !stale, busy,
+                if (stale && !busy) strings.workspaceDirectoriesChanged
+                else error ?: strings.remoteWorkspaceErrLoad.takeIf { !enabled && !busy },
                 onChange = { error = null },
                 onCancel = {
                     if (!busy && editor === pending) {
@@ -380,6 +390,7 @@ private fun WorkspaceEditDialog(
     edit: WorkspaceEdit,
     strings: L10n,
     enabled: Boolean,
+    busy: Boolean,
     error: String?,
     onChange: () -> Unit,
     onCancel: () -> Unit,
@@ -423,12 +434,12 @@ private fun WorkspaceEditDialog(
                     OutlinedTextField(
                         value = text, onValueChange = { text = it; onChange() },
                         modifier = Modifier.fillMaxWidth().testTag(if (adding) "workspace-path" else "workspace-name"),
-                        enabled = enabled, singleLine = true,
+                        enabled = !busy, singleLine = true,
                         label = { Text(if (adding) strings.engineFieldPath else strings.remoteWorkspaceName) },
                         isError = validation != null && text.isNotEmpty(),
                     )
                 }
-                if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error != null) WorkspaceError(error)
                 else if (validation != null) Text(validation, style = MaterialTheme.typography.bodySmall)
             }
@@ -447,7 +458,7 @@ private fun WorkspaceEditDialog(
             ) { Text(confirm) }
         },
         dismissButton = {
-            TextButton(onClick = onCancel, enabled = enabled, modifier = Modifier.testTag("workspace-cancel")) {
+            TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.testTag("workspace-cancel")) {
                 Text(strings.commonCancel)
             }
         },

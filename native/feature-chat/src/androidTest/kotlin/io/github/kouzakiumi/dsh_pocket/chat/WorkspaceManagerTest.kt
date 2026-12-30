@@ -329,6 +329,24 @@ class WorkspaceManagerTest {
         compose.runOnIdle { assertEquals(1, edits.size) }
     }
 
+    @Test fun anInterruptedReadKeepsTheTitleWithoutReplayingAConfirmation() {
+        show()
+        openEditor("a", "rename")
+        node("name").performTextReplacement("My new title")
+        val oldConfirm = clickLater("confirm-rename")
+        compose.runOnIdle { enabled = false }
+        node("confirm-rename").assertIsNotEnabled()
+        node("cancel").assertIsEnabled()
+        node("name").assert(hasText("My new title"))
+        compose.runOnIdle { oldConfirm() }
+        compose.runOnIdle { enabled = true }
+        node("confirm-rename").assertIsEnabled()
+        node("name").assert(hasText("My new title"))
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
+        node("confirm-rename").performClick()
+        compose.runOnIdle { assertEquals(listOf(WorkspaceEdit.Rename(alpha, "My new title")), edits) }
+    }
+
     @Test fun changedAndRemovedRowsRetireOldConfirmationsEvenAfterAnIdenticalRowReturns() {
         show()
         openEditor("a", "remove")

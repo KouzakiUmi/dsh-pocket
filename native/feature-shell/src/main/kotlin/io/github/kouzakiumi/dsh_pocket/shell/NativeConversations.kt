@@ -1788,7 +1788,7 @@ private fun ChatListContent(
         }
         val workspaceMenu: ((Workspace) -> Unit)? = workspaceActions?.let { actions ->
             { row ->
-                if (!managing && model.workspaceActions === actions && model.status == ChatHomeStatus.Ready &&
+                if (!managing && model.workspaceActions === actions && !model.workspaceFailed &&
                     row in model.workspace?.workspaces.orEmpty()) {
                     managingWorkspace = row
                     managing = true
@@ -2031,10 +2031,7 @@ private fun ChatListContent(
             archivedIds = workspace?.archivedIds.orEmpty(),
             status = drawerStatus,
             onRetry = {
-                if (model.drawer === shell) {
-                    if (model.status == ChatHomeStatus.Failed) model.refresh()
-                    if (model.workspaceFailed) model.followWorkspace()
-                }
+                if (model.drawer === shell) model.retryDirectory()
             },
             onSessionLongPress = { editing = it },
             onManageWorkspaces = manage,
@@ -2197,7 +2194,7 @@ private fun ChatListContent(
                         Column(Modifier.weight(1f).fillMaxHeight().then(swipe)
                             .testTag(if (model.status == ChatHomeStatus.Ready) "directory-ready" else "directory-waiting")) {
                             if (model.status == ChatHomeStatus.Failed) {
-                                TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                                TextButton(onClick = { if (model.drawer === shell) model.retryDirectory() },
                                     modifier = Modifier.testTag("directory-retry")) {
                                     Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
                                 }
@@ -2504,7 +2501,10 @@ internal fun WorkspaceDialogs(
             workspaceChatCounts(snapshot, model.sessions)
         }
         WorkspaceManager(
-            snapshot.workspaces, strings, enabled = true,
+            snapshot.workspaces, strings, enabled = !model.workspaceFailed,
+            onRetry = if (!model.workspaceFailed && model.status != ChatHomeStatus.Failed) null else ({
+                if (model.owns(carrier) && model.workspaceActions === actions) model.retryDirectory()
+            }),
             environments = if (carrier.allowsEndpoint("workspace/updateEnvironment")) snapshot.environments else emptyMap(),
             initialWorkspace = initialWorkspace, initialChatCount = counts[initialWorkspace?.workspaceId] ?: 0,
             chatCounts = counts, listState = listState, local = model.managedLocal,

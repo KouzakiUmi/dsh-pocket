@@ -884,7 +884,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     /** Select a verified workspace now. The first message still owns session creation. */
     fun startWorkspaceChat(actions: WorkspaceActions, row: Workspace): Boolean {
         val source = directoryHost ?: return false
-        if (actions !== workspaceActions || status != ChatHomeStatus.Ready || workspaceFailed ||
+        if (actions !== workspaceActions || workspaceFailed ||
             source.newChat.busy || row !in workspace?.workspaces.orEmpty()) return false
         filterWorkspace(actions, row.workspaceId)
         // The Web newSession message has no workspace field, and relay cannot consume it.
@@ -916,6 +916,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     ): String? {
         val source = directoryHost ?: throw RetiredSessionOperation()
         if (workspaceActions !== actions) throw RetiredSessionOperation()
+        if (workspaceFailed) return strings.remoteWorkspaceErrLoad
         val previous = source.drawer.workspaceId
         val failure = actions.edit(snapshot, edit, strings) { id ->
             if (edit is WorkspaceEdit.Add && source === directoryHost && workspaceActions === actions &&
@@ -933,7 +934,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun requireDirectorySignIn() {
-        if (selection != null) return
+        if (selection != null) {
+            // An attached chat has its own reader and draft. Revoke the refused
+            // directory only, including outstanding callbacks captured by its dialogs.
+            stopDirectory()
+            workspace = null
+            sessions = emptyList()
+            hostSessions = emptyList()
+            workspaceFailed = true
+            status = ChatHomeStatus.Failed
+            return
+        }
         status = ChatHomeStatus.SignInRequired
         host?.agentDirectory?.retire()
         host?.closeAgentChannel()
@@ -955,7 +966,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         } catch (failure: Exception) {
             ensureActive()
             if (source !== directoryHost) return@launch
-            if (selection == null && failure is DshHttpException && failure.requiresSignIn) {
+            if (failure is DshHttpException && failure.requiresSignIn) {
                 // The other reader must not publish a late baseline or select a requested chat.
                 requireDirectorySignIn()
             } else {
@@ -1294,9 +1305,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         directory(readOnly = true) { null }
     }
 
+    fun retryDirectory() {
+        if (status == ChatHomeStatus.Failed) refresh()
+        if (workspaceFailed) followWorkspace()
+    }
+
     /** Coalesce the host feed without putting the open editor back into its loading state. */
     suspend fun refreshSessionRows(chat: Conversation, registration: SessionActions) {
         val source = directoryHost ?: return
+        val grant = workspaceActions ?: return
         val before = directoryTask
         if (!current(chat, registration)) return
         if (before?.isActive == true) {
@@ -1307,7 +1324,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { return }
         currentCoroutineContext().ensureActive()
-        if (directoryHost === source && directoryTask === before && current(chat, registration)) {
+        if (directoryHost === source && workspaceActions === grant && directoryTask === before && current(chat, registration)) {
             hostSessions = rows
             sessions = rows.filterNot { it.isSubagent }
         }
@@ -1445,7 +1462,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         refreshQueued = false
         delivery?.creating = true
         delivery?.failure = false
-        status = ChatHomeStatus.Loading
+        // A same-grant background read must not disable every existing row or editor.
+        if (!readOnly || workspaceActions == null || status != ChatHomeStatus.Ready) status = ChatHomeStatus.Loading
         val original = selection
         directoryTask = launchDirectoryTask(source, onFailure = {
             refreshQueued = false
