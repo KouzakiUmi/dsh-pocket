@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore
+import io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaScope
+import io.github.kouzakiumi.dsh_pocket.chat.CachedAgentQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
@@ -11,7 +13,9 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -96,7 +100,8 @@ internal fun AgentChat.reconcileActivity(old: AgentChat): AgentChat {
     if (old.connection != connection || old.key != key) return copy(activity = AgentActivityState())
     var next = activity
     val panel = next.panel
-    if (panel == AgentPanel.Usage && old.timeline.usage.accountRevision != timeline.usage.accountRevision) {
+    if (panel == AgentPanel.Usage && (old.timeline.usage.accountRevision != timeline.usage.accountRevision ||
+            old.quotaScope != quotaScope)) {
         next = next.open(null)
     }
     if (panel is AgentPanel.Output && timeline.tasks.none { it.ref === panel.ref }) {
@@ -135,7 +140,12 @@ class AgentActivityController internal constructor(
 ) {
     private var active = true
     internal var locallyTracked: (AgentChat, String) -> Boolean = { _, _ -> false }
+    private var lastQuotaStore: AgentQuotaSnapshotStore? = null
     internal var quotaSnapshots: AgentQuotaSnapshotStore? = null
+        set(value) {
+            field = value
+            if (value != null) lastQuotaStore = value
+        }
 
     internal fun foreground(value: Boolean) {
         active = value
@@ -285,14 +295,20 @@ class AgentActivityController internal constructor(
         return text
     }
 
+    private data class ContextKey(val attachment: AgentWorkId, val revision: Long, val model: String?, val account: Long)
+
+    private fun contextKey(chat: AgentChat) = ContextKey(
+        chat.activity.attachment, chat.timeline.usage.revision, chat.capabilities.model, chat.timeline.usage.accountRevision,
+    )
+
     internal fun peekContext(shown: AgentChat): AgentContextUsage? =
-        synchronized(cacheLock) { contextCache[shown.activity.attachment to shown.timeline.usage.revision] }
+        synchronized(cacheLock) { contextCache[contextKey(shown)] }
 
     internal suspend fun context(shown: AgentChat, refresh: Boolean = false): AgentContextUsage? {
         currentCoroutineContext().ensureActive()
-        val cacheKey = shown.activity.attachment to shown.timeline.usage.revision
+        val cacheKey = contextKey(shown)
         fun eligible(chat: AgentChat) = chat.activity.panel == AgentPanel.Usage && chat.capabilities.context &&
-            chat.timeline.usage.revision == shown.timeline.usage.revision
+            contextKey(chat) == cacheKey
         val key = current(shown)?.takeIf(::eligible)?.key ?: return null
         if (!refresh) {
             val cached = synchronized(cacheLock) { contextCache[cacheKey] }
@@ -307,7 +323,8 @@ class AgentActivityController internal constructor(
             } else {
                 toCancel = existing?.deferred
                 val gen = ++cacheFlightSeq
-                val deferred = scope.async {
+                // An immediate transport may finish before the pending entry is registered.
+                val deferred = scope.async(start = CoroutineStart.LAZY) {
                     val outcome = try {
                         Result.success(operations.contextUsage(key, full = true))
                     } catch (cancelled: CancellationException) {
@@ -320,9 +337,7 @@ class AgentActivityController internal constructor(
                         synchronized(cacheLock) {
                             val sameFlight = contextPending[cacheKey]?.generation == gen
                             if (sameFlight && state.value.chat?.let {
-                                    it.activity.attachment === cacheKey.first &&
-                                        it.timeline.usage.revision == cacheKey.second &&
-                                        it.capabilities.context
+                                    contextKey(it) == cacheKey && it.capabilities.context
                                 } == true
                             ) {
                                 contextCache[cacheKey] = value
@@ -342,126 +357,123 @@ class AgentActivityController internal constructor(
             }
         }
         toCancel?.cancel()
+        flight.deferred.start()
         val result = flight.deferred.await().getOrThrow()
         currentCoroutineContext().ensureActive()
         return if (current(shown)?.let(::eligible) == true) result else null
     }
 
-    internal data class QuotaReading(val value: AgentAccountQuota, val updatedAt: Instant)
-
-    private data class QuotaOwner(val attachment: AgentWorkId, val instance: String, val channel: String?, val account: Long)
-    private data class QuotaFlight(val generation: Long, val refresh: Boolean, val deferred: Deferred<Result<QuotaReading>>)
+    private data class QuotaOwner(
+        val attachment: AgentWorkId,
+        val backend: String,
+        val instance: String,
+        val channel: String?,
+        val account: Long,
+        val token: String?,
+        val grant: Long,
+        val store: AgentQuotaSnapshotStore?,
+    ) {
+        val snapshot = if (store == null) null else AgentQuotaScope.from(backend, instance, token)
+    }
 
     private val quotaLock = Any()
-    private val quotaCache = object : LinkedHashMap<QuotaOwner, QuotaReading>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<QuotaOwner, QuotaReading>?) = size > 16
-    }
-    private val quotaInvalidated = mutableSetOf<QuotaOwner>()
-    private val quotaPending = mutableMapOf<QuotaOwner, QuotaFlight>()
+    // A legacy Host has no verifiable persistent identity. Reuse only the current attachment.
+    private var localQuota: Pair<QuotaOwner, CachedAgentQuota>? = null
+    private val quotaPending = mutableMapOf<QuotaOwner, CachedFlight<CachedAgentQuota>>()
     private var quotaFlightSeq = 0L
+    @Volatile private var quotaGrant = 0L
+    internal val quotaRevision = MutableStateFlow(0L)
 
     private fun quotaOwner(shown: AgentChat): QuotaOwner? {
         val instance = shown.instanceId ?: return null
         if (!shown.canReadQuota) return null
-        return QuotaOwner(shown.activity.attachment, instance, shown.channelName, shown.timeline.usage.accountRevision)
+        return QuotaOwner(shown.activity.attachment, shown.backendId, instance, shown.channelName,
+            shown.timeline.usage.accountRevision, shown.quotaScope, quotaGrant, quotaSnapshots)
     }
 
-    private fun ownerActive(owner: QuotaOwner): Boolean {
-        val chat = state.value.chat ?: return false
-        return active && scope.isActive && chat.connection == AgentConnection.Connected &&
-            chat.canReadQuota && chat.activity.attachment === owner.attachment &&
-            chat.instanceId == owner.instance && chat.channelName == owner.channel &&
-            chat.timeline.usage.accountRevision == owner.account
+    private fun ownerCurrent(owner: QuotaOwner): Boolean =
+        scope.isActive && state.value.chat?.let(::quotaOwner) == owner
+
+    private fun cached(owner: QuotaOwner): CachedAgentQuota? {
+        if (!ownerCurrent(owner)) return null
+        val snapshot = owner.snapshot
+        return if (snapshot != null) owner.store?.peek(snapshot)
+        else synchronized(quotaLock) { localQuota?.takeIf { it.first == owner }?.second }
     }
 
-    internal fun isQuotaFresh(shown: AgentChat, reading: QuotaReading, now: Instant = Instant.now()): Boolean =
-        reading.value.status == AgentAccountQuota.Status.Reported &&
-            reading.updatedAt <= now &&
-            now < reading.updatedAt.plusSeconds(AgentQuotaSnapshotStore.TTL_SECONDS) &&
-            reading.value.buckets.none { bucket ->
-                bucket.windows.any { window -> window.resetsAt?.let { it <= now } == true }
+    internal fun peekQuota(shown: AgentChat): CachedAgentQuota? = quotaOwner(shown)?.let(::cached)
+
+    internal suspend fun loadCachedQuota(shown: AgentChat): CachedAgentQuota? {
+        val owner = quotaOwner(shown) ?: return null
+        return loadCachedQuota(owner)
+    }
+
+    private suspend fun loadCachedQuota(owner: QuotaOwner): CachedAgentQuota? {
+        if (!ownerCurrent(owner)) return null
+        cached(owner)?.let { return it }
+        val snapshot = owner.snapshot ?: return null
+        owner.store?.load(snapshot)
+        currentCoroutineContext().ensureActive()
+        return cached(owner)
+    }
+
+    /** Publish synchronously with acceptance of the reply. Only preference I/O is dispatched. */
+    private fun publishQuota(owner: QuotaOwner, reading: CachedAgentQuota?): Job? {
+        val snapshot = owner.snapshot
+        val store = owner.store
+        val write = if (snapshot != null && store != null) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (reading == null) store.clear(snapshot)
+                else store.save(snapshot, reading.value, reading.updatedAt)
             }
-
-    internal fun peekQuota(shown: AgentChat): QuotaReading? {
-        val owner = quotaOwner(shown) ?: return null
-        val mem = synchronized(quotaLock) { quotaCache[owner] }
-        if (mem != null) return mem
-        val blocked = synchronized(quotaLock) { owner in quotaInvalidated }
-        if (blocked || owner.account != 0L) return null
-        return quotaSnapshots?.peek(shown.backendId, shown.channelName)
-            ?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }
-            ?.let { QuotaReading(it.value, it.updatedAt) }
-    }
-
-    internal suspend fun loadCachedQuota(shown: AgentChat): QuotaReading? {
-        peekQuota(shown)?.let { return it }
-        val owner = quotaOwner(shown) ?: return null
-        val blocked = synchronized(quotaLock) { owner in quotaInvalidated }
-        if (blocked || owner.account != 0L) return null
-        val disk = quotaSnapshots?.load(shown.backendId, shown.channelName) ?: return null
-        if (disk.value.status != AgentAccountQuota.Status.Reported) return null
-        return QuotaReading(disk.value, disk.updatedAt)
+        } else {
+            localQuota = reading?.let { owner to it }
+            null
+        }
+        quotaRevision.update { it + 1 }
+        return write
     }
 
     internal fun invalidateQuota() {
         val chat = state.value.chat
-        val owner = chat?.let(::quotaOwner)
         val pending = synchronized(quotaLock) {
-            quotaCache.clear()
-            if (owner != null) {
-                quotaInvalidated.add(owner)
-                if (quotaInvalidated.size > 32) quotaInvalidated.remove(quotaInvalidated.first())
-            }
-            quotaFlightSeq++
+            val previous = chat?.let(::quotaOwner)?.copy(store = lastQuotaStore)
+            quotaGrant++
+            localQuota = null
             val running = quotaPending.values.toList()
             quotaPending.clear()
+            if (previous != null) publishQuota(previous, null) else quotaRevision.update { it + 1 }
             running
         }
         pending.forEach { it.deferred.cancel() }
-        val store = quotaSnapshots
-        if (store != null && chat != null) {
-            val backendId = chat.backendId
-            val channel = chat.channelName
-            scope.launch { store.clear(backendId, channel) }
-        }
         if (chat?.canReadQuota == true) update { if (it.panel == AgentPanel.Usage) it.open(null) else it }
     }
 
-    internal suspend fun quota(shown: AgentChat, refresh: Boolean = false): QuotaReading? {
+    private suspend fun readQuota(key: String, owner: QuotaOwner): AgentAccountQuota = try {
+        operations.accountQuota(key, owner.instance, owner.token)
+    } catch (error: DshRemoteException) {
+        AgentAccountQuota(when (error.code) {
+            "agent-backends/unknown-op", "agent-backends/unsupported" -> AgentAccountQuota.Status.Unsupported
+            "agent-backends/owner-required", "agent-backends/forbidden" -> AgentAccountQuota.Status.Denied
+            "agent-backends/account-changed", "agent-backends/not-live" -> AgentAccountQuota.Status.Auth
+            else -> AgentAccountQuota.Status.Unavailable
+        })
+    }
+
+    internal suspend fun quota(shown: AgentChat, refresh: Boolean = false): CachedAgentQuota? {
         currentCoroutineContext().ensureActive()
         val owner = quotaOwner(shown) ?: return null
-        fun eligible(chat: AgentChat) = chat.canReadQuota && chat.instanceId == owner.instance &&
-            chat.activity.attachment === owner.attachment && chat.activity.panel == AgentPanel.Usage &&
-            chat.channelName == owner.channel && chat.timeline.usage.accountRevision == owner.account
+        fun eligible(chat: AgentChat) = chat.activity.panel == AgentPanel.Usage && quotaOwner(chat) == owner
         val key = current(shown)?.takeIf(::eligible)?.key ?: return null
-        val backendId = shown.backendId
-        val channel = shown.channelName
-
         if (!refresh) {
-            val now = Instant.now()
-            val cached = synchronized(quotaLock) { quotaCache[owner] }
-            if (cached != null && isQuotaFresh(shown, cached, now)) {
-                return if (current(shown)?.let(::eligible) == true) cached else null
-            }
-            val blocked = synchronized(quotaLock) { owner in quotaInvalidated }
-            val store = quotaSnapshots
-            if (!blocked && owner.account == 0L && store != null) {
-                val disk = store.load(backendId, channel)
-                currentCoroutineContext().ensureActive()
-                if (disk != null && disk.value.status == AgentAccountQuota.Status.Reported) {
-                    val reading = QuotaReading(disk.value, disk.updatedAt)
-                    if (isQuotaFresh(shown, reading, Instant.now())) {
-                        synchronized(quotaLock) {
-                            if (owner !in quotaInvalidated && ownerActive(owner)) quotaCache[owner] = reading
-                        }
-                        return if (current(shown)?.let(::eligible) == true) reading else null
-                    }
-                }
-            }
+            val hit = loadCachedQuota(owner)
+            if (current(shown)?.let(::eligible) != true) return null
+            if (hit?.isFresh() == true) return hit
         }
 
-        val toCancel: Deferred<Result<QuotaReading>>?
+        val toCancel: Deferred<Result<CachedAgentQuota>>?
         val flight = synchronized(quotaLock) {
+            if (!ownerCurrent(owner)) return null
             val existing = quotaPending[owner]
             if (existing != null && (!refresh || existing.refresh)) {
                 toCancel = null
@@ -469,65 +481,28 @@ class AgentActivityController internal constructor(
             } else {
                 toCancel = existing?.deferred
                 val generation = ++quotaFlightSeq
-                val deferred = scope.async {
-                    val outcome = try {
-                        val value = try {
-                            operations.accountQuota(key, owner.instance)
-                        } catch (error: DshRemoteException) {
-                            AgentAccountQuota(when (error.code) {
-                                "agent-backends/unknown-op", "agent-backends/unsupported" -> AgentAccountQuota.Status.Unsupported
-                                "agent-backends/owner-required", "agent-backends/forbidden" -> AgentAccountQuota.Status.Denied
-                                else -> AgentAccountQuota.Status.Unavailable
-                            })
-                        }
-                        Result.success(QuotaReading(value, Instant.now()))
+                val deferred = scope.async(start = CoroutineStart.LAZY) {
+                    val reading = try {
+                        CachedAgentQuota(readQuota(key, owner), Instant.now())
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Result.failure(error)
+                        return@async Result.failure<CachedAgentQuota>(error)
                     }
-                    val reading = outcome.getOrNull()
-                    if (reading != null) {
-                        val value = reading.value
-                        val stillOwned = synchronized(quotaLock) {
-                            val sameFlight = quotaPending[owner]?.generation == generation
-                            if (sameFlight && ownerActive(owner)) {
-                                when (value.status) {
-                                    AgentAccountQuota.Status.Reported -> {
-                                        quotaInvalidated.remove(owner)
-                                        quotaCache[owner] = reading
-                                    }
-                                    AgentAccountQuota.Status.Api,
-                                    AgentAccountQuota.Status.Denied,
-                                    AgentAccountQuota.Status.SignedOut,
-                                    AgentAccountQuota.Status.Auth,
-                                    AgentAccountQuota.Status.Unsupported -> {
-                                        quotaCache.remove(owner)
-                                    }
-                                    else -> Unit
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (stillOwned) {
-                            when (value.status) {
-                                AgentAccountQuota.Status.Reported ->
-                                    scope.launch { quotaSnapshots?.save(backendId, channel, value, reading.updatedAt) }
-                                AgentAccountQuota.Status.Api,
-                                AgentAccountQuota.Status.Denied,
-                                AgentAccountQuota.Status.SignedOut,
-                                AgentAccountQuota.Status.Auth,
-                                AgentAccountQuota.Status.Unsupported ->
-                                    scope.launch { quotaSnapshots?.clear(backendId, channel) }
-                                else -> Unit
-                            }
+                    val write = synchronized(quotaLock) {
+                        if (quotaPending[owner]?.generation != generation || !ownerCurrent(owner)) null
+                        else when (reading.value.status) {
+                            AgentAccountQuota.Status.Reported -> publishQuota(owner, reading)
+                            AgentAccountQuota.Status.Api, AgentAccountQuota.Status.Denied,
+                            AgentAccountQuota.Status.SignedOut, AgentAccountQuota.Status.Auth,
+                            AgentAccountQuota.Status.Unsupported -> publishQuota(owner, null)
+                            AgentAccountQuota.Status.Limited, AgentAccountQuota.Status.Unavailable -> null
                         }
                     }
-                    outcome
+                    write?.join()
+                    Result.success(reading)
                 }
-                val created = QuotaFlight(generation, refresh, deferred)
+                val created = CachedFlight(generation, refresh, deferred)
                 quotaPending[owner] = created
                 deferred.invokeOnCompletion {
                     synchronized(quotaLock) {
@@ -538,6 +513,7 @@ class AgentActivityController internal constructor(
             }
         }
         toCancel?.cancel()
+        flight.deferred.start()
         val result = flight.deferred.await().getOrThrow()
         currentCoroutineContext().ensureActive()
         return if (current(shown)?.let(::eligible) == true) result else null
@@ -546,10 +522,10 @@ class AgentActivityController internal constructor(
     private val cacheLock = Any()
     private data class CachedFlight<T>(val generation: Long, val refresh: Boolean, val deferred: Deferred<Result<T>>)
     private var cacheFlightSeq = 0L
-    private val contextCache = object : LinkedHashMap<Pair<AgentWorkId, Long>, AgentContextUsage>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<AgentWorkId, Long>, AgentContextUsage>?) = size > 16
+    private val contextCache = object : LinkedHashMap<ContextKey, AgentContextUsage>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ContextKey, AgentContextUsage>?) = size > 16
     }
-    private val contextPending = mutableMapOf<Pair<AgentWorkId, Long>, CachedFlight<AgentContextUsage>>()
+    private val contextPending = mutableMapOf<ContextKey, CachedFlight<AgentContextUsage>>()
     private val inventoryCache = object : LinkedHashMap<Pair<AgentWorkId, String>, AgentInventory>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<AgentWorkId, String>, AgentInventory>?) = size > 8
     }
@@ -601,7 +577,7 @@ class AgentActivityController internal constructor(
             } else {
                 toCancel = existing?.deferred
                 val gen = ++cacheFlightSeq
-                val deferred = scope.async {
+                val deferred = scope.async(start = CoroutineStart.LAZY) {
                     val outcome = try {
                         val data = readWhenReady({ current(shown)?.activity?.attachment === shown.activity.attachment }) {
                             operations.inventory(key)
@@ -634,6 +610,7 @@ class AgentActivityController internal constructor(
             }
         }
         toCancel?.cancel()
+        flight.deferred.start()
         val result = flight.deferred.await().getOrThrow()
         currentCoroutineContext().ensureActive()
         return if (current(shown)?.let(::eligible) == true) result else null

@@ -3,10 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAccountQuota
 import java.time.Instant
-import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,40 +29,63 @@ data class CachedAgentQuota(val value: AgentAccountQuota, val updatedAt: Instant
             }
 }
 
-/**
- * Persistent SWR snapshots for Agent subscription account quotas.
- * Only `Reported` readings are stored, keyed per host + backend + channel scope.
- */
+/** Only the Host can associate its current CLI instance with an opaque account generation. */
+@ConsistentCopyVisibility
+data class AgentQuotaScope private constructor(val backend: String, val instance: String, val token: String) {
+    internal val key get() = "$instance.$token"
+
+    companion object {
+        private val opaqueId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        fun from(backend: String, instance: String?, token: String?): AgentQuotaScope? {
+            if (!AgentAccountQuota.supports(backend) || instance == null || token == null ||
+                !opaqueId.matches(instance) || !opaqueId.matches(token)) return null
+            return AgentQuotaScope(backend, instance, token)
+        }
+    }
+}
+
+/** A missing scope on an older Host is never interpreted as the default account. */
 class AgentQuotaSnapshotStore internal constructor(
     private val hostKey: String,
     private val readPref: (String) -> String?,
     private val writePref: (String, String) -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val removePref: (String) -> Boolean = { writePref(it, "{}") },
 ) {
     constructor(store: PrefsStore, hostKey: String) :
-        this(hostKey, store::string, store::putString)
+        this(hostKey, store::string, store::putString, removePref = store::remove)
 
-    private fun prefKey(backendId: String) = "$PREFIX.$hostKey.$backendId"
-    private fun memKey(backendId: String, channel: String?) = "$hostKey\n$backendId\n${channel.orEmpty()}"
-
-    /** Zero-latency synchronous hit from process memory. */
-    fun peek(backendId: String, channel: String?): CachedAgentQuota? {
-        if (hostKey.isBlank() || backendId.isBlank()) return null
-        return memory[memKey(backendId, channel)]
+    private fun prefKey(scope: AgentQuotaScope) = "agent_quota_v2.$hostKey.${scope.backend}"
+    private fun readScopes(scope: AgentQuotaScope): String? {
+        // A v1 channel label can't prove who owned the cached reading.
+        val legacy = "agent_quota_v1.$hostKey.${scope.backend}"
+        if (readPref(legacy) != null) removePref(legacy)
+        return readPref(prefKey(scope))
     }
 
-    /** Returns memory hit or reads the persisted disk snapshot on [io]. */
-    suspend fun load(backendId: String, channel: String?): CachedAgentQuota? {
-        if (hostKey.isBlank() || backendId.isBlank()) return null
-        peek(backendId, channel)?.let { return it }
+    fun peek(scope: AgentQuotaScope): CachedAgentQuota? =
+        synchronized(memory) { memory[hostKey to scope]?.reading }
+
+    suspend fun load(scope: AgentQuotaScope): CachedAgentQuota? {
+        if (hostKey.isBlank()) return null
+        val key = hostKey to scope
+        synchronized(memory) { memory[key]?.let { return it.reading } }
         return try {
-            val loaded = withContext(io) {
-                val raw = readPref(prefKey(backendId)) ?: return@withContext null
-                decodeScope(raw, channel.orEmpty(), backendId)
+            withContext(io) {
+                serial.withLock {
+                    synchronized(memory) { memory[key] }?.let { return@withLock it.reading }
+                    val disk = readScopes(scope)?.let { decodeScope(it, scope.key, scope.backend) }
+                    synchronized(memory) {
+                        // The record may now be an explicit refusal. Never restore an earlier disk read.
+                        val latest = memory[key]
+                        if (latest != null) latest.reading else disk.also {
+                            memory[key] = Record(it)
+                            trimMemory()
+                        }
+                    }
+                }
             }
-            val key = memKey(backendId, channel)
-            synchronized(memory) { memory[key] ?: loaded?.also { memory[key] = it } }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -70,87 +93,66 @@ class AgentQuotaSnapshotStore internal constructor(
         }
     }
 
-    /** Publishes to memory immediately and persists the pruned scope map on [io]. */
     suspend fun save(
-        backendId: String,
-        channel: String?,
+        scope: AgentQuotaScope,
         value: AgentAccountQuota,
         updatedAt: Instant = Instant.ofEpochMilli(nowMs()),
-    ) {
-        if (hostKey.isBlank() || backendId.isBlank()) return
-        if (value.status != AgentAccountQuota.Status.Reported) {
-            clear(backendId, channel)
-            return
-        }
-        val entry = CachedAgentQuota(value, updatedAt)
-        memory[memKey(backendId, channel)] = entry
-        val scope = channel.orEmpty()
+    ) = replace(scope, if (value.status == AgentAccountQuota.Status.Reported) CachedAgentQuota(value, updatedAt) else null)
+
+    suspend fun clear(scope: AgentQuotaScope) = replace(scope, null)
+
+    private suspend fun replace(scope: AgentQuotaScope, reading: CachedAgentQuota?) {
+        if (hostKey.isBlank()) return
+        val key = hostKey to scope
+        val change = Record(reading, writing = true)
+        // Publish before dispatching I/O so even an immediate reopen sees a withdrawal.
+        synchronized(memory) { memory[key] = change }
         try {
-            serial.withLock {
-                withContext(io) {
+            withContext(NonCancellable + io) {
+                serial.withLock {
+                    if (synchronized(memory) { memory[key] !== change }) return@withLock
                     val existing = runCatching {
-                        readPref(prefKey(backendId))?.let { Json.parseToJsonElement(it).let { el -> el as? JsonObject } }
+                        readScopes(scope)?.let { Json.parseToJsonElement(it) as? JsonObject }
                     }.getOrNull().orEmpty()
                     val merged = existing.toMutableMap()
-                    merged[scope] = encodeScope(entry)
-                    val trimmedKeys = merged.entries
-                        .sortedByDescending { (_, v) ->
-                            ((v as? JsonObject)?.get("at") as? JsonPrimitive)?.longOrNull ?: 0L
-                        }
-                        .take(MAX_SCOPES)
-                        .map { it.key }
-                        .toSet()
-                    val payload = buildJsonObject {
-                        for ((k, v) in merged) if (k in trimmedKeys) put(k, v)
+                    if (reading == null) merged.remove(scope.key) else {
+                        merged.keys.removeAll { it.startsWith("${scope.instance}.") }
+                        merged[scope.key] = encodeScope(reading)
                     }
-                    writePref(prefKey(backendId), payload.toString())
+                    val newest = merged.entries.sortedByDescending { (_, value) ->
+                        ((value as? JsonObject)?.get("at") as? JsonPrimitive)?.longOrNull ?: 0L
+                    }.take(MAX_SCOPES)
+                    if (newest.isEmpty()) removePref(prefKey(scope))
+                    else writePref(prefKey(scope), JsonObject(newest.associate { it.toPair() }).toString())
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Persistence is best-effort; process memory already holds the fresh reading.
+            // Memory remains authoritative if preferences cannot be written.
+        } finally {
+            synchronized(memory) {
+                change.writing = false
+                trimMemory()
+            }
         }
     }
 
-    /** Removes the cached quota for this backend + channel from memory and disk. */
-    suspend fun clear(backendId: String, channel: String?) {
-        if (hostKey.isBlank() || backendId.isBlank()) return
-        memory.remove(memKey(backendId, channel))
-        val scope = channel.orEmpty()
-        try {
-            serial.withLock {
-                withContext(io) {
-                    val existing = runCatching {
-                        readPref(prefKey(backendId))?.let { Json.parseToJsonElement(it) as? JsonObject }
-                    }.getOrNull() ?: return@withContext
-                    if (scope !in existing) return@withContext
-                    val payload = buildJsonObject {
-                        for ((k, v) in existing) if (k != scope) put(k, v)
-                    }
-                    writePref(prefKey(backendId), payload.toString())
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Best-effort cleanup.
-        }
-    }
+    private class Record(val reading: CachedAgentQuota?, var writing: Boolean = false)
 
     companion object {
-        private const val PREFIX = "agent_quota_v1"
         private const val MAX_SCOPES = 6
         const val TTL_SECONDS = 300L
         private val serial = Mutex()
-        private val memory = Collections.synchronizedMap(
-            object : LinkedHashMap<String, CachedAgentQuota>(32, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAgentQuota>?) =
-                    size > 32
-            },
-        )
+        private val memory = LinkedHashMap<Pair<String, AgentQuotaScope>, Record>(32, 0.75f, true)
 
-        fun clearMemory() = memory.clear()
+        private fun trimMemory() {
+            if (memory.size <= 32) return
+            val oldest = memory.entries.iterator()
+            while (memory.size > 32 && oldest.hasNext()) if (!oldest.next().value.writing) oldest.remove()
+        }
+
+        fun clearMemory() = synchronized(memory) { memory.clear() }
 
         internal fun decodeScope(raw: String, scope: String, backendId: String): CachedAgentQuota? {
             val root = Json.parseToJsonElement(raw) as? JsonObject ?: return null

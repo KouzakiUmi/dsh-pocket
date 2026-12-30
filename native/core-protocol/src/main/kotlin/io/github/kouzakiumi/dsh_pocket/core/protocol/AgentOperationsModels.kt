@@ -126,6 +126,8 @@ data class AgentLiveSession(
     val activeChannel: JsonObject? = null,
     /** Distinguishes successive processes even while idle, with no active turn. */
     val instanceId: String? = null,
+    /** Host-issued, opaque subscription identity for this process. Absent on older Hosts. */
+    val quotaScope: String? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentLiveSession {
@@ -148,6 +150,7 @@ data class AgentLiveSession(
                 viaGateway = map.agentBoolean("viaGateway"),
                 activeChannel = map["activeChannel"].agentObject(),
                 instanceId = instance,
+                quotaScope = map.agentString("quotaScope")?.takeIf { it.isNotBlank() && it.length <= 128 },
             )
         }
     }

@@ -122,6 +122,40 @@ class AgentControllerTest {
         assertNull(chat.timeline.goal)
     }
 
+    @Test fun quotaUsesTheAttachedScopeAndFollowsOnlyLiveChangesAndNewGrants(): Unit = runBlocking {
+        val inventory = AgentCommandInventory()
+        fun defaults(grant: AgentCommandInventory = inventory) =
+            AgentModeDefaults("ssh.office", { null }, { _, _ -> false }, Dispatchers.Unconfined, grant)
+        controller.modeDefaults = defaults()
+        val first = "a32e169c-a4bb-4133-a9b7-7564ecf94509"
+        val next = "b32e169c-a4bb-4133-a9b7-7564ecf94509"
+        replies["open"] = { """{"key":"codex/s1","backendId":"codex","sessionId":"s1",
+            "instanceId":"3aee4768-d3f7-486e-a15a-000000000001","quotaScope":"$first",
+            "capabilities":{"accountQuota":true},"events":[{"type":"account.changed","quotaScope":"historic"}]}""" }
+        replies["account-quota"] = { """{"kind":"ok","buckets":[{"balance":"${ops("account-quota")}"}]}""" }
+        controller.startNew("codex")
+        suspend fun balance(): String? {
+            controller.activity.open(chat, AgentPanel.Usage)
+            return controller.activity.quota(chat)?.value?.buckets?.single()?.balance
+        }
+        assertEquals("1", balance())
+        assertEquals(first, sent.last { it.first == "account-quota" }.second["quotaScope"]?.jsonPrimitive?.content)
+        controller.modeDefaults = null
+        controller.modeDefaults = defaults()
+        assertEquals("1", balance())
+        assertEquals(1, ops("account-quota"))
+        pushes.tryEmit(events("""{"type":"account.changed","quotaScope":"$next"}""", key = "codex/s1"))
+        assertNull(chat.activity.panel)
+        assertNull(controller.activity.peekQuota(chat))
+        assertEquals("2", balance())
+        assertEquals(next, sent.last { it.first == "account-quota" }.second["quotaScope"]?.jsonPrimitive?.content)
+        controller.modeDefaults = null
+        controller.modeDefaults = defaults(AgentCommandInventory())
+        assertNull(controller.activity.peekQuota(chat))
+        assertEquals("3", balance())
+        assertEquals(3, ops("account-quota"))
+    }
+
     @Test fun inventoryRetriesOnlyTransientReadsForTheSameAttachment(): Unit = runBlocking {
         open()
         replies["inventory"] = {
@@ -131,7 +165,12 @@ class AgentControllerTest {
         assertEquals("first", controller.activity.inventory(chat)?.skills?.single()?.name)
         assertEquals(2, ops("inventory"))
         replies["inventory"] = { throw DshRemoteException("agent-backends/unsupported", "unsupported") }
-        assertTrue(runCatching { controller.activity.inventory(chat) }.isFailure)
+        // A normal reopen uses the successful first result. A manual refresh
+        // must reach the Host and stop immediately on a non-transient error.
+        assertEquals("first", controller.activity.inventory(chat)?.skills?.single()?.name)
+        assertEquals(2, ops("inventory"))
+        val refused = runCatching { controller.activity.inventory(chat, refresh = true) }.exceptionOrNull()
+        assertEquals("agent-backends/unsupported", (refused as? DshRemoteException)?.code)
         assertEquals(3, ops("inventory"))
         val before = chat
         open()
