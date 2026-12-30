@@ -708,14 +708,23 @@ class AgentController(
         }
     }
 
+    private fun AgentChat.isEditedSession(backend: String, id: String, folder: String?, instance: String?): Boolean {
+        if (backendId != backend || sessionId != id) return false
+        if (!folder.isNullOrBlank() && cwd.isNotBlank() && cwd.trimEnd('/', '\\') != folder.trimEnd('/', '\\')) return false
+        // An ended chat keeps its old instance id for display. Saved-only commands
+        // confirm that there was no live instance, even if we still have that id.
+        return if (instance != null) instanceId == instance
+        else connection == AgentConnection.Ended || connection == AgentConnection.Disconnected
+    }
+
     internal fun renameSession(backendId: String, sessionId: String, title: String, cwd: String?, instanceId: String?) {
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200) return
         changeSessions { owner ->
             operations.renameSession(backendId, sessionId, trimmed, cwd, instanceId)
-            if (owner == generation && mutable.value.chat?.let {
-                    it.backendId == backendId && it.sessionId == sessionId && it.instanceId == instanceId
-                } == true) updateChat(owner) { it.copy(title = trimmed) }
+            if (owner == generation && mutable.value.chat?.isEditedSession(backendId, sessionId, cwd, instanceId) == true) {
+                updateChat(owner) { it.copy(title = trimmed) }
+            }
             sessionSnapshots?.change(backendId, sessionId, trimmed)
         }
     }
@@ -725,7 +734,18 @@ class AgentController(
     internal fun closeChat(shown: AgentChat) {
         val key = shown.key ?: return
         if (!activity.ownsComposer(shown)) return
-        changeSessions { operations.close(key, shown.instanceId) }
+        changeSessions { owner -> closeConfirmed(owner, key, shown.instanceId) }
+    }
+
+    private suspend fun closeConfirmed(owner: Int, key: String, instance: String?) {
+        val shown = mutable.value.chat?.takeIf { it.key == key && it.instanceId == instance }
+        operations.close(key, instance)
+        // A successful close retires this process even if the watch missed the
+        // closed notification. A later visit or a replacement watch owns its own state.
+        val current = mutable.value.chat ?: return
+        if (owner == generation && shown != null && current.key == key && current.instanceId == instance &&
+            current.activity.attachment === shown.activity.attachment && current.connection == AgentConnection.Connected
+        ) endCurrent(owner)
     }
 
     internal fun closeAllLive(confirmed: List<AgentLiveSession>) {
@@ -746,7 +766,7 @@ class AgentController(
                 return@changeSessions
             }
             for (session in targets) {
-                operations.close(session.key, session.instanceId)
+                closeConfirmed(owner, session.key, session.instanceId)
             }
         }
     }
@@ -767,9 +787,9 @@ class AgentController(
                 }
             }
             operations.deleteSession(backendId, sessionId, cwd, instanceId, inactiveOnly)
-            if (owner == generation && mutable.value.chat?.let {
-                    it.backendId == backendId && it.sessionId == sessionId && it.instanceId == instanceId
-                } == true) leaveChat()
+            if (owner == generation && mutable.value.chat?.isEditedSession(backendId, sessionId, cwd, instanceId) == true) {
+                leaveChat()
+            }
             sessionSnapshots?.change(backendId, sessionId, null)
         }
     }
@@ -2186,18 +2206,7 @@ class AgentController(
                 // A late close from the retired watch cannot turn a failed
                 // recovery into an Ended chat that would resume on send.
                 if (push.key != chat.key || chat.connection == AgentConnection.Disconnected) return
-                commandHints?.cancel()
-                turn = null
-                configRequest = null
-                reattach?.cancel()
-                updateChat(owner) {
-                    it.copy(
-                        configuring = false,
-                        connection = AgentConnection.Ended,
-                        answering = emptySet(),
-                        timeline = it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
-                    )
-                }
+                endCurrent(owner)
             }
             else -> Unit
         }
@@ -2293,6 +2302,22 @@ class AgentController(
         val instance = turn?.text("instanceId") ?: return null
         val token = turn.long("turnToken") ?: (turn["activeTurn"] as? JsonObject)?.long("turnToken") ?: return null
         return AgentTurnTarget(instance, token)
+    }
+
+    private fun endCurrent(owner: Int) {
+        commandHints?.cancel()
+        turn = null
+        configRequest = null
+        reattach?.cancel()
+        updateChat(owner) {
+            it.copy(
+                configuring = false,
+                stopping = false,
+                connection = AgentConnection.Ended,
+                answering = emptySet(),
+                timeline = it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
+            )
+        }
     }
 
     private fun notice(notice: AgentNotice) = mutable.update { it.copy(notice = notice) }

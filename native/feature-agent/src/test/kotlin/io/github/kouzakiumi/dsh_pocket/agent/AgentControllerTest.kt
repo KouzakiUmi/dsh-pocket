@@ -2108,6 +2108,44 @@ class AgentControllerTest {
         assertEquals(1, ops("list"))
     }
 
+    @Test fun closeAcknowledgementEndsTheCurrentTurnWithoutAWatchNotification() {
+        replies["open"] = { inWork(events = """[{"type":"turn.start"}]""") }
+        controller.startNew("claude")
+        assertTrue(chat.timeline.running)
+        replies["list"] = { """{"live":[${inWork()}]}""" }
+        replies["close"] = {
+            replies["list"] = { """{"live":[]}""" }
+            "{}"
+        }
+        controller.refresh()
+        controller.closeAllLive(controller.state.value.live)
+        assertEquals(AgentConnection.Ended, chat.connection)
+        assertFalse(chat.timeline.running)
+        assertTrue(controller.state.value.live.isEmpty())
+        replies["session-rename"] = { """{"title":"Saved"}""" }
+        controller.renameSession("claude", "s1", "Saved", "/work", null)
+        assertEquals("Saved", chat.title)
+        controller.deleteSession("claude", "s1", "/work", null, inactiveOnly = false)
+        assertNull(controller.state.value.chat)
+    }
+
+    @Test fun lateCloseCannotEndAReopenedChatOrChangeItsSavedTitle() {
+        open()
+        val ack = CompletableDeferred<String>()
+        replies["close"] = { ack.await() }
+        controller.closeChat(chat)
+        replies["open"] = { inWork("new") }
+        controller.startNew("claude")
+        ack.complete("{}")
+        assertEquals("new", chat.instanceId)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        val title = chat.title
+        controller.renameSession("claude", "s1", "Other", "/work", null)
+        assertEquals(title, chat.title)
+        controller.deleteSession("claude", "s1", "/work", null, inactiveOnly = false)
+        assertEquals("new", chat.instanceId)
+    }
+
     @Test fun renameAndDeleteSessionCallExpectedOperationsAndLeaveDeletedChat() {
         open()
         replies["session-rename"] = { """{"id":"s1","title":"New Title"}""" }

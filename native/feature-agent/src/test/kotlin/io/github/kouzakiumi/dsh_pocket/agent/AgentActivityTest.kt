@@ -402,6 +402,9 @@ class AgentActivityTest {
         activity.confirm(old)
         assertTrue(sent("compact").isEmpty())
         activity.ask(chat, AgentAction.Compact(0, "next"))
+        assertNull(chat.activity.confirmation)
+        assertEquals(1L, chat.timeline.usage.revision)
+        activity.ask(chat, AgentAction.Compact(chat.timeline.usage.revision, chat.capabilities.model))
         val shown = chat
         activity.confirm(shown)
         activity.confirm(shown)
