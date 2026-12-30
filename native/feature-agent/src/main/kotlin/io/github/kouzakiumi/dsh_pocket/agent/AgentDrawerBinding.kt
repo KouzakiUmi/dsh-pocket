@@ -22,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import java.time.Instant
 
 /** Owned by one shell login, engine visit and selected workspace. The embedded route
@@ -33,6 +34,7 @@ class AgentDrawerBinding(
 ) {
     private var published by mutableStateOf<ChatAgentDrawerSource?>(null)
     private var publishedCatalog: AgentSessionSnapshotStore? = null
+    private var retriedCatalog = false
 
     // Evaluate current() only in effects and actions. Reading the route's latest callback
     // from the composing parent would make a new callback invalidate that parent again.
@@ -63,7 +65,7 @@ class AgentDrawerBinding(
                 controller.loadList(null, target = AgentEntryTarget(backendId, browseOnly = true) { active() })
             }
         }
-        val detecting = state.loading && state.detection == 0
+        val detecting = state.loading && (state.detection == 0 || unconfirmed || backend?.unchecked == true)
         val unavailable = !detecting && (unconfirmed || backend == null || !backend.installed || backend.unchecked || backend.stale)
         val canCreate = !unconfirmed && !state.listFailed && backend != null && (!backend.signInMissing || backend.loginInSession || chat != null)
         val retryCurrent = chat?.connection == AgentConnection.Disconnected || chat?.connection == AgentConnection.Ended
@@ -120,10 +122,22 @@ class AgentDrawerBinding(
                 return try {
                     AgentOperations(channel).sessions(backendId, cwd = folder, lang = strings.locale.tag,
                         catalogScope = if (catalog == null) backend?.catalogScope else snapshots?.catalogScope).also {
-                        if (owns() && sameVisit()) controller.confirmSaved(backendId, it)
+                        if (owns() && sameVisit()) {
+                            retriedCatalog = false
+                            controller.confirmSaved(backendId, it)
+                        }
                     }
                 } catch (error: Exception) {
-                    if (owns() && error.invalidatesAgentHistory()) catalog?.reject(backendId, snapshots)
+                    if (owns() && error.invalidatesAgentHistory() && catalog != null) {
+                        catalog.reject(backendId, snapshots)
+                        // An account switch retires the old history while this drawer
+                        // is visible. Ask once now, without waiting for the next poll.
+                        if (!retriedCatalog && sameVisit() &&
+                            (error as? DshRemoteException)?.code == "agent-backends/catalog-stale") {
+                            retriedCatalog = true
+                            controller.loadList(null, target = AgentEntryTarget(backendId, browseOnly = true) { active() })
+                        }
+                    }
                     throw error
                 }
             }
@@ -173,7 +187,8 @@ class AgentDrawerBinding(
                 current = summary.takeUnless { unconfirmed }, running = running, pending = pending,
                 retryDetection = if (!unavailable) null else ({
                     if (owns() && !controller.state.value.loading) {
-                        if (unconfirmed) controller.refreshCatalog() else controller.refresh()
+                        retriedCatalog = false
+                        controller.loadList(null, target = AgentEntryTarget(backendId, browseOnly = true) { active() })
                     }
                 }),
                 snapshot = snapshots?.peek(backendId, workspace),

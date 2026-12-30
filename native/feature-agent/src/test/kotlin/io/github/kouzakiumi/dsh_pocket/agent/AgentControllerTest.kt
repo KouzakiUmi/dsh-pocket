@@ -878,6 +878,44 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun changedLoginDuringHistoryRefreshReadsTheNewRosterOnceWithoutOpeningASession() {
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
+            null
+        } as PrefsStore
+        controller.sessionSnapshots = AgentSessionCatalog(prefs, "temporary")
+        replies["list"] = {
+            val owner = if (ops("list") == 1) "a" else "b"
+            """{"backends":[{"id":"claude","installed":true,"catalogScope":"$owner"}]}"""
+        }
+        replies["sessions"] = {
+            if (ops("sessions") == 1) throw DshRemoteException("agent-backends/catalog-stale", "switched")
+            """{"sessions":[{"id":"later","cwd":"/work","title":"For B"}]}"""
+        }
+        controller.refresh()
+        controller.openHistory("claude")
+        val rows = checkNotNull(controller.state.value.history)
+        assertEquals("later", rows.sessions.single().id)
+        assertFalse(rows.failed || rows.loading)
+        assertEquals(listOf("a", "b"), sent.filter { it.first == "sessions" }.map { it.second.text("catalogScope") })
+        replies["sessions"] = { throw DshRemoteException("agent-backends/catalog-stale", "switched again") }
+        controller.openHistory("claude", force = true)
+        assertEquals(4, ops("sessions"))
+        assertEquals(3, ops("list"))
+        val stopped = checkNotNull(controller.state.value.history)
+        assertTrue(stopped.failed && stopped.sessions.isEmpty() && !stopped.loading)
+        assertEquals(0, ops("open"))
+    }
+
+    @Test fun anExistingProcessOnTheOldAccountOffersManagementAndNoReplay() {
+        replies["open"] = { throw DshRemoteException("agent-backends/session-account-in-use", "private details") }
+        controller.resume(AgentSessionSummary("s1", "New account", "/work"), "claude")
+        assertNull(controller.state.value.chat)
+        assertEquals(AgentNotice.PreviousAccountRunning, controller.state.value.notice)
+        controller.retryCurrentSession()
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("close"))
+    }
+
     @Test fun openingStaleHistoryReturnsToTheRosterAndCannotRepeatTheOldOpen() {
         replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"current"}]}""" }
         replies["open"] = { throw DshRemoteException("agent-backends/catalog-stale", "changed") }

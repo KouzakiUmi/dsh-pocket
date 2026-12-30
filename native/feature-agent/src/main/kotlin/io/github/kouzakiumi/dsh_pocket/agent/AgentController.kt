@@ -93,6 +93,7 @@ sealed interface AgentNotice {
 
     /** A handoff no longer identifies one live session on this connection. */
     data object SessionChanged : AgentNotice
+    data object PreviousAccountRunning : AgentNotice
     data class ChannelRestarted(val name: String) : AgentNotice
     data object ChannelRestartFailed : AgentNotice
 
@@ -586,7 +587,7 @@ class AgentController(
         }
     }
 
-    private fun readHistory(request: AgentHistory, force: Boolean = false) {
+    private fun readHistory(request: AgentHistory, force: Boolean = false, renew: Boolean = true) {
         mutable.value.chat?.takeIf { it.codexCopy?.busy == true }?.let { shown ->
             updateChat(shown.id) { it.copy(codexCopy = it.codexCopy?.invalidate()) }
         }
@@ -666,7 +667,24 @@ class AgentController(
                 if (error.invalidatesAgentHistory()) {
                     catalog?.reject(query.backendId, store)
                     historyFreshAt = 0L
-                    mutable.update { it.copy(history = query.copy(loading = false, failed = true, sessions = emptyList(), catalog = null)) }
+                    val refresh = renew && catalog != null &&
+                        (error as? DshRemoteException)?.code == "agent-backends/catalog-stale"
+                    val cleared = query.copy(loading = refresh, failed = !refresh, sessions = emptyList(), catalog = null)
+                    mutable.update { it.copy(history = cleared) }
+                    if (refresh && catalog != null) {
+                        fun waiting() = read == historyRead && catalog === sessionSnapshots && mutable.value.history === cleared
+                        try {
+                            catalog.readRoster(::waiting) { operations.list(lang, only = listOf(query.backendId)) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // A failed replacement is recoverable from the same history page.
+                        }
+                        if (waiting()) {
+                            if (catalog[query.backendId] != null) readHistory(cleared, force = true, renew = false)
+                            else mutable.update { it.copy(history = cleared.copy(loading = false, failed = true)) }
+                        }
+                    }
                     return@launch
                 }
                 val unsupported = (error as? DshRemoteException)?.code == "agent-backends/unsupported"
@@ -2009,11 +2027,13 @@ class AgentController(
                 buffered = null
                 val reason = (error as? DshRemoteException)?.code
                 if (retiredInstance == null && expected == null && !copied &&
-                    reason in setOf("agent-backends/catalog-stale", "agent-backends/session-changed")) {
+                    reason in setOf("agent-backends/catalog-stale", "agent-backends/session-changed", "agent-backends/session-account-in-use")) {
                     val history = originalHistory?.takeIf {
-                        reason == "agent-backends/session-changed" && it.catalog === sessionSnapshots?.get(chat.backendId)
+                        reason != "agent-backends/catalog-stale" && it.catalog === sessionSnapshots?.get(chat.backendId)
                     }
-                    mutable.update { it.copy(chat = null, history = history, notice = AgentNotice.SessionChanged) }
+                    val note = if (reason == "agent-backends/session-account-in-use") AgentNotice.PreviousAccountRunning
+                        else AgentNotice.SessionChanged
+                    mutable.update { it.copy(chat = null, history = history, notice = note) }
                     refreshCatalog()
                     return@launch
                 }

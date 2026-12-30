@@ -376,6 +376,14 @@ private fun NoticeBar(
         is AgentNotice.ImagesUnsupported -> strings.agentImagesUnsupported(notice.backend)
         is AgentNotice.ImageLimit -> strings.chatAttachmentLimit(notice.count.toLong())
         AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
+        AgentNotice.PreviousAccountRunning -> when (strings.locale) {
+            L10nLocale.Zh -> "这条对话还在原账号或线路中运行。请到 Agent 设置的“${strings.agentLiveTitle}”查看。"
+            L10nLocale.En -> "This chat is still running on the previous account or channel. Open “${strings.agentLiveTitle}” in Agent settings."
+            L10nLocale.Ja -> "この会話は以前のアカウントまたは経路で実行中です。Agent 設定の「${strings.agentLiveTitle}」で確認できます。"
+            L10nLocale.Ko -> "이 대화는 이전 계정 또는 채널에서 실행 중입니다. Agent 설정의 ‘${strings.agentLiveTitle}’에서 확인하세요."
+            L10nLocale.Ru -> "Этот чат ещё работает с прежней учётной записью или каналом. Откройте «${strings.agentLiveTitle}» в настройках агентов."
+            L10nLocale.Es -> "Este chat sigue activo en la cuenta o el canal anterior. Abre «${strings.agentLiveTitle}» en los ajustes de agentes."
+        }
         is AgentNotice.ChannelRestarted -> strings.channelRestarted(notice.name)
         AgentNotice.ChannelRestartFailed -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed

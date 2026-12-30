@@ -1595,7 +1595,7 @@ export class AgentHub {
     }
     if (this.#live.has(requestedKey)) {
       if (expected && this.#live.get(requestedKey).catalogScope !== expected.scope) {
-        throw new AgentError('session-changed', 'a previous account still has this session open');
+        throw new AgentError('session-account-in-use', 'a previous account still has this session open');
       }
       if (wrongDirectory(this.#live.get(requestedKey).session)) {
         throw new AgentError('session-changed', 'the session is running in a different directory');
