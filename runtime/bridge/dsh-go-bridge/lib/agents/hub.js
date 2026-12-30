@@ -1541,8 +1541,8 @@ export class AgentHub {
   }
 
   /** Explicit recovery after an attachment reports not-live. Never borrow a replacement process. */
-  async resumeRetired({ backendId, instanceId, target, locale }) {
-    const owner = this.#catalogOwner(backendId);
+  async resumeRetired({ backendId, instanceId, target, locale, catalogScope }) {
+    const owner = this.#catalogOwner(backendId, catalogScope);
     const { key, created } = await this.#acquire({ backendId, target, locale, retired: { instanceId, owner } });
     owner.check();
     if (!created || this.#live.get(key) !== created) throw new AgentError('session-changed', 'session changed during resume');
@@ -1588,7 +1588,8 @@ export class AgentHub {
       retired.owner.check();
       const last = this.#closedLogs.get(requestedKey);
       if (!last || last.backendId !== backendId || !retired.instanceId || this.#live.has(requestedKey) ||
-          last.instanceId !== retired.instanceId || !target.cwd || last.cwd !== target.cwd) {
+          last.instanceId !== retired.instanceId || last.catalogScope !== retired.owner.scope ||
+          !target.cwd || last.cwd !== target.cwd) {
         throw new AgentError('session-changed', 'cannot verify the closed session instance');
       }
     }
@@ -3127,7 +3128,7 @@ export class AgentHub {
     this.#closedLogs.delete(live.key);
     this.#closedLogs.set(live.key, {
       closing: live.closing,
-      backendId: live.backendId, instanceId: live.instanceId, cwd: live.session.cwd,
+      backendId: live.backendId, instanceId: live.instanceId, cwd: live.session.cwd, catalogScope: live.catalogScope,
       messages: peerMessagesOf(logOf(live)).slice(-CLOSED_LOG_MESSAGES),
     });
     if (this.#closedLogs.size > CLOSED_LOGS) this.#closedLogs.delete(this.#closedLogs.keys().next().value);

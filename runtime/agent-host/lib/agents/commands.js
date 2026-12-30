@@ -379,7 +379,7 @@ export function createAgentCommands(hub, {
           target.kind !== 'resume' || !target.sessionId.trim() || !target.cwd?.trim()) {
         throw bad('resume-retired requires backend, instanceId, a resume target with cwd and a feed');
       }
-      return hub.resumeRetired({ backendId, instanceId, target, locale: message.lang });
+      return hub.resumeRetired({ backendId, instanceId, target, locale: message.lang, ...catalogGuard(message) });
     },
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {

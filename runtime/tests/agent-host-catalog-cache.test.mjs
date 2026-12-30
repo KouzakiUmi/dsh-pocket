@@ -172,6 +172,14 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.equal(retained.catalogScope, running.catalogScope);
     assert.equal(calls, 3);
     assert.equal(disposed, 2);
+    await f.hub.close(retained.key);
+    const retired = { op: 'resume-retired', backend: 'codex', feed: true, instanceId: retained.instanceId,
+      target: { kind: 'resume', sessionId: 'existing', cwd: '/right' } };
+    assert.equal((await socket.request({ ...retired, catalogScope: null })).error?.code, 'bad-request');
+    assert.equal((await socket.request({ ...retired, ...current })).error?.code, 'catalog-stale');
+    assert.equal((await socket.request({ ...retired, catalogScope: next })).error?.code, 'session-changed');
+    assert.equal((await socket.request(retired)).error?.code, 'session-changed');
+    assert.equal(calls, 3);
   });
 
   test(`${name}: a cached miss shares one read, then a hit replies before a fast refresh push`, async t => {
