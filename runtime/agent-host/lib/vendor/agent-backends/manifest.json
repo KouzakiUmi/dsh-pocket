@@ -16,14 +16,15 @@
     "pocket-codex-launch",
     "pocket-codex-fork",
     "pocket-cli-quota",
-    "pocket-acp-lifecycle"
+    "pocket-acp-lifecycle",
+    "pocket-pi-terminal"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1216202,
-      "sha256": "4f4e3b05e04b8c7d7d8c151aafc54db53ee4f00e39f59f0e7af35a54a68ad38a"
+      "bytes": 1219753,
+      "sha256": "caedd970c7c66adb4a2edf5ec803129388a7a607246eef5c13092ebd2f0fdbd9"
     }
   }
 }
