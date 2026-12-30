@@ -290,10 +290,14 @@ class ProviderApi(
     }
 
     /** Empty model picker only. Read presence and access flags, never the key or a second catalog. */
-    suspend fun setup(): ProviderSetup? {
-        val settings = optional { settings() } ?: return null
+    suspend fun setup(current: () -> Boolean = { true }): ProviderSetup? {
+        // Missing support is normal on a restricted host. A failed read must not look like a bad API key.
+        if (!current() || !carrier.allowsEndpoint("settings/describe") || !carrier.allowsEndpoint("credentials/describe")) return null
+        val settings = settings()
         if (settings.providers.isNotEmpty()) return null
-        val key = optional { credentials(setOf(deepSeekRef))[deepSeekRef] } ?: return null
+        if (!current()) return null
+        val key = credentials(setOf(deepSeekRef))[deepSeekRef] ?: return null
+        if (!current()) return null
         if (key.configured || !key.writable) return null
         return ProviderSetup(carrier.allowsEndpoint("credentials/set"), settings.writable && settings.section != null)
             .takeIf { it.enterKey || it.add }

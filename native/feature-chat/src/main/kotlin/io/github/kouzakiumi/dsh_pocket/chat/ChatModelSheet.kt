@@ -24,6 +24,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -263,13 +265,26 @@ class ChatModelSetup(val read: suspend () -> ProviderSetup?, val open: (Provider
 val LocalChatModelSetup = staticCompositionLocalOf<ChatModelSetup?> { null }
 
 @Composable
-private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: List<ModelProviderFailure>) {
+private fun EmptyModelPicker(
+    setup: ChatModelSetup, strings: L10n, failures: List<ModelProviderFailure>, onOpenSettings: () -> Unit,
+) {
+    fun open(entry: ProviderEntry) {
+        setup.open(entry)
+        onOpenSettings()
+    }
     var choices by remember(setup, failures) { mutableStateOf<ProviderSetup?>(null) }
-    var loading by remember(setup, failures) { mutableStateOf(failures.isEmpty()) }
-    LaunchedEffect(setup, failures) {
-        if (failures.isEmpty()) {
-            choices = setup.read()
-            loading = false
+    var failed by remember(setup, failures) { mutableStateOf(false) }
+    var attempt by remember(setup, failures) { mutableIntStateOf(0) }
+    LaunchedEffect(setup, failures, attempt) {
+        if (failures.isNotEmpty()) return@LaunchedEffect
+        try {
+            val result = setup.read()
+            currentCoroutineContext().ensureActive()
+            choices = result
+        } catch (_: Exception) {
+            // Preserve cancellation on dismissal or login change. Never render the host exception.
+            currentCoroutineContext().ensureActive()
+            failed = true
         }
     }
     Column(
@@ -279,20 +294,22 @@ private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: Lis
         verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
         val access = choices
-        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        else if (access == null) {
-            Text(strings.viewModelNone, style = MaterialTheme.typography.titleMedium)
-            if (failures.isEmpty()) Text(strings.viewModelKeyHint)
-            Button({ setup.open(ProviderEntry.List) }, Modifier.testTag(ChatModelSheetTags.Manage)) {
-                Text(strings.viewModelManageProviders)
+        Text(if (access == null) strings.viewModelNone else strings.viewModelKeyRequired,
+            style = MaterialTheme.typography.titleMedium)
+        // This route already has its own access checks. Don't gate it on the optional key probe.
+        Button({ open(ProviderEntry.List) }, Modifier.testTag(ChatModelSheetTags.Manage)) {
+            Text(strings.viewModelManageProviders)
+        }
+        if (failed) {
+            TextButton(onClick = { failed = false; attempt++ }, Modifier.testTag("chat-model-setup-retry")) {
+                Text("${strings.engineProviderReadFailed} · ${strings.commonRetry}")
             }
-        } else {
-            Text(strings.viewModelKeyRequired, style = MaterialTheme.typography.titleMedium)
+        } else if (access != null) {
             Text(strings.viewModelProvidersHint, style = MaterialTheme.typography.bodyMedium)
-            if (access.enterKey) Button({ setup.open(ProviderEntry.EnterKey) }, Modifier.testTag("chat-model-key")) {
+            if (access.enterKey) OutlinedButton({ open(ProviderEntry.EnterKey) }, Modifier.testTag("chat-model-key")) {
                 Text(strings.viewModelEnterKey)
             }
-            if (access.add) TextButton({ setup.open(ProviderEntry.Add) }, Modifier.testTag("chat-model-add")) {
+            if (access.add) TextButton({ open(ProviderEntry.Add) }, Modifier.testTag("chat-model-add")) {
                 Text(strings.viewModelAddProvider)
             }
         }
@@ -472,7 +489,7 @@ internal fun ChatModelSheetContent(
                         }
                     }
                     if (refreshing || refreshFailure != null) return@Column
-                    if (setup != null) EmptyModelPicker(setup, strings, phase.catalog.failures)
+                    if (setup != null) EmptyModelPicker(setup, strings, phase.catalog.failures, onOpenSettings)
                     else Column(Modifier.fillMaxWidth().padding(DshSheetGutter).testTag(ChatModelSheetTags.Empty),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(strings.viewModelNone)

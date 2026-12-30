@@ -173,6 +173,41 @@ class ChatModelSheetTest {
         rule.runOnIdle { assertEquals(3, requests) }
     }
 
+    @Test fun emptyCatalogOpensManagementDuringReadAndRecoversWithoutRestartingTheSheet() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var reads = 0
+        val actions = mutableListOf<ProviderEntry>()
+        var closes = 0
+        val setup = ChatModelSetup({
+            if (++reads == 1) {
+                gate.await()
+                error("private-endpoint")
+            }
+            ProviderSetup(enterKey = true, add = false)
+        }) { actions.add(it) }
+        val empty = catalog.copy(groups = emptyList(), failures = emptyList())
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatModelSetup provides setup) {
+                    ChatModelSheetContent(ChatModelSheetState(phase = ChatModelPhase.Ready(empty, null)),
+                        en, {}, {}, { error("no selection") }, {}, {}, onOpenSettings = { closes++ })
+                }
+            }
+        }
+        rule.onNodeWithTag(ChatModelSheetTags.Manage).assertIsEnabled().performClick()
+        rule.onNodeWithTag("chat-model-key").assertDoesNotExist()
+        rule.runOnIdle { gate.complete(Unit) }
+        rule.onNodeWithText("private-endpoint", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("chat-model-setup-retry").performClick()
+        rule.onNodeWithTag("chat-model-key").performClick()
+        rule.onNodeWithTag("chat-model-setup-retry").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(2, reads)
+            assertEquals(listOf(ProviderEntry.List, ProviderEntry.EnterKey), actions)
+            assertEquals(2, closes)
+        }
+    }
+
     @Test fun emptyCatalogUsesSetupOnlyForAnExplicitlyMissingKeyAndNeverForAFailedProvider() {
         val opened = mutableListOf<ProviderEntry>()
         var reads = 0

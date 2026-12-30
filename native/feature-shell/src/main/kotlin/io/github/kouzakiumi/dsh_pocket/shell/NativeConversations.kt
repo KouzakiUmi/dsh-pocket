@@ -650,7 +650,7 @@ private fun HostDestinations(
                         model.agentDirectory === grant && model.chatCatalog === catalogs &&
                         nav.currentDestination?.hasRoute<ChatListRoute>() == true
                     ChatModelSetup(read = {
-                        if (active()) ProviderApi(carrier).setup()?.takeIf { active() } else null
+                        ProviderApi(carrier).setup(::active)
                     }, open = { entry ->
                         if (active()) openDestination(when (entry) {
                             ProviderEntry.List -> ProviderSettingsPage

@@ -26,6 +26,21 @@ class ProviderApiTest {
         assertTrue(host.calls.all { it.first.endsWith("/describe") })
     }
 
+    @Test fun emptyPickerReportsTransportFailureButNeverProbesAReplacedHost(): Unit = runBlocking {
+        val host = Host()
+        val offline = object : DshCarrier by host {
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "credentials/describe") throw DshTransportException("private-host")
+                return host.call(endpoint, args, timeout)
+            }
+        }
+        val failure = runCatching { ProviderApi(offline).setup() }.exceptionOrNull()
+        assertTrue(failure is ProviderFailure && !failure.message.orEmpty().contains("private-host"))
+        host.calls.clear()
+        assertNull(ProviderApi(host).setup { host.calls.isEmpty() })
+        assertEquals(listOf("settings/describe"), host.calls.map { it.first })
+    }
+
     private fun json(text: String) = Json.parseToJsonElement(text)
     private val route = "custom-team"
     private val ref = "CUSTOM_TEAM_API_KEY"
