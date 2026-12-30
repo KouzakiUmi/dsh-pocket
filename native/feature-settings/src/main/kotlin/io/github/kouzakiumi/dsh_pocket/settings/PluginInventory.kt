@@ -48,7 +48,8 @@ internal data class PluginInventory(
     val sourcesFailed: Boolean = false, val configurationFailed: Boolean = false,
 ) {
     fun hasSettings(row: InventoryComponent): Boolean = !configurationFailed && configuration.any {
-        it.entryId == row.rowId && (it.configurable || enginePage(it.entryId) in enginePages)
+        it.entryId == row.rowId && !dshUploadModule(row.module) && !dshUploadModule(row.rowId) &&
+            !dshUploadModule(it.packageName) && (it.configurable || enginePage(it.entryId) in enginePages)
     }
 }
 

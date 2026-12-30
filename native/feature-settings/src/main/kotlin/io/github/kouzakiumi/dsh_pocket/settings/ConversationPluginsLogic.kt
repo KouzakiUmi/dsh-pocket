@@ -119,7 +119,7 @@ internal fun panelQuery(
 }
 
 internal fun PluginBundle.canOpenInPane() = enabled && (installed || optional) && error == null &&
-    !official && name != "dsh-go-bridge" && !name.startsWith("@deepseek-ai/") && validPluginName(name)
+    !official && !dshUploadModule(name) && name != "dsh-go-bridge" && !name.startsWith("@deepseek-ai/") && validPluginName(name)
 
 internal fun String.caption(max: Int): String {
     val text = replace(Regex("[\\p{Cc}]+"), " ").trim()

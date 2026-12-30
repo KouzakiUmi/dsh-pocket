@@ -138,10 +138,27 @@ data class PluginBundleRow(
     }
 }
 
+internal fun uploadEntryIds(
+    bundles: List<PluginBundle>, configs: Collection<PluginConfigEntrySummary>, plugins: List<PluginEntry> = emptyList(),
+): Set<String> = buildSet {
+    for (bundle in bundles) {
+        val upload = dshUploadModule(bundle.name)
+        for (row in bundle.rows) {
+            if (upload || dshUploadModule(row.moduleName) || dshUploadModule(row.rowId) || dshUploadModule(row.entryId)) {
+                row.entryId?.let { add(it) }
+                if (row.rowId.isNotBlank()) add(row.rowId.removePrefix("include:"))
+            }
+        }
+    }
+    for (entry in plugins) if (dshUploadModule(entry.moduleName)) add(entry.entryId)
+    for (config in configs) if (dshUploadModule(config.packageName) || dshUploadModule(config.entryId)) add(config.entryId)
+}
+
 internal enum class BundleGroup { Installed, Official, OnDemand, Hidden }
 
 // Same order as installed_plugins.dart. A selected, broken package must remain repairable.
 internal val PluginBundle.group: BundleGroup get() = when {
+    dshUploadModule(name) -> BundleGroup.Hidden
     installed -> if (official) BundleGroup.Official else BundleGroup.Installed
     optional -> BundleGroup.Official
     official && availability == "missing" && installTargetSpec != null -> BundleGroup.OnDemand
@@ -352,6 +369,7 @@ data class PluginConfigEntryDetail(
             }
             if (map.long("v") != 1L) return null
             val entryId = map.str("entryId")?.takeIf { it.isNotEmpty() } ?: return null
+            if (dshUploadModule(entryId) || dshUploadModule(map.str("package"))) return null
             val revision = map.str("revision") ?: return null
             val schema = map.obj("schema") ?: return null
             val secrets = map.arr("secrets")?.mapNotNull(PluginConfigSecretFact::fromJson) ?: emptyList()
@@ -556,6 +574,7 @@ internal class CarrierPluginSettingsGateway(
     }
 
     override suspend fun setBundleEnabled(name: String, enabled: Boolean): PluginOperationResult {
+        check(!enabled || !dshUploadModule(name))
         val result = call(
             EP_SET_BUNDLE_ENABLED,
             buildJsonObject {
@@ -567,6 +586,7 @@ internal class CarrierPluginSettingsGateway(
     }
 
     override suspend fun setPluginEnabled(entryId: String, enabled: Boolean): PluginOperationResult {
+        check(!enabled || !dshUploadModule(entryId))
         val result = call(
             EP_SET_PLUGIN_ENABLED,
             buildJsonObject {
@@ -578,6 +598,7 @@ internal class CarrierPluginSettingsGateway(
     }
 
     private suspend fun config(id: String? = null, update: JsonObject? = null): JsonElement? {
+        check(!dshUploadModule(id))
         currentCoroutineContext().ensureActive()
         check(current() && carrier is HttpWsCarrier)
         val result = carrier.pluginConfig(id, update)
@@ -692,6 +713,11 @@ data class PluginSettingsState(
         return query.trim().lowercase().split(Regex("\\s+")).all { it in text }
     }
 
+    // Hosts can assign opaque entry ids. Keep the full reports for diagnostics, but never
+    // offer a second route to enable an uploader through the loader or a config form.
+    private val uploadIds by lazy { uploadEntryIds(bundles, configSummaries.values, plugins) }
+    internal fun uploadEntry(id: String) = dshUploadModule(id) || id in uploadIds
+
     fun filteredBundles(locale: String): List<PluginBundle> = bundles.filter { bundle ->
         bundle.group != BundleGroup.Hidden && matches(buildList {
             add(bundle.name)
@@ -703,7 +729,7 @@ data class PluginSettingsState(
     }.sortedBy { it.group }
 
     fun filteredPlugins(locale: String): List<PluginEntry> = plugins.filter { entry ->
-        matches(buildList {
+        !uploadEntry(entry.entryId) && matches(buildList {
             add(entry.entryId)
             add(entry.moduleName)
             add(entry.title(locale))
@@ -757,8 +783,9 @@ internal class PluginSettingsController(
     // The first composition precedes the effect that starts the host reads. Do not
     // advertise an empty inventory or briefly draw the list on a direct entry.
     private val _state = MutableStateFlow(gateway.capabilities().let { caps ->
-        val bundle = initialBundle?.let { PluginScreenPage.Detail(it) }
-        val page = if (initialConfig != null && caps.canConfigure) PluginScreenPage.Config(initialConfig, bundle)
+        val bundle = initialBundle?.takeUnless(::dshUploadModule)?.let { PluginScreenPage.Detail(it) }
+        val page = if (initialConfig != null && caps.canConfigure && !dshUploadModule(initialConfig) &&
+            !dshUploadModule(initialBundle)) PluginScreenPage.Config(initialConfig, bundle)
             else bundle ?: PluginScreenPage.List
         PluginSettingsState(
             capabilities = caps,
@@ -880,7 +907,7 @@ internal class PluginSettingsController(
     }
 
     fun openDetail(bundleName: String) {
-        if (cancelled) return
+        if (cancelled || dshUploadModule(bundleName)) return
         _state.update {
             it.copy(
                 page = PluginScreenPage.Detail(bundleName),
@@ -891,7 +918,8 @@ internal class PluginSettingsController(
     }
 
     fun openConfig(entryId: String) {
-        if (cancelled || !gateway.isCurrent() || !_state.value.capabilities.canConfigure || _state.value.configSaving) return
+        if (cancelled || !gateway.isCurrent() || !_state.value.capabilities.canConfigure ||
+            _state.value.configSaving || _state.value.uploadEntry(entryId)) return
         configJob?.cancel()
         // Inventory refreshes do not supersede an explicitly opened entry.
         val gen = ++configGeneration
@@ -981,7 +1009,7 @@ internal class PluginSettingsController(
 
     /** Toggles a bundle and always re-reads the host list to confirm actual state. */
     fun toggleBundle(name: String, enabled: Boolean) {
-        if (cancelled || !gateway.isCurrent() || !state.value.canChangeBundle) return
+        if (cancelled || !gateway.isCurrent() || !state.value.canChangeBundle || enabled && dshUploadModule(name)) return
         val busyKey = "bundle:$name"
         val gen = generation
         _state.update {
@@ -1037,7 +1065,7 @@ internal class PluginSettingsController(
 
     /** Toggles one loader entry and always re-reads plugins to confirm actual state. */
     fun togglePlugin(entryId: String, enabled: Boolean) {
-        if (cancelled || !gateway.isCurrent() || !state.value.canChangeEntry) return
+        if (cancelled || !gateway.isCurrent() || !state.value.canChangeEntry || enabled && state.value.uploadEntry(entryId)) return
         val busyKey = "plugin:$entryId"
         val gen = generation
         _state.update {
@@ -1090,7 +1118,7 @@ internal class PluginSettingsController(
         val current = _state.value
         val detail = current.configDetail ?: return
         if (cancelled || !gateway.isCurrent() || !current.capabilities.canConfigure ||
-            !detail.writable || current.configSaving || current.configDraft.isEmpty()) return
+            !detail.writable || current.configSaving || current.configDraft.isEmpty() || current.uploadEntry(detail.entryId)) return
         if (current.configDraft.any { (path, value) -> detail.fields[path]?.accepts(value) != true }) {
             _state.update { it.copy(noticeKind = PluginNoticeKind.ConfigFailed, noticeMessage = null) }
             return

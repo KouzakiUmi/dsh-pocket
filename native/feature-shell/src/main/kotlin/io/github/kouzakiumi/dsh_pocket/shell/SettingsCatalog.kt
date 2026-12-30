@@ -181,7 +181,6 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
         it.pluginsSoundBannerLockScreen to (it.searchKwNotifySystem + "," + it.pluginsSystemSettings)
     }
     row(Privacy, "hubSettingsShareConfig") { it.hubSettingsShareConfig to it.searchKwShareConfig }
-    row(Privacy, "engineChatLogUpload") { it.engineChatLogUpload to it.searchKwChatLogUpload }
     row(Engine, "phoneSafeAutoSettings") { it.phoneSafeAutoSettings to it.searchKwAutoSafe }
     row(Engine, "phoneSafeStartSettings") { it.phoneSafeStartSettings to it.searchKwSafeMode }
     row(Engine, "workspaceRecoveryEnable") { it.workspaceRecoveryEnable to it.searchKwWorkspaceRecovery }

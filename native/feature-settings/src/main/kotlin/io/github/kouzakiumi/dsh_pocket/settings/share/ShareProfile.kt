@@ -58,7 +58,7 @@ private fun mentionsEndpoint(value: JsonElement): Boolean = when (value) {
     else -> false
 }
 
-private fun safeSection(ns: String) = namespace.matches(ns) && !deniedNamespace.containsMatchIn(ns)
+private fun safeSection(ns: String) = namespace.matches(ns) && !dshUploadModule(ns) && !deniedNamespace.containsMatchIn(ns)
 private fun EngineField.safe(value: JsonElement) = !secret && credential == null && !spec.containsProtected &&
     path.none(::profileSecretName) && publicValue(value) && spec.accepts(value) && !protectedContent(value)
 
@@ -164,7 +164,8 @@ internal class ProfileBundle(
             val skills = list("skills", 32)
             require(skills.map { it.str("name") }.distinct().size == skills.size)
             for (skill in skills) skill.skill()
-            return ProfileBundle(settings, plugins, presets, skills, preferences)
+            return ProfileBundle(settings, plugins.filterNot { dshUploadModule(it.str("name")) },
+                presets.filterNot { dshUploadModule(it.str("bundle")) }, skills, preferences)
         }
     }
 }
@@ -175,7 +176,7 @@ fun validSharedSkillPath(path: String) = path.length <= 1024 && path.split('/').
 }
 
 private fun PluginBundle.exportRow(): JsonObject? {
-    if (!validPluginName(name)) return null
+    if (!validPluginName(name) || dshUploadModule(name)) return null
     val source = this.source.orEmpty().trim()
     val pin = version?.takeIf { it.length <= 256 && versionPin.matches(it) }
     val kind = when {
@@ -197,7 +198,7 @@ private fun PluginBundle.exportRow(): JsonObject? {
 
 internal fun sharedPluginChange(row: JsonObject, before: PluginBundle?): PluginChange? {
     val name = row.str("name") ?: return null
-    if (before != null && before.name != name) return null
+    if (dshUploadModule(name) || before != null && before.name != name) return null
     if (row.str("source") == "official") return before?.onDemand()?.let { PluginChange(before, it) }
     val pin = row.str("version") ?: return null
     if (!versionPin.matches(pin) || !validPluginName(name) || before?.official == true) return null

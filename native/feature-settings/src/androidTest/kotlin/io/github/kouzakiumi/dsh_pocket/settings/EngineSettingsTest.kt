@@ -69,13 +69,14 @@ class EngineSettingsTest {
         rule.onNode(wanted).performClick()
     }
 
-    @Test fun interfaceAndPrivacyEmbedDifferentFieldsAndLogsStillRequireConfirmation() {
+    @Test fun localPrivacyNeverOffersLogUploadsAndRemotePrivacyCanOnlyStopAnExistingUpload() {
         first.showGeneral = true
         val privacy = mutableStateOf(false)
+        val local = mutableStateOf(true)
         rule.setContent {
             DshTheme(darkTheme = false) {
                 androidx.compose.foundation.layout.Column {
-                    InlineEngineSettings(first, s, local = true, privacy = privacy.value) { true }
+                    InlineEngineSettings(first, s, local = local.value, privacy = privacy.value) { true }
                 }
             }
         }
@@ -84,12 +85,22 @@ class EngineSettingsTest {
         visible(web)
         rule.onNodeWithTag(logs).assertDoesNotExist()
         rule.runOnIdle { privacy.value = true }
-        visible(logs)
         rule.onNodeWithTag(web).assertDoesNotExist()
-        rule.onNodeWithTag(logs).performClick()
-        rule.onNodeWithText(s.engineChatLogTitle).assertExists()
-        rule.onNodeWithText(s.commonCancel).performClick()
+        rule.onNodeWithTag(logs).assertDoesNotExist()
+        rule.onNodeWithTag("engine.remote-log-stop").assertDoesNotExist()
+        rule.onNodeWithText(s.engineChatLogUpload).assertDoesNotExist()
+        rule.runOnIdle { local.value = false }
+        visible("engine.remote-log-stop")
+        rule.onNodeWithTag(logs).assertDoesNotExist()
         rule.runOnIdle { assertTrue(first.writes.isEmpty()) }
+        rule.onNodeWithTag("engine.remote-log-stop").performClick()
+        visible("engine.saved")
+        rule.onNodeWithTag("engine.remote-log-stop").assertDoesNotExist()
+        rule.onNodeWithTag(logs).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(SESSION_LOG_NS, first.writes.single().engineText("ns"))
+            assertEquals(JsonPrimitive(false), first.writes.single()["ops"]!!.jsonArray.single().jsonObject["value"])
+        }
     }
 
     @Test fun runtimeRejectedSaveRetainsDraftAndResetWaitsForConfirmation() {
@@ -365,6 +376,7 @@ private class EngineHost : DshCarrier {
     @Volatile var refuseInventory = false
     var roster = """{"entries":[],"agentPresets":[{"id":"standard","rows":[{"entryId":"example","moduleName":"example","enabled":"conditional","condition":"FEATURE_FLAG"}]}]}"""
     var showGeneral = false
+    private var remoteLogging = true
     @Volatile var reject = false
     @Volatile var limit = 2
     private var allow = false
@@ -384,8 +396,8 @@ private class EngineHost : DshCarrier {
     private fun describe() = buildJsonObject {
         put("writable", true)
         putJsonArray("namespaces") {
-            if (showGeneral) for (ns in listOf("ui-settings", "session-log-deepseek")) {
-                add(row(ns, """{"enabled":{"type":"boolean"}}""", """{"enabled":false}"""))
+            if (showGeneral) for (ns in listOf("ui-settings", SESSION_LOG_NS)) {
+                add(row(ns, """{"enabled":{"type":"boolean"}}""", """{"enabled":${ns == SESSION_LOG_NS && remoteLogging}}"""))
             }
             add(row("agent-loop", """{"maxParallelToolCalls":{"type":"number","meta":{"min":1,"step":1}}}""",
                 """{"maxParallelToolCalls":$limit}""", """{"maxParallelToolCalls":2}"""))
@@ -429,6 +441,7 @@ private class EngineHost : DshCarrier {
                 writes.add(args)
                 if (reject) return DshRpcResult.Error(DshRemoteException("settings/rejected", "untrusted detail"))
                 when (args.engineText("ns")) {
+                    SESSION_LOG_NS -> remoteLogging = args.getValue("ops").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.boolean
                     "agent-loop" -> limit = args.getValue("ops").jsonArray.single().jsonObject["value"]?.jsonPrimitive?.int ?: 2
                     "web" -> useApi = true
                     SUBAGENT_MODELS -> {

@@ -393,9 +393,9 @@ internal fun DeviceSettingsPage(
                     DshSettingsRow(strings.accessPageTitle, onClick = { navigate(ShellPage.SystemAccess) })
                     DshSettingsRow(strings.pluginsNotifications, onClick = { navigate(ShellPage.Notifications) })
                 }
-                if (available && settingsChat != null && source != null) {
+                if (available && settingsChat != null && !settingsChat.managedLocal && source != null) {
                     io.github.kouzakiumi.dsh_pocket.settings.InlineEngineSettings(
-                        source, strings, settingsChat.managedLocal, privacy = true, current = ::ownsLogin)
+                        source, strings, local = false, privacy = true, current = ::ownsLogin)
                 }
                 DshSettingsSection(title = strings.shellUsageDisclaimerTitle) {
                     Text(strings.shellUsageDisclaimerBody, Modifier.padding(16.dp))
