@@ -70,4 +70,35 @@ class AgentChatDefaultsStoreTest {
             executors.map { it.id },
         )
     }
+
+    @Test fun busySendRoundTripsClearsBumpsRevisionAndResolvesPrecedence(): Unit = runBlocking {
+        val prefs = mutableMapOf<String, String>()
+        val store = AgentChatDefaultsStore(
+            hostKey = "ssh.box",
+            readPref = { prefs[it] },
+            writePref = { k, v -> prefs[k] = v; true },
+            io = Dispatchers.Unconfined,
+        )
+        val before = AgentChatDefaultsStore.revision.value
+        assertNull(store.load("acp:agy").busySend)
+        assertFalse(store.savePick("acp:agy", busySend = "invalid"))
+        assertTrue(store.savePick("acp:agy", busySend = "steer"))
+        assertEquals("steer", store.load("acp:agy").busySend)
+        assertTrue(AgentChatDefaultsStore.revision.value > before)
+        // KEEP_DEFAULT_VALUE leaves busySend untouched.
+        assertTrue(store.savePick("acp:agy", mode = "plan"))
+        assertEquals("steer", store.load("acp:agy").busySend)
+        // null clears busySend back to default.
+        assertTrue(store.savePick("acp:agy", busySend = null))
+        assertNull(store.load("acp:agy").busySend)
+
+        // Precedence: per-Agent override > host setting > Claude/Codex steer vs ACP queue.
+        assertTrue(resolveAgentBusySteer("acp:agy", perAgent = "steer", hostBusyEnter = "queue"))
+        assertFalse(resolveAgentBusySteer("claude", perAgent = "queue", hostBusyEnter = "steer"))
+        assertTrue(resolveAgentBusySteer("acp:agy", perAgent = null, hostBusyEnter = "steer"))
+        assertFalse(resolveAgentBusySteer("claude", perAgent = null, hostBusyEnter = "queue"))
+        assertTrue(resolveAgentBusySteer("claude", perAgent = null, hostBusyEnter = null))
+        assertTrue(resolveAgentBusySteer("codex", perAgent = null, hostBusyEnter = null))
+        assertFalse(resolveAgentBusySteer("acp:agy", perAgent = null, hostBusyEnter = null))
+    }
 }

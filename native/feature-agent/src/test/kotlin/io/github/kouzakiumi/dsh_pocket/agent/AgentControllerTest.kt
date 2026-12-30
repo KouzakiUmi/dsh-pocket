@@ -2006,4 +2006,51 @@ class AgentControllerTest {
         val next = sent.last { it.first == "cancel" }.second["target"] as JsonObject
         assertEquals("4", next["turnToken"].toString())
     }
+
+    @Test fun rejectedSendExposesRetryAndResendsOnlyOnExplicitCall() {
+        open()
+        var submits = 0
+        replies["submit"] = {
+            if (++submits == 1) """{"accepted":false,"reason":"backend busy"}"""
+            else """{"accepted":true}"""
+        }
+        controller.send("hello")
+        val failed = checkNotNull(controller.state.value.chat)
+        assertTrue(failed.canRetrySend)
+        assertEquals(1, submits)
+        assertEquals(DeliveryPhase.Refused, controller.localDrafts.outbox.shown(failed).single().phase)
+        controller.retryFailedSend()
+        assertEquals(2, submits)
+        assertFalse(checkNotNull(controller.state.value.chat).canRetrySend)
+        assertEquals(1, checkNotNull(controller.state.value.chat).acceptedCount)
+        assertTrue(controller.outbox.shown(checkNotNull(controller.state.value.chat)).isEmpty())
+    }
+
+    @Test fun tooManySessionsOnCreateFlagsRecoveryShortcut() {
+        replies["open"] = { throw DshRemoteException("agent-backends/too-many-sessions", "limit reached") }
+        controller.startNew("claude")
+        val chat = checkNotNull(controller.state.value.chat)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertNull(chat.sessionId)
+        assertTrue(chat.createTooManySessions)
+    }
+
+    @Test fun renameAndDeleteSessionCallExpectedOperationsAndLeaveDeletedChat() {
+        open()
+        replies["session-rename"] = { """{"id":"s1","title":"New Title"}""" }
+        controller.renameSession("claude", "s1", "  New Title  ", "/work")
+        val renameReq = sent.last { it.first == "session-rename" }.second
+        assertEquals("claude", renameReq["backend"]?.jsonPrimitive?.content)
+        assertEquals("s1", renameReq["sessionId"]?.jsonPrimitive?.content)
+        assertEquals("New Title", renameReq["title"]?.jsonPrimitive?.content)
+        assertEquals("/work", renameReq["cwd"]?.jsonPrimitive?.content)
+        assertEquals("New Title", controller.state.value.chat?.title)
+
+        replies["session-delete"] = { """{"action":"deleted"}""" }
+        controller.deleteSession("claude", "s1", "/work")
+        val delReq = sent.last { it.first == "session-delete" }.second
+        assertEquals("claude", delReq["backend"]?.jsonPrimitive?.content)
+        assertEquals("s1", delReq["sessionId"]?.jsonPrimitive?.content)
+        assertNull(controller.state.value.chat)
+    }
 }

@@ -277,7 +277,7 @@ class AgentOperations(private val channel: AgentChannel) {
      * Host could not confirm; a confirmed cancel still ends with the turn's own `turn.end`.
      */
     suspend fun cancel(key: String, turn: AgentTurnTarget? = null) {
-        val receipt = session("cancel", key) {
+        val receipt = session("cancel", key, 15.seconds) {
             if (turn != null) {
                 putJsonObject("target") {
                     put("instanceId", turn.instanceId)
@@ -443,6 +443,31 @@ class AgentOperations(private val channel: AgentChannel) {
     suspend fun rename(key: String, title: String) {
         requireText(title, "title")
         session("rename", key) { put("title", title) }
+    }
+
+    /** Renames a saved or live session through the Host catalog (or live rename when active). */
+    suspend fun renameSession(backend: String, sessionId: String, title: String, cwd: String? = null) {
+        requireText(backend, "backend")
+        requireText(sessionId, "sessionId")
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 200) { "title must be 1 to 200 characters" }
+        send("session-rename", 20.seconds) {
+            put("backend", backend)
+            put("sessionId", sessionId)
+            put("title", trimmed)
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        }
+    }
+
+    /** Archives (Codex -> `"archived"`) or deletes (Claude -> `"deleted"`) a saved session. */
+    suspend fun deleteSession(backend: String, sessionId: String, cwd: String? = null): String {
+        requireText(backend, "backend")
+        requireText(sessionId, "sessionId")
+        return send("session-delete", 30.seconds) {
+            put("backend", backend)
+            put("sessionId", sessionId)
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        }.agentObjectOrEmpty().agentString("action") ?: "deleted"
     }
 
     /** A completed RPC can still mean the Host could not stop this task. */

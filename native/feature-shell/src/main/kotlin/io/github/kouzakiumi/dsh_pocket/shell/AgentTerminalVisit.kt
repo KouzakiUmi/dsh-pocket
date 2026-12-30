@@ -81,24 +81,25 @@ internal class AgentTerminalVisit(
     }
 
     @Composable
-    fun Screen(strings: L10n) {
+    fun Screen(strings: L10n, onDismiss: () -> Unit = {}) {
         target?.let { terminal ->
             AgentTerminalRoute(terminal, strings) {
                 request = null
                 target = null
+                onDismiss()
             }
         }
     }
 
     @Composable
-    fun Notice(strings: L10n) {
+    fun Notice(strings: L10n, onDismiss: () -> Unit = {}) {
         if (opening) LinearProgressIndicator()
         denied?.let { refused ->
             AlertDialog(
-                onDismissRequest = { denied = null },
+                onDismissRequest = { denied = null; onDismiss() },
                 title = { Text(strings.terminalOpenFailed) },
                 text = { Text(if (refused) strings.stateTerminalDisabledOnHost else strings.botsTerminalDisconnected) },
-                confirmButton = { TextButton({ denied = null }) { Text(strings.commonClose) } },
+                confirmButton = { TextButton({ denied = null; onDismiss() }) { Text(strings.commonClose) } },
             )
         }
     }

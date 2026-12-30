@@ -104,6 +104,51 @@ class SettingsMenuNavigationTest {
         }
     }
 
+    @Test fun settingsAgentSessionReturnsToAgentSettingsThenHome() {
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No stream")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args["request"]?.jsonObject?.get("op")?.jsonPrimitive?.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
+                    "sessions" -> """{"sessions":[]}"""
+                    "open" -> kotlinx.coroutines.awaitCancellation()
+                    else -> """{}"""
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        lateinit var nav: NavHostController
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        rule.setContent {
+            back = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                nav = rememberNavController()
+                NavHost(nav, startDestination = Home) {
+                    composable<Home> { Text("SettingsHome") }
+                    composable<AgentSettingsPage> { Text("AgentSettings") }
+                    composable<AgentRoutePage> {
+                        io.github.kouzakiumi.dsh_pocket.agent.AgentRoute(
+                            carrier, L10n.forTag("en"), onBack = { nav.popBackStack() },
+                            initialBackend = "claude", newChatCwd = { "/project" }, directReturn = true,
+                        )
+                    }
+                }
+            }
+        }
+        rule.runOnIdle { nav.navigate(AgentSettingsPage) }
+        rule.onNodeWithText("AgentSettings").assertIsDisplayed()
+        rule.runOnIdle { nav.navigate(AgentRoutePage) }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chat-welcome").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.runOnIdle { back.onBackPressed() }
+        rule.onNodeWithText("AgentSettings").assertIsDisplayed()
+        rule.runOnIdle { back.onBackPressed() }
+        rule.onNodeWithText("SettingsHome").assertIsDisplayed()
+    }
+
     private class AccountCarrier : DshCarrier {
         override val kind = "http"
         override fun allowsEndpoint(endpoint: String) = endpoint.startsWith("account/")

@@ -114,6 +114,31 @@ internal fun AgentSavedInputs(
                             }) { Text(if (queued) s.chatWithdraw else s.chatCheckDelivery) }
                     }
                     if (!canWithdraw) {
+                        if (row.phase == DeliveryPhase.Refused && chat.connection == AgentConnection.Connected) {
+                            TextButton(
+                                enabled = ready && (row.input.media == null || !hasDraft),
+                                modifier = Modifier.testTag("agent-retry-$index"),
+                                onClick = {
+                                    if (!current() || !box.has(row) || row.checking) return@TextButton
+                                    val input = row.input
+                                    if (input.media == null) {
+                                        box.forget(row)
+                                        open = false
+                                        actions.onSend(
+                                            io.github.kouzakiumi.dsh_pocket.chat.withChatQuote(input.quote, input.text),
+                                            emptyList(),
+                                        )
+                                    } else if (!hasDraft && images.restoreQueued(input.media)) {
+                                        editor.field.setTextAndPlaceCursorAtEnd(input.text)
+                                        editor.quote.value = input.quote
+                                        drafts.save(editor)
+                                        box.forget(row)
+                                        full = false
+                                        open = false
+                                    }
+                                },
+                            ) { Text(s.commonRetry) }
+                        }
                         TextButton({ removing = row }, enabled = ready) { Text(s.commonDelete) }
                         if (!queued && row.phase != DeliveryPhase.Confirmed && !(row.phase == DeliveryPhase.Unknown && hasDraft)) TextButton(enabled = ready && !hasDraft, modifier = Modifier.testTag("agent-restore-$index"), onClick = {
                             if (!current() || !box.has(row) || row.checking || editor.field.text.isNotEmpty() ||

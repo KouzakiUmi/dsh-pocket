@@ -388,4 +388,24 @@ class ChatHomeShellModelTest {
         ))
         assertEquals(mapOf("claude" to ChatEngineTone.Warn, "codex" to ChatEngineTone.Busy), tones)
     }
+
+    @Test fun agentDrawerRowsScopeByProjectOrAllFoldersWhenRequested() {
+        val strings = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
+        val source = ChatAgentDrawerSource(
+            owner = Any(),
+            backendId = "claude",
+            workspace = "/work/app",
+            strings = strings,
+            active = { true },
+            load = { emptyList() },
+            onResume = {},
+            onNew = {},
+        )
+        val history = listOf(
+            io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary("in-app", "In App", "/work/app"),
+            io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary("other", "Other", "/work/other"),
+        )
+        assertEquals(listOf("in-app"), agentDrawerRows(source, history, allProjects = false).map { it.session.id })
+        assertEquals(listOf("in-app", "other"), agentDrawerRows(source, history, allProjects = true).map { it.session.id })
+    }
 }

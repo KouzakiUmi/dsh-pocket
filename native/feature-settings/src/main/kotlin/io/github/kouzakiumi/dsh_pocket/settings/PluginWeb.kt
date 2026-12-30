@@ -222,6 +222,82 @@ class PluginWebHost(
     }
 
     private val root = "http://127.0.0.1:$port/"
+    private val http = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+    private val cacheLock = Any()
+
+    private data class CatalogCacheKey(
+        val owner: PresetOwnerKey, val locale: String, val local: Boolean,
+        val preferenceHost: String?, val backend: String?, val revision: Long,
+    )
+
+    private data class CachedCatalog(val panes: ConversationPlugins, val hasExtensions: Boolean)
+
+    private data class PanelCacheKey(
+        val owner: PresetOwnerKey, val session: String, val backend: String?,
+        val locale: String, val panelKey: String, val revision: Long,
+    )
+
+    private val catalogCache = object : LinkedHashMap<CatalogCacheKey, CachedCatalog>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CatalogCacheKey, CachedCatalog>?) = size > 16
+    }
+
+    private val panelCache = object : LinkedHashMap<PanelCacheKey, PluginDocument>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, PluginDocument>?) = size > 16
+    }
+
+    internal fun cachedPanes(scope: PaneScope, revision: Long, panelsOnly: Boolean): ConversationPlugins? =
+        synchronized(cacheLock) {
+            val key = CatalogCacheKey(scope.owner, scope.locale, scope.local, scope.preferenceHost, scope.backend, revision)
+            val entry = catalogCache[key] ?: return null
+            if (!panelsOnly && !entry.hasExtensions) return null
+            entry.panes
+        }
+
+    internal fun cachePanes(scope: PaneScope, revision: Long, panelsOnly: Boolean, panes: ConversationPlugins) {
+        synchronized(cacheLock) {
+            val key = CatalogCacheKey(scope.owner, scope.locale, scope.local, scope.preferenceHost, scope.backend, revision)
+            val existing = catalogCache[key]
+            val hasExtensions = !panelsOnly
+            if (existing != null && existing.hasExtensions && !hasExtensions) return
+            catalogCache[key] = CachedCatalog(panes, hasExtensions)
+        }
+    }
+
+    internal fun cachedPanel(scope: PaneScope, panel: ConversationPanelEntry, revision: Long): PluginDocument? =
+        synchronized(cacheLock) {
+            val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
+            val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
+            panelCache[key]
+        }
+
+    internal fun cachePanel(scope: PaneScope, panel: ConversationPanelEntry, revision: Long, doc: PluginDocument) {
+        synchronized(cacheLock) {
+            val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
+            val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
+            panelCache[key] = doc
+        }
+    }
+
+    /** Retry a read-only GET once after evicting stale pooled connections.
+     * Never retries HTTP/guard/plugin failures, cancellations, or POST calls. */
+    private inline fun <T> readWithSingleRecovery(current: () -> Boolean, block: () -> T): T {
+        try {
+            return block()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: java.io.IOException) {
+            if (!current()) throw CancellationException("Plugin read cancelled", error)
+            http.connectionPool.evictAll()
+            return block()
+        }
+    }
 
     /** Scoped to this login and cleared when the details tab leaves composition. */
     internal var visiblePanes: VisibleConversationPlugins? = null
@@ -261,8 +337,6 @@ class PluginWebHost(
         local: Boolean, private val current: () -> Boolean, private val browserCookie: String? = null,
         private val starting: Boolean = false,
     ) {
-        private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
-            .callTimeout(10, TimeUnit.SECONDS).build()
         val inventory: JsonObject?
 
         private fun request(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) =
@@ -292,7 +366,9 @@ class PluginWebHost(
         fun connect(listener: WebSocketListener): okhttp3.WebSocket {
             val request = request("dsh-go/v1/stream", true).build()
             check(current())
-            return http.newWebSocket(request, listener)
+            val socketClient = http.newBuilder().callTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS).build()
+            return socketClient.newWebSocket(request, listener)
         }
 
         fun clip(pkg: String, source: PluginMediaEffect, file: File): String {
@@ -469,7 +545,9 @@ class PluginWebHost(
     ): List<PanelLine> = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
         val query = panelQuery(locale, pluginScope(session.takeIf { panel.sessionScoped }), version, panel.offered)
-        panel.lines(checkNotNull(Reader(local, current).document(path, query)))
+        readWithSingleRecovery(current) {
+            panel.lines(checkNotNull(Reader(local, current).document(path, query)))
+        }
     }
 
     /** A static view works without a stream. Only try a passive connection when
@@ -478,8 +556,9 @@ class PluginWebHost(
         withContext(Dispatchers.IO) {
             try {
                 if (!current()) return@withContext false
-                val info = Reader(local, current).document("dsh-go/v1/capabilities", optional = true)
-                    ?: return@withContext false
+                val info = readWithSingleRecovery(current) {
+                    Reader(local, current).document("dsh-go/v1/capabilities", optional = true)
+                } ?: return@withContext false
                 info["v"] == JsonPrimitive(1) &&
                     (info["capabilities"] as? JsonArray)?.contains(JsonPrimitive("native-stream")) == true
             } catch (cancel: CancellationException) {
@@ -494,8 +573,10 @@ class PluginWebHost(
     ): PluginDocument = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
         val query = panelQuery(scope.locale, scope.target(panel), scope.version, panel.offered)
-        val response = checkNotNull(Reader(scope.local, current).document(path, query))
-        panel.document(response)
+        readWithSingleRecovery(current) {
+            val response = checkNotNull(Reader(scope.local, current).document(path, query))
+            panel.document(response)
+        }
     }
 
     internal suspend fun pluginInvoke(

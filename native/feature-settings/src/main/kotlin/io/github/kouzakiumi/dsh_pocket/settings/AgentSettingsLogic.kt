@@ -110,6 +110,7 @@ internal data class AgentSettingsState(
     val agyCatalog: AgyModelCatalog? = null,
     val agyCatalogLoading: Boolean = false,
     val agyCatalogFailed: Boolean = false,
+    val agyLoadedDetection: Int? = null,
 )
 
 internal enum class AgentMaintenance { Install, Repair, Update, Uninstall, VerifyInstall }
@@ -500,25 +501,39 @@ internal class AgentSettingsController(
         return live
     }
 
+    internal fun needsAgyLoad(detection: Int): Boolean {
+        val current = state.value
+        return current.agyLoadedDetection != detection && !current.agySettingsLoading && !current.agyCatalogLoading
+    }
+
     /** Loads AGY CLI settings and available model catalog without blocking the detail screen. */
-    fun loadAgyConfig(reloadCatalog: Boolean = false) {
+    fun loadAgyConfig(reloadCatalog: Boolean = false, detection: Int? = null) {
         if (mutableState.value.agySettingsSaving) return
         val settingsGen = ++agySettingsGeneration
         mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false,
-            agySettings = null, agySettingsUnsupported = false) }
+            agySettingsUnsupported = false) }
         scope.launch {
             try {
                 val loaded = operations.agySettings()
                 if (settingsGen == agySettingsGeneration) {
-                    mutableState.update { it.copy(agySettings = loaded, agySettingsLoading = false, agySettingsFailed = false) }
+                    mutableState.update { it.copy(agySettings = loaded, agySettingsLoading = false,
+                        agySettingsFailed = false, agyLoadedDetection = detection ?: it.detection) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: DshRemoteException) {
                 if (settingsGen == agySettingsGeneration) {
                     val unsupported = error.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported")
-                    mutableState.update { it.copy(agySettingsLoading = false, agySettingsFailed = !unsupported,
-                        agySettingsUnsupported = unsupported) }
+                    if (unsupported) agyCatalogGeneration++
+                    mutableState.update { it.copy(
+                        agySettings = if (unsupported) null else it.agySettings,
+                        agyCatalog = if (unsupported) null else it.agyCatalog,
+                        agyCatalogLoading = if (unsupported) false else it.agyCatalogLoading,
+                        agySettingsLoading = false,
+                        agySettingsFailed = !unsupported,
+                        agySettingsUnsupported = unsupported,
+                        agyLoadedDetection = if (unsupported) (detection ?: it.detection) else it.agyLoadedDetection,
+                    ) }
                 }
             } catch (_: Exception) {
                 if (settingsGen == agySettingsGeneration) {
@@ -528,13 +543,16 @@ internal class AgentSettingsController(
         }
         if (reloadCatalog || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
             val catalogGen = ++agyCatalogGeneration
-            mutableState.update { it.copy(agyCatalog = null, agyCatalogLoading = true, agyCatalogFailed = false) }
+            mutableState.update { it.copy(agyCatalogLoading = true, agyCatalogFailed = false) }
             scope.launch {
                 try {
                     val catalog = operations.agyModels()
                     if (catalogGen == agyCatalogGeneration) {
-                        mutableState.update { it.copy(agyCatalog = catalog, agyCatalogLoading = false,
-                            agyCatalogFailed = catalog.models.isEmpty()) }
+                        mutableState.update {
+                            if (it.agySettingsUnsupported) it.copy(agyCatalog = null, agyCatalogLoading = false)
+                            else it.copy(agyCatalog = catalog, agyCatalogLoading = false,
+                                agyCatalogFailed = catalog.models.isEmpty())
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

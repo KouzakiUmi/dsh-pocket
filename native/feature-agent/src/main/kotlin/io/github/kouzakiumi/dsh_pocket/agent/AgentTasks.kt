@@ -135,7 +135,12 @@ internal fun AgentOutput(chat: AgentChat, task: AgentTask, strings: L10n, action
     when {
         task.output.isNotEmpty() -> OutputReader(task.output, strings)
         !chat.capabilities.tasks -> Text(strings.featuresJobOutputEmpty, Modifier.padding(DshSheetGutter))
-        else -> AgentRead(strings, strings.featuresJobOutputReadFailed, { actions.output(chat, task) }) { text, refresh ->
+        else -> AgentRead(
+            strings,
+            strings.featuresJobOutputReadFailed,
+            initial = actions.peekTaskOutput(task),
+            onLoad = { refresh -> actions.output(chat, task, refresh) },
+        ) { text, refresh ->
             TextButton(refresh, Modifier.padding(horizontal = DshSheetGutter)) { Text(strings.pluginsRefresh) }
             if (text.isEmpty()) {
                 Text(if (task.live) strings.featuresJobOutputWaiting else strings.featuresJobOutputEmpty, Modifier.padding(DshSheetGutter))

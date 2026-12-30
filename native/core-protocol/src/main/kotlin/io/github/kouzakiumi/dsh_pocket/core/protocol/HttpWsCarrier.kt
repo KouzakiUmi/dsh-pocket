@@ -586,9 +586,9 @@ internal class HttpUnary(
         try {
             return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
         } catch (failure: Exception) {
-            if (endpoint.recoversRead() && failure.isInterruptedRead()) {
-                // Parallel reads can leave several sockets that the host retires together.
-                // Evict only idle sockets of this login before the caller's single retry.
+            if (failure.isInterruptedRead()) {
+                // Parallel calls can leave several sockets that the host retires together.
+                // Evict only idle sockets of this login; never replay a write automatically.
                 withContext(Dispatchers.IO) { client.connectionPool.evictAll() }
             }
             throw failure

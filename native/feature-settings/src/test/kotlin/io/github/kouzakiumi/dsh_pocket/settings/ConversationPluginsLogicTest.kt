@@ -472,4 +472,55 @@ class ConversationPluginsLogicTest {
             assertNull(tab.requestUrl?.queryParameter("other"))
         }
     }
+
+    @Test fun catalogAndPanelCachesReuseEntriesAcrossSessionsAndRespectExtensionsFlag() {
+        val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+        val scopeA = PaneScope(PresetOwnerKey(carrier), "session-a", "zh", false, "ssh:1", "2.3.44", "codex")
+        val scopeB = scopeA.copy(session = "session-b")
+        val web = PluginWebHost(4321, "dsh-auth-test=fixture", 4100)
+        val entry = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Meter", true, true, false)
+        val full = ConversationPlugins(panels = listOf(entry))
+        val slim = ConversationPlugins()
+        web.cachePanes(scopeA, revision = 1L, panelsOnly = true, panes = slim)
+        assertEquals(slim, web.cachedPanes(scopeB, revision = 1L, panelsOnly = true))
+        assertNull(web.cachedPanes(scopeB, revision = 1L, panelsOnly = false))
+        web.cachePanes(scopeA, revision = 1L, panelsOnly = false, panes = full)
+        // A panels-only write must never downgrade a cached full catalog.
+        web.cachePanes(scopeA, revision = 1L, panelsOnly = true, panes = slim)
+        assertEquals(full, web.cachedPanes(scopeB, revision = 1L, panelsOnly = false))
+        assertEquals(full, web.cachedPanes(scopeB, revision = 1L, panelsOnly = true))
+        assertNull(web.cachedPanes(scopeB, revision = 2L, panelsOnly = true))
+
+        val doc = PluginDocument(json("""{"type":"text","text":"cached"}"""), json("{}"), null, live = false)
+        web.cachePanel(scopeA, entry, 1L, doc)
+        assertEquals(doc, web.cachedPanel(scopeA, entry, 1L))
+        assertNull(web.cachedPanel(scopeB, entry, 1L))
+        val global = entry.copy(sessionScoped = false)
+        web.cachePanel(scopeA, global, 1L, doc)
+        assertEquals(doc, web.cachedPanel(scopeB, global, 1L))
+        assertNull(web.cachedPanel(scopeB, global, 2L))
+    }
+
+    @Test fun pluginViewRecoversOnceFromDroppedSocketWithoutRetryingInvokePost(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
+            val scope = PaneScope(PresetOwnerKey(carrier), "session-1", "en", false, "ssh:1", "2.3.44")
+            val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Meter", true, true, false)
+            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(MockResponse().setBody("""{"v":1,"view":{"type":"text","text":"recovered"}}"""))
+            val doc = web.pluginView(scope, panel) { true }
+            assertEquals("recovered", doc.view.field("text"))
+            assertEquals(2, server.requestCount)
+            server.request()
+            server.request()
+
+            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(MockResponse().setBody("""{}"""))
+            val call = PluginInvocation(panel.pkg, panel.id, "panel", scope.target(panel), "en", "run")
+            assertTrue(runCatching { web.pluginInvoke(false, call) { true } }.isFailure)
+            assertEquals(3, server.requestCount)
+        }
+    }
 }

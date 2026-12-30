@@ -275,6 +275,8 @@ export class AgentHub {
   #agyOauthStatus;
   #agyOauthCheckedAt = 0;
   #agyOauthInFlight;
+  #agyModelsCache = null;
+  #agyModelsPending = null;
   #kiroOauthStatus;
   #kiroOauthDetail;
   #kiroOauthCheckedAt = 0;
@@ -567,6 +569,9 @@ export class AgentHub {
         ...(cliConfigured ? { cliConfigured: true } : {}),
         // ACP detection may clear its catalog while another list uses the previous result.
         resumable: kindOf(backend.id) === 'acp' ? detection?.installed === true : backend.catalog !== undefined,
+        canRename: typeof backend.catalog?.rename === 'function',
+        canArchive: backend.id === 'codex' && typeof backend.catalog?.delete === 'function',
+        canDelete: backend.id !== 'codex' && typeof backend.catalog?.delete === 'function',
       };
     });
     // Whoever was just found, or signed in, can be asked from now on.
@@ -579,6 +584,10 @@ export class AgentHub {
     this.#detectSeq.set(id, (this.#detectSeq.get(id) ?? 0) + 1);
     for (const key of this.#detectPending.keys()) {
       if (key.startsWith(`${id}\0`)) this.#detectPending.delete(key);
+    }
+    if (id === 'acp:agy') {
+      this.#agyModelsCache = null;
+      this.#agyModelsPending = null;
     }
   }
 
@@ -836,17 +845,33 @@ export class AgentHub {
 
   /** A fixed, read-only agy request on the same route as a new chat. */
   async agyModels() {
-    const { module, backends } = await this.#backends();
-    const command = commandPathOnPath('agy');
-    if (!command || !backends.has('acp:agy')) throw new AgentError('not-installed', 'agy is not installed');
-    const env = typeof module.fileChannelTokens !== 'function' ? process.env : await this.#channelOp(async channels => {
-      await channels.syncGatewayForBackend('acp:agy', target => this.#ensureGateway(target));
-      return { ...process.env, ...this.#resolveAgyEnv(module) };
+    if (this.#agyModelsCache && Date.now() - this.#agyModelsCache.at < 60_000) {
+      return this.#agyModelsCache.value;
+    }
+    if (this.#agyModelsPending) return this.#agyModelsPending;
+    const gen = this.#detectSeq.get('acp:agy') ?? 0;
+    const task = (async () => {
+      const { module, backends } = await this.#backends();
+      const command = commandPathOnPath('agy');
+      if (!command || !backends.has('acp:agy')) throw new AgentError('not-installed', 'agy is not installed');
+      const env = typeof module.fileChannelTokens !== 'function' ? process.env : await this.#channelOp(async channels => {
+        await channels.syncGatewayForBackend('acp:agy', target => this.#ensureGateway(target));
+        return { ...process.env, ...this.#resolveAgyEnv(module) };
+      });
+      const { stdout } = await runFile(command, ['models'], {
+        cwd: homedir(), env, timeout: 12000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024, windowsHide: true,
+      }).catch(() => { throw new AgentError('catalog-unavailable', 'could not read agy models'); });
+      const catalog = agyCatalog(stdout);
+      if (!this.#disposed && (this.#detectSeq.get('acp:agy') ?? 0) === gen) {
+        this.#agyModelsCache = { value: catalog, at: Date.now() };
+      }
+      return catalog;
+    })();
+    this.#agyModelsPending = task;
+    task.finally(() => {
+      if (this.#agyModelsPending === task) this.#agyModelsPending = null;
     });
-    const { stdout } = await runFile(command, ['models'], {
-      cwd: homedir(), env, timeout: 12000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024, windowsHide: true,
-    }).catch(() => { throw new AgentError('catalog-unavailable', 'could not read agy models'); });
-    return agyCatalog(stdout);
+    return task;
   }
 
   /** User-level AGY CLI settings (`orchestrator.planner`, `orchestrator.executor`, `useG1Credits`). */
@@ -2121,9 +2146,22 @@ export class AgentHub {
     if (!QUOTA_BACKENDS.has(live.backendId) || typeof quota?.read !== 'function') return { kind: 'unsupported' };
     if (live.viaGateway || live.activeChannel) return { kind: 'api' };
     const owner = this.#catalogOwner(live.backendId);
-    let result;
-    try { result = await quota.read(); }
-    catch { result = { kind: 'unavailable' }; }
+    const pending = live.quotaPending;
+    const flight = pending && pending.quota === quota && pending.ownerScopes === owner.scopes
+      ? pending
+      : (() => {
+        const promise = (async () => {
+          try { return await quota.read(); }
+          catch { return { kind: 'unavailable' }; }
+        })();
+        const created = { quota, ownerScopes: owner.scopes, promise };
+        live.quotaPending = created;
+        promise.finally(() => {
+          if (live.quotaPending === created) live.quotaPending = undefined;
+        });
+        return created;
+      })();
+    const result = await flight.promise;
     if (this.#live.get(key) !== live || this.#disposed) throw new AgentError('not-live', 'the session instance changed');
     if (!owner.current() || live.session.capabilities.accountQuota !== quota) return { kind: 'unavailable' };
     if (live.viaGateway || live.activeChannel) return { kind: 'api' };
@@ -2159,6 +2197,42 @@ export class AgentHub {
   /** The new title comes back as a session.title event. */
   async rename(key, title) {
     await this.#capability(key, 'rename', 'cannot be renamed').rename(title);
+  }
+
+  /** Rename a saved or live session using the backend catalog (or live rename when active). */
+  async renameSession(backendId, sessionId, title, { cwd } = {}) {
+    const trimmed = typeof title === 'string' ? title.trim() : '';
+    if (!trimmed || trimmed.length > 200) throw new AgentError('bad-request', 'title must be 1 to 200 characters');
+    const backend = (await this.#backends()).backends.get(backendId);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    if (typeof backend.catalog?.rename !== 'function') {
+      throw new AgentError('unsupported', `${backendId} does not support renaming sessions`);
+    }
+    const key = `${backendId}/${sessionId}`;
+    const live = this.#live.get(key);
+    if (live !== undefined && live.session.capabilities.rename !== undefined) {
+      await this.rename(key, trimmed);
+    } else {
+      await backend.catalog.rename(sessionId, trimmed, cwd || undefined);
+    }
+    this.#catalogs.delete(backendId);
+    return { id: sessionId, title: trimmed };
+  }
+
+  /** Archive (Codex) or delete (Claude) a saved session, closing it first if live. */
+  async deleteSession(backendId, sessionId, { cwd } = {}) {
+    const backend = (await this.#backends()).backends.get(backendId);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    if (typeof backend.catalog?.delete !== 'function') {
+      throw new AgentError('unsupported', `${backendId} does not support deleting or archiving sessions`);
+    }
+    const key = `${backendId}/${sessionId}`;
+    if (this.#live.has(key)) await this.close(key);
+    await backend.catalog.delete(sessionId, cwd || undefined);
+    this.#catalogs.delete(backendId);
+    return { action: backendId === 'codex' ? 'archived' : 'deleted' };
   }
 
   async stopTask(key, taskId) {
@@ -2365,6 +2439,8 @@ export class AgentHub {
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, this.#kiroOauthInFlight?.promise.catch(() => {}), ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     this.#catalogs.clear();
     this.#codexCopies.clear();
+    this.#agyModelsCache = null;
+    this.#agyModelsPending = null;
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();

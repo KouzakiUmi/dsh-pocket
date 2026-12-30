@@ -43,17 +43,19 @@ internal fun AgentInventoryPage(
     val lists = remember { InventoryPart.entries.associateWith { LazyListState() } }
     val folded = remember { mutableStateMapOf<String, Boolean>() }
     var search by remember { mutableStateOf("") }
-    var reading by remember { mutableStateOf(true) }
+    val controller = actions.activity
+    val initialInventory = remember(chat.activity.attachment, chat.key) { controller.peekInventory(chat) }
+    var reading by remember(chat.activity.attachment, chat.key) { mutableStateOf(initialInventory == null) }
     var detail by remember { mutableStateOf<AgentResource?>(null) }
     var part by remember { mutableStateOf(initial) }
     var request by remember { mutableStateOf(AgentWorkId()) }
-    var loaded by remember { mutableStateOf<AgentInventory?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var forceRefresh by remember(chat.activity.attachment, chat.key) { mutableStateOf(false) }
+    var loaded by remember(chat.activity.attachment, chat.key) { mutableStateOf<AgentInventory?>(initialInventory) }
+    var error by remember(chat.activity.attachment, chat.key) { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var file by remember { mutableStateOf<AgentInstruction?>(null) }
     var selected by remember { mutableStateOf<AgentServer?>(null) }
     var changing by remember { mutableStateOf(false) }
-    val controller = actions.activity
     val acp = chat.backendId.startsWith("acp:")
     val label = backend?.label ?: chat.backendId
     fun back() {
@@ -63,22 +65,28 @@ internal fun AgentInventoryPage(
             else -> part = initial
         }
     }
-    fun reload() {
+    fun reload(force: Boolean = true) {
         selected = null
         file = null
         detail = null
         reading = true
         error = null
+        forceRefresh = force
         request = AgentWorkId()
     }
     BackHandler(onBack = ::back)
-    LaunchedEffect(request, chat.activity.visit) {
+    LaunchedEffect(request, chat.activity.attachment) {
+        if (!forceRefresh && loaded != null) {
+            reading = false
+            return@LaunchedEffect
+        }
         val owner = request
+        val refresh = forceRefresh
         try {
-            val data = controller.inventory(chat)
+            val data = controller.inventory(chat, refresh = refresh)
             if (owner === request && isActive) {
-                loaded = data
-                if (data == null) error = s.agentInventoryLater
+                if (data != null) loaded = data
+                else error = s.agentInventoryLater
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -110,7 +118,7 @@ internal fun AgentInventoryPage(
         key(editing) {
             InstructionEditor(chat, inventory, editing, s, controller, current = {
                 loaded === inventory && file === editing && scope.isActive
-            }, close = { file = null }, saved = ::reload)
+            }, close = { file = null }, saved = { reload(force = true) })
         }
         return
     }

@@ -60,7 +60,11 @@ class AgentDrawerBinding(
         }
         // Publishing the whole chat or a fresh callback on every frame would invalidate the
         // enclosing shell and, in turn, compose this route again. Only project drawer fields.
-        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate) {
+        val canRename = backend?.canRename == true
+        val canArchive = backend?.canArchive == true
+        val canDelete = backend?.canDelete == true
+        val installed = backend?.installed == true
+        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed, canRename, canArchive, canDelete) {
             fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
                 (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
@@ -72,12 +76,33 @@ class AgentDrawerBinding(
                     check(owns() && !detecting && !unavailable)
                     AgentOperations(channel).sessions(backendId, cwd = workspace, lang = strings.locale.tag)
                 },
+                loadAll = if (workspace == null) null else ({
+                    check(owns() && !detecting && !unavailable)
+                    AgentOperations(channel).sessions(backendId, cwd = null, lang = strings.locale.tag)
+                }),
                 onResume = { row ->
                     if (owns() && !detecting && !unavailable && sameVisit() && controller.state.value.chat?.sessionId != row.id)
                         controller.resume(row, backendId)
                 },
-                onNew = { if (owns() && canCreate && !detecting && !unavailable && sameVisit()) controller.startNew(backendId) },
+                onNew = {
+                    if (owns() && canCreate && (!detecting || installed) && !unavailable && sameVisit()) {
+                        controller.startNew(backendId)
+                    }
+                },
                 canCreate = canCreate,
+                canRename = canRename,
+                canArchive = canArchive,
+                canDelete = canDelete,
+                onRename = { row, title ->
+                    if (owns() && canRename) controller.renameSession(backendId, row.id, title, row.cwd.ifBlank { workspace })
+                },
+                onCloseLive = { live -> if (owns()) controller.closeLive(live) },
+                onCloseAllLive = { if (owns()) controller.closeAllLive(backendId) },
+                onRemove = { row ->
+                    if (owns() && (canArchive || canDelete)) {
+                        controller.deleteSession(backendId, row.id, row.cwd.ifBlank { workspace })
+                    }
+                },
                 onRetryCurrent = if (!retryCurrent) null else ({
                     if (owns() && sameVisit()) controller.retryCurrentSession()
                 }),

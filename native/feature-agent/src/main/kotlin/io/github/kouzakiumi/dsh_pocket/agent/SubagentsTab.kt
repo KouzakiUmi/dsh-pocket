@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
 import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.rememberDelegationRows
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
@@ -89,10 +90,13 @@ internal fun List<SubagentNode>.visited(before: SubagentNode): SubagentNode? =
 fun SubagentVisit(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, address: SubagentNode,
     strings: L10n, current: () -> Boolean, drafts: ChildDrafts?, back: () -> Unit,
+    quickPanelEnabled: Boolean = false,
+    quickPanel: (@Composable (ChatPanelSlide) -> Unit)? = null,
 ) {
     if (address.teamMember) {
         key(TeamConnection(carrier), frame.session, frame.actions, address) {
-            TeamMemberVisit(carrier, frame.session, address, strings, current, drafts, back)
+            TeamMemberVisit(carrier, frame.session, address, strings, current, drafts, back,
+                quickPanelEnabled = quickPanelEnabled, quickPanel = quickPanel)
         }
         return
     }
@@ -106,7 +110,8 @@ fun SubagentVisit(
     val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
     key(TeamConnection(carrier), frame.actions, selected.parent, selected.id, selected.mode) {
         ChildPromptScreen(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
-            onBack = back, current = { current() && latest.visited(address) != null }, drafts = drafts)
+            onBack = back, current = { current() && latest.visited(address) != null }, drafts = drafts,
+            quickPanelEnabled = quickPanelEnabled, quickPanel = quickPanel)
     }
 }
 

@@ -7,9 +7,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -17,7 +19,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaultsStore
 import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
+import io.github.kouzakiumi.dsh_pocket.chat.resolveAgentBusySteer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -201,6 +205,7 @@ fun AgentRoute(
     onBackendChannels: ((String) -> Unit)? = null,
     channelPicker: AgentChannelPicker? = null,
     busySteer: Boolean = false,
+    hostBusyEnter: String? = null,
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
     initialBackend: String? = null,
     takeNewChat: ((String) -> Boolean)? = null,
@@ -230,8 +235,12 @@ fun AgentRoute(
     agentDrawer: AgentDrawerBinding? = null,
     modeDefaults: AgentModeDefaults? = null,
     sessionSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore? = null,
+    quotaSnapshots: io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore? = null,
     initialBackends: List<AgentBackendInfo>? = null,
     pluginPane: AgentPluginPane? = null,
+    onTerminal: ((AgentChat, () -> Boolean) -> Unit)? = null,
+    directReturn: Boolean = false,
+    interceptEmptyBack: Boolean = true,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -251,6 +260,10 @@ fun AgentRoute(
         DisposableEffect(controller, sessionSnapshots) {
             controller.sessionSnapshots = sessionSnapshots
             onDispose { if (controller.sessionSnapshots === sessionSnapshots) controller.sessionSnapshots = null }
+        }
+        DisposableEffect(controller, quotaSnapshots) {
+            controller.activity.quotaSnapshots = quotaSnapshots
+            onDispose { if (controller.activity.quotaSnapshots === quotaSnapshots) controller.activity.quotaSnapshots = null }
         }
         DisposableEffect(controller) {
             controller.newChatCwd = { directory() }
@@ -332,10 +345,13 @@ fun AgentRoute(
             if (latest.detection != 0 && latest.detection == state.detection && !latest.loading &&
                 !latest.listFailed && current()) onDetected?.invoke(latest.backends)
         }
-        BackHandler {
+        BackHandler(
+            enabled = state.history != null || overHive || directReturn ||
+                (if (agentDrawer != null) interceptEmptyBack else (state.chat != null || interceptEmptyBack)),
+        ) {
             when {
                 state.history != null -> controller.closeHistory()
-                overHive || agentDrawer != null -> onBack()
+                overHive || directReturn || agentDrawer != null -> onBack()
                 state.chat != null -> controller.leaveChat()
                 else -> onBack()
             }
@@ -426,12 +442,26 @@ fun AgentRoute(
                 )
             }
             val scope = initialBackend.takeIf { takeNewChat != null && chat == null }
+            val defaultsScope = rememberCoroutineScope()
+            val defaultsRev by AgentChatDefaultsStore.revision.collectAsStateWithLifecycle()
+            val activeBackend = state.chat?.backendId ?: initialBackend
+            val perAgentBusySend by produceState<String?>(null, modeDefaults, activeBackend, defaultsRev) {
+                value = if (modeDefaults != null && !activeBackend.isNullOrBlank() && modeDefaults.supports(activeBackend)) {
+                    modeDefaults.loadChatDefaults(activeBackend).busySend
+                } else null
+            }
+            val effectiveBusySteer = if (modeDefaults == null && hostBusyEnter == null) busySteer
+                else resolveAgentBusySteer(
+                    activeBackend.orEmpty(),
+                    perAgentBusySend,
+                    hostBusyEnter ?: if (busySteer) "steer" else null,
+                )
             val screen = if (scope == null) state.copy(backends = visible) else state.copy(
                 backends = visible.filter { it.id == scope }, live = state.live.filter { it.backendId == scope },
             )
             AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current,
                 copyCurrent = { !overHive && rosterCurrent() }, onBack = onBack)
-                .copy(onLeaveChat = if (overHive || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
+                .copy(onLeaveChat = if (overHive || directReturn || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
                     sessionNavigation = !overHive, quickPanelEnabled = quickPanelEnabled,
                     quickLinks = quickLinks, hostLabel = hostLabel,
@@ -445,7 +475,17 @@ fun AgentRoute(
                     }),
                     onPickEngine = onPickEngine?.let { pick -> { if (emptyCurrent()) pick() } },
                     workspacePicker = workspacePicker.takeUnless { overHive }, shareReply = shareReply, replyReader = replyReader,
-                    palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
+                    onTerminal = onTerminal?.let { open -> { shown, valid ->
+                        if (rosterCurrent() && valid()) open(shown, { rosterCurrent() && valid() })
+                    } },
+                    palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = effectiveBusySteer,
+                    busySendChoice = perAgentBusySend,
+                    onBusySend = if (modeDefaults == null || activeBackend.isNullOrBlank() || !modeDefaults.supports(activeBackend)) null else ({ next ->
+                        defaultsScope.launch {
+                            modeDefaults.saveBusySend(activeBackend, next) { rosterCurrent() }
+                        }
+                    }),
+                    onManageLiveSessions = if (overHive) null else if (agentDrawer != null || directReturn) onBack else controller::leaveChat,
                     // Custom agent management also opens from the active chat's inventory.
                     onCustom = { if (rosterCurrent()) custom = true },
                     onChannels = if (onChannels == null) null else ({ if (listCurrent()) onChannels() }),
@@ -516,6 +556,11 @@ internal fun AgentController.actions(
         }
     },
     onSend = this::send,
+    onRetrySend = this::retryFailedSend,
+    onRenameChat = this::renameLive,
+    onCloseChat = this::closeChat,
+    onCloseLive = this::closeLive,
+    onCloseAllLive = this::closeAllLive,
     onDelivery = { shown, id, withdraw ->
         if (current() && enabled(shown.backendId)) deliveryAction(shown, id, withdraw)
     },

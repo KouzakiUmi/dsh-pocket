@@ -166,4 +166,155 @@ class AgentAccountQuotaTest {
         actions.open(shown(), AgentPanel.Usage)
         assertEquals("4", actions.quota(shown())?.value?.buckets?.single()?.balance)
     }
+
+    @Test fun concurrentQuotaReadsShareOneFlightAndForegroundFalseKeepsSnapshot() = runBlocking {
+        val state = MutableStateFlow(AgentUiState(chat = chat))
+        val gate = CompletableDeferred<JsonElement>()
+        var reads = 0
+        val actions = AgentActivityController(AgentOperations(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                reads++
+                return gate.await()
+            }
+        }), this, state) {}
+        fun shown() = checkNotNull(state.value.chat)
+        actions.open(shown(), AgentPanel.Usage)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { actions.quota(shown()) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { actions.quota(shown()) }
+        gate.complete(json("""{"kind":"ok","buckets":[{"balance":"9"}]}"""))
+        assertEquals("9", first.await()?.value?.buckets?.single()?.balance)
+        assertEquals("9", second.await()?.value?.buckets?.single()?.balance)
+        assertEquals(1, reads)
+        actions.foreground(false)
+        actions.foreground(true)
+        assertEquals("9", actions.peekQuota(shown())?.value?.buckets?.single()?.balance)
+        actions.open(shown(), AgentPanel.Usage)
+        assertEquals("9", actions.quota(shown())?.value?.buckets?.single()?.balance)
+        assertEquals(1, reads)
+    }
+
+    @Test fun diskQuotaSnapshotServesWarmOpenWithZeroRpc() = runBlocking {
+        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        val prefs = mutableMapOf<String, String>()
+        val now = Instant.now()
+        val store = io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(
+            hostKey = "local.local",
+            readPref = { prefs[it] },
+            writePref = { k, v -> prefs[k] = v; true },
+            io = kotlinx.coroutines.Dispatchers.Unconfined,
+            nowMs = { now.toEpochMilli() },
+        )
+        val saved = AgentAccountQuota(
+            AgentAccountQuota.Status.Reported,
+            listOf(AgentAccountQuota.Bucket("codex", emptyList(), "5.5", false)),
+        )
+        store.save("codex", null, saved, now)
+        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        var reads = 0
+        val state = MutableStateFlow(AgentUiState(chat = chat))
+        val actions = AgentActivityController(AgentOperations(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                reads++
+                return json("""{"kind":"ok","buckets":[{"balance":"6.0"}]}""")
+            }
+        }), this, state) {}.also { it.quotaSnapshots = store }
+        fun shown() = checkNotNull(state.value.chat)
+        actions.open(shown(), AgentPanel.Usage)
+        assertEquals("5.5", actions.quota(shown())?.value?.buckets?.single()?.balance)
+        assertEquals(0, reads)
+        assertEquals("5.5", actions.peekQuota(shown())?.value?.buckets?.single()?.balance)
+        assertEquals("6.0", actions.quota(shown(), refresh = true)?.value?.buckets?.single()?.balance)
+        assertEquals(1, reads)
+
+        // Stale disk snapshot is still readable via loadCachedQuota with 0 RPC.
+        val staleAt = now.minusSeconds(600)
+        val stale = AgentAccountQuota(
+            AgentAccountQuota.Status.Reported,
+            listOf(AgentAccountQuota.Bucket("codex", emptyList(), "4.2", false)),
+        )
+        store.save("codex", null, stale, staleAt)
+        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore.clearMemory()
+        val freshActions = AgentActivityController(AgentOperations(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                reads++
+                return json("""{"kind":"ok","buckets":[{"balance":"7.0"}]}""")
+            }
+        }), this, state) {}.also { it.quotaSnapshots = store }
+        val loadedStale = freshActions.loadCachedQuota(shown())
+        assertEquals("4.2", loadedStale?.value?.buckets?.single()?.balance)
+        assertFalse(freshActions.isQuotaFresh(shown(), checkNotNull(loadedStale), now))
+        assertEquals(1, reads)
+    }
+
+    @Test fun contextInventoryLaneHistoryAndFinishedTaskOutputReuseCacheAndInvalidateProperly() = runBlocking {
+        val live = chat.copy(
+            capabilities = AgentSessionCapabilities.fromJson(
+                json("""{"accountQuota":true,"context":true,"tasks":true,"subagentHistory":true,"mcpToggle":true}"""),
+            ),
+            timeline = AgentTimelineSnapshot(
+                tasks = listOf(
+                    AgentTask(id = "done", description = "Build", status = "completed"),
+                    AgentTask(id = "run", description = "Serve", status = "running"),
+                ),
+            ),
+        )
+        val state = MutableStateFlow(AgentUiState(chat = live))
+        val calls = mutableMapOf<String, Int>()
+        val actions = AgentActivityController(AgentOperations(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                val count = (calls[op] ?: 0) + 1
+                calls[op] = count
+                return when (op) {
+                    "context" -> json("""{"used":$count,"max":100}""")
+                    "inventory" -> json("""{"mcpServers":[{"name":"srv","status":"connected"}],"skills":[{"name":"skill-$count"}]}""")
+                    "task-output" -> json("""{"text":"out-$count"}""")
+                    "mcp-toggle" -> json("""{"ok":true}""")
+                    else -> json("""{"ok":true}""")
+                }
+            }
+        }), this, state) {}
+        fun shown() = checkNotNull(state.value.chat)
+
+        // Context cache & refresh
+        actions.open(shown(), AgentPanel.Usage)
+        assertEquals(1L, actions.context(shown())?.used)
+        assertEquals(1L, actions.peekContext(shown())?.used)
+        assertEquals(1L, actions.context(shown())?.used)
+        assertEquals(1, calls["context"])
+        assertEquals(2L, actions.context(shown(), refresh = true)?.used)
+        assertEquals(2, calls["context"])
+
+        // Inventory cache, refresh & invalidation on MCP toggle
+        val inv1 = checkNotNull(actions.inventory(shown()))
+        assertEquals(inv1, actions.peekInventory(shown()))
+        assertEquals(inv1, actions.inventory(shown()))
+        assertEquals(1, calls["inventory"])
+        assertTrue(actions.server(shown(), inv1, inv1.servers.single(), reconnect = false))
+        assertNull(actions.peekInventory(shown()))
+        assertEquals(listOf("skill-2"), actions.inventory(shown())?.skills?.map { it.name })
+        assertEquals(2, calls["inventory"])
+
+        // Finished task output cached; live task output not cached
+        val doneTask = shown().timeline.tasks.first { !it.live }
+        val runTask = shown().timeline.tasks.first { it.live }
+        actions.open(shown(), AgentPanel.Output(doneTask.ref))
+        assertEquals("out-1", actions.output(shown(), doneTask))
+        assertEquals("out-1", actions.peekTaskOutput(doneTask))
+        assertEquals("out-1", actions.output(shown(), doneTask))
+        assertEquals(1, calls["task-output"])
+        assertEquals("out-2", actions.output(shown(), doneTask, refresh = true))
+        assertEquals(2, calls["task-output"])
+        actions.open(shown(), AgentPanel.Output(runTask.ref))
+        assertNull(actions.peekTaskOutput(runTask))
+        assertEquals("out-3", actions.output(shown(), runTask))
+        assertEquals("out-4", actions.output(shown(), runTask))
+        assertEquals(4, calls["task-output"])
+
+        // Lane history cache
+        val lane = AgentLane(callId = "c1", agentId = "a1", description = "helper")
+        assertNull(actions.peekLaneHistory(lane))
+        val savedLane = AgentLaneHistory()
+        actions.saveLaneHistory(lane, savedLane)
+        assertTrue(actions.peekLaneHistory(lane) === savedLane)
+    }
 }

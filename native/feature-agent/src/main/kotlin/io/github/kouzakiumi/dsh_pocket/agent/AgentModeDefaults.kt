@@ -76,6 +76,9 @@ class AgentModeDefaults internal constructor(
     internal suspend fun learn(backend: String, capabilities: AgentSessionCapabilities): Boolean =
         store().learn(backend, capabilities)
 
+    internal suspend fun saveBusySend(backend: String, busySend: String?, current: () -> Boolean): Boolean =
+        store().savePick(backend, busySend = busySend, current = current)
+
     internal suspend fun save(backend: String, mode: String, previous: String?, current: () -> Boolean): Boolean =
         serial.withLock {
             if (!supports(backend) || mode.isBlank() || mode.length > 512 || mode == previous || !current()) {
@@ -85,10 +88,12 @@ class AgentModeDefaults internal constructor(
                 val latest = withContext(io) { record(backend) }
                 // A second sheet may have saved a different choice while confirmation was open.
                 if (latest.mode != previous || !current()) return@withLock false
-                withContext(io) {
+                val saved = withContext(io) {
                     val next = JsonObject(latest + ("mode" to JsonPrimitive(mode)))
                     write("agent_defaults.$hostKey.$backend", next.toString())
                 }
+                if (saved) AgentChatDefaultsStore.revision.value++
+                saved
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

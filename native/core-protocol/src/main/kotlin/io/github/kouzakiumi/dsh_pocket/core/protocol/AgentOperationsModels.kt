@@ -49,6 +49,9 @@ data class AgentBackendInfo(
     val oauth: String? = null,
     val cliConfigured: Boolean = false,
     val canVerifyInstall: Boolean = false,
+    val canRename: Boolean = false,
+    val canArchive: Boolean = false,
+    val canDelete: Boolean = false,
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
@@ -96,6 +99,9 @@ data class AgentBackendInfo(
                 oauth = map.agentString("oauth"),
                 cliConfigured = map.agentBoolean("cliConfigured") ?: false,
                 canVerifyInstall = map.agentBoolean("canVerifyInstall") == true,
+                canRename = map.agentBoolean("canRename") == true,
+                canArchive = map.agentBoolean("canArchive") == true,
+                canDelete = map.agentBoolean("canDelete") == true,
             )
         }
     }

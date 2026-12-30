@@ -77,6 +77,37 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
     var allLive by remember { mutableStateOf(false) }
     var allReady by remember { mutableStateOf(false) }
     var showMissing by remember { mutableStateOf(false) }
+    var endingLive by remember { mutableStateOf<AgentLiveSession?>(null) }
+    var confirmEndAll by remember { mutableStateOf(false) }
+
+    endingLive?.let { target ->
+        if (actions.onCloseLive != null) DshConfirmDialog(
+            title = strings.agentLiveEndTitle,
+            message = strings.agentLiveEndBody,
+            confirmLabel = strings.agentLiveEnd,
+            dismissLabel = strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                endingLive = null
+                actions.onCloseLive.invoke(target)
+            },
+            onDismiss = { endingLive = null },
+        )
+    }
+    if (confirmEndAll && live.size > 1 && actions.onCloseAllLive != null) {
+        DshConfirmDialog(
+            title = strings.agentLiveEndAllTitle(live.size.toLong()),
+            message = strings.agentLiveEndBody,
+            confirmLabel = strings.agentLiveEndAll,
+            dismissLabel = strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                confirmEndAll = false
+                actions.onCloseAllLive.invoke(null)
+            },
+            onDismiss = { confirmEndAll = false },
+        )
+    }
 
     LazyColumn(Modifier.fillMaxSize().testTag("agent-list"), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
         if (state.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -85,9 +116,19 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
             val limit = maxOf(SESSION_PREVIEW, live.count { it.status == "requires-action" })
             val shownLive = if (allLive) live else live.take(limit)
             item("sessions") {
-                GroupHeading(strings.chatChats, live.size.toString(), "agent-list-sessions",
-                    foldLabel(strings, live.size - limit, allLive), allLive) {
-                    allLive = !allLive
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        GroupHeading(strings.chatChats, live.size.toString(), "agent-list-sessions",
+                            foldLabel(strings, live.size - limit, allLive), allLive) {
+                            allLive = !allLive
+                        }
+                    }
+                    if (live.size > 1 && actions.onCloseAllLive != null) {
+                        TextButton(
+                            onClick = { confirmEndAll = true },
+                            modifier = Modifier.padding(end = 12.dp).testTag("agent-list-end-all"),
+                        ) { Text(strings.agentLiveEndAll, style = MaterialTheme.typography.labelMedium) }
+                    }
                 }
             }
             itemsIndexed(shownLive, key = { _, row -> "live:${row.key}" }) { i, row ->
@@ -109,6 +150,14 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                             ChatStatusDot(row.status == "running", tint, Modifier.size(6.dp))
                             Text(status, Modifier.widthIn(max = 96.dp), style = MaterialTheme.typography.labelMedium,
                                 color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (actions.onCloseLive != null) {
+                                IconButton(
+                                    onClick = { if (visit.isActive) endingLive = row },
+                                    modifier = Modifier.size(32.dp).testTag("agent-live-end-${row.key}"),
+                                ) {
+                                    ChatGlyph(0xe002, strings.agentLiveEnd, 16, colors.textTertiary)
+                                }
+                            }
                         })
                 }
             }

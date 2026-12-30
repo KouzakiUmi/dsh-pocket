@@ -503,4 +503,16 @@ class EngineSettingsLogicTest {
         assertEquals(0, peer.secretCalls)
         assertEquals(1, peer.mutations.size)
     }
+
+    @Test fun busyEnterReturnsSteerQueueOrNull(): Unit = runBlocking {
+        peer.change("ui-conversation", "busyEnter", JsonPrimitive("steer"))
+        assertEquals("steer", api.busyEnter())
+        assertTrue(api.busySteer())
+        peer.change("ui-conversation", "busyEnter", JsonPrimitive("queue"))
+        assertEquals("queue", api.busyEnter())
+        assertFalse(api.busySteer())
+        peer.change("ui-conversation", "busyEnter", JsonPrimitive("other"))
+        assertNull(api.busyEnter())
+        assertFalse(api.busySteer())
+    }
 }

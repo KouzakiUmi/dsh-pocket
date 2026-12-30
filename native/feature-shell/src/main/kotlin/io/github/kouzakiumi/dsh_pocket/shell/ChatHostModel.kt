@@ -226,6 +226,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var login: Job? = null
     private var monitor: Job? = null
     private var directoryTask: Job? = null
+    private var directoryReadOnly = false
     private var refreshQueued = false
     private var workspaceTask: Job? = null
     private var workspaceDeadline: Job? = null
@@ -1231,8 +1232,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             refresh()
             chat.busy = true
             val frame = try {
-                val ready = withTimeoutOrNull(15_000) {
-                    chat.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
+                val ready = withTimeoutOrNull(25_000) {
+                    chat.session.state.first {
+                        it.phase != NativeChatFrame.Phase.LOADING && it.phase != NativeChatFrame.Phase.RECONNECTING
+                    }
                 }
                 if (ready?.actions != null && current(chat) && chat.draft == submission.text &&
                     !images.busy && images.attachments == submission.attachments &&
@@ -1273,7 +1276,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             if (directoryHost != null) refreshQueued = true
             return
         }
-        directory { null }
+        directory(readOnly = true) { null }
     }
 
     /** Coalesce the host feed without putting the open editor back into its loading state. */
@@ -1385,9 +1388,19 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    private fun directory(delivery: ShellDelivery? = null, operation: suspend SessionDirectory.() -> String?) {
+    private fun directory(
+        delivery: ShellDelivery? = null,
+        readOnly: Boolean = false,
+        operation: suspend SessionDirectory.() -> String?,
+    ) {
         val source = directoryHost ?: return
-        if (directoryTask?.isActive == true) return
+        if (directoryTask?.isActive == true) {
+            if (!readOnly && directoryReadOnly) {
+                directoryTask?.cancel()
+                directoryTask = null
+            } else return
+        }
+        directoryReadOnly = readOnly
         refreshQueued = false
         delivery?.creating = true
         delivery?.failure = false
@@ -1627,7 +1640,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String,
-                resolved: String? = null, tray: ChatImageInput? = null, editor: ExtensionEditor? = null) {
+                resolved: String? = null, tray: ChatImageInput? = null, editor: ExtensionEditor? = null,
+                defaultBusyMode: PromptMode = PromptMode.STEER) {
         if (chat.busy || !current(chat, actions)) return
         val revision = chat.editorRevision
         chat.busy = true
@@ -1653,7 +1667,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 try {
                     if (!attempt.observed(frame.items, frame.inbox)) {
                         actions.commands.prompt(line, requestId = attempt.requestId,
-                            mode = checkNotNull(attempt.modeForDispatch(null, frame.running)),
+                            mode = checkNotNull(attempt.modeForDispatch(null, frame.running, defaultBusyMode)),
                             timeZone = java.util.TimeZone.getDefault().id)
                     }
                 } catch (cancelled: CancellationException) {
@@ -1683,7 +1697,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
              choice: PromptMode? = null, generation: MediaGeneration? = null, original: String? = null, tray: ChatImageInput? = null,
-             interrupt: Boolean = false, editor: ExtensionEditor? = null, accepted: () -> Unit = {}) {
+             interrupt: Boolean = false, editor: ExtensionEditor? = null,
+             defaultBusyMode: PromptMode = PromptMode.STEER, accepted: () -> Unit = {}) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
         val initial = chat.session.state.value
         if ((choice != null || interrupt) && (chat.stopping || !initial.running || chat.draft != submission.text)) return
@@ -1745,7 +1760,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 ChatStopResult.Idle, ChatStopResult.TimedOut -> PromptMode.QUEUE
                 null -> choice
             }
-            val mode = attempt.modeForDispatch(intent, initial.running) ?: run {
+            val mode = attempt.modeForDispatch(intent, initial.running, defaultBusyMode) ?: run {
                 error = strings.chatCommandCompactionPrevious
                 return@runOperation
             }
@@ -2261,10 +2276,12 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
             items.any { it is UserChatItem && it.sourceKind == "user" && it.requestId == requestId })
 
     // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
-    fun modeForDispatch(choice: PromptMode?, running: Boolean = false): PromptMode? {
+    fun modeForDispatch(
+        choice: PromptMode?, running: Boolean = false, defaultBusyMode: PromptMode = PromptMode.STEER,
+    ): PromptMode? {
         val previous = dispatched
         if (choice != null && previous != null && choice != previous) return null
-        return (previous ?: choice ?: if (running) PromptMode.STEER else PromptMode.QUEUE).also { dispatched = it }
+        return (previous ?: choice ?: if (running) defaultBusyMode else PromptMode.QUEUE).also { dispatched = it }
     }
 
     // Manual retries of the same submission keep its request ID and already staged receipts.

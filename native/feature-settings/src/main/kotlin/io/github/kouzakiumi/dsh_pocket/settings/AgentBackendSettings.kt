@@ -173,8 +173,12 @@ internal fun AgentBackendSettings(
         }
     }
     LaunchedEffect(controller, id, verified, state.detection) {
-        if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0) {
-            controller.loadAgyConfig(reloadCatalog = true)
+        if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0 &&
+            controller.needsAgyLoad(state.detection)
+        ) {
+            val reloadCatalog = state.agyCatalog == null || state.agyCatalogFailed ||
+                (state.agyLoadedDetection != null && state.agyLoadedDetection != state.detection)
+            controller.loadAgyConfig(reloadCatalog = reloadCatalog, detection = state.detection)
         }
     }
     val modelOptions = remember(defaults, backend, state.agyCatalog) { modelPreferences(backend, defaults, state.agyCatalog) }
@@ -223,11 +227,19 @@ internal fun AgentBackendSettings(
             "model" -> Triple(s.agentControlModel, modelOptions, defaults.model)
             "pair" -> Triple(if (id == "acp:agy") s.agentAgyOrchestratorGroup else "Devin Fusion", pairOptions, defaults.model)
             "effort" -> Triple(s.viewModelEffort, effortOptions, defaults.effort)
+            "busySend" -> Triple(
+                s.engineGeneralBusySend,
+                listOf(
+                    AgentOption("steer", s.engineGeneralSteerSend),
+                    AgentOption("queue", s.engineGeneralQueueSend),
+                ),
+                defaults.busySend,
+            )
             else -> Triple(s.agentControlMode, modeOptions, defaults.mode)
         }
         OptionPickerSheet(
             title = title,
-            defaultLabel = s.agentSettingsDefaultChoice(backend.label),
+            defaultLabel = if (kind == "busySend") s.commonDefault else s.agentSettingsDefaultChoice(backend.label),
             options = options,
             selectedId = selected,
             onPick = { picked ->
@@ -242,6 +254,7 @@ internal fun AgentBackendSettings(
                             store.savePick(id, model = picked, effort = null, current = ::owns)
                         } else store.savePick(id, model = picked, current = ::owns)
                         "effort" -> store.savePick(id, effort = picked, current = ::owns)
+                        "busySend" -> store.savePick(id, busySend = picked, current = ::owns)
                         else -> store.savePick(id, mode = picked, current = ::owns)
                     }
                     val read = if (ok && owns()) store.load(id) else null
@@ -249,6 +262,7 @@ internal fun AgentBackendSettings(
                     defaultsFailed = read == null || read.unreadable || when (kind) {
                         "model", "pair" -> read.model != picked
                         "effort" -> read.effort != picked
+                        "busySend" -> read.busySend != picked
                         else -> read.mode != picked
                     }
                     defaultsSaving = false
@@ -390,34 +404,46 @@ internal fun AgentBackendSettings(
             item {
                 DshSettingsSection(
                     title = s.agentSettingsDefaults,
-                    footer = if (showModel || showEffort || showMode) s.agentSettingsDefaultsHint(backend.label) else null,
+                    footer = if (showModel || showEffort || showMode) s.agentSettingsDefaultsHint(backend.label)
+                        else s.engineGeneralBusySendHint,
                 ) {
                     if (defaultsSaving) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (defaultsFailed || defaults.unreadable) DshSettingsRow(s.commonSaveFailedRetry)
-                    if (!showModel && !showEffort && !showMode) {
-                        DshSettingsRow(s.agentSettingsDefaultsUnknown, subtitle = s.agentSettingsDefaultsLater)
-                    } else {
-                        var first = true
-                        if (showModel) {
-                            val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault
-                            DshSettingsRow(s.agentControlModel, Modifier.testTag("agent-default-model"),
-                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "model" })
-                            first = false
-                        }
-                        if (showEffort) {
-                            if (!first) DshSettingsDivider()
-                            val label = effortOptions.firstOrNull { it.id == defaults.effort }?.label ?: defaults.effort ?: s.commonDefault
-                            DshSettingsRow(s.viewModelEffort, Modifier.testTag("agent-default-effort"),
-                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "effort" })
-                            first = false
-                        }
-                        if (showMode) {
-                            if (!first) DshSettingsDivider()
-                            val label = modeOptions.firstOrNull { it.id == defaults.mode }?.label ?: defaults.mode ?: s.commonDefault
-                            DshSettingsRow(s.agentControlMode, Modifier.testTag("agent-default-mode"),
-                                value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "mode" })
-                        }
+                    var first = true
+                    if (showModel) {
+                        val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault
+                        DshSettingsRow(s.agentControlModel, Modifier.testTag("agent-default-model"),
+                            value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "model" })
+                        first = false
                     }
+                    if (showEffort) {
+                        if (!first) DshSettingsDivider()
+                        val label = effortOptions.firstOrNull { it.id == defaults.effort }?.label ?: defaults.effort ?: s.commonDefault
+                        DshSettingsRow(s.viewModelEffort, Modifier.testTag("agent-default-effort"),
+                            value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "effort" })
+                        first = false
+                    }
+                    if (showMode) {
+                        if (!first) DshSettingsDivider()
+                        val label = modeOptions.firstOrNull { it.id == defaults.mode }?.label ?: defaults.mode ?: s.commonDefault
+                        DshSettingsRow(s.agentControlMode, Modifier.testTag("agent-default-mode"),
+                            value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "mode" })
+                        first = false
+                    }
+                    if (!first) DshSettingsDivider()
+                    val busyLabel = when (defaults.busySend) {
+                        "steer" -> s.engineGeneralSteerSend
+                        "queue" -> s.engineGeneralQueueSend
+                        else -> s.commonDefault
+                    }
+                    DshSettingsRow(
+                        s.engineGeneralBusySend,
+                        Modifier.testTag("agent-default-busy-send"),
+                        subtitle = if (showModel || showEffort || showMode) s.engineGeneralBusySendHint else null,
+                        value = busyLabel,
+                        enabled = idle && !defaultsSaving,
+                        onClick = { defaultsPicker = "busySend" },
+                    )
                 }
             }
         }

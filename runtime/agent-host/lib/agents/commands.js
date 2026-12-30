@@ -475,6 +475,21 @@ export function createAgentCommands(hub, {
       await hub.rename(str(message.key, 1024) ?? '', title);
       return {};
     },
+    async 'session-rename'(message) {
+      const backend = str(message.backend, 128);
+      const sessionId = str(message.sessionId, 512);
+      const title = str(message.title, 1024)?.trim();
+      if (!backend || !sessionId || !title || title.length > 200) {
+        throw bad('backend, sessionId, and title (1-200 chars) are required');
+      }
+      return hub.renameSession(backend, sessionId, title, { cwd: folderOf(str(message.cwd)) });
+    },
+    async 'session-delete'(message) {
+      const backend = str(message.backend, 128);
+      const sessionId = str(message.sessionId, 512);
+      if (!backend || !sessionId) throw bad('backend and sessionId are required');
+      return hub.deleteSession(backend, sessionId, { cwd: folderOf(str(message.cwd)) });
+    },
     async 'task-stop'(message) {
       return { stopped: await hub.stopTask(str(message.key, 1024) ?? '', taskIdOf(message)) };
     },

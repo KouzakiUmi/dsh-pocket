@@ -43,8 +43,9 @@ internal fun AgentConversationPanel(
     slide: ChatPanelSlide, chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
     onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>,
 ) {
+    val discoverPlugins = !slide.overlayDragging || slide.fraction >= 0.99f
     ChatPanelLayer(slide, strings.commonClose, "agent-panel-layer", "agent-quick-panel") {
-        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close)
+        AgentPanelContent(chat, backend, strings, actions, onControls, onHandoff, pane, false, slide::close, discoverPlugins)
     }
 }
 
@@ -86,16 +87,17 @@ internal fun AgentDetails(
 private fun AgentPanelContent(
     chat: AgentChat, backend: String, strings: L10n, actions: AgentScreenActions,
     onControls: (Boolean) -> Unit, onHandoff: (() -> Unit)?, pane: MutableState<AgentPane>, full: Boolean, close: () -> Unit,
+    discoverPlugins: Boolean = true,
 ) {
     val log = chat.timeline
     val started = log.items.isNotEmpty() || chat.acceptedCount > 0 || log.running || log.turns.isNotEmpty()
     val tools = remember(log.items) { log.items.filterIsInstance<ToolChatItem>().filter { it.status == ToolStatus.SUCCEEDED } }
     val changed = remember(tools) { sessionChangedPaths(tools).isNotEmpty() }
-    val plugins = actions.pluginPane?.invoke()
+    val plugins = if (discoverPlugins || pane.value == AgentPane.Plugins) actions.pluginPane?.invoke() else null
     val panes = buildList {
         add(AgentPane.Info to strings.shellPanelOverview)
         if (log.goal != null || log.todos.isNotEmpty() || log.plans.isNotEmpty()) add(AgentPane.Progress to strings.hubTabProgress)
-        if (log.lanes.isNotEmpty() || log.relays.isNotEmpty()) add(AgentPane.Lanes to strings.hubTabSubagents)
+        if (log.lanes.isNotEmpty() || log.relays.isNotEmpty() || chat.capabilities.subagents || chat.capabilities.subagentHistory) add(AgentPane.Lanes to strings.hubTabSubagents)
         if (changed) add(AgentPane.Changes to strings.hubTabChanges)
         if (chat.hasUsageInfo) {
             add(AgentPane.Usage to strings.activityUsage)
@@ -111,6 +113,9 @@ private fun AgentPanelContent(
     val links = if (actions.sessionNavigation) actions.quickLinks else emptyList()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
+    var renaming by remember(chat.key) { mutableStateOf(false) }
+    var renameText by remember(chat.key) { mutableStateOf("") }
+    var confirmEnd by remember(chat.key) { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
         if (leaving || !scope.isActive || !actions.ownsComposer(chat)) return
         leaving = true
@@ -119,6 +124,49 @@ private fun AgentPanelContent(
     }
     fun command(action: () -> Unit) {
         if (actions.activity.canRunCommand(chat)) leavePanel(action)
+    }
+    if (renaming && actions.onRenameChat != null) {
+        val valid = renameText.trim().isNotEmpty() && renameText.trim().length <= 200
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text(strings.commonRename) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("agent-pane-rename-input"),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    modifier = Modifier.testTag("agent-pane-rename-confirm"),
+                    onClick = {
+                        val next = renameText.trim()
+                        renaming = false
+                        if (next.isNotEmpty() && next.length <= 200 && actions.ownsComposer(chat)) {
+                            actions.onRenameChat.invoke(chat, next)
+                        }
+                    },
+                ) { Text(strings.commonRename) }
+            },
+            dismissButton = { TextButton({ renaming = false }) { Text(strings.commonCancel) } },
+        )
+    }
+    if (confirmEnd && actions.onCloseChat != null) {
+        DshConfirmDialog(
+            title = strings.agentLiveEndTitle,
+            message = strings.agentLiveEndBody,
+            confirmLabel = strings.agentLiveEnd,
+            dismissLabel = strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                confirmEnd = false
+                leavePanel { actions.onCloseChat.invoke(chat) }
+            },
+            onDismiss = { confirmEnd = false },
+        )
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         val title = chat.title?.trim()?.takeIf { it.isNotEmpty() } ?: backend
@@ -134,6 +182,25 @@ private fun AgentPanelContent(
                 if (!status.isNullOrBlank() && status != title) Text(status,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (actions.sessionNavigation && chat.key != null && chat.capabilities.rename && actions.onRenameChat != null) {
+                IconButton({
+                    renameText = chat.title.orEmpty()
+                    renaming = true
+                }, Modifier.testTag("agent-pane-rename")) {
+                    ChatGlyph(0xe034, strings.commonRename)
+                }
+            }
+            if (actions.sessionNavigation && chat.key != null && actions.onCloseChat != null) {
+                IconButton({ confirmEnd = true }, Modifier.testTag("agent-pane-end-session")) {
+                    ChatGlyph(0xe035, strings.agentLiveEndSession)
+                }
+            }
+            if (actions.sessionNavigation && actions.onTerminal != null) {
+                IconButton({ leavePanel { actions.onTerminal.invoke(chat) { actions.ownsComposer(chat) } } },
+                    Modifier.testTag("agent-pane-terminal")) {
+                    ChatGlyph(0xe04d, strings.hubTerminal)
+                }
             }
             if (actions.sessionNavigation) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
                 ChatGlyph(0xe0ae, strings.agentBackendHistory)

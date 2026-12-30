@@ -26,18 +26,22 @@ import kotlinx.coroutines.launch
 internal fun ChildPromptScreen(
     carrier: DshCarrier, parent: String, member: TeamMember, strings: L10n,
     load: suspend () -> ChatTranscript?, onBack: () -> Unit, current: () -> Boolean, drafts: ChildDrafts? = null,
+    quickPanelEnabled: Boolean = false,
+    quickPanel: (@Composable (ChatPanelSlide) -> Unit)? = null,
 ) {
     if (member.mode != "continuable" || member.lead || member.phase != "active" ||
         !carrier.allowsEndpoint(CHILD_PROMPT) || !carrier.allowsEndpoint("session/list")) {
         key(TeamConnection(carrier), parent, member.id, member.mode) {
-            ChildConversation(carrier, parent, member, strings, load, onBack, current)
+            ChildConversation(carrier, parent, member, strings, load, onBack, current,
+                quickPanelEnabled = quickPanelEnabled, quickPanel = quickPanel)
         }
         return
     }
     val storage = remember(TeamConnection(carrier), drafts) { drafts ?: ChildDrafts() }
     DisposableEffect(storage) { onDispose { if (drafts == null) storage.close() } }
     key(TeamConnection(carrier), parent, member.id, storage) {
-        ChildFollowScreen(carrier, parent, member, strings, onBack, current, storage)
+        ChildFollowScreen(carrier, parent, member, strings, onBack, current, storage,
+            quickPanelEnabled = quickPanelEnabled, quickPanel = quickPanel)
     }
 }
 
@@ -49,6 +53,8 @@ private enum class ChildConnection { Opening, Ready, Failed }
 private fun ChildFollowScreen(
     carrier: DshCarrier, parent: String, member: TeamMember, strings: L10n, onBack: () -> Unit,
     current: () -> Boolean, storage: ChildDrafts,
+    quickPanelEnabled: Boolean = false,
+    quickPanel: (@Composable (ChatPanelSlide) -> Unit)? = null,
 ) {
     val owner by rememberUpdatedState(current)
     var retry by remember { mutableIntStateOf(0) }
@@ -82,36 +88,52 @@ private fun ChildFollowScreen(
         visit.retire()
         onBack()
     }
-    BackHandler(onBack = ::leave)
-    Column(Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding().imePadding().testTag("agent-team-conversation")) {
-        val view = page.takeIf { owner() }
-        val ready = connection == ChildConnection.Ready
-        ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name,
-            subtitle = if (view?.running == true) strings.commonRunning else strings.stateSubagent,
-            sessionReady = ready, connection = when (connection) {
-                ChildConnection.Opening -> ChatConnectionState.Connecting
-                ChildConnection.Ready -> ChatConnectionState.Connected
-                ChildConnection.Failed -> ChatConnectionState.Disconnected
-            }), strings, onNavigateBack = ::leave,
-            modelPicker = if (ready && view?.eligible == true && visit.canSelectModel) ({
-                key(visit) { ChildModelPicker(visit, carrier, member, strings) }
-            }) else null)
-        when (connection) {
-            ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
-            ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            ChildConnection.Ready -> if (view?.eligible != true) {
-                AgentReadError(strings.stateChatSyncRequired, strings, ::reconnect)
+    val slide = if (quickPanel != null) rememberChatPanelSlide(member.id, quickPanelEnabled) else null
+    val content: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding().imePadding()
+                .then(if (slide != null) ChatPanelGesture(slide, quickPanelEnabled) else Modifier)
+                .testTag("agent-team-conversation"),
+        ) {
+            val view = page.takeIf { owner() }
+            val ready = connection == ChildConnection.Ready
+            ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name,
+                subtitle = if (view?.running == true) strings.commonRunning else strings.stateSubagent,
+                sessionReady = ready, connection = when (connection) {
+                    ChildConnection.Opening -> ChatConnectionState.Connecting
+                    ChildConnection.Ready -> ChatConnectionState.Connected
+                    ChildConnection.Failed -> ChatConnectionState.Disconnected
+                }), strings, onNavigateBack = ::leave,
+                onTitle = slide?.let { panel -> { panel.open() } },
+                modelPicker = if (ready && view?.eligible == true && visit.canSelectModel) ({
+                    key(visit) { ChildModelPicker(visit, carrier, member, strings) }
+                }) else null)
+            when (connection) {
+                ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
+                ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                ChildConnection.Ready -> if (view?.eligible != true) {
+                    AgentReadError(strings.stateChatSyncRequired, strings, ::reconnect)
+                }
+            }
+            if (view != null) {
+                ChildTimeline(strings, view.items, view.window.takeIf { ready }, load = visit::loadOlder)
+            }
+            if (view?.eligible == true) {
+                val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
+                    ChildEditorContent(visit, view, strings, draft, ready)
+                }
             }
         }
-        if (view != null) {
-            ChildTimeline(strings, view.items, view.window.takeIf { ready }, load = visit::loadOlder)
+    }
+    BackHandler(enabled = slide?.visible != true, onBack = ::leave)
+    if (slide != null && quickPanel != null) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            quickPanel(slide)
         }
-        if (view?.eligible == true) {
-            val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
-            CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
-                ChildEditorContent(visit, view, strings, draft, ready)
-            }
-        }
+    } else {
+        content()
     }
 }
 

@@ -16,7 +16,13 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import java.util.WeakHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 
 private fun L10n.listSeparator() = if (locale == L10nLocale.Zh || locale == L10nLocale.Ja) "、" else ", "
@@ -60,14 +66,102 @@ internal suspend fun readAgentChannels(channel: AgentChannel, current: () -> Boo
     AgentChannels.Failed
 }
 
-/** Re-read when navigating back from edits. Keep previous labels visible during refresh. */
+private const val CHANNEL_CACHE_TTL_MS = 15_000L
+private val channelCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val channelCacheLock = Any()
+
+private class CachedChannelEntry(
+    var value: AgentChannels? = null,
+    var atMs: Long = 0L,
+    var revision: Long = 0L,
+    var lastDetection: Int = 0,
+    var pendingDetection: Int = 0,
+    var pending: Deferred<AgentChannels>? = null,
+)
+
+private val channelCache = WeakHashMap<AgentChannel, CachedChannelEntry>()
+
+private fun channelEntry(channel: AgentChannel): CachedChannelEntry =
+    synchronized(channelCacheLock) { channelCache.getOrPut(channel) { CachedChannelEntry() } }
+
+internal fun peekAgentChannels(channel: AgentChannel): AgentChannels? =
+    synchronized(channelCacheLock) { channelCache[channel]?.value }
+
+internal fun invalidateAgentChannels(channel: AgentChannel) {
+    synchronized(channelCacheLock) {
+        val entry = channelCache[channel] ?: return
+        entry.value = null
+        entry.atMs = 0L
+        entry.revision++
+        entry.pending = null
+    }
+}
+
+internal suspend fun loadAgentChannels(
+    channel: AgentChannel,
+    force: Boolean = false,
+    detection: Int = 0,
+    current: () -> Boolean = { true },
+): AgentChannels {
+    val entry = channelEntry(channel)
+    val now = System.currentTimeMillis()
+    val cached = synchronized(channelCacheLock) {
+        if (!force && (entry.value is AgentChannels.Ready || entry.value is AgentChannels.Unsupported) &&
+            now - entry.atMs < CHANNEL_CACHE_TTL_MS
+        ) {
+            entry.value
+        } else null
+    }
+    if (cached != null) return cached
+    val flight = synchronized(channelCacheLock) {
+        val existing = entry.pending
+        if (existing != null && existing.isActive && (!force || entry.pendingDetection == detection)) {
+            existing
+        } else {
+            val rev = entry.revision
+            entry.pendingDetection = detection
+            val created = channelCacheScope.async {
+                val result = readAgentChannels(channel) {
+                    synchronized(channelCacheLock) { entry.revision == rev }
+                }
+                synchronized(channelCacheLock) {
+                    if (entry.revision == rev) {
+                        if (result is AgentChannels.Ready || result is AgentChannels.Unsupported) {
+                            entry.value = result
+                            entry.atMs = System.currentTimeMillis()
+                            entry.lastDetection = detection
+                        }
+                        if (entry.pending?.isCompleted != false) entry.pending = null
+                    }
+                }
+                result
+            }
+            entry.pending = created
+            created.invokeOnCompletion {
+                synchronized(channelCacheLock) {
+                    if (entry.pending === created) entry.pending = null
+                }
+            }
+            created
+        }
+    }
+    return flight.await()
+}
+
+/** Re-read when navigating back from edits. Share cache and single-flight across rows/pages. */
 @Composable
 private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
     val owner = LocalLifecycleOwner.current
-    var value by remember(channel) { mutableStateOf<AgentChannels>(AgentChannels.Loading) }
+    var value by remember(channel) { mutableStateOf(peekAgentChannels(channel) ?: AgentChannels.Loading) }
     LaunchedEffect(channel, detection, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val result = readAgentChannels(channel) { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+            val force = synchronized(channelCacheLock) {
+                val entry = channelEntry(channel)
+                detection > 0 && entry.lastDetection != detection
+            }
+            val result = loadAgentChannels(channel, force = force, detection = detection) {
+                owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }
             ensureActive()
             if (result is AgentChannels.Ready || result is AgentChannels.Unsupported || value !is AgentChannels.Ready) {
                 value = result

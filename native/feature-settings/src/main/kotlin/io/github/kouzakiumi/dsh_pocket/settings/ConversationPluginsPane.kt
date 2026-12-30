@@ -68,17 +68,25 @@ internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed
 @Composable
 internal fun loadPanes(
     scope: PaneScope, host: PresetHost, web: PluginWebHost, publish: Boolean, retry: Int = 0,
-    panelsOnly: Boolean = false,
+    panelsOnly: Boolean = false, deferLoad: Boolean = false,
 ): PanelLoad {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
-    val result by produceState(PanelLoad(), retry, revision) {
+    val result by produceState(PanelLoad(), retry, revision, deferLoad) {
         val loaded = web.visiblePanes
         if (!panelsOnly && !publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live() &&
             loaded.revision == revision) {
             value = PanelLoad(loaded.panes)
             return@produceState
         }
+        if (retry == 0) {
+            val cached = web.cachedPanes(scope, revision, panelsOnly)
+            if (cached != null) {
+                value = PanelLoad(cached)
+                return@produceState
+            }
+        }
+        if (deferLoad) return@produceState
         try {
             host.verify()
             val gateway = CarrierPluginSettingsGateway(host.carrier, host::live)
@@ -102,6 +110,7 @@ internal fun loadPanes(
                 }
             }
             host.verify()
+            web.cachePanes(scope, revision, panelsOnly, panes)
             value = PanelLoad(panes)
         } catch (cancel: CancellationException) {
             throw cancel
@@ -206,6 +215,7 @@ fun ConversationPluginsPane(
     detail: Boolean = false,
     extensions: ConversationExtensions? = LocalConversationExtensions.current,
     backend: String? = null,
+    deferLoad: Boolean = false,
 ) {
     if (!current()) return
     val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost, backend)
@@ -218,7 +228,7 @@ fun ConversationPluginsPane(
                 return@Box
             }
             var retry by remember { mutableIntStateOf(0) }
-            val result = loadPanes(scope, host, web, publish = false, retry)
+            val result = loadPanes(scope, host, web, publish = false, retry, deferLoad = deferLoad)
             val seats = LocalHostUiConfig.current.pluginSeats(scope.preferenceHost)
             val panes = result.visible(seats)
             var opened by remember(seats) { mutableStateOf<OpenPane?>(null) }
@@ -500,10 +510,19 @@ internal fun NativeConversationPanel(
     val s = runtime.strings
     // Registering a data handler does not replace the form or its unsubmitted edits.
     key(runtime, panel.copy(live = false)) {
+        val revision = pluginSurfaceRevision.longValue
         val state = remember { PluginPanelState() }
         val read = state.generation
         var offline by remember(read) { mutableStateOf(false) }
-        var model by remember { mutableStateOf<Pair<PluginDocument, ControlNode>?>(null, neverEqualPolicy()) }
+        val cached = remember(runtime, panel.key, scope, revision) {
+            runtime.web.cachedPanel(scope, panel, revision)
+        }
+        var model by remember {
+            mutableStateOf<Pair<PluginDocument, ControlNode>?>(
+                cached?.let { it to pluginTree(it.view, s) },
+                neverEqualPolicy(),
+            )
+        }
         var requestedLive by remember { mutableStateOf(false) }
         fun refresh() { if (runtime.host.live()) { offline = false; state.refresh() } }
         fun current() = runtime.host.live() && read == state.generation
@@ -520,6 +539,7 @@ internal fun NativeConversationPanel(
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
                 if (state.loaded(read)) {
+                    runtime.web.cachePanel(scope, panel, revision, doc)
                     offline = false
                     requestedLive = declaredLive
                     model = doc to tree

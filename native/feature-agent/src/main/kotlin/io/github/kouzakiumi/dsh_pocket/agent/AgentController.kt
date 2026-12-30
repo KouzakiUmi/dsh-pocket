@@ -129,6 +129,8 @@ data class AgentChat(
     val acceptedCount: Int = 0,
     val lastSubmissionId: String? = null,
     val acceptedDraft: ChatDraftSubmission? = null,
+    val canRetrySend: Boolean = false,
+    val createTooManySessions: Boolean = false,
     /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
     val configuring: Boolean = false,
     val instanceId: String? = null,
@@ -304,8 +306,21 @@ class AgentController(
     private var reattach: Job? = null
     /** Only a failed opening can be explicitly retried. A dropped submit must never be replayed. */
     private var retryOpen: (() -> Unit)? = null
+    private data class FailedAgentSubmit(
+        val key: String?,
+        val instanceId: String?,
+        val text: String,
+        val images: List<PromptImage>,
+        val files: List<ChatFileDraft>,
+        val selectedTurn: AgentWorkId?,
+        val steer: Boolean,
+        val row: DeliveryRow?,
+    )
+    private var lastFailedSubmit: FailedAgentSubmit? = null
     private var listRead = 0
     private var historyRead = 0
+    private var historyFreshAt = 0L
+    private var historyFreshKey: Triple<String, String?, Boolean>? = null
 
     /** The configuration request whose reply may still be applied. */
     private var configRequest: Any? = null
@@ -480,11 +495,13 @@ class AgentController(
         }
     }
 
-    fun openHistory(backendId: String) {
+    fun openHistory(backendId: String) = openHistory(backendId, force = false)
+
+    fun openHistory(backendId: String, force: Boolean) {
         val workspace = newChatCwd()?.takeUnless { it.isBlank() }
         // The roster follows the selected workspace. /resume retains its all-folders entry.
         readHistory(AgentHistory(backendId, workspace = workspace,
-            allFolders = workspace == null || mutable.value.chat != null))
+            allFolders = workspace == null || mutable.value.chat != null), force = force)
     }
 
     internal fun filterHistory(shown: AgentHistory, allFolders: Boolean) {
@@ -492,17 +509,24 @@ class AgentController(
         readHistory(AgentHistory(shown.backendId, workspace = shown.workspace, allFolders = allFolders))
     }
 
-    private fun readHistory(query: AgentHistory) {
+    private fun readHistory(query: AgentHistory, force: Boolean = false) {
         mutable.value.chat?.takeIf { it.codexCopy?.busy == true }?.let { shown ->
             updateChat(shown.id) { it.copy(codexCopy = it.codexCopy?.invalidate()) }
         }
         val read = ++historyRead
         val cwd = query.workspace.takeUnless { query.allFolders }
+        val freshKey = Triple(query.backendId, cwd, query.allFolders)
         val store = sessionSnapshots
         val memRows = store?.peek(query.backendId, cwd)?.let { cached ->
             if (cwd == null) cached else cached.filter {
                 it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
             }
+        }
+        if (!force && memRows != null && historyFreshKey == freshKey &&
+            System.currentTimeMillis() - historyFreshAt < 15_000L
+        ) {
+            mutable.update { it.copy(history = query.copy(loading = false, sessions = memRows)) }
+            return
         }
         val initial = if (memRows != null) query.copy(loading = true, sessions = memRows) else query
         mutable.update { it.copy(history = initial) }
@@ -531,6 +555,8 @@ class AgentController(
                     it.cwd.isNotBlank() && it.cwd.trimEnd('/', '\\') == cwd.trimEnd('/', '\\')
                 }
                 store?.save(query.backendId, cwd, filtered)
+                historyFreshKey = freshKey
+                historyFreshAt = System.currentTimeMillis()
                 query.copy(loading = false, sessions = filtered)
             } catch (error: CancellationException) {
                 throw error
@@ -566,7 +592,10 @@ class AgentController(
         }
     }
 
-    fun startNew(backendId: String) = createChat(AgentChat(backendId))
+    fun startNew(backendId: String) {
+        historyFreshAt = 0L
+        createChat(AgentChat(backendId))
+    }
 
     internal fun selectWorkspace(shown: AgentChat, path: String?) {
         val chat = mutable.value.chat ?: return
@@ -585,6 +614,7 @@ class AgentController(
     }
 
     fun resume(session: AgentSessionSummary, backendId: String) {
+        historyFreshAt = 0L
         openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
             operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang)
         }
@@ -609,6 +639,7 @@ class AgentController(
         generation++
         configRequest = null
         retryOpen = null
+        lastFailedSubmit = null
         buffered = null
         reattach?.cancel()
         timeline.reset()
@@ -616,6 +647,103 @@ class AgentController(
         mutable.update { it.copy(chat = null, notice = null) }
         if (key != null) detach(key)
         refresh()
+    }
+
+    internal fun renameLive(shown: AgentChat, title: String) {
+        val key = shown.key ?: return
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || trimmed.length > 200 || !activity.ownsComposer(shown)) return
+        val owner = generation
+        scope.launch {
+            try {
+                operations.rename(key, trimmed)
+                if (owner == generation) updateChat(owner) { it.copy(title = trimmed) }
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
+    internal fun renameSession(backendId: String, sessionId: String, title: String, cwd: String?) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || trimmed.length > 200) return
+        val owner = generation
+        scope.launch {
+            try {
+                operations.renameSession(backendId, sessionId, trimmed, cwd)
+                historyFreshAt = 0L
+                if (owner == generation && mutable.value.chat?.let { it.backendId == backendId && it.sessionId == sessionId } == true) {
+                    updateChat(owner) { it.copy(title = trimmed) }
+                }
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
+    internal fun closeLive(session: AgentLiveSession) {
+        scope.launch {
+            try {
+                operations.close(session.key)
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
+    internal fun closeChat(shown: AgentChat) {
+        val key = shown.key ?: return
+        scope.launch {
+            try {
+                operations.close(key)
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
+    internal fun closeAllLive(backendId: String?) {
+        scope.launch {
+            try {
+                operations.closeAll(backendId)
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
+    }
+
+    internal fun deleteSession(backendId: String, sessionId: String, cwd: String?) {
+        val owner = generation
+        scope.launch {
+            try {
+                operations.deleteSession(backendId, sessionId, cwd)
+                historyFreshAt = 0L
+                if (owner == generation && mutable.value.chat?.let { it.backendId == backendId && it.sessionId == sessionId } == true) {
+                    leaveChat()
+                } else {
+                    refresh()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
+            }
+        }
     }
 
     /** An explicit tap on a failed or closed history row must never create a new chat. */
@@ -721,6 +849,25 @@ class AgentController(
 
     fun send(text: String, images: List<PromptImage> = emptyList()) = submit(text, images, retry = null)
 
+    internal fun retryFailedSend() {
+        val failed = lastFailedSubmit ?: return
+        val chat = mutable.value.chat ?: return
+        if (chat.key != failed.key || chat.instanceId != failed.instanceId ||
+            chat.connection != AgentConnection.Connected || chat.sending || chat.configuring) return
+        lastFailedSubmit = null
+        failed.row?.let(outbox::forget)
+        updateChat(generation) { it.copy(canRetrySend = false) }
+        val turn = failed.selectedTurn?.takeIf { it === chat.sendModeOwner }
+        submit(
+            failed.text,
+            failed.images,
+            retry = null,
+            selectedTurn = turn,
+            steer = turn != null && failed.steer,
+            files = failed.files,
+        )
+    }
+
     internal fun sendWithMode(turn: AgentWorkId, steer: Boolean, text: String, images: List<PromptImage>) =
         submit(text, images, retry = null, selectedTurn = turn, steer = steer)
 
@@ -790,7 +937,8 @@ class AgentController(
             return
         }
         if (reserved != null) outbox.unlinkPrevious(chat, reserved)
-        updateChat(owner) { it.copy(sending = true, lastSubmissionId = reserved?.id) }
+        lastFailedSubmit = null
+        updateChat(owner) { it.copy(sending = true, lastSubmissionId = reserved?.id, canRetrySend = false) }
         mutable.update { it.copy(notice = null) }
         scope.launch {
             var dispatched: DeliveryRow? = null
@@ -923,12 +1071,19 @@ class AgentController(
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
                 dispatched?.let { row ->
                     if (row.proof == null) row.queued = row.queued || receipt.queued || row.nativeQueue
-                    if (!receipt.accepted || receipt.dropped) outbox.forget(row)
+                    if (!receipt.accepted || receipt.dropped) row.phase = DeliveryPhase.Refused
                     else recordAccepted(row)
                 }
                 if (!currentSubmission()) return@launch
                 if (dispatched?.phase == DeliveryPhase.Unknown || dispatched?.phase == DeliveryPhase.Refused) {
                     // A terminal queue event won the race with the earlier enqueue response.
+                    if (!receipt.accepted || receipt.dropped) {
+                        if (retry == null && !login) {
+                            lastFailedSubmit = FailedAgentSubmit(key, current.instanceId, text, pictures, files, selectedTurn, steer, dispatched)
+                            updateChat(owner) { it.copy(canRetrySend = true) }
+                        }
+                        notice(AgentNotice.Failed(receipt.reason.orEmpty()))
+                    }
                     return@launch
                 }
                 if (receipt.accepted && !receipt.dropped) {
@@ -936,12 +1091,16 @@ class AgentController(
                     if (retry != null) rememberRetry(retry)
                     else {
                         updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
-                            acceptedDraft = reserved?.input?.snapshot()) }
+                            acceptedDraft = reserved?.input?.snapshot(), canRetrySend = false) }
                         if (text.isNotBlank() && listener != null && listener === onAcceptedText && attached()) {
                             listener(key, requestId, text)
                         }
                     }
                 } else {
+                    if (retry == null && !login) {
+                        lastFailedSubmit = FailedAgentSubmit(key, current.instanceId, text, pictures, files, selectedTurn, steer, dispatched)
+                        updateChat(owner) { it.copy(canRetrySend = true) }
+                    }
                     notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }
             } catch (error: CancellationException) {
@@ -957,9 +1116,16 @@ class AgentController(
                         notice(AgentNotice.SubmitUnsure)
                     }
                 } else {
-                    dispatched?.let(outbox::forget)
-                    if (currentSubmission()) notice(if (error.code.substringAfterLast('/') == "not-live")
-                        AgentNotice.SessionChanged else AgentNotice.Failed(error.message))
+                    val notLive = error.code.substringAfterLast('/') == "not-live"
+                    if (notLive) dispatched?.let(outbox::forget)
+                    else dispatched?.phase = DeliveryPhase.Refused
+                    if (currentSubmission()) {
+                        if (!notLive && retry == null && !login) {
+                            lastFailedSubmit = FailedAgentSubmit(chat.key, chat.instanceId, text, images, files, selectedTurn, steer, dispatched)
+                            updateChat(owner) { it.copy(canRetrySend = true) }
+                        }
+                        notice(if (notLive) AgentNotice.SessionChanged else AgentNotice.Failed(error.message))
+                    }
                 }
             } catch (_: Exception) {
                 if (dispatched != null) lostReceipt(dispatched, owner)
@@ -1512,6 +1678,7 @@ class AgentController(
         commandHints?.cancel()
         val owner = ++generation
         retryOpen = null
+        lastFailedSubmit = null
         configRequest = null
         reattach?.cancel()
         timeline.reset()
@@ -1609,7 +1776,9 @@ class AgentController(
                     if (chat.timeline.items.isEmpty()) previewFailedResume(owner, chat)
                     return@launch
                 }
-                updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
+                val tooMany = chat.sessionId == null &&
+                    (error as? DshRemoteException)?.code == "agent-backends/too-many-sessions"
+                updateChat(owner) { it.copy(connection = AgentConnection.Disconnected, createTooManySessions = tooMany) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
                 if (opened == null && expected == null && chat.sessionId != null &&
                     (error as? DshRemoteException)?.code in setOf("agent-backends/resume-failed", "agent-backends/open-failed",

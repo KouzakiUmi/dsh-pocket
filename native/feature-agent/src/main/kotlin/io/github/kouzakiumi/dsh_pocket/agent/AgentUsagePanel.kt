@@ -101,6 +101,16 @@ internal fun AgentUsagePanel(
             DshSheetGroup(title = "$source · ${strings.activityQuotaTitle}") {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (openDetails != null) {
+                        val cached = remember(chat.activity.attachment, chat.instanceId, chat.channelName, usage.accountRevision) {
+                            actions.peekQuota(chat)?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }
+                        }
+                        if (cached != null) {
+                            Text(strings.chatTimelineUpdated(clock.format(cached.updatedAt)),
+                                Modifier.testTag("agent-quota-updated"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            QuotaBuckets(cached.value, strings, clock)
+                        }
                         TextButton(openDetails, Modifier.testTag("agent-quota-open")) { Text(strings.shellPanelOpenFull) }
                     } else key(chat.activity.visit, chat.activity.attachment, chat.instanceId, chat.channelName, usage.accountRevision) {
                         AccountQuota(chat, strings, actions, clock)
@@ -114,7 +124,12 @@ internal fun AgentUsagePanel(
                 if (live != null) UsageMeter(live, "${usage.used} / ${usage.max}")
                 if (openDetails == null && chat.capabilities.context) {
                     key(usage.revision) {
-                        AgentRead(strings, strings.chatReadFailed, { actions.context(chat) }) { context, refresh ->
+                        AgentRead(
+                            strings,
+                            strings.chatReadFailed,
+                            initial = actions.peekContext(chat),
+                            onLoad = { refresh -> actions.context(chat, refresh) },
+                        ) { context, refresh ->
                             if (live == null) {
                                 val used = usage.used ?: context.used
                                 val max = usage.max ?: context.max
@@ -181,17 +196,43 @@ internal fun AgentUsagePanel(
  * the last reading only until the CLI answers, including an explicit refusal. */
 @Composable
 private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityController, clock: DateTimeFormatter) {
+    val initial = remember { actions.peekQuota(chat) }
+    val initiallyFresh = remember { initial != null && actions.isQuotaFresh(chat, initial) }
     var attempt by remember { mutableIntStateOf(0) }
-    var reading by remember { mutableStateOf<AgentActivityController.QuotaReading?>(null) }
-    var loading by remember(attempt) { mutableStateOf(true) }
+    var reading by remember { mutableStateOf<AgentActivityController.QuotaReading?>(initial) }
+    var loading by remember(attempt) { mutableStateOf(!(attempt == 0 && initiallyFresh)) }
     LaunchedEffect(attempt) {
-        reading = try {
+        if (attempt == 0 && initiallyFresh) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (attempt == 0 && reading == null) {
+            val disk = try {
+                actions.loadCachedQuota(chat)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (disk != null) {
+                reading = disk
+                if (actions.isQuotaFresh(chat, disk)) {
+                    loading = false
+                    return@LaunchedEffect
+                }
+            }
+        }
+        val result = try {
             actions.quota(chat, refresh = attempt > 0)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+        val previous = reading
+        reading = if (attempt == 0 && previous?.value?.status == AgentAccountQuota.Status.Reported &&
+            (result == null || result.value.status == AgentAccountQuota.Status.Unavailable)
+        ) previous else result
         loading = false
     }
     val quota = reading?.value
@@ -210,13 +251,22 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
         AgentAccountQuota.Status.Unavailable -> strings.activityQuotaUnavailable
         AgentAccountQuota.Status.Reported -> null
     }
-    if (loading) Text(strings.activityQuotaLoading, Modifier.testTag("agent-quota-loading"))
+    if (loading && reading == null) Text(strings.activityQuotaLoading, Modifier.testTag("agent-quota-loading"))
+    else if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     else if (message != null) Text(message, Modifier.testTag("agent-quota-status"))
     reading?.takeIf { it.value.status == AgentAccountQuota.Status.Reported }?.updatedAt?.let {
         Text(strings.chatTimelineUpdated(clock.format(it)), Modifier.testTag("agent-quota-updated"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    val buckets = quota?.buckets.orEmpty()
+    if (quota != null) QuotaBuckets(quota, strings, clock)
+    if (quota?.status != AgentAccountQuota.Status.Api && quota?.status != AgentAccountQuota.Status.Unsupported) {
+        TextButton({ attempt++ }, Modifier.testTag("agent-quota-refresh"), enabled = !loading) { Text(strings.activityQuotaRefresh) }
+    }
+}
+
+@Composable
+private fun QuotaBuckets(quota: AgentAccountQuota, strings: L10n, clock: DateTimeFormatter) {
+    val buckets = quota.buckets
     buckets.forEachIndexed { index, bucket ->
         if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
         if (buckets.size > 1 || !bucket.label.equals("codex", ignoreCase = true)) {
@@ -234,9 +284,6 @@ private fun AccountQuota(chat: AgentChat, strings: L10n, actions: AgentActivityC
         }
         val balance = if (bucket.unlimited) "∞" else bucket.balance
         if (balance != null) Text("${strings.engineAccountBalance} · $balance")
-    }
-    if (quota?.status != AgentAccountQuota.Status.Api && quota?.status != AgentAccountQuota.Status.Unsupported) {
-        TextButton({ attempt++ }, Modifier.testTag("agent-quota-refresh"), enabled = !loading) { Text(strings.activityQuotaRefresh) }
     }
 }
 

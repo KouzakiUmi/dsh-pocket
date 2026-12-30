@@ -91,10 +91,14 @@ internal class EngineSettingsApi(
 
     suspend fun load(): EngineSnapshot = serial.withLock { describe() }
 
-    /** The Agent composer only needs the Host's busy-send preference, never credential status. */
-    suspend fun busySteer(): Boolean = serial.withLock {
-        describe(readCredentials = false).sections["ui-conversation"]?.get("busyEnter")?.value == JsonPrimitive("steer")
+    /** The Host's busy-send preference (`steer`, `queue`, or null when unset). */
+    suspend fun busyEnter(): String? = serial.withLock {
+        val raw = describe(readCredentials = false).sections["ui-conversation"]?.get("busyEnter")?.value
+        (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it == "steer" || it == "queue" }
     }
+
+    /** The Agent composer only needs the Host's busy-send preference, never credential status. */
+    suspend fun busySteer(): Boolean = busyEnter() == "steer"
 
     suspend fun models(): ModelCatalog {
         checkLive()

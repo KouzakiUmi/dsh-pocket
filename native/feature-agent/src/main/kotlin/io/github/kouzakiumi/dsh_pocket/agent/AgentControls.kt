@@ -191,6 +191,7 @@ internal fun ControlsDialog(
     chat: AgentChat, strings: L10n, actions: AgentControlActions,
     channel: String? = null, onChannel: (() -> Unit)? = null, onSettings: (() -> Unit)? = null,
     backend: String = chat.backendId, permissionsFirst: Boolean = false,
+    busySendChoice: String? = null, onBusySend: ((String?) -> Unit)? = null,
     feedback: @Composable () -> Unit = {}, onClose: () -> Unit,
 ) {
     val capabilities = chat.capabilities
@@ -341,6 +342,25 @@ internal fun ControlsDialog(
                                 actions.onMode(option.id, false)
                             }
                         }
+                    }
+                }
+                if (onBusySend != null) item {
+                    var expandedBusy by remember(chat.activity.attachment) { mutableStateOf(false) }
+                    val currentLabel = when (busySendChoice) {
+                        "steer" -> strings.engineGeneralSteerSend
+                        "queue" -> strings.engineGeneralQueueSend
+                        else -> strings.commonDefault
+                    }
+                    AgentFoldRow(strings.engineGeneralBusySend, currentLabel, expandedBusy, "agent-controls-busy-send") {
+                        expandedBusy = !expandedBusy
+                    }
+                    if (expandedBusy) {
+                        Choice(strings.commonDefault, strings.engineGeneralBusySendHint, busySendChoice == null, enabled,
+                            "agent-busy-send-default") { onBusySend(null); expandedBusy = false }
+                        Choice(strings.engineGeneralSteerSend, null, busySendChoice == "steer", enabled,
+                            "agent-busy-send-steer") { onBusySend("steer"); expandedBusy = false }
+                        Choice(strings.engineGeneralQueueSend, null, busySendChoice == "queue", enabled,
+                            "agent-busy-send-queue") { onBusySend("queue"); expandedBusy = false }
                     }
                 }
                 if (onSettings != null) item {

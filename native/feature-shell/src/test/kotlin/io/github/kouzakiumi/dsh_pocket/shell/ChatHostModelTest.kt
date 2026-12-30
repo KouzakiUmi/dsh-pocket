@@ -1298,4 +1298,15 @@ class ChatHostModelTest {
             }
         }
     }
+
+    @Test fun modeForDispatchDefaultsToSteerAndRespectsExplicitHostQueue() {
+        val defaultAttempt = Attempt("hi", emptyList())
+        assertEquals(PromptMode.STEER, defaultAttempt.modeForDispatch(null, running = true))
+
+        val queuedAttempt = Attempt("hi", emptyList())
+        assertEquals(PromptMode.QUEUE, queuedAttempt.modeForDispatch(null, running = true, defaultBusyMode = PromptMode.QUEUE))
+
+        val idleAttempt = Attempt("hi", emptyList())
+        assertEquals(PromptMode.QUEUE, idleAttempt.modeForDispatch(null, running = false, defaultBusyMode = PromptMode.STEER))
+    }
 }

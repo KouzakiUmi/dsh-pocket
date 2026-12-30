@@ -5,8 +5,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -63,6 +66,14 @@ data class ChatAgentDrawerSource(
     val detecting: Boolean = false,
     val onRetryCurrent: (() -> Unit)? = null,
     val canCreate: Boolean = true,
+    val canRename: Boolean = false,
+    val canArchive: Boolean = false,
+    val canDelete: Boolean = false,
+    val loadAll: (suspend () -> List<AgentSessionSummary>)? = null,
+    val onRename: ((AgentSessionSummary, String) -> Unit)? = null,
+    val onCloseLive: ((AgentLiveSession) -> Unit)? = null,
+    val onCloseAllLive: (() -> Unit)? = null,
+    val onRemove: ((AgentSessionSummary) -> Unit)? = null,
 )
 
 internal data class AgentDrawerRow(
@@ -90,16 +101,21 @@ fun agentSessionTitles(names: List<String?>, untitled: String): List<String> {
 private fun String.inFolder(folder: String?): Boolean = folder == null ||
     (isNotBlank() && trimEnd('/', '\\') == folder.trimEnd('/', '\\'))
 
-internal fun agentDrawerRows(source: ChatAgentDrawerSource, history: List<AgentSessionSummary>): List<AgentDrawerRow> {
-    val live = source.live.filter { it.backendId == source.backendId && it.cwd.inFolder(source.workspace) }
+internal fun agentDrawerRows(
+    source: ChatAgentDrawerSource,
+    history: List<AgentSessionSummary>,
+    allProjects: Boolean = false,
+): List<AgentDrawerRow> {
+    val scope = if (allProjects) null else source.workspace
+    val live = source.live.filter { it.backendId == source.backendId && it.cwd.inFolder(scope) }
         .groupBy { it.sessionId }.mapValues { (_, rows) -> chatEngineTone(rows.map { it.status }) }
     // A saved id is also the resume address. Don't turn an ambiguous result into a choice.
-    val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(source.workspace) }
+    val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(scope) }
         .groupBy { it.id }.values.mapNotNullTo(mutableListOf()) { it.singleOrNull() }
     val current = source.current?.takeIf { it.id.isNotBlank() }
     if (current != null) {
         val saved = rows.firstOrNull { it.id == current.id }
-        if (saved != null || current.cwd.inFolder(source.workspace)) {
+        if (saved != null || current.cwd.inFolder(scope)) {
             if (saved != null) rows.remove(saved)
             rows.add(current.copy(
                 title = current.title.ifBlank { saved?.title.orEmpty() },
@@ -135,6 +151,14 @@ internal class AgentDrawerCache {
     var running = false
     var lastSuccess: Long? = null
     var turns = 0
+    var allFolders by mutableStateOf(false)
+
+    fun setAllFolders(all: Boolean) {
+        if (allFolders == all) return
+        allFolders = all
+        lastSuccess = null
+        request++
+    }
 
     fun refresh() {
         if (active && !loading) {
@@ -147,15 +171,16 @@ internal class AgentDrawerCache {
         if (!active || !source.active() || source.detecting || source.retryDetection != null) return
         if (lastSuccess?.let { System.nanoTime() - it < 10_000_000_000L } == true) return
         val started = turns
+        val fetchAll = allFolders && source.loadAll != null
         loading = true
         error = null
         try {
-            val rows = source.load()
+            val rows = if (fetchAll) checkNotNull(source.loadAll).invoke() else source.load()
             currentCoroutineContext().ensureActive()
             if (!active || !source.active()) return
             page = AgentDrawerPage(rows)
             if (started == turns) lastSuccess = System.nanoTime()
-            source.saveSnapshot?.invoke(rows)
+            if (!fetchAll) source.saveSnapshot?.invoke(rows)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -247,7 +272,8 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
         }
     }
     val page = cache.page
-    return remember(source, page) { AgentDrawerList(source, cache, agentDrawerRows(source, page?.history.orEmpty())) }
+    val allFolders = cache.allFolders && source.loadAll != null
+    return remember(source, page, allFolders) { AgentDrawerList(source, cache, agentDrawerRows(source, page?.history.orEmpty(), allFolders)) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -257,6 +283,11 @@ internal fun AgentSessionList(
     header: (@Composable () -> Unit)?, closeDrawer: () -> Unit, query: String = "",
 ) {
     val cache = list?.cache
+    var confirmEndAll by remember(list?.source?.owner) { mutableStateOf(false) }
+    var renaming by remember(list?.source?.owner) { mutableStateOf<AgentSessionSummary?>(null) }
+    var renameText by remember(list?.source?.owner) { mutableStateOf("") }
+    var endingLive by remember(list?.source?.owner) { mutableStateOf<AgentLiveSession?>(null) }
+    var removing by remember(list?.source?.owner) { mutableStateOf<AgentSessionSummary?>(null) }
     // Keep original positions for duplicate titles and original row identities for resume.
     val matches = remember(list, query) {
         list?.rows?.indices?.filter { index ->
@@ -267,6 +298,91 @@ internal fun AgentSessionList(
         }.orEmpty()
     }
     val source = list?.source
+    val backendLive = remember(source?.live, source?.backendId) {
+        source?.live?.filter { it.backendId == source.backendId }.orEmpty()
+    }
+    if (confirmEndAll && source != null && backendLive.size > 1 && source.onCloseAllLive != null) {
+        DshConfirmDialog(
+            title = source.strings.agentLiveEndAllTitle(backendLive.size.toLong()),
+            message = source.strings.agentLiveEndBody,
+            confirmLabel = source.strings.agentLiveEndAll,
+            dismissLabel = source.strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                confirmEndAll = false
+                source.onCloseAllLive.invoke()
+                cache?.refresh()
+            },
+            onDismiss = { confirmEndAll = false },
+        )
+    }
+    endingLive?.let { live ->
+        if (source != null && source.onCloseLive != null) DshConfirmDialog(
+            title = source.strings.agentLiveEndTitle,
+            message = source.strings.agentLiveEndBody,
+            confirmLabel = source.strings.agentLiveEnd,
+            dismissLabel = source.strings.commonCancel,
+            destructive = true,
+            onConfirm = {
+                endingLive = null
+                source.onCloseLive.invoke(live)
+                cache?.refresh()
+            },
+            onDismiss = { endingLive = null },
+        )
+    }
+    removing?.let { target ->
+        if (source != null && source.onRemove != null) {
+            val archive = source.canArchive && !source.canDelete
+            DshConfirmDialog(
+                title = if (archive) source.strings.shellArchive else source.strings.commonDelete,
+                message = if (archive) source.strings.agentLiveEndBody else source.strings.shellDeleteNoUndo,
+                confirmLabel = if (archive) source.strings.shellArchive else source.strings.commonDelete,
+                dismissLabel = source.strings.commonCancel,
+                destructive = !archive,
+                onConfirm = {
+                    removing = null
+                    source.onRemove.invoke(target)
+                    cache?.refresh()
+                },
+                onDismiss = { removing = null },
+            )
+        }
+    }
+    renaming?.let { target ->
+        if (source != null && source.onRename != null) {
+            val valid = renameText.trim().isNotEmpty() && renameText.trim().length <= 200
+            AlertDialog(
+                onDismissRequest = { renaming = null },
+                title = { Text(source.strings.commonRename) },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("home-agent-rename-input"),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = valid,
+                        modifier = Modifier.testTag("home-agent-rename-confirm"),
+                        onClick = {
+                            val next = renameText.trim()
+                            renaming = null
+                            if (next.isNotEmpty() && next.length <= 200) {
+                                source.onRename.invoke(target, next)
+                                cache?.refresh()
+                            }
+                        },
+                    ) { Text(source.strings.commonRename) }
+                },
+                dismissButton = {
+                    TextButton({ renaming = null }) { Text(source.strings.commonCancel) }
+                },
+            )
+        }
+    }
     val failure = if (source?.retryDetection != null && !source.detecting) source.strings.agentBackendHistoryFailed else cache?.error
     val refreshing = (cache?.loading == true || source?.detecting == true) && cache?.page != null
     PullToRefreshBox(isRefreshing = refreshing,
@@ -274,11 +390,44 @@ internal fun AgentSessionList(
         LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = cache?.scroll ?: remember { LazyListState() },
             contentPadding = PaddingValues(bottom = 16.dp)) {
             if (header != null) item(key = "home-controls") { Column { header() } }
+            if (source?.workspace != null && source.loadAll != null && cache != null) {
+                item(key = "agent-scope-toggle") {
+                    val folderName = source.workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+                        .ifEmpty { source.workspace }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = !cache.allFolders,
+                            onClick = { cache.setAllFolders(false) },
+                            label = { Text(folderName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f, fill = false).testTag("home-agent-scope-project"),
+                        )
+                        FilterChip(
+                            selected = cache.allFolders,
+                            onClick = { cache.setAllFolders(true) },
+                            label = { Text(source.strings.remoteWorkspaceAllChats, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("home-agent-scope-all"),
+                        )
+                    }
+                }
+            }
             if (matches.isEmpty() && cache?.page == null && failure == null) {
                 item(key = "agent-loading") { AgentSessionSkeleton(labels.loading) }
                 return@LazyColumn
             }
-            if (source != null) item(key = "agent-heading") { SectionTitle(source.strings.agentBackendHistoryTitle(label)) }
+            if (source != null) item(key = "agent-heading") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionTitle(source.strings.agentBackendHistoryTitle(label)) }
+                    if (backendLive.size > 1 && source.onCloseAllLive != null) {
+                        TextButton(
+                            onClick = { confirmEndAll = true },
+                            modifier = Modifier.padding(end = 10.dp).testTag("home-agent-end-all"),
+                        ) { Text(source.strings.agentLiveEndAll, style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+            }
             if (failure != null) item(key = "agent-failure") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(failure, style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
@@ -293,8 +442,26 @@ internal fun AgentSessionList(
             }
             if (list != null) itemsIndexed(matches, key = { _, index -> "agent-session-" + list.rows[index].session.id }) { _, index ->
                 val row = list.rows[index]
+                val liveRow = backendLive.firstOrNull { it.sessionId == row.session.id }
                 key(cache?.page) {
-                    AgentSessionTile(row, list.titles[index], list.source) { if (list.open(row)) closeDrawer() }
+                    AgentSessionTile(
+                        row = row,
+                        title = list.titles[index],
+                        source = list.source,
+                        allProjects = cache?.allFolders == true,
+                        liveRow = liveRow,
+                        onClick = { if (list.open(row)) closeDrawer() },
+                        onRename = if (list.source.canRename && list.source.onRename != null) ({
+                            renameText = row.session.title.ifBlank { list.titles[index] }
+                            renaming = row.session
+                        }) else null,
+                        onEndLive = if (liveRow != null && list.source.onCloseLive != null) ({
+                            endingLive = liveRow
+                        }) else null,
+                        onRemove = if ((list.source.canArchive || list.source.canDelete) && list.source.onRemove != null) ({
+                            removing = row.session
+                        }) else null,
+                    )
                 }
             }
         }
@@ -324,20 +491,37 @@ private fun AgentSessionSkeleton(label: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AgentSessionTile(row: AgentDrawerRow, title: String, source: ChatAgentDrawerSource, onClick: () -> Unit) {
+private fun AgentSessionTile(
+    row: AgentDrawerRow,
+    title: String,
+    source: ChatAgentDrawerSource,
+    allProjects: Boolean = false,
+    liveRow: AgentLiveSession? = null,
+    onClick: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onEndLive: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+) {
     val session = row.session
+    val hasMenu = onRename != null || onEndLive != null || onRemove != null
+    var menuOpen by remember(session.id) { mutableStateOf(false) }
     val detail = listOfNotNull(
         session.updatedAt?.takeIf { it > Instant.EPOCH }?.let { sessionWhen(it.toEpochMilli(), source.strings) },
-        session.cwd.takeIf { source.workspace == null && it.isNotEmpty() }?.let { path ->
+        session.cwd.takeIf { (source.workspace == null || allProjects) && it.isNotEmpty() }?.let { path ->
             path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
         },
     ).joinToString(" · ")
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).heightIn(min = if (detail.isEmpty()) 48.dp else 56.dp)
         .clip(DshThemeTokens.style.cardShape()).then(if (row.current) Modifier.background(colors.primaryContainer) else Modifier)
-        .clickable(role = Role.Button, onClick = onClick).testTag("home-agent-session-" + session.id)
-        .semantics { selected = row.current }.padding(horizontal = 10.dp, vertical = 6.dp),
+        .combinedClickable(
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
+        ).testTag("home-agent-session-" + session.id)
+        .semantics { selected = row.current }.padding(start = 10.dp, end = if (hasMenu) 2.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ChatGlyph(0xe0b3, size = 20,
             color = if (row.current) colors.onPrimaryContainer else colors.onSurfaceVariant)
@@ -354,5 +538,51 @@ private fun AgentSessionTile(row: AgentDrawerRow, title: String, source: ChatAge
             ChatGlyph(0xe082, row.pending, size = 18, color = DshThemeTokens.colors.warning)
         } else if (row.running) ChatStatusDot(true, MaterialTheme.colorScheme.primary,
             Modifier.padding(start = 10.dp).size(7.dp).semantics { contentDescription = source.strings.shellCurrentlyRunning })
+        if (hasMenu) {
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(36.dp).testTag("home-agent-menu-" + session.id)
+                        .semantics { contentDescription = source.strings.commonMore },
+                ) {
+                    Text("⋯", fontSize = 18.sp, color = if (row.current) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (onRename != null) {
+                        DropdownMenuItem(
+                            text = { Text(source.strings.commonRename) },
+                            leadingIcon = { ChatGlyph(0xe034, size = 18) },
+                            onClick = { menuOpen = false; onRename() },
+                        )
+                    }
+                    if (onEndLive != null && liveRow != null) {
+                        DropdownMenuItem(
+                            text = { Text(source.strings.agentLiveEndSession) },
+                            leadingIcon = { ChatGlyph(0xe002, size = 18) },
+                            onClick = { menuOpen = false; onEndLive() },
+                        )
+                    }
+                    if (onRemove != null) {
+                        val archive = source.canArchive && !source.canDelete
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (archive) source.strings.shellArchive else source.strings.commonDelete,
+                                    color = if (archive) colors.onSurface else colors.error,
+                                )
+                            },
+                            leadingIcon = {
+                                ChatGlyph(
+                                    if (archive) 0xe089 else 0xe035,
+                                    size = 18,
+                                    color = if (archive) colors.onSurfaceVariant else colors.error,
+                                )
+                            },
+                            onClick = { menuOpen = false; onRemove() },
+                        )
+                    }
+                }
+            }
+        }
     }
 }

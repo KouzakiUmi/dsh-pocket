@@ -184,7 +184,7 @@ class TerminalApi(private val carrier: DshCarrier, private val current: () -> Bo
         }
         fun live() = synchronized(lock) { streams[id] === items }
         try {
-            link.open(id, endpoint, payload)
+            link.open(id, endpoint, buildJsonObject { put("args", payload) })
         } catch (error: Exception) {
             synchronized(lock) { streams.remove(id) }
             throw error

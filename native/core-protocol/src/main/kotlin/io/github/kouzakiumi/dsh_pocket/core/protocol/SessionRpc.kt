@@ -31,6 +31,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 internal fun interface SessionRpc {
     suspend fun call(endpoint: String, args: JsonObject): JsonElement?
@@ -733,9 +734,18 @@ internal class SessionControls(
             require(shownPreset != null && args["agentId"] == JsonPrimitive(actions.sessionId))
         }
         val line = (args["line"] as? JsonPrimitive)?.content.orEmpty()
-        val timeout = if (endpoint == "commands/execute" && line.takeWhile { !it.isWhitespace() } == "/compact") {
-            30.minutes
-        } else null
+        val timeout = when {
+            endpoint == "commands/execute" && line.takeWhile { !it.isWhitespace() } == "/compact" -> 30.minutes
+            endpoint == "session/prompt" -> {
+                val content = request?.get("content") as? kotlinx.serialization.json.JsonArray
+                val hasMedia = content?.any { item ->
+                    val type = ((item as? JsonObject)?.get("type") as? JsonPrimitive)?.content
+                    type == "image" || type == "file"
+                } == true
+                if (hasMedia) 90.seconds else 20.seconds
+            }
+            else -> null
+        }
         val key = when (endpoint) {
             "commands/execute" -> endpoint
             "session/prompt" -> "prompt:" + field("requestId")

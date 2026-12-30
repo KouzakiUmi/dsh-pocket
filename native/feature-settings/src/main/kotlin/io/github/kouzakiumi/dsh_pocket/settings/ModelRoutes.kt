@@ -216,6 +216,7 @@ internal class ModelRoutes(
             put("on", enabled)
             put("restartLive", false)
         }, 2.minutes) as? JsonObject
+        invalidateAgentChannels(channel)
         check(current())
         val result = load()
         check(current())
@@ -232,6 +233,7 @@ internal class ModelRoutes(
         currentRow(row)
         check(current())
         channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
+        invalidateAgentChannels(channel)
         val result = load()
         if (result.rows.any { it.id == row.id }) invalid()
         if (current() && piModelsChanged != null) result.reconcilePi(row, piModelsChanged)
@@ -388,6 +390,7 @@ internal class ModelRoutes(
                 if (value.isNotEmpty() || prior?.containsKey(field) == true) put(field, value)
             }
         }, 2.minutes) as? JsonObject ?: invalid()
+        invalidateAgentChannels(channel)
         val id = (data["channel"] as? JsonObject)?.textField("id") ?: invalid()
         if (old != null && id != old.id) invalid()
         val refreshed = snapshot()
@@ -453,6 +456,7 @@ internal class ModelRoutes(
                 put("channelId", row.id)
                 if (route != null) put("route", route) else put("route", JsonNull)
             })
+            invalidateAgentChannels(channel)
             directory = load()
             check(current() && directory.rows.single { it.id == row.id }.dshRoute == route)
         }

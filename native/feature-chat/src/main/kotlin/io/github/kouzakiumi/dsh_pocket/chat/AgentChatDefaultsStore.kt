@@ -17,6 +17,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,6 +40,7 @@ data class AgentChatDefaults(
     val model: String? = null,
     val mode: String? = null,
     val effort: String? = null,
+    val busySend: String? = null,
     val learned: Boolean = false,
     val models: List<AgentOption> = emptyList(),
     val modes: List<AgentOption> = emptyList(),
@@ -47,6 +49,18 @@ data class AgentChatDefaults(
     val commands: List<AgentCommand> = emptyList(),
     val unreadable: Boolean = false,
 )
+
+/** Per-Agent override wins over Host setting, which wins over built-in defaults (Claude/Codex steer, ACP queue). */
+fun resolveAgentBusySteer(backendId: String, perAgent: String?, hostBusyEnter: String?): Boolean =
+    when (perAgent) {
+        "steer" -> true
+        "queue" -> false
+        else -> when (hostBusyEnter) {
+            "steer" -> true
+            "queue" -> false
+            else -> !backendId.startsWith("acp:")
+        }
+    }
 
 /** Modes each backend is known to support before the first live session. */
 fun agentKnownModes(backend: String, s: L10n): List<AgentOption> = when (backend) {
@@ -152,6 +166,7 @@ class AgentChatDefaultsStore(
         model: String? = KEEP_DEFAULT_VALUE,
         mode: String? = KEEP_DEFAULT_VALUE,
         effort: String? = KEEP_DEFAULT_VALUE,
+        busySend: String? = KEEP_DEFAULT_VALUE,
         current: () -> Boolean = { true },
     ): Boolean {
         if (!supports(backend) || !current()) return false
@@ -168,8 +183,17 @@ class AgentChatDefaultsStore(
                 apply("model", model)
                 apply("mode", mode)
                 apply("effort", effort)
+                if (busySend !== KEEP_DEFAULT_VALUE) {
+                    when (busySend) {
+                        null -> next.remove("busySend")
+                        "steer", "queue" -> next["busySend"] = JsonPrimitive(busySend)
+                        else -> return@withLock false
+                    }
+                }
                 if (!current()) return@withLock false
-                withContext(io) { writePref(key(backend), JsonObject(next).toString()) }
+                val saved = withContext(io) { writePref(key(backend), JsonObject(next).toString()) }
+                if (saved) revision.value++
+                saved
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -209,6 +233,7 @@ class AgentChatDefaultsStore(
 
     companion object {
         val sharedLock = Mutex()
+        val revision = MutableStateFlow(0L)
 
         private fun JsonObject.cleanString(name: String): String? =
             (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -246,6 +271,7 @@ class AgentChatDefaultsStore(
             model = map.cleanString("model"),
             mode = map.cleanString("mode"),
             effort = map.cleanString("effort"),
+            busySend = map.cleanString("busySend")?.takeIf { it == "steer" || it == "queue" },
             learned = (map["learned"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
             models = decodeOptions(map["models"]),
             modes = decodeOptions(map["modes"]),

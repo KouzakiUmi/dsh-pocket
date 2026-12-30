@@ -141,7 +141,16 @@ class TerminalControllerTest {
         start()
         assertEquals(TerminalPhase.CONNECTING, tab.phase)
         assertEquals(listOf("terminal/retain"), link.opened.map { it.second })
+        assertEquals(setOf("args"), link.payloads.single().keys)
+        assertEquals(
+            buildJsonObject { put("sessionId", "session"); put("id", "t1") },
+            link.payloads.single()["args"],
+        )
         attach()
+        assertEquals(
+            buildJsonObject { put("agentId", "session"); put("id", "t1") },
+            link.payloads.last()["args"],
+        )
         assertEquals(TerminalPhase.LIVE, tab.phase)
         assertEquals("$", controller.state.value.lines.first().text.trim())
         assertTrue(controller.input("ls\r"))
@@ -251,7 +260,11 @@ class TerminalControllerTest {
         assertEquals("t1", tab.id)
         assertTrue(calls("hostTerminal/create").isEmpty())
         assertTrue(carrier.calls.all { it.first.startsWith("hostTerminal/") })
-        assertTrue(link.payloads.none { "agentId" in it || "sessionId" in it })
+        assertTrue(link.payloads.all { it.keys == setOf("args") })
+        assertTrue(link.payloads.none { payload ->
+            val args = payload["args"] as? JsonObject ?: return@none true
+            "agentId" in args || "sessionId" in args
+        })
     }
 
     @Test fun agentHostCwdIsAFieldNotShellInputAndLossOfLoginPreventsWrites() = runBlocking {
@@ -262,7 +275,10 @@ class TerminalControllerTest {
         assertEquals(setOf("request"), args.keys)
         assertEquals("/one's project", (args["request"] as JsonObject).text("cwd"))
         link.item("hostTerminal/retain", """{"type":"retained"}""")
-        val id = link.payloads.last().text("attachmentId")!!
+        assertEquals(setOf("id"), (link.payloads.first()["args"] as JsonObject).keys)
+        val followArgs = link.payloads.last()["args"] as JsonObject
+        assertEquals(setOf("id", "attachmentId"), followArgs.keys)
+        val id = followArgs.text("attachmentId")!!
         link.item("hostTerminal/follow", snapshot(controllerId = id).replace("t1", "new"))
         assertTrue(tab.writable)
         live = false
@@ -398,7 +414,10 @@ class TerminalControllerTest {
     @Test fun withoutAnUplinkInputGoesAsSingleCalls() {
         start(uplink = false)
         link.item("terminal/retain", """{"type":"retained"}""")
-        val id = link.payloads.last().text("attachmentId")!!
+        assertEquals(setOf("sessionId", "id"), (link.payloads.first()["args"] as JsonObject).keys)
+        val followArgs = link.payloads.last()["args"] as JsonObject
+        assertEquals(setOf("agentId", "id", "attachmentId"), followArgs.keys)
+        val id = followArgs.text("attachmentId")!!
         link.item("terminal/follow", snapshot(controllerId = id))
         assertEquals(TerminalPhase.LIVE, tab.phase)
         controller.input("pwd\r")
@@ -410,7 +429,7 @@ class TerminalControllerTest {
         val gate = CompletableDeferred<Unit>()
         start(uplink = false) { suspendWrite = gate }
         link.item("terminal/retain", """{"type":"retained"}""")
-        val id = link.payloads.last().text("attachmentId")!!
+        val id = (link.payloads.last()["args"] as JsonObject).text("attachmentId")!!
         link.item("terminal/follow", snapshot(controllerId = id))
         controller.input("first")
         controller.input("stale")

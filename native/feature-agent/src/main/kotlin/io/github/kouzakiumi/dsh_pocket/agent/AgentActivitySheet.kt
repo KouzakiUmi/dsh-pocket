@@ -238,18 +238,24 @@ internal fun AgentReadError(message: String, strings: L10n, retry: () -> Unit) {
 internal fun <T : Any> AgentRead(
     strings: L10n,
     message: String,
-    load: suspend () -> T?,
+    load: suspend () -> T? = { null },
+    initial: T? = null,
+    onLoad: (suspend (Boolean) -> T?)? = null,
     content: @Composable (T, () -> Unit) -> Unit,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
-    var loading by remember(attempt) { mutableStateOf(true) }
-    var value by remember { mutableStateOf<T?>(null) }
+    var loading by remember(attempt) { mutableStateOf(!(attempt == 0 && initial != null)) }
+    var value by remember { mutableStateOf(initial) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(attempt) {
+        if (attempt == 0 && initial != null) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         failed = false
         try {
-            val loaded = load()
+            val loaded = if (onLoad != null) onLoad(attempt > 0) else load()
             if (loaded != null) value = loaded
             else {
                 failed = true

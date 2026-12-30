@@ -203,8 +203,10 @@ internal fun AgentLanePanel(
     loadImage: AgentImageReader?,
 ): Unit = key(lane.ref) {
     val canRead = chat.capabilities.subagentHistory && lane.agentId != null
-    var history by remember { mutableStateOf(AgentLaneHistory()) }
-    var request by remember { mutableIntStateOf(if (canRead && lane.items.isEmpty()) 1 else 0) }
+    var history by remember { mutableStateOf(actions.peekLaneHistory(lane) ?: AgentLaneHistory()) }
+    var request by remember {
+        mutableIntStateOf(if (canRead && lane.items.isEmpty() && history.items.isEmpty() && history.page == null) 1 else 0)
+    }
     var loading by remember { mutableStateOf(request > 0) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(request) {
@@ -212,7 +214,11 @@ internal fun AgentLanePanel(
         try {
             val page = actions.history(chat, lane, history.page)
             if (page == null) failed = true
-            else history = withContext(Dispatchers.Default) { history.prepend(page) }
+            else {
+                val next = withContext(Dispatchers.Default) { history.prepend(page) }
+                history = next
+                actions.saveLaneHistory(lane, next)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

@@ -23,29 +23,34 @@ internal class EngineOwner(val host: DshCarrier) {
     override fun hashCode() = System.identityHashCode(host)
 }
 
+/** The Host's explicit `ui-conversation.busyEnter` value (`steer`, `queue`, or null when unset/unavailable). */
+@Composable
+fun rememberHostBusyEnter(
+    carrier: DshCarrier, strings: L10n, current: () -> Boolean = { true },
+): String? = key(EngineOwner(carrier), strings.locale.tag) {
+    val owns by rememberUpdatedState(current)
+    val value by produceState<String?>(null) {
+        val api = EngineSettingsApi(carrier, strings.locale.tag, current = { owns() })
+        try {
+            val preference = api.busyEnter()
+            if (owns()) value = preference
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            value = null
+        } finally {
+            api.retire()
+        }
+    }
+    value.takeIf { owns() }
+}
+
 /** The external Agent inherits this Host preference. A new login starts with the ordinary queue
  * behavior and cannot inherit the previous Host's permission to interrupt an ACP session. */
 @Composable
 fun rememberAgentBusySteer(
     carrier: DshCarrier, strings: L10n, current: () -> Boolean = { true },
-): Boolean = key(EngineOwner(carrier), strings.locale.tag) {
-    val owns by rememberUpdatedState(current)
-    val steer by produceState(false) {
-        val api = EngineSettingsApi(carrier, strings.locale.tag, current = { owns() })
-        try {
-            val preference = api.busySteer()
-            if (owns()) value = preference
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // A Host without the DSH settings endpoint uses the default Agent send mode.
-            value = false
-        } finally {
-            api.retire()
-        }
-    }
-    steer && owns()
-}
+): Boolean = rememberHostBusyEnter(carrier, strings, current) == "steer"
 
 internal class EngineEdit(val snapshot: EngineSnapshot, val section: EngineSection, val field: EngineField)
 

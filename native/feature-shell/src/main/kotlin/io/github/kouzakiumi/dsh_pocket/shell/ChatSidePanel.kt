@@ -218,7 +218,9 @@ internal fun ConversationQuickPanel(
                 if (plugins) {
                     ConversationPluginsPane(carrier, chat.id, s, current,
                         onPlugins = { open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
-                        web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost)
+                        web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost,
+                        extensions = LocalConversationExtensions.current,
+                        deferLoad = slide.overlayDragging && slide.fraction < 0.99f)
                 } else {
                     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
                     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
@@ -357,5 +359,128 @@ private fun OverviewSubagents(
             }
         }
         if (direct.size > 3) DshSettingsRow(s.shellPanelMore((direct.size - 3).toLong()), onClick = openList)
+    }
+}
+
+@Composable
+internal fun SubagentQuickPanel(
+    slide: ChatPanelSlide,
+    selected: SubagentNode,
+    parentTitle: String?,
+    workspace: String?,
+    nodes: List<SubagentNode>,
+    s: L10n,
+    host: String,
+    shortcuts: List<QuickPanelDestination>,
+    onBackToParent: () -> Unit,
+    onOpenSubagent: (SubagentNode) -> Unit,
+    onTerminal: (() -> Unit)?,
+    onOpenShortcut: (QuickPanelDestination) -> Unit,
+) {
+    val style = DshThemeTokens.style
+    val related = remember(nodes, selected.id) { nodes.filter { it.id != selected.id } }
+    val status = when {
+        selected.mode == "external" -> null
+        selected.running -> s.commonRunning
+        selected.mode == "one-shot" -> s.chatReadOnlySubagent
+        else -> s.agentLiveIdle
+    }
+    ChatPanelLayer(slide, s.commonClose, "subagent-panel-layer", "subagent-quick-panel") { width ->
+        val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        selected.label ?: selected.title ?: s.stateSubagent,
+                        style = style.headerTitleTextStyle(MaterialTheme.typography.titleMedium),
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    val subtitle = listOfNotNull(selected.title?.takeUnless { it == selected.label }, status)
+                        .joinToString(" · ")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (onTerminal != null) {
+                    IconButton({
+                        slide.dismiss()
+                        onTerminal()
+                    }, Modifier.testTag("subagent-panel-terminal")) {
+                        ChatGlyph(0xe04d, s.hubTerminal)
+                    }
+                }
+                IconButton(slide::close, Modifier.testTag("subagent-panel-close")) {
+                    ChatGlyph(0xe002, s.commonClose)
+                }
+            }
+            Column(
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                DshSettingsSection(title = s.shellPanelOverview) {
+                    DshSettingsRow(
+                        parentTitle?.takeIf(String::isNotBlank)?.let { s.botsBackToParent(it) } ?: s.stateParentChat,
+                        Modifier.testTag("subagent-panel-parent"),
+                        leading = { ChatGlyph(0xe062) },
+                        onClick = {
+                            slide.dismiss()
+                            onBackToParent()
+                        },
+                    )
+                    selected.model?.takeIf(String::isNotBlank)?.let { modelName ->
+                        SessionOverviewSetting(s.shellPanelModel, modelName, under, 0xe077, "subagent-panel-model")
+                    }
+                    workspace?.takeIf(String::isNotBlank)?.let { path ->
+                        val folder = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+                            .ifEmpty { path }
+                        SessionOverviewSetting(s.shellPanelWorkspace, folder, under, 0xe089, "subagent-panel-workspace")
+                    }
+                    SessionOverviewSetting(s.shellPanelHost, host.ifBlank { s.commonThisPhone }, under, 0xe07b, "subagent-panel-host")
+                }
+                if (related.isNotEmpty()) {
+                    DshSettingsSection(
+                        Modifier.testTag("subagent-panel-related"),
+                        title = s.botsSubagentCount(related.size.toLong()),
+                    ) {
+                        for (node in related) {
+                            SubagentRow(
+                                node,
+                                s,
+                                Modifier.padding(start = (node.depth * 14).dp)
+                                    .testTag("subagent-panel-node|" + node.id),
+                            ) {
+                                slide.dismiss()
+                                onOpenSubagent(node)
+                            }
+                        }
+                    }
+                }
+            }
+            if (shortcuts.isNotEmpty()) {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    for (item in shortcuts) {
+                        IconButton({
+                            slide.dismiss()
+                            onOpenShortcut(item)
+                        }, Modifier.testTag("quick-" + item.id)) {
+                            ChatGlyph(item.icon, item.label(s))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

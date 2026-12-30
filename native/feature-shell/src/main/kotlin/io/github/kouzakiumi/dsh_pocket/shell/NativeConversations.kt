@@ -77,6 +77,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ProviderSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
 import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
+import io.github.kouzakiumi.dsh_pocket.terminal.canRequestAgentTerminal
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
@@ -740,8 +741,9 @@ private fun HostDestinations(
                     overHive && member == null && visit?.live == null && visit?.backend != null &&
                         visit.backend == hivePrivate.pendingAgent
                 }
-                val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
-                    io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
+                val hostBusyEnter = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
+                    io.github.kouzakiumi.dsh_pocket.settings.rememberHostBusyEnter(carrier, strings, ::current) else null
+                val busySteer = hostBusyEnter == "steer"
                 val hostLabel = agentHostLabel(model.hostKind, strings)
                 val quickDestinations = if (overHive) emptyList() else quick.items.filter { item ->
                     when (item) {
@@ -756,11 +758,20 @@ private fun HostDestinations(
                         AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
                     }
                 }
+                val standaloneQuotaSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
+                    model.chatView?.hostId?.let {
+                        io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(
+                            FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'),
+                        )
+                    }
+                }
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
+                    directReturn = visit?.live != null || visit?.backend != null || member != null,
                     pluginPane = agentPluginPane(model, carrier, strings),
                     channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                     modeDefaults = agentDefaults.takeUnless { overHive },
                     sessionSnapshots = standaloneSnapshots.takeUnless { overHive },
+                    quotaSnapshots = standaloneQuotaSnapshots.takeUnless { overHive },
                     initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
                     hostLabel = hostLabel,
                     initialRoomSession = member?.takeIf { overHive }?.let {
@@ -803,7 +814,8 @@ private fun HostDestinations(
                         }
                     },
                     onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
-                    palette = palette, busySteer = busySteer,
+                    onTerminal = if (!terminal.available) null else ({ chat, valid -> terminal.open(chat.cwd, valid) }),
+                    palette = palette, busySteer = busySteer, hostBusyEnter = hostBusyEnter,
                     current = ::current,
                     local = model.managedLocal,
                     onLoginTerminal = terminal.loginAction,
@@ -1038,10 +1050,60 @@ private fun HostDestinations(
                             wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                         ),
                     ) {
+                        val hostLabel = agentHostLabel(model.hostKind, strings)
+                        val address = route.subagentAddress()
+                        val subagentShortcuts = remember(quick.items, model.agentOnly, model.pluginEntryGrant) {
+                            quick.items.filter { item ->
+                                when (item) {
+                                    QuickPanelDestination.Features -> false
+                                    QuickPanelDestination.Plugins -> !model.agentOnly && model.pluginEntryGrant != null
+                                    QuickPanelDestination.Web, QuickPanelDestination.Engine -> !model.agentOnly
+                                    else -> true
+                                }
+                            }
+                        }
+                        fun openSubagentShortcut(item: QuickPanelDestination) {
+                            if (!model.owns(carrier) || model.selection !== selected || nav.currentBackStackEntry !== entry) return
+                            when (item) {
+                                QuickPanelDestination.Web -> nav.navigate(SessionWebRoute)
+                                QuickPanelDestination.Remote -> nav.navigate(RemoteHostsPage)
+                                QuickPanelDestination.Plugins -> nav.navigate(PluginSettingsPage())
+                                QuickPanelDestination.Engine -> if (model.managedLocal) onEngine() else nav.navigate(EngineSettingsPage())
+                                QuickPanelDestination.Settings -> onSettings()
+                                QuickPanelDestination.SettingsSearch -> onSettingsSearch()
+                                QuickPanelDestination.Features -> Unit
+                            }
+                        }
                         io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit(
-                            carrier, nodes, frame, route.subagentAddress(), strings,
+                            carrier, nodes, frame, address, strings,
                             current = { model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry },
-                            drafts = model.childDrafts, back = ::leaveSubagent)
+                            drafts = model.childDrafts, back = ::leaveSubagent,
+                            quickPanelEnabled = quick.canOpen(true),
+                            quickPanel = { slide ->
+                                SubagentQuickPanel(
+                                    slide = slide,
+                                    selected = nodes.singleOrNull { it.id == address.id && it.parent == address.parent } ?: address,
+                                    parentTitle = frame.title?.takeIf(String::isNotBlank)
+                                        ?: model.sessions.firstOrNull { it.sessionId == selected.id }?.title,
+                                    workspace = frame.cwd ?: model.sessions.firstOrNull { it.sessionId == selected.id }?.cwd,
+                                    nodes = nodes,
+                                    s = strings,
+                                    host = hostLabel,
+                                    shortcuts = subagentShortcuts,
+                                    onBackToParent = ::leaveSubagent,
+                                    onOpenSubagent = { node ->
+                                        if (model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry) {
+                                            nav.navigate(subagentRouteOf(selected.id, node))
+                                        }
+                                    },
+                                    onTerminal = {
+                                        if (model.owns(carrier) && model.selection === selected && nav.currentBackStackEntry === entry) {
+                                            nav.navigate(TerminalRoutePage)
+                                        }
+                                    },
+                                    onOpenShortcut = ::openSubagentShortcut,
+                                )
+                            })
                     }
                 }
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
@@ -1114,10 +1176,20 @@ private fun HostDestinations(
                 SessionExportPage(carrier, selected.id, strings, back, ::current)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
-        composable<TerminalRoutePage> {
+        composable<TerminalRoutePage> { entry ->
             val selected = model.selection
             if (selected != null) TerminalRoute(carrier, selected.id, strings, back)
-            else LaunchedEffect(Unit) { back() }
+            else if (carrier.canRequestAgentTerminal()) {
+                val active = { model.owns(carrier) && nav.currentBackStackEntry === entry }
+                val terminal = rememberAgentTerminal(model, carrier, active)
+                LaunchedEffect(terminal) {
+                    terminal.open(model.defaultCwd.orEmpty(), active)
+                }
+                if (terminal.showing) terminal.Screen(strings, onDismiss = back)
+                else Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    terminal.Notice(strings, onDismiss = back)
+                }
+            } else LaunchedEffect(Unit) { back() }
         }
         composable<SkillSettingsPage> { entry ->
             val selected = remember(entry) { model.selection }
@@ -1225,6 +1297,16 @@ private fun HostDestinations(
             fun use(id: String, fromLogin: Boolean) {
                 val view = model.chatView
                 val standalone = model.agentOnly || useWeb
+                if (menu != null) {
+                    if (current() && !terminal.showing && !model.connecting && agentHost.allowsEndpoint("agentBackends/call")) {
+                        view?.engine?.select(id, startFor = null) {
+                            current() && !terminal.showing && !model.connecting && model.chatView === view &&
+                                agentHost.allowsEndpoint("agentBackends/call")
+                        }
+                        open(id, fromLogin = fromLogin)
+                    }
+                    return
+                }
                 if (view != null && view.engine.select(id, agentHost.takeIf { fromLogin && !standalone },
                         startFor = agentHost.takeUnless { standalone }) {
                         current() && !terminal.showing && !model.connecting && model.chatView === view &&
@@ -1531,7 +1613,8 @@ private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n, inbox: She
 @Composable
 private fun BackgroundNoticeRow(
     message: String, messageTag: String, action: String, actionTag: String, error: Boolean,
-    settings: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+    settings: (@Composable () -> Unit)? = null, retry: (() -> Unit)? = null, retryLabel: String = "",
+    retryTag: String = "entry-retry", onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(color = if (error) colors.errorContainer else colors.secondaryContainer) {
@@ -1546,6 +1629,13 @@ private fun BackgroundNoticeRow(
                 style = MaterialTheme.typography.bodyMedium,
             )
             settings?.invoke()
+            if (retry != null) {
+                TextButton(
+                    onClick = retry,
+                    modifier = Modifier.testTag(retryTag),
+                    colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+                ) { Text(retryLabel) }
+            }
             TextButton(
                 onClick = onClick,
                 modifier = Modifier.testTag(actionTag),
@@ -2108,8 +2198,8 @@ private fun ChatListContent(
                                         },
                                         onPickEngine = { if (ownsAgent()) pickingEngine = true },
                                         onLeaveAgents = {
-                                            if (ownsAgent()) {
-                                                if (shell.sidebarPersistent || model.agentOnly) pickingEngine = true else drawer()
+                                            if (ownsAgent() && (shell.sidebarPersistent || model.agentOnly)) {
+                                                pickingEngine = true
                                             }
                                         },
                                         current = ::ownsAgent,
@@ -2119,7 +2209,20 @@ private fun ChatListContent(
                                 }
                             } else if (chat == null) {
                                 model.error?.let { message ->
-                                    BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
+                                    BackgroundNoticeRow(
+                                        message, "entry-failed", strings.commonClose, "entry-dismiss", true,
+                                        retry = {
+                                            model.error = null
+                                            if (model.status != ChatHomeStatus.Ready) {
+                                                if (model.drawer === shell) model.refresh()
+                                            } else if (draft.field.text.isNotBlank() || images.attachments.isNotEmpty()) {
+                                                model.submitFirst(draft, images, strings)
+                                            } else if (model.drawer === shell) {
+                                                model.refresh()
+                                            }
+                                        },
+                                        retryLabel = strings.commonRetry,
+                                    ) {
                                         model.error = null
                                     }
                                 }
@@ -2632,14 +2735,16 @@ private fun EmbeddedAgentSurface(
         terminal.Screen(strings)
         return
     }
-    val busySteer = if (!model.agentOnly && !model.safeMode && dshCarrier.allowsEndpoint("settings/describe"))
-        io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(dshCarrier, strings, current) else false
+    val hostBusyEnter = if (!model.agentOnly && !model.safeMode && dshCarrier.allowsEndpoint("settings/describe"))
+        io.github.kouzakiumi.dsh_pocket.settings.rememberHostBusyEnter(dshCarrier, strings, current) else null
+    val busySteer = hostBusyEnter == "steer"
     CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides storeOwner) {
         AgentRoute(
             carrier = agentHost, strings = strings,
             pluginPane = agentPluginPane(model, dshCarrier, strings),
             palette = rememberAgentCommandPalette(model, strings, terminal, current),
             onBack = onLeaveAgents,
+            interceptEmptyBack = false,
             onOpenDrawer = onOpenDrawer,
             disabled = hidden, initialBackend = backendId, drafts = model.agentDrafts,
             modeDefaults = remember(agentHost, model.chatView?.hostId, model.loginIdentity, model.agentCommandInventory) {
@@ -2652,10 +2757,17 @@ private fun EmbeddedAgentSurface(
                     AgentSessionSnapshotStore(FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'))
                 }
             },
+            quotaSnapshots = remember(model.loginIdentity, model.chatView?.hostId) {
+                model.chatView?.hostId?.let {
+                    io.github.kouzakiumi.dsh_pocket.chat.AgentQuotaSnapshotStore(
+                        FlutterSharedPrefsStore(context.applicationContext), it.replaceFirst(':', '.'),
+                    )
+                }
+            },
             initialBackends = model.agentDirectory?.snapshot(strings.locale.tag)?.backends,
             takeLoginChoice = takeLoginChoice, takeNewChat = takeNewChat, onPickEngine = onPickEngine,
             agentDrawer = agentDrawer, quickPanelEnabled = quickPanelEnabled, quickLinks = quickLinks, hostLabel = hostLabel,
-            busySteer = busySteer,
+            busySteer = busySteer, hostBusyEnter = hostBusyEnter,
             hiveEntry = {
                 val watch = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
                 if (watch != null) {
@@ -2673,6 +2785,7 @@ private fun EmbeddedAgentSurface(
             checklist = { rows, running -> io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running) },
             channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
             onDetected = { if (current()) model.rememberAgents(dshCarrier, agentHost, it) },
+            onTerminal = if (!terminal.available) null else ({ chat, valid -> terminal.open(chat.cwd, valid) }),
             current = current, local = model.managedLocal,
             onLoginTerminal = terminal.loginAction,
             onChannels = { if (current()) openRoute(ChannelSettingsPage) },
@@ -2932,9 +3045,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         actions?.let { owner -> chatImageLoader({ chat.owns(owner) }, owner.commands::image) }
     }
     // Keep this callback across streaming frames, but retire it with its registration.
+    val hostBusyEnter = if (!model.agentOnly && !model.safeMode && host.allowsEndpoint("settings/describe"))
+        io.github.kouzakiumi.dsh_pocket.settings.rememberHostBusyEnter(host, strings, ::stillCurrent) else null
+    val defaultBusyMode = if (hostBusyEnter == "queue") PromptMode.QUEUE else PromptMode.STEER
     val turnStarted = frame.progress.turnStartedAt
     val dispatch: (ChatDraftSubmission, PromptMode?, Boolean) -> Unit = remember(
-        chat, actions, images, voice, strings, generation, turnStarted, editor,
+        chat, actions, images, voice, strings, generation, turnStarted, editor, defaultBusyMode,
     ) {
         { draft: ChatDraftSubmission, mode: PromptMode?, interrupt: Boolean ->
             if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments &&
@@ -2942,7 +3058,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 voice.cancel()
                 voice.stopReading()
                 model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images,
-                    interrupt = interrupt, editor = editor)
+                    interrupt = interrupt, editor = editor, defaultBusyMode = defaultBusyMode)
             }
         }
     }
@@ -3213,7 +3329,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         command?.skill == true -> sendPrompt(draft, null)
                         command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
                         actions != null && !images.busy && images.attachments.isEmpty() ->
-                            model.command(chat, actions, draft, strings.chatCommandFailed, tray = images, editor = editor)
+                            model.command(chat, actions, draft, strings.chatCommandFailed, tray = images, editor = editor,
+                                defaultBusyMode = defaultBusyMode)
                     }
                 } else sendPrompt(draft, null)
             },
@@ -3281,7 +3398,19 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (actions != null) model.reply(chat, actions, ticket, outcome,
                     if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
             },
-            onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
+            onRetry = {
+                if (frame.phase == Phase.READY && actions != null && chat.owns(actions) && model.error != null) {
+                    if (model.error == strings.chatTimelineReceiptUnknown) {
+                        model.reconcileReceipt(chat, actions, images, strings)
+                    } else if (chat.retry != null && (chat.draft.isNotBlank() || images.attachments.isNotEmpty())) {
+                        dispatch(ChatDraftSubmission(chat.draft, attachments = images.attachments), null, false)
+                    } else {
+                        model.retry(chat)
+                    }
+                } else {
+                    model.retry(chat)
+                }
+            }, onSignInAgain = { model.signInAgain(chat) },
             onSelectModel = {
                 if (model.selection === chat && actions != null && chat.owns(actions) && !chat.busy) chooseModel = true
             },

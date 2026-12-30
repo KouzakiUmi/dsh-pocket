@@ -10,7 +10,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
@@ -314,5 +319,48 @@ class ChildPromptScreenTest {
         rule.onNodeWithTag(ChatComposerTags.Field).assertDoesNotExist()
         assertEquals(0, opened.get())
         assertTrue(prompts.isEmpty())
+    }
+
+    private fun verifyQuickPanel(childMode: String) {
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val member = TeamMember("child", "Review", false, "active", null, false, null, null, childMode)
+                ChildPromptScreen(
+                    carrier, "root", member, s, load = { null }, onBack = {}, current = { true }, drafts = drafts,
+                    quickPanelEnabled = true,
+                    quickPanel = { slide ->
+                        ChatPanelLayer(slide, s.commonClose, "subagent-panel-layer", "subagent-quick-panel") {
+                            TextButton(slide::close, Modifier.testTag("subagent-panel-close")) {
+                                Text(s.commonClose)
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        if (childMode == "continuable") waitForGrant()
+        rule.onNodeWithTag("subagent-quick-panel").assertDoesNotExist()
+        rule.onNodeWithText("Review").performClick()
+        rule.onNodeWithTag("subagent-quick-panel").assertIsDisplayed()
+        rule.onNodeWithTag("subagent-panel-close").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("subagent-quick-panel").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onNodeWithTag("agent-team-conversation").performTouchInput {
+            swipe(start = Offset(width * 0.9f, height * 0.5f), end = Offset(width * 0.2f, height * 0.5f))
+        }
+        rule.onNodeWithTag("subagent-quick-panel").assertIsDisplayed()
+        rule.onNodeWithTag("subagent-panel-close").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("subagent-quick-panel").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test fun quickPanelOpensViaTitleTapAndLeftSwipeForContinuableSubagent() {
+        verifyQuickPanel("continuable")
+    }
+
+    @Test fun quickPanelOpensViaTitleTapAndLeftSwipeForOneShotSubagent() {
+        verifyQuickPanel("one-shot")
     }
 }

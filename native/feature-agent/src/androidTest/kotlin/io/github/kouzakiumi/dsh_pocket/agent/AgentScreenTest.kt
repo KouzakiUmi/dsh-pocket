@@ -1866,4 +1866,78 @@ class AgentScreenTest {
         compose.runOnIdle { assertEquals(1, left) }
         compose.onNodeWithTag("agent-list").assertDoesNotExist()
     }
+
+    @Test fun directReturnSystemBackCallsHostWithoutOpeningListPage() {
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
+                    "sessions" -> """{"sessions":[]}"""
+                    "open" -> awaitCancellation()
+                    else -> """{}"""
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        lateinit var back: OnBackPressedDispatcher
+        var left = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                AgentRoute(
+                    carrier, strings, onBack = { left++ }, current = { true },
+                    initialBackend = "claude", newChatCwd = { "/project" }, directReturn = true,
+                )
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("chat-welcome").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { back.onBackPressed() }
+        compose.runOnIdle { assertEquals(1, left) }
+        compose.onNodeWithTag("agent-list").assertDoesNotExist()
+    }
+
+    @Test fun embeddedAgentWithOptedOutEmptyBackLetsOuterBackHandlerRun() {
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No session should open")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val op = args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content
+                val reply = when (op) {
+                    "list" -> """{"backends":[{"id":"claude","label":"Claude","installed":true,"auth":"ok"}]}"""
+                    "sessions" -> """{"sessions":[]}"""
+                    "open" -> awaitCancellation()
+                    else -> """{}"""
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        val drawer = AgentDrawerBinding("claude", "/project")
+        lateinit var back: OnBackPressedDispatcher
+        var hostBack = 0
+        var outerBack = 0
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                androidx.activity.compose.BackHandler { outerBack++ }
+                AgentRoute(
+                    carrier, strings, onBack = { hostBack++ }, current = { true },
+                    initialBackend = "claude", newChatCwd = { "/project" },
+                    agentDrawer = drawer, interceptEmptyBack = false,
+                )
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("chat-welcome").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { back.onBackPressed() }
+        compose.runOnIdle {
+            assertEquals(0, hostBack)
+            assertEquals(1, outerBack)
+        }
+    }
 }

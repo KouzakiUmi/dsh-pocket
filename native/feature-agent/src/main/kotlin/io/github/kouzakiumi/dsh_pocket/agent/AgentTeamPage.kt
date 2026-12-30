@@ -44,9 +44,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenState
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
@@ -230,6 +233,8 @@ private fun AgentTeamPageBody(
 internal fun TeamMemberVisit(
     carrier: DshCarrier, root: String, address: SubagentNode, strings: L10n,
     current: () -> Boolean, drafts: ChildDrafts?, back: () -> Unit,
+    quickPanelEnabled: Boolean = false,
+    quickPanel: (@Composable (ChatPanelSlide) -> Unit)? = null,
 ) {
     val owns by rememberUpdatedState(current)
     val leave by rememberUpdatedState(back)
@@ -270,7 +275,8 @@ internal fun TeamMemberVisit(
     val member = roster?.visited(address)
     if (roster != null && member != null && !failed) {
         ChildPromptScreen(carrier, root, member, strings, load = { readTeamMember(carrier, roster, member) },
-            onBack = ::finish, current = { active() && !failed && board?.visited(address) != null }, drafts = drafts)
+            onBack = ::finish, current = { active() && !failed && board?.visited(address) != null }, drafts = drafts,
+            quickPanelEnabled = quickPanelEnabled, quickPanel = quickPanel)
     } else {
         BackHandler(onBack = ::finish)
         Box(Modifier.fillMaxSize().dshBackdrop()) {
@@ -291,6 +297,8 @@ internal fun ChildConversation(
     load: suspend () -> ChatTranscript?,
     onBack: () -> Unit,
     current: () -> Boolean,
+    quickPanelEnabled: Boolean = false,
+    quickPanel: (@Composable (ChatPanelSlide) -> Unit)? = null,
 ) {
     var rows by remember { mutableStateOf<ChatTranscript?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -310,29 +318,46 @@ internal fun ChildConversation(
             failed = result == null
         }
     }
-    BackHandler { if (current()) onBack() }
-    Column(Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding().testTag("agent-team-conversation")) {
-        ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name, subtitle = strings.chatReadOnlySubagent,
-            sessionReady = rows != null), strings, onNavigateBack = { if (current()) onBack() }, headerActions = {
-                TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
-            })
-        val transcript = rows
-        when {
-            failed -> AgentReadError(strings.stateChatHistoryFailed, strings) { if (current()) request++ }
-            transcript == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            else -> key(transcript) {
-                var window by remember { mutableStateOf(transcript.olderWindow()) }
-                val ticket = request
-                ChildTimeline(strings, transcript.items, window) { target ->
-                    fun valid() = current() && request == ticket && rows === transcript && window == target
-                    val page = childPage(carrier, parent, member.id, member.mode, target, current = ::valid)
-                    if (valid()) {
-                        transcript.prependHistory(page)
-                        window = transcript.olderWindow()
+    val slide = if (quickPanel != null) rememberChatPanelSlide(member.id, quickPanelEnabled) else null
+    val content: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxSize().chatBackdrop().navigationBarsPadding()
+                .then(if (slide != null) ChatPanelGesture(slide, quickPanelEnabled) else Modifier)
+                .testTag("agent-team-conversation"),
+        ) {
+            ChatTopBar(ChatScreenState(sessionKey = member.id, title = member.name, subtitle = strings.chatReadOnlySubagent,
+                sessionReady = rows != null), strings, onNavigateBack = { if (current()) onBack() },
+                onTitle = slide?.let { panel -> { panel.open() } },
+                headerActions = {
+                    TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
+                })
+            val transcript = rows
+            when {
+                failed -> AgentReadError(strings.stateChatHistoryFailed, strings) { if (current()) request++ }
+                transcript == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                else -> key(transcript) {
+                    var window by remember { mutableStateOf(transcript.olderWindow()) }
+                    val ticket = request
+                    ChildTimeline(strings, transcript.items, window) { target ->
+                        fun valid() = current() && request == ticket && rows === transcript && window == target
+                        val page = childPage(carrier, parent, member.id, member.mode, target, current = ::valid)
+                        if (valid()) {
+                            transcript.prependHistory(page)
+                            window = transcript.olderWindow()
+                        }
                     }
                 }
             }
         }
+    }
+    BackHandler(enabled = slide?.visible != true) { if (current()) onBack() }
+    if (slide != null && quickPanel != null) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            quickPanel(slide)
+        }
+    } else {
+        content()
     }
 }
 

@@ -573,6 +573,31 @@ class AgentSettingsLogicTest {
         assertEquals(count, host.calls.size)
     }
 
+    @Test
+    fun agyNeedsLoadTracksDetectionAndReloadPreservesVisibleValuesUntilUnsupported() {
+        val controller = controller()
+        assertTrue(controller.needsAgyLoad(1))
+        controller.loadAgyConfig(reloadCatalog = true, detection = 1)
+        assertFalse(controller.needsAgyLoad(1))
+        assertTrue(controller.needsAgyLoad(2))
+        assertEquals("", controller.state.value.agySettings?.planner)
+        assertEquals(listOf("gemini-4-neon"), controller.state.value.agyCatalog?.models?.map { it.id })
+
+        host.agyPlanner = "gemini-4-neon-high"
+        controller.loadAgyConfig(reloadCatalog = false, detection = 2)
+        assertFalse(controller.needsAgyLoad(2))
+        assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
+        assertEquals(listOf("gemini-4-neon"), controller.state.value.agyCatalog?.models?.map { it.id })
+
+        host.oldAgy = true
+        controller.loadAgyConfig(reloadCatalog = true, detection = 3)
+        assertNull(controller.state.value.agySettings)
+        assertNull(controller.state.value.agyCatalog)
+        assertTrue(controller.state.value.agySettingsUnsupported)
+        assertFalse(controller.needsAgyLoad(3))
+        assertTrue(controller.needsAgyLoad(4))
+    }
+
     @Test fun pairingUsesOnlyActualAcpIdsAndDoesNotOfferOldOrMissingAccountFusion() {
         val devin = AgentBackendInfo("acp:devin", "Devin", true, true, version = "devin 3000.10.20")
         val ordinary = AgentOption("diffusion", "Diffusion")

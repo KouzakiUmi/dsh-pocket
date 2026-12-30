@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -443,5 +444,29 @@ class AgentOperationsTest {
             assertThrows(IllegalArgumentException::class.java) { runBlocking { call() } }
         }
         assertTrue(sent.isEmpty())
+    }
+
+    @Test fun sessionCatalogFlagsRenameAndDeleteParseSafely() = runBlocking {
+        val legacy = AgentBackendInfo.fromJson(Json.parseToJsonElement("""{"id":"acp:demo","label":"Demo","kind":"acp","installed":true}"""))
+        assertFalse(legacy.canRename)
+        assertFalse(legacy.canArchive)
+        assertFalse(legacy.canDelete)
+
+        val codex = AgentBackendInfo.fromJson(Json.parseToJsonElement(
+            """{"id":"codex","label":"Codex","kind":"native","installed":true,"canRename":true,"canArchive":true,"canDelete":false}""",
+        ))
+        assertTrue(codex.canRename)
+        assertTrue(codex.canArchive)
+        assertFalse(codex.canDelete)
+
+        reply = { """{"id":"s1","title":"Renamed"}""" }
+        operations.renameSession("claude", "s1", "  Renamed  ", "/work")
+        val renameArgs = sent.last().second
+        assertEquals("session-rename", sent.last().first)
+        assertEquals("Renamed", renameArgs["title"]?.jsonPrimitive?.content)
+
+        reply = { """{"action":"archived"}""" }
+        assertEquals("archived", operations.deleteSession("codex", "c1", "/work"))
+        assertEquals("session-delete", sent.last().first)
     }
 }

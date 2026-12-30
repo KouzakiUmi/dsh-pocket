@@ -172,6 +172,10 @@ data class AgentScreenActions(
     val onLeaveChat: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onSend: (String, List<PromptImage>) -> Unit = { _, _ -> },
+    val onRetrySend: (() -> Unit)? = null,
+    val onManageLiveSessions: (() -> Unit)? = null,
+    val busySendChoice: String? = null,
+    val onBusySend: ((String?) -> Unit)? = null,
     val onSendMode: ((AgentWorkId, Boolean, String, List<PromptImage>) -> Unit)? = null,
     val onStop: () -> Unit = {},
     val onRespond: (String, AgentPermissionDecision, String?) -> Unit = { _, _, _ -> },
@@ -219,6 +223,11 @@ data class AgentScreenActions(
     val pluginPane: (@Composable () -> (@Composable () -> Unit)?)? = null,
     val onCodexCopy: ((AgentChat, CodexCopyAction) -> Unit)? = null,
     val onDelivery: ((AgentChat, String, Boolean) -> Unit)? = null,
+    val onTerminal: ((AgentChat, () -> Boolean) -> Unit)? = null,
+    val onRenameChat: ((AgentChat, String) -> Unit)? = null,
+    val onCloseChat: ((AgentChat) -> Unit)? = null,
+    val onCloseLive: ((AgentLiveSession) -> Unit)? = null,
+    val onCloseAllLive: ((String?) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -346,7 +355,10 @@ internal fun agentFailureText(message: String, strings: L10n): String = when (me
 }
 
 @Composable
-private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit, onRetry: (() -> Unit)? = null) {
+private fun NoticeBar(
+    notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit,
+    onRetry: (() -> Unit)? = null, retryLabel: String = strings.commonRetry,
+) {
     if (notice == null) return
     val text = when (notice) {
         is AgentNotice.Failed -> agentFailureText(notice.message, strings)
@@ -401,7 +413,7 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             if (onRetry != null) {
-                TextButton(onRetry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+                TextButton(onRetry, Modifier.testTag(AgentActivityTags.Retry)) { Text(retryLabel) }
             }
             TextButton(onDismiss) { Text(strings.commonClose) }
         }
@@ -783,6 +795,7 @@ private fun BoxWithConstraintsScope.ChatPage(
             else chat.channelName ?: info?.activeChannel?.text("name")
         ControlsDialog(chat, strings, actions.controls, channel = name ?: routeLabel, backend = backend,
             permissionsFirst = permissionsFirst,
+            busySendChoice = actions.busySendChoice, onBusySend = actions.onBusySend,
             feedback = {
                 NoticeBar(notice, strings, actions.onDismissNotice,
                     onRetry = actions.controls.onRefresh.takeIf { notice == AgentNotice.ConfigReadFailed && !chat.configuring })
@@ -1077,13 +1090,30 @@ private fun BoxWithConstraintsScope.ChatPage(
                         Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!controls && (notice != AgentNotice.SubmitUnsure || drafts.outbox.pending(chat).isEmpty())) NoticeBar(notice, strings, actions.onDismissNotice,
+                val unknownRow = if (notice == AgentNotice.SubmitUnsure) {
+                    drafts.outbox.pending(chat).firstOrNull { it.id != null && it.matches(chat) && it.phase == DeliveryPhase.Unknown }
+                } else null
+                if (!controls) NoticeBar(
+                    notice, strings, actions.onDismissNotice,
                     onRetry = when {
+                        !disconnected && chat.canRetrySend && actions.onRetrySend != null &&
+                            (notice is AgentNotice.Failed || notice == AgentNotice.Busy) -> actions.onRetrySend
+                        notice == AgentNotice.SubmitUnsure && unknownRow?.id != null &&
+                            actions.onDelivery != null && !disconnected -> ({
+                            actions.onDelivery.invoke(chat, unknownRow.id, false)
+                        })
                         (disconnected || chat.connection == AgentConnection.Ended) &&
                             (notice is AgentNotice.Failed || notice == AgentNotice.ChannelRestartFailed) -> actions.onReconnect
                         notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
                         else -> null
-                    })
+                    },
+                    retryLabel = if (notice == AgentNotice.SubmitUnsure && unknownRow != null) strings.chatCheckDelivery else strings.commonRetry,
+                )
+                if (disconnected && chat.sessionId == null && chat.createTooManySessions && actions.onManageLiveSessions != null) {
+                    TextButton(actions.onManageLiveSessions, Modifier.padding(horizontal = 12.dp).testTag("agent-manage-live")) {
+                        Text(strings.agentLiveTitle)
+                    }
+                }
                 if (disconnected && chat.codexCopy != null) {
                     CodexCopyBar(chat, chat.codexCopy, strings, actions, minOf(280.dp, available * 0.45f))
                 } else if (disconnected && notice !is AgentNotice.Failed) {
@@ -1153,7 +1183,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             else -> null
                         },
                         runningHint = when {
-                            actions.busySteer && chat.steers -> null
+                            actions.busySteer && chat.steers -> strings.chatGeneratingSteerHint
                             actions.busySteer && actions.onInterrupt != null -> strings.agentRunningHintInterrupt
                             chat.takesInputNow -> strings.agentRunningHintQueue
                             actions.onInterrupt != null -> strings.agentRunningHintBusy
