@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -119,6 +122,36 @@ class HiveRoomScreenTest {
         rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeLeft() }
         rule.onNodeWithTag("hive-side").assertIsDisplayed().performTouchInput { swipeRight() }
         rule.onNodeWithTag("hive-side").assertDoesNotExist()
+    }
+
+    @Test
+    fun narrowRoomKeepsMessageWidthAndDraftAcrossRepeatedSwipes() {
+        val host = buildHost()
+        val log = HiveRoomLog().apply {
+            host.rooms.getValue("room-1").all.take(2).forEach { know(it) }
+            know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                """{"id":"answer","at":[3],"time":130,"by":"s1","say":"This member response spans multiple lines on a narrow screen. Ensure line breaks do not shift."}"""
+            ))))
+        }
+        val state = HiveRoomScreenState(host = host.copy(rooms = mapOf("room-1" to log), sessions = emptyList()),
+            selectedRoomId = "room-1", messageDraft = "Still here")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }), Modifier.width(320.dp))
+            }
+        }
+        fun messageSize() = rule.onNodeWithTag(HiveRoomTags.record("answer"), useUnmergedTree = true)
+            .fetchSemanticsNode().size
+        val size = messageSize()
+        repeat(3) {
+            rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeLeft() }
+            rule.onNodeWithTag("hive-side").assertIsDisplayed()
+            assertEquals(size, messageSize())
+            rule.onNodeWithTag("hive-side").performTouchInput { swipeRight() }
+            rule.onNodeWithTag("hive-side").assertDoesNotExist()
+            assertEquals(size, messageSize())
+            rule.onNodeWithTag(HiveRoomTags.ComposerInput).assertTextContains("Still here")
+        }
     }
 
     @Test

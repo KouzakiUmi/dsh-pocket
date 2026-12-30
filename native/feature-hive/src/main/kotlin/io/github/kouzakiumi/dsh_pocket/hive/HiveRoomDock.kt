@@ -63,7 +63,7 @@ internal data class HiveWorkTrace(val since: Long, val doing: String?, val earli
 @Composable
 internal fun HiveRoomDock(
     room: String, view: HiveRoomView, state: HiveRoomScreenState, s: L10n, callbacks: HiveRoomCallbacks,
-    maxDetail: Dp, wide: Boolean,
+    maxDetail: Dp, wide: Boolean, live: Boolean, showLive: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { FlutterSharedPrefsStore(context) }
@@ -84,7 +84,6 @@ internal fun HiveRoomDock(
     val deck = hasTasks && workers.isNotEmpty()
     val stack = deck && folded
     val canOpen = tasks.isNotEmpty() && !wide
-    var live by remember { mutableStateOf(false) }
     var tasksFront by remember(stack) { mutableStateOf(false) }
     var previous by remember { mutableStateOf(emptyMap<String, HiveWorkTrace>()) }
     var leader by remember { mutableStateOf<String?>(null) }
@@ -101,12 +100,12 @@ internal fun HiveRoomDock(
     }
     val board = state.activeTab == HiveRoomTab.Board
     LaunchedEffect(stack, canOpen, workers.isEmpty(), board) {
-        if (stack || workers.isEmpty() || board) live = false
+        if (stack || workers.isEmpty() || board) showLive(false)
         if (board && (stack || !canOpen)) callbacks.onSelectTab(HiveRoomTab.Timeline)
     }
     fun fold(next: Boolean) {
         if (next) {
-            live = false
+            showLive(false)
             if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
         }
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -164,7 +163,7 @@ internal fun HiveRoomDock(
                 title = taskWords, extra = if (tasks.isEmpty()) null else "$done/" + tasks.size, member = null,
                 progress = if (tasks.isEmpty()) null else done.toFloat() / tasks.size,
                 toggle = if (!canOpen) null else ({
-                    live = false
+                    showLive(false)
                     callbacks.onSelectTab(if (board) HiveRoomTab.Timeline else HiveRoomTab.Board)
                 })) {
                 HiveTaskBoardContent(room, view, s, callbacks.onAnswerTask, callbacks.onAssign,
@@ -185,7 +184,7 @@ internal fun HiveRoomDock(
                 alive = !live && !session.waiting && session.still == null,
                 toggle = {
                     if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
-                    live = !live
+                    showLive(!live)
                 }) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag(HiveRoomTags.MemberStrip)) {
                     for ((worker, currentSession) in workers) key(worker.id) {

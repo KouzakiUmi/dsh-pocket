@@ -1,26 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
-import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -43,17 +28,19 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.delay
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelGesture
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatPanelSlide
 
 internal val LocalHiveRoomTime = compositionLocalOf { System.currentTimeMillis() }
 
 @Composable
 internal fun HiveRoomFrame(
     state: HiveRoomScreenState, view: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks, modifier: Modifier,
-    content: @Composable ColumnScope.(openDetails: (() -> Unit)?) -> Unit,
+    content: @Composable ColumnScope.(wide: Boolean, openDetails: (() -> Unit)?) -> Unit,
 ) {
     val id = state.selectedRoomId
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
     val dial = rememberHiveDial(state, view, strings, callbacks)
     val owner = LocalLifecycleOwner.current
     val now by produceState(System.currentTimeMillis(), owner, id, view?.records?.lastOrNull()?.id) {
@@ -66,51 +53,20 @@ internal fun HiveRoomFrame(
     }
     CompositionLocalProvider(LocalHiveDial provides dial, LocalHiveRoomTime provides now) {
         BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { dial.origin = it.positionInRoot() }) {
-            val wide = maxWidth >= 960.dp && view != null
-            val width = (maxWidth * .86f).coerceIn(280.dp, 380.dp).coerceAtMost(maxWidth)
-            val pixels = with(LocalDensity.current) { width.toPx().coerceAtLeast(1f) }
-            var shown by remember(id, wide, view != null) { mutableFloatStateOf(0f) }
-            var motion by remember(id, wide, view != null) { mutableStateOf<Job?>(null) }
-            fun settle(open: Boolean, velocity: Float = 0f) {
-                motion?.cancel()
-                if (open) focus.clearFocus()
-                motion = scope.launch {
-                    animate(shown, if (open) 1f else 0f, initialVelocity = velocity,
-                        animationSpec = if (velocity == 0f) tween(if (open) 320 else 220)
-                        else spring(dampingRatio = .82f, stiffness = 430f)) { value, _ ->
-                        shown = value.coerceIn(0f, 1f)
-                    }
-                }
+            val enabled = id != null && view != null
+            val wide = enabled && maxWidth >= 960.dp
+            val slide = rememberChatPanelSlide(state.host.id to id, enabled)
+            val show: (() -> Unit)? = if (enabled) ({
+                focus.clearFocus()
+                slide.open()
+            }) else null
+            // The room keeps its own full width. Changes in panel travel only move the overlay.
+            Column(Modifier.fillMaxSize().then(ChatPanelGesture(slide, enabled))) {
+                content(wide, show)
             }
-            val show = if (view != null && !wide) ({ settle(true) }) else null
-            val slide = if (show == null) Modifier else Modifier.pointerInput(id, pixels) {
-                val tracker = VelocityTracker()
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        motion?.cancel()
-                        tracker.resetTracking()
-                        focus.clearFocus()
-                    },
-                    onDragEnd = {
-                        val speed = -tracker.calculateVelocity().x
-                        if (kotlin.math.abs(speed) < 50.dp.toPx()) settle(shown >= .5f)
-                        else settle(speed > 0, speed / pixels)
-                    },
-                    onDragCancel = { settle(shown >= .5f) },
-                ) { change, dx ->
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    shown = (shown - dx / pixels).coerceIn(0f, 1f)
-                }
-            }
-            Box(Modifier.fillMaxSize().then(slide)) {
-                Column(Modifier.fillMaxSize()) { content(show) }
-                if (!wide && shown > 0f && id != null && view != null) {
-                    BackHandler { settle(false) }
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .28f * shown))
-                        .clickable(interactionSource = null, indication = null) { settle(false) })
-                    HiveRoomSide(id, view, state, callbacks, strings,
-                        Modifier.align(Alignment.CenterEnd).width(width).offset { IntOffset((pixels * (1f - shown)).roundToInt(), 0) }
-                            .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))) { settle(false) }
+            if (id != null && view != null) {
+                ChatPanelLayer(slide, strings.commonClose, "hive-side-layer", "hive-side-panel") {
+                    HiveRoomSide(id, view, state, callbacks, strings, Modifier.fillMaxSize(), slide::close)
                 }
             }
             HiveDialLayer()
@@ -242,7 +198,7 @@ private fun HiveRoomSide(
     val end = if (view.over) view.records.lastOrNull()?.time ?: now else now
     val minutes = ((end - first) / 60_000).coerceAtLeast(0)
     val span = if (minutes < 60) s.roomSpanMinutes(minutes) else s.roomSpanHours(minutes / 60, minutes % 60)
-    Surface(modifier.fillMaxHeight().testTag("hive-side"), tonalElevation = 4.dp) {
+    Surface(modifier.fillMaxHeight().testTag("hive-side"), color = Color.Transparent) {
         LazyColumn(Modifier.fillMaxSize().systemBarsPadding().testTag("hive-side-list"), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(HiveSideSpacing)) {
             item {

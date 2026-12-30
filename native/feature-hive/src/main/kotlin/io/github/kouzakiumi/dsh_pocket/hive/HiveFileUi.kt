@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
@@ -58,7 +59,7 @@ private fun hiveSize(bytes: Long): String = if (bytes >= 1_048_576) "%.1f MB".fo
 internal fun HiveFileTray(s: L10n, enabled: Boolean) {
     val binding = LocalHiveFiles.current ?: return
     if (binding.files.isEmpty()) return
-    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).testTag("hive-tray"),
+    LazyRow(Modifier.preferHorizontalChild().fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).testTag("hive-tray"),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(binding.files) { index, file ->
             Box(Modifier.height(64.dp)) {

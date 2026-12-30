@@ -232,6 +232,32 @@ class HiveSeatScreenTest {
     }
 
     @Test
+    fun backUnwindsDetailsThenBoardAndLiveCardBeforeLeavingTheRoom() {
+        show()
+        fun back() {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            rule.waitForIdle()
+        }
+        node(HiveRoomTags.TabBoard).performClick()
+        node(HiveRoomTags.Board).assertExists()
+        node("hive-side-show").performClick()
+        node("hive-side").assertIsDisplayed()
+        back()
+        node("hive-side").assertDoesNotExist()
+        node(HiveRoomTags.Board).assertExists()
+        back()
+        node(HiveRoomTags.Board).assertDoesNotExist()
+        node("hive-live-toggle").performClick()
+        node(HiveRoomTags.MemberStrip).assertExists()
+        node(HiveRoomTags.Back).performClick()
+        node(HiveRoomTags.MemberStrip).assertDoesNotExist()
+        node(HiveRoomTags.Timeline).assertExists()
+        back()
+        node(HiveRoomTags.RoomList).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun restoresTheRoomAfterMemberChatWithoutPersistingMessageDrafts() {
         val restore = StateRestorationTester(rule)
         restore.setContent {
