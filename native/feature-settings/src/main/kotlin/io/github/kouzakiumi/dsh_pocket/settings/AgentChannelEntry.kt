@@ -2,10 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
@@ -15,15 +14,20 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
-import java.util.WeakHashMap
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private fun L10n.listSeparator() = if (locale == L10nLocale.Zh || locale == L10nLocale.Ja) "、" else ", "
 
@@ -66,36 +70,62 @@ internal suspend fun readAgentChannels(channel: AgentChannel, current: () -> Boo
     AgentChannels.Failed
 }
 
-private const val CHANNEL_CACHE_TTL_MS = 15_000L
+private const val CHANNEL_CACHE_TTL_NS = 15_000_000_000L
 private val channelCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val channelCacheLock = Any()
 
-private class CachedChannelEntry(
-    var value: AgentChannels? = null,
-    var atMs: Long = 0L,
-    var revision: Long = 0L,
-    var lastDetection: Int = 0,
-    var pendingDetection: Int = 0,
-    var pending: Deferred<AgentChannels>? = null,
-)
+private class ChannelRead(
+    val source: AgentChannel, val generation: Long, val detection: Int, val forced: Boolean,
+    val response: Deferred<AgentChannels>,
+) {
+    var readers = 0
+}
 
-private val channelCache = WeakHashMap<AgentChannel, CachedChannelEntry>()
+private class CachedChannelEntry(owner: Any) {
+    val identity = WeakReference(owner)
+    val directory = MutableStateFlow<AgentChannels>(AgentChannels.Loading)
+    val invalidations = MutableStateFlow(0L)
+    var atNanos = 0L
+    var generation = 0L
+    var lastDetection = 0
+    var pending: ChannelRead? = null
 
-private fun channelEntry(channel: AgentChannel): CachedChannelEntry =
-    synchronized(channelCacheLock) { channelCache.getOrPut(channel) { CachedChannelEntry() } }
+    fun cached() = directory.value.takeIf { it is AgentChannels.Ready || it is AgentChannels.Unsupported }
 
-internal fun peekAgentChannels(channel: AgentChannel): AgentChannels? =
-    synchronized(channelCacheLock) { channelCache[channel]?.value }
-
-internal fun invalidateAgentChannels(channel: AgentChannel) {
-    synchronized(channelCacheLock) {
-        val entry = channelCache[channel] ?: return
-        entry.value = null
-        entry.atMs = 0L
-        entry.revision++
-        entry.pending = null
+    fun invalidate() {
+        generation++
+        pending = null
+        lastDetection = 0
+        directory.value = AgentChannels.Loading
+        invalidations.value++
     }
 }
+
+// Equal host profiles, URLs and even equal carrier objects need not have the same grant.
+// Keep no strong reference to a connection after its last reader has returned.
+private val channelCache = mutableListOf<CachedChannelEntry>()
+private val AgentChannel.directoryOwner: Any get() = (this as? AgentSocketChannel)?.connectionIdentity ?: this
+private fun AgentChannel.canRead() = (this as? AgentSocketChannel)?.canCall != false
+
+private fun channelEntry(channel: AgentChannel): CachedChannelEntry = synchronized(channelCacheLock) {
+    channelCache.removeAll { it.identity.get() == null }
+    channelCache.firstOrNull { it.identity.get() === channel.directoryOwner }
+        ?: CachedChannelEntry(channel.directoryOwner).also { channelCache.add(it) }
+}
+
+internal fun peekAgentChannels(channel: AgentChannel): AgentChannels? =
+    if (!channel.canRead()) null else synchronized(channelCacheLock) { channelEntry(channel).cached() }
+
+private fun invalidateDirectory(owner: Any) {
+    synchronized(channelCacheLock) {
+        channelCache.firstOrNull { it.identity.get() === owner }?.invalidate()
+    }
+}
+
+internal fun invalidateAgentChannels(channel: AgentChannel) = invalidateDirectory(channel.directoryOwner)
+
+/** A new workspace grant or login can retain the same transport. Retire all its page sockets' reads. */
+fun retireAgentChannels(carrier: DshCarrier) = invalidateDirectory(carrier)
 
 internal suspend fun loadAgentChannels(
     channel: AgentChannel,
@@ -103,72 +133,87 @@ internal suspend fun loadAgentChannels(
     detection: Int = 0,
     current: () -> Boolean = { true },
 ): AgentChannels {
+    currentCoroutineContext().ensureActive()
+    if (!channel.canRead() || !current()) return AgentChannels.Failed
     val entry = channelEntry(channel)
-    val now = System.currentTimeMillis()
-    val cached = synchronized(channelCacheLock) {
-        if (!force && (entry.value is AgentChannels.Ready || entry.value is AgentChannels.Unsupported) &&
-            now - entry.atMs < CHANNEL_CACHE_TTL_MS
-        ) {
-            entry.value
-        } else null
-    }
-    if (cached != null) return cached
+    val revision = entry.invalidations.value
     val flight = synchronized(channelCacheLock) {
-        val existing = entry.pending
-        if (existing != null && existing.isActive && (!force || entry.pendingDetection == detection)) {
-            existing
-        } else {
-            val rev = entry.revision
-            entry.pendingDetection = detection
-            val created = channelCacheScope.async {
-                val result = readAgentChannels(channel) {
-                    synchronized(channelCacheLock) { entry.revision == rev }
-                }
-                synchronized(channelCacheLock) {
-                    if (entry.revision == rev) {
-                        if (result is AgentChannels.Ready || result is AgentChannels.Unsupported) {
-                            entry.value = result
-                            entry.atMs = System.currentTimeMillis()
-                            entry.lastDetection = detection
-                        }
-                        if (entry.pending?.isCompleted != false) entry.pending = null
-                    }
-                }
-                result
+        val previous = entry.pending
+        val previousDetection = previous?.detection?.takeIf { it > 0 } ?: entry.lastDetection
+        val refresh = force || detection > 0 && previousDetection > 0 && previousDetection != detection
+        val shared = previous?.takeIf { !refresh || it.forced && it.detection == detection }
+        if (shared == null && !refresh && System.nanoTime() - entry.atNanos < CHANNEL_CACHE_TTL_NS) {
+            entry.cached()?.let {
+                if (detection > 0) entry.lastDetection = detection
+                return it
             }
-            entry.pending = created
-            created.invokeOnCompletion {
-                synchronized(channelCacheLock) {
-                    if (entry.pending === created) entry.pending = null
-                }
-            }
-            created
         }
+        val read = shared ?: run {
+            // Register before start. A forced refresh supersedes earlier reads, including
+            // transports that ignore cancellation and finish after the new response.
+            val generation = ++entry.generation
+            val response = channelCacheScope.async(start = CoroutineStart.LAZY) {
+                readAgentChannels(channel) {
+                    channel.canRead() && synchronized(channelCacheLock) { entry.generation == generation }
+                }
+            }
+            ChannelRead(channel, generation, detection, refresh, response).also { entry.pending = it }
+        }
+        read.readers++
+        read
     }
-    return flight.await()
+    try {
+        val result = flight.response.await()
+        currentCoroutineContext().ensureActive()
+        if (!current() || !channel.canRead()) return AgentChannels.Failed
+        // Only a still-authorized waiter can publish. A departing page must not cancel
+        // another page's read or publish on its own after its login has been replaced.
+        synchronized(channelCacheLock) {
+            if (entry.generation != flight.generation) return AgentChannels.Failed
+            if (flight.source === channel || flight.source.canRead()) {
+                if (entry.pending === flight) {
+                    entry.pending = null
+                    entry.atNanos = System.nanoTime()
+                    entry.directory.value = result
+                }
+                if (detection > 0) entry.lastDetection = detection
+                return result
+            }
+            if (entry.pending === flight) entry.pending = null
+        }
+    } finally {
+        val last = synchronized(channelCacheLock) {
+            if (--flight.readers == 0) {
+                if (entry.pending === flight) entry.pending = null
+                true
+            } else false
+        }
+        if (last) flight.response.cancel()
+    }
+    // The first page closed its own socket during this shared request. Start a read
+    // through the surviving socket, only if this is still the same directory revision.
+    return loadAgentChannels(channel, force = true, detection = detection) {
+        current() && entry.invalidations.value == revision
+    }
 }
 
-/** Re-read when navigating back from edits. Share cache and single-flight across rows/pages. */
 @Composable
 private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
     val owner = LocalLifecycleOwner.current
-    var value by remember(channel) { mutableStateOf(peekAgentChannels(channel) ?: AgentChannels.Loading) }
-    LaunchedEffect(channel, detection, owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val force = synchronized(channelCacheLock) {
-                val entry = channelEntry(channel)
-                detection > 0 && entry.lastDetection != detection
-            }
-            val result = loadAgentChannels(channel, force = force, detection = detection) {
-                owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            }
-            ensureActive()
-            if (result is AgentChannels.Ready || result is AgentChannels.Unsupported || value !is AgentChannels.Ready) {
-                value = result
+    val entry = channelEntry(channel)
+    return key(entry) {
+        val snapshot by entry.directory.collectAsState()
+        val revision by entry.invalidations.collectAsState()
+        val allowed = channel.canRead()
+        LaunchedEffect(channel, detection, owner, revision, allowed) {
+            if (allowed) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                loadAgentChannels(channel, detection = detection) {
+                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && entry.invalidations.value == revision
+                }
             }
         }
+        if (allowed) snapshot else AgentChannels.Failed
     }
-    return value
 }
 
 internal data class AgentChannelStatus(val label: String, val assigned: Boolean = false)

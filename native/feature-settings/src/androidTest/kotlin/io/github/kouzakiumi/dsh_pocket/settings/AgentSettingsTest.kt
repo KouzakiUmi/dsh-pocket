@@ -177,12 +177,14 @@ class AgentSettingsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText(strings.channelOfficial).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("test-login-route").performClick()
         await("channel-all")
+        val managerReads = host.ops("channels").size
         host.assigned = true
         rule.onNodeWithContentDescription(strings.commonBack).performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("test-login-route") and hasText("Work · " + strings.channelTransportGateway))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        assertEquals(managerReads + 1, host.ops("channels").size)
         rule.onNodeWithTag("test-login-back").performClick()
         awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
         assertTrue(host.ops("channel-use").isEmpty())

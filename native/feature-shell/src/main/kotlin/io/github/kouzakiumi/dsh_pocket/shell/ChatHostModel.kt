@@ -166,6 +166,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private fun sharedAgentChannel(): AgentSocketChannel =
             agentChannel ?: AgentSocketChannel(connection.agentCarrier).also { agentChannel = it }
         fun closeAgentChannel() {
+            // The login/settings pages have their own wrappers, even when this Host never opened one.
+            io.github.kouzakiumi.dsh_pocket.settings.retireAgentChannels(connection.agentCarrier)
             val old = agentChannel ?: return
             agentChannel = null
             CoroutineScope(Dispatchers.Default).launch { runCatching { old.close() } }

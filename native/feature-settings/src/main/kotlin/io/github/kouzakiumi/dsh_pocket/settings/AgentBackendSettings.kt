@@ -126,7 +126,7 @@ internal fun AgentBackendSettings(
                 LaunchedEffect(visit, owner) {
                     owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                         if (currentVisit()) {
-                            val result = readAgentChannels(controller.channel)
+                            val result = loadAgentChannels(controller.channel, force = true, current = ::currentVisit)
                             ensureActive()
                             if (currentVisit()) {
                                 val directory = (result as? AgentChannels.Ready)?.data

@@ -46,6 +46,10 @@ import kotlinx.serialization.json.putJsonObject
  * never replayed.
  */
 class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
+    /** Only compare by reference. Independent page sockets can use the same authenticated carrier. */
+    val connectionIdentity: Any get() = carrier
+    val canCall: Boolean get() = !closed.get() && carrier.allowsEndpoint(CALL_ENDPOINT)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val closed = AtomicBoolean()
     private val lock = Any()
