@@ -26,6 +26,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun terminalCommandsUseOnlySubmittedInputAndKeepTheOriginalArgv() {
+        val multi = tool("bash", """{"command":"cd /root/alpha\nprintf 'ok'\nls -1 src\n","description":"检查项目结构"}""")
+        assertEquals("cd /root/alpha", chatToolSummary(multi).detail)
+        assertEquals("cd /root/alpha\nprintf 'ok'\nls -1 src\n", multi.toolCommand()?.text)
+        assertEquals("""{"description":"检查项目结构"}""", multi.toolCommand()?.parameters)
+        val raw = """{"command":["bash","-lc","echo 'a b'","","*"],"cwd":"/root"}"""
+        val shell = tool("exec_command", raw)
+        assertEquals("""bash -lc 'echo '\''a b'\''' '' '*'""", shell.toolCommand()?.text)
+        assertEquals(raw, shell.toolCommand()?.original)
+        assertEquals("ls 'a b'", tool("pwsh", """{"argv":["ls","a b"]}""").toolCommand()?.text)
+        val read = tool("read", """{"file_path":"x"}""", mapOf(AgentShellInput.KEY to AgentShellInput(raw, "x")))
+        assertEquals(raw, read.toolCommand()?.original)
+        assertNull(tool("edit", """{"command":"create"}""").toolCommand())
+        for (input in listOf("""{"title":"echo not-an-input"}""", """{"command":["ls",1]}""", """{"cmd":"ls""")) {
+            val parsed = checkNotNull(tool("bash", input).toolCommand())
+            assertNull(parsed.text)
+            assertEquals(input, parsed.parameters)
+        }
+    }
+
     @Test fun bevelPanelsMirrorOnlyTheInnerCorners() {
         val style = DshThemeStyle.build(ThemePack.TERMINAL_NOIR, darkTheme = true)
         val left = style.chatPanelShape(fromStart = true) as CutCornerShape

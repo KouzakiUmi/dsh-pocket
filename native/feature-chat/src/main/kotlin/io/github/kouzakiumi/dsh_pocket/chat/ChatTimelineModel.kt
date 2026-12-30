@@ -134,6 +134,9 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
     }
     val detail = file?.takeIf { chatToolName(tool.name) in FILE_TOOLS || chatToolName(tool.name) in setOf("read", "read_image") }
         ?: args?.nonBlankString("command")
+        ?: (if (chatToolName(tool.name) in setOf("bash", "pwsh") || tool.agentShellInput != null) {
+            tool.toolCommand()?.text ?: tool.agentShellInput?.title
+        } else null)
         ?: args?.nonBlankString("pattern")
         ?: args?.nonBlankString("description")
         ?: args?.nonBlankString("query")
@@ -141,7 +144,9 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
         ?: args?.nonBlankString("title")
         ?: args?.nonBlankString("name")
         ?: file
-    return ChatToolSummary(tool.name, detail?.take(SUMMARY_LIMIT)?.lineSequence()?.firstOrNull())
+    return ChatToolSummary(tool.name, detail?.let {
+        chatMaskedText(it.take(SUMMARY_LIMIT + 256).lineSequence().first()).take(SUMMARY_LIMIT)
+    })
 }
 
 /** Rows start with the unified diff marker. A preview never becomes a patch. */

@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.AgentShellInput
 import io.github.kouzakiumi.dsh_pocket.chat.chatPanelTarget
+import io.github.kouzakiumi.dsh_pocket.chat.chatToolSummary
 import io.github.kouzakiumi.dsh_pocket.chat.needsAgentAuthentication
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
@@ -593,6 +595,23 @@ class AgentTimelineTest {
         assertEquals(before.map { it.key }, after.map { it.key })
         assertEquals(listOf("/tmp\n[exit 2]", "first\nnext", "a.txt\n  4: needle\n… 8", "failed", "keep raw"), after.map { it.resultText })
         assertEquals(ToolStatus.FAILED, after[3].status)
+    }
+
+    @Test fun terminalTitlesNeverReplaceTheSubmittedCommandOrBecomeAnApproval() {
+        apply(
+            """{"type":"tool.call","callId":"s","name":"user_shell","argsJson":"{\"command\":\"pwd\\nls -1 src\"}","presentation":{"card":"terminal","title":"!pwd…"}}""",
+            """{"type":"tool.call","callId":"t","name":"shell","presentation":{"card":"terminal","title":"!abbreviated…"}}""",
+            """{"type":"tool.call","callId":"e","name":"exec_command","argsJson":"{\"argv\":[\"cat\",\"a b\",\"\"]}","presentation":{"card":"terminal","title":"cat"}}""",
+            """{"type":"permission.request","request":{"requestId":"p","callId":"e","toolName":"exec_command"}}""",
+        )
+        val state = timeline.snapshot()
+        val rows = state.items.filterIsInstance<ToolChatItem>()
+        assertEquals("pwd\nls -1 src", Json.parseToJsonElement(rows[0].arguments).jsonObject.text("command"))
+        assertEquals("{}", rows[1].arguments)
+        assertEquals("!abbreviated…", chatToolSummary(rows[1]).detail)
+        assertEquals("cat 'a b' ''", state.permissions.single().detail)
+        val input = (rows[2].meta as Map<*, *>)[AgentShellInput.KEY] as AgentShellInput
+        assertEquals("""{"argv":["cat","a b",""]}""", input.arguments)
     }
 
     @Test fun codexPresentationIsForDisplayOnlyRegardlessOfPermissionOrdering() {

@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.AgentTurnBoundary
+import io.github.kouzakiumi.dsh_pocket.chat.AgentShellInput
+import io.github.kouzakiumi.dsh_pocket.chat.chatToolName
+import io.github.kouzakiumi.dsh_pocket.chat.commandText
 import io.github.kouzakiumi.dsh_pocket.chat.chatPatchPaths
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentHostPrompt
@@ -42,7 +45,7 @@ data class AgentPermissionRequest(
 )
 
 private fun permissionToolName(name: String) = when (name) {
-    "Bash", "PowerShell", "execute", "shell", "user_shell" -> "bash"
+    "Bash", "PowerShell", "execute", "shell", "user_shell", "exec_command", "shell_command" -> "bash"
     "Write" -> "write"
     "Read" -> "read"
     "Edit", "MultiEdit", "NotebookEdit" -> "edit"
@@ -59,11 +62,8 @@ private fun JsonObject.permissionDetail(name: String): String? {
             if (paths.isNotEmpty()) return paths.joinToString("\n")
         }
     }
-    val command = this["command"] as? JsonArray
-    if (command != null && command.isNotEmpty() && command.all { it is JsonPrimitive && it.isString }) {
-        return command.joinToString(" ") { (it as JsonPrimitive).content }
-    }
-    return listOf("command", "cmd", "file_path", "notebook_path", "path", "url", "query", "pattern")
+    commandText(this["command"] ?: this["cmd"] ?: (this["argv"] as? JsonArray))?.let { return it }
+    return listOf("file_path", "notebook_path", "path", "url", "query", "pattern")
         .firstNotNullOfOrNull { text(it)?.takeIf(String::isNotBlank) }
 }
 
@@ -671,7 +671,7 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
     val display = view?.text("displayKey")
     val diffs = if (view?.text("card") == "diff") view.toolDiffs() else emptyList()
     val canonical = when {
-        name != "apply_patch" || diffs.isEmpty() -> io.github.kouzakiumi.dsh_pocket.chat.chatToolName(name, display)
+        name != "apply_patch" || diffs.isEmpty() -> chatToolName(name, display)
         diffs.singleOrNull()?.let { "oldText" in it && it["oldText"] == null } == true -> "write"
         else -> "edit"
     }
@@ -685,13 +685,7 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
     val shell = name == "shell" || name == "user_shell"
     if (shell && canonical != "bash" && title != null) fields.remove("command")
     when (canonical) {
-        "bash" -> {
-            val words = args["command"] as? JsonArray
-            val command = first("command", "cmd") ?: words?.takeIf { list ->
-                list.isNotEmpty() && list.all { it is JsonPrimitive && it.isString }
-            }?.joinToString(" ") { (it as JsonPrimitive).content }
-            set("command", if (shell && view?.text("card") == "terminal") title ?: command else command ?: title)
-        }
+        "bash", "pwsh" -> set("command", commandText(args["command"] ?: args["cmd"] ?: (args["argv"] as? JsonArray)))
         "read", "write", "edit" -> {
             val path = if (name == "NotebookEdit") first("notebook_path", "file_path") else first("file_path", "path", "Path")
             set("file_path", path ?: diffs.firstOrNull()?.get("path") ?: title)
@@ -718,7 +712,14 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
             val action = first("tool")?.takeIf { name == "collab_agent" && it != "spawnAgent" }
             if (action != null) mapOf("collab" to action) else mapOf("subagentId" to callId)
         }
-        else -> diffEntriesMeta(diffs, canonical, args).ifEmpty { null } ?: meta
+        else -> {
+            val additions = diffEntriesMeta(diffs, canonical, args)
+            if (view?.text("card") == "terminal" ||
+                (chatToolName(name) in setOf("bash", "pwsh") && (fields != args || title != null))
+            ) {
+                additions + (AgentShellInput.KEY to AgentShellInput(arguments, title))
+            } else additions.ifEmpty { null } ?: meta
+        }
     }
     return with(name = canonical, arguments = if (fields == args) arguments else JsonObject(fields).toString(), meta = meta)
 }
