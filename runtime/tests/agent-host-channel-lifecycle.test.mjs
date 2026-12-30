@@ -433,6 +433,27 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(f.sessions[1].status, 'disposed', 'a rejected attachment leaves no listener on the replacement');
   });
 
+  test(`${name} a delayed close cannot cancel a replacement attachment or its session`, async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const old = (await hub.view(key)).instanceId;
+    await hub.close(key);
+    await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } });
+    const gate = pauseCapabilities(sessions[1]);
+    const pending = socket.request({ id: 1, op: 'attach', key });
+    await gate.entered;
+    const rejected = await socket.request({ id: 2, op: 'close', key, instanceId: old });
+    gate.release();
+    assert.equal(rejected.error?.code, 'not-live');
+    const attached = await pending;
+    assert.equal(attached.ok, true);
+    sessions[1].emit({ type: 'notice', text: 'replacement' });
+    assert.equal(socket.sent.at(-1).events[0].text, 'replacement');
+    const closed = await socket.request({ id: 3, op: 'close', key, instanceId: attached.result.instanceId });
+    assert.equal(closed.ok, true);
+    assert.equal(sessions[1].status, 'disposed');
+  });
+
   test(`${name} close on the attached channel reports the terminal before restart`, async t => {
     const { hub, socket, sessions } = fixture(t, implementation);
     const records = attachments(hub, socket);

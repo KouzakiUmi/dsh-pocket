@@ -165,6 +165,14 @@ async function commandsOf(live) {
   throw new AgentError('commands-unavailable', 'the command list changed while loading');
 }
 
+// A broken catalog configuration must not prevent a chat from opening. If the
+// adapter normally identifies its storage, refuse edits until it can be verified.
+function catalogSourceOf(catalog) {
+  if (typeof catalog?.snapshotKey !== 'function') return undefined;
+  try { return catalog.snapshotKey() ?? null; }
+  catch { return null; }
+}
+
 // agy models prints one tab-separated row per effort. session/new exposes
 // the base id and thought_level separately. Keep non-effort suffixes intact.
 const AGY_EFFORT = /-(low|medium|high|xhigh)$/;
@@ -254,6 +262,9 @@ export class AgentHub {
   #live = new Map();
   #closedLogs = new Map(); // recently evicted/closed session key -> last messages, so peer read survives maxLive eviction
   #opening = Promise.resolve();
+  // A Codex archive remains previewable by the CLI. Retain only its key until
+  // explicit user reopen, even after closed messages rotate out of memory.
+  #removedSessions = new Set();
   #closing = new Set();
   #slotWaiters = new Set(); // peer/room opens waiting for a busy session to finish and free a #maxLive slot
   #waitingRequesters = new Map(); // requesterKey -> count of in-flight slot waits (breaks mutual peer slot deadlock)
@@ -1496,6 +1507,9 @@ export class AgentHub {
   async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
+    if (waitForSlot && this.#removedSessions.has(requestedKey)) {
+      throw new AgentError('session-changed', 'cannot resume a removed conversation for a peer');
+    }
     if (retired) {
       // Inside the same ordering barrier as publication: a list followed by open
       // could silently attach to someone else's replacement for the same key.
@@ -1551,6 +1565,7 @@ export class AgentHub {
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
     const servers = lent ? [...own ?? [], lent.server] : own;
+    const catalogSource = catalogSourceOf(backend.catalog);
     const codexOwner = backendId === 'codex' && target.kind === 'resume' ? this.#catalogOwner(backendId) : null;
     if (codexOwner) this.#codexCopies.delete(target.sessionId);
     let session;
@@ -1582,7 +1597,7 @@ export class AgentHub {
     }
     const startedAt = Date.now();
     const live = {
-      piDefaultsPending: configurePi,
+      piDefaultsPending: configurePi, catalogSource,
       // Keep one extra slot for the latest host.state and its active turn.
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, activeChannel, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG + 1 }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
@@ -1624,6 +1639,7 @@ export class AgentHub {
     // Room wakes already rebind via Peers. The direct resume path skips it.
     if (requestedKey === key) this.#peers?.rooms.resumed(key);
     this.#closedLogs.delete(key);
+    this.#removedSessions.delete(key);
     this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
@@ -2215,39 +2231,87 @@ export class AgentHub {
   }
 
   /** Rename a saved or live session using the backend catalog (or live rename when active). */
-  async renameSession(backendId, sessionId, title, { cwd } = {}) {
+  async renameSession(backendId, sessionId, title, options) {
     const trimmed = typeof title === 'string' ? title.trim() : '';
     if (!trimmed || trimmed.length > 200) throw new AgentError('bad-request', 'title must be 1 to 200 characters');
-    const backend = (await this.#backends()).backends.get(backendId);
-    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
-    if (typeof backend.catalog?.rename !== 'function') {
-      throw new AgentError('unsupported', `${backendId} does not support renaming sessions`);
-    }
-    const key = `${backendId}/${sessionId}`;
-    const live = this.#live.get(key);
-    if (live !== undefined && live.session.capabilities.rename !== undefined) {
-      await this.rename(key, trimmed);
-    } else {
-      await backend.catalog.rename(sessionId, trimmed, cwd || undefined);
-    }
-    this.#catalogs.delete(backendId);
-    return { id: sessionId, title: trimmed };
+    return this.#mutateSession(backendId, sessionId, options, trimmed);
   }
 
   /** Archive (Codex) or delete (Claude) a saved session, closing it first if live. */
-  async deleteSession(backendId, sessionId, { cwd } = {}) {
-    const backend = (await this.#backends()).backends.get(backendId);
-    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
-    if (typeof backend.catalog?.delete !== 'function') {
-      throw new AgentError('unsupported', `${backendId} does not support deleting or archiving sessions`);
-    }
+  async deleteSession(backendId, sessionId, options) {
+    return this.#mutateSession(backendId, sessionId, options);
+  }
+
+  #mutateSession(backendId, sessionId, { cwd, instanceId, expectInactive } = {}, title) {
+    // Capture the confirmation before waiting for a concurrent open or account
+    // change. Use the same lock order as a confirmed Codex copy.
     const key = `${backendId}/${sessionId}`;
-    if (this.#live.has(key)) await this.close(key);
-    await backend.catalog.delete(sessionId, cwd || undefined);
-    this.#catalogs.delete(backendId);
-    return { action: backendId === 'codex' ? 'archived' : 'deleted' };
+    const live = instanceId === undefined ? this.#live.get(key) : this.#require(key, instanceId);
+    const changed = () => { throw new AgentError('session-changed', 'refresh the session list and confirm again'); };
+    if ((expectInactive && live) || (cwd && live && cwd !== live.session.cwd)) changed();
+    const dir = cwd || live?.session.cwd || undefined;
+    const deleting = title === undefined;
+    const owner = this.#catalogOwner(backendId);
+    const before = this.#backendMap?.get(backendId)?.catalog;
+    const initialSource = catalogSourceOf(before);
+    const stopped = async closing => {
+      if (!await closing) throw new AgentError('failed', 'the session could not be stopped safely');
+    };
+    return this.#withOpening(async () => {
+      const { backends } = await this.#backends();
+      // An independent close removes the key from #live before disposal finishes.
+      const previous = this.#closedLogs.get(key);
+      if (!live && previous) await stopped(previous.closing);
+      return this.#queueChannel(async () => {
+        owner.check();
+        const backend = backends.get(backendId);
+        if (!backend) {
+          this.#catalogs.delete(backendId);
+          throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+        }
+        const { catalog } = backend;
+        if (typeof catalog?.[deleting ? 'delete' : 'rename'] !== 'function') {
+          throw new AgentError('unsupported', `${backendId} does not support ${deleting ? 'deleting or archiving' : 'renaming'} sessions`);
+        }
+        const source = before ? initialSource : catalogSourceOf(catalog);
+        const check = expected => {
+          if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+          owner.check();
+          if (this.#login.active(backendId)) throw new AgentError('catalog-stale', 'wait for sign-in before changing sessions');
+          if (this.#live.get(key) !== expected || source === null || (live && live.catalogSource !== source) ||
+              catalogSourceOf(catalog) !== source) changed();
+        };
+        check(live);
+        if (!deleting && typeof live?.session.capabilities.rename?.rename === 'function') {
+          await this.rename(key, title);
+        } else {
+          // Claude's SDK may fall back to another project and Codex looks up
+          // the thread by id alone. Verify the result before stopping a process.
+          if (typeof catalog.info === 'function') {
+            const row = await catalog.info(sessionId, dir);
+            check(live);
+            if (!row || row.id !== sessionId || (row.backendId && row.backendId !== backendId) || (dir && row.cwd !== dir)) changed();
+          }
+          if (deleting) {
+            if (live) {
+              await this.close(key, { instanceId: live.instanceId });
+              await stopped(live.closing);
+              check(undefined);
+            }
+            await catalog.delete(sessionId, dir);
+            this.#closedLogs.delete(key);
+            this.#removedSessions.add(key);
+            this.#mcpKeys.delete(key);
+            if (backendId === 'codex') this.#codexCopies.delete(sessionId);
+          } else {
+            await catalog.rename(sessionId, title, dir);
+          }
+        }
+        check(deleting ? undefined : live);
+        this.#catalogs.delete(backendId);
+        return deleting ? { action: backendId === 'codex' ? 'archived' : 'deleted' } : { id: sessionId, title };
+      });
+    });
   }
 
   async stopTask(key, taskId) {
@@ -2419,8 +2483,8 @@ export class AgentHub {
     return this.#login.auth(backend, action, loginId, force, code, provider, type);
   }
 
-  async close(key, { park = false } = {}) {
-    const live = this.#live.get(key);
+  async close(key, { park = false, instanceId } = {}) {
+    const live = instanceId === undefined ? this.#live.get(key) : this.#require(key, instanceId);
     if (live === undefined) return;
     this.#live.delete(key);
     this.#prunePinnedGatewayRoute(live.backendId);
@@ -2662,12 +2726,17 @@ export class AgentHub {
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
   #retire(live, disposeBackend) {
     const closing = (async () => {
-      if (disposeBackend) await live.session.dispose().catch(() => {});
+      let stopped = true;
+      if (disposeBackend) {
+        try { await live.session.dispose(); }
+        catch { stopped = false; }
+      }
       await live.staged.dispose().catch(error => {
         this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`);
         this.#uncleaned.add(live.staged);
       });
       live.uploads?.dispose();
+      return stopped;
     })().finally(() => this.#closing.delete(closing));
     live.closing = closing;
     this.#closing.add(closing);
@@ -2835,6 +2904,7 @@ export class AgentHub {
       describe: key => live(key) && describe(live(key)),
       sessions: () => [...this.#live.values()].map(describe),
       read: async key => {
+        if (this.#removedSessions.has(key)) return undefined;
         if (live(key)) return peerMessagesOf(logOf(live(key)));
         if (this.#closedLogs.has(key)) return this.#closedLogs.get(key).messages;
         const slash = key.indexOf('/');
@@ -2937,6 +3007,7 @@ export class AgentHub {
   #end(live, reason, { park = false } = {}) {
     this.#closedLogs.delete(live.key);
     this.#closedLogs.set(live.key, {
+      closing: live.closing,
       backendId: live.backendId, instanceId: live.instanceId, cwd: live.session.cwd,
       messages: peerMessagesOf(logOf(live)).slice(-CLOSED_LOG_MESSAGES),
     });

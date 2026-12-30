@@ -14,16 +14,17 @@ import { createAgentCommands as bridgeCommands, runAgentCommand as bridgeRun } f
 const ok = reply => { assert.equal(reply.ok, true, JSON.stringify(reply.error)); return reply.result; };
 const failed = (reply, code) => { assert.equal(reply.ok, false); assert.equal(reply.error.code, code, reply.error?.message); };
 
-function fixture(t, Hub, commands, run) {
+function fixture(t, Hub, commands, run, { peers } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-session-mgmt-'));
   const events = [];
+  const sessions = new Map();
   const makeBackend = (id, catalog, capabilities = {}) => ({
     id,
     descriptor: { label: id },
     detect: async () => ({ installed: true }),
     catalog,
     async open(target) {
-      return {
+      const session = {
         ref: { backendId: id, sessionId: target.sessionId },
         cwd: target.cwd ?? root,
         status: 'idle',
@@ -32,6 +33,8 @@ function fixture(t, Hub, commands, run) {
         subscribe: () => () => {},
         async dispose() { events.push(['dispose', id, target.sessionId]); },
       };
+      sessions.set(id + '/' + target.sessionId, session);
+      return session;
     },
   });
   const claude = makeBackend(
@@ -54,7 +57,7 @@ function fixture(t, Hub, commands, run) {
   const acp = makeBackend('acp:demo', { list: async () => [] });
   const hub = new Hub({
     dataRoot: root,
-    maxLive: 4,
+    maxLive: 4, peers,
     load: async () => ({
       claudeBackend: claude, codexBackend: codex,
       ACP_PRESETS: [{ key: 'demo', label: 'Demo', command: 'demo', args: ['acp'] }],
@@ -64,8 +67,7 @@ function fixture(t, Hub, commands, run) {
   const ops = commands(hub);
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
   return {
-    root,
-    events,
+    root, events, hub, sessions, codex, claude,
     call: msg => run(ops, msg),
     open: (backendId, sessionId) => hub.start({ backendId, target: { kind: 'resume', sessionId, cwd: root } }),
   };
@@ -128,6 +130,132 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
       { action: 'deleted' },
     );
     assert.deepEqual(f.events, [['claude.catalog.delete', 's2', f.root]]);
+  });
+
+  test(`${name}: late close, rename and delete cannot act on a replacement at the same key`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const key = await f.open('codex', 'same');
+    const old = (await f.hub.view(key)).instanceId;
+    ok(await f.call({ op: 'close', key, instanceId: old }));
+    failed(await f.call({ op: 'close', key, instanceId: old }), 'not-live');
+    await f.open('codex', 'same');
+    const current = (await f.hub.view(key)).instanceId;
+    f.events.length = 0;
+    failed(await f.call({ op: 'close', key, instanceId: old }), 'not-live');
+    for (const op of ['session-rename', 'session-delete']) {
+      const target = { op, backend: 'codex', sessionId: 'same', cwd: f.root, title: 'change' };
+      failed(await f.call({ ...target, instanceId: old }), 'not-live');
+      failed(await f.call({ ...target, expectInactive: true }), 'session-changed');
+      failed(await f.call({ ...target, instanceId: current, cwd: '/other' }), 'session-changed');
+      failed(await f.call({ ...target, instanceId: current, expectInactive: true }), 'bad-request');
+      failed(await f.call({ ...target, cwd: 'x'.repeat(4097) }), 'bad-request');
+      failed(await f.call({ ...target, expectInactive: 'yes' }), 'bad-request');
+    }
+    assert.deepEqual(f.events, []);
+    assert.equal((await f.hub.view(key)).instanceId, current);
+    failed(await f.call({ op: 'close', key, instanceId: null }), 'not-live');
+    ok(await f.call({ op: 'session-delete', backend: 'codex', sessionId: 'same', cwd: f.root, instanceId: current }));
+    assert.deepEqual(f.events, [['dispose', 'codex', 'same'], ['codex.catalog.delete', 'same', f.root]]);
+  });
+
+  test(`${name}: catalog lookup must confirm the exact saved directory before any mutation`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const target = { backend: 'claude', sessionId: 'saved', cwd: f.root, title: 'new', expectInactive: true };
+    for (const info of [undefined, { id: 'other', cwd: f.root }, { id: 'saved', cwd: '/different' }]) {
+      f.claude.catalog.info = async () => info;
+      for (const op of ['session-rename', 'session-delete']) {
+        failed(await f.call({ ...target, op }), 'session-changed');
+      }
+    }
+    assert.deepEqual(f.events, []);
+    f.claude.catalog.info = async (id, cwd) => ({ id, cwd });
+    ok(await f.call({ ...target, op: 'session-rename' }));
+    ok(await f.call({ ...target, op: 'session-delete' }));
+    assert.deepEqual(f.events, [
+      ['claude.catalog.rename', 'saved', 'new', f.root], ['claude.catalog.delete', 'saved', f.root],
+    ]);
+  });
+
+  test(`${name}: a confirmed offline removal cannot pass a concurrent live open`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const opening = f.open('codex', 'same');
+    const deleting = f.call({ op: 'session-delete', backend: 'codex', sessionId: 'same', cwd: f.root, expectInactive: true });
+    const key = await opening;
+    failed(await deleting, 'session-changed');
+    assert.equal((await f.hub.view(key)).sessionId, 'same');
+    assert.deepEqual(f.events, []);
+  });
+
+  test(`${name}: failed retirement or a login during retirement prevents a catalog delete`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const other = await f.open('claude', 'other');
+    f.sessions.get(other).capabilities.auth = { login: async () => {} };
+    for (const id of ['failure', 'changed']) {
+      const key = await f.open('claude', id);
+      const { instanceId } = await f.hub.view(key);
+      f.sessions.get(key).dispose = async () => {
+        if (id === 'failure') throw new Error('process did not exit');
+        await f.hub.auth(other, 'login');
+      };
+      failed(await f.call({ op: 'session-delete', backend: 'claude', sessionId: id, instanceId, cwd: f.root }),
+        id === 'failure' ? 'failed' : 'catalog-stale');
+    }
+    assert.deepEqual(f.events, []);
+  });
+
+  test(`${name}: a retiring process still owns its directory until disposal succeeds`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const key = await f.open('claude', 'retiring');
+    let release;
+    f.sessions.get(key).dispose = () => new Promise(resolve => { release = resolve; });
+    const closing = f.hub.close(key);
+    const deletion = f.call({ op: 'session-delete', backend: 'claude', sessionId: 'retiring', cwd: f.root, expectInactive: true });
+    await new Promise(resolve => setImmediate(resolve));
+    const before = [...f.events];
+    release();
+    await closing;
+    ok(await deletion);
+    assert.deepEqual(before, []);
+    assert.deepEqual(f.events, [['claude.catalog.delete', 'retiring', f.root]]);
+  });
+
+  test(`${name}: a changed catalog source aborts before closing the running thread`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    let source = 'initial';
+    f.codex.catalog.snapshotKey = () => source;
+    const key = await f.open('codex', 'live');
+    const { instanceId } = await f.hub.view(key);
+    const request = { backend: 'codex', sessionId: 'live', instanceId, title: 'New', cwd: f.root };
+    for (const op of ['session-delete', 'session-rename']) {
+      source = 'initial';
+      const mutation = f.call({ ...request, op });
+      source = 'other';
+      failed(await mutation, 'session-changed');
+      // A fresh request for this exact live instance still belongs to its old home.
+      failed(await f.call({ ...request, op }), 'session-changed');
+      source = 'initial';
+      f.codex.catalog.info = async (id, cwd) => { source = 'other'; return { id, cwd }; };
+      failed(await f.call({ ...request, op }), 'session-changed');
+      delete f.codex.catalog.info;
+    }
+    assert.deepEqual(f.events, []);
+    assert.equal((await f.hub.view(key)).instanceId, instanceId);
+  });
+
+  test(`${name}: archive retires peer history even when the CLI can still preview archived sessions`, async t => {
+    const peers = [{ owns: key => key.startsWith('dsh/'), agents: async () => [], sessions: () => [] }];
+    const f = fixture(t, Hub, commands, run, { peers });
+    const caller = await f.open('claude', 'caller');
+    const source = await f.open('codex', 'saved');
+    const { instanceId } = await f.hub.view(source);
+    f.codex.catalog.preview = async () => ({ events: [{ type: 'user.message', id: 'u', text: 'archived' }] });
+    ok(await f.call({ op: 'session-delete', backend: 'codex', sessionId: 'saved', instanceId, cwd: f.root }));
+    await assert.rejects(f.hub.peers.call(caller, 'read', { from: source }), /there is no conversation/);
+    await assert.rejects(f.hub.peers.call(caller, 'send', { to: source, message: 'wake' }), /there is no codex\/saved/);
+    await assert.rejects(f.hub.resumeRetired({
+      backendId: 'codex', instanceId, target: { kind: 'resume', sessionId: 'saved', cwd: f.root },
+    }), { code: 'session-changed' });
+    assert.deepEqual(f.hub.liveSessions().map(row => row.key), [caller]);
   });
 
   test(`${name}: concurrent account-quota calls share one in-flight read while sequential calls reread`, async t => {

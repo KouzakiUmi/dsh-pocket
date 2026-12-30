@@ -18,6 +18,16 @@ const bad = message => new AgentError('bad-request', message);
 /** Agents start as plain processes: no shell expands `~`, so the bridge does. */
 const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
 
+function sessionMutationOptions({ cwd, instanceId, expectInactive }) {
+  if ((cwd !== undefined && !str(cwd)?.trim()) ||
+      (instanceId !== undefined && !str(instanceId, 128)?.trim()) ||
+      (expectInactive !== undefined && typeof expectInactive !== 'boolean') ||
+      (instanceId !== undefined && expectInactive === true)) {
+    throw bad('invalid session directory or instance guard');
+  }
+  return { cwd: folderOf(cwd), instanceId, expectInactive };
+}
+
 function targetOf(raw) {
   if (!raw || !TARGET_KINDS.has(raw.kind)) throw bad('target.kind must be create or resume');
   if (raw.kind === 'create') return { kind: 'create', cwd: folderOf(str(raw.cwd)) || homedir() };
@@ -362,7 +372,7 @@ export function createAgentCommands(hub, {
       return message.feed === true ? hub.view(key) : attach(key, message.replayChunks === true);
     },
     async close(message) {
-      await hub.close(str(message.key, 1024) ?? '');
+      await hub.close(str(message.key, 1024) ?? '', { instanceId: message.instanceId });
       return {};
     },
     async 'close-all'(message) {
@@ -479,16 +489,16 @@ export function createAgentCommands(hub, {
       const backend = str(message.backend, 128);
       const sessionId = str(message.sessionId, 512);
       const title = str(message.title, 1024)?.trim();
-      if (!backend || !sessionId || !title || title.length > 200) {
+      if (!backend?.trim() || !sessionId?.trim() || !title || title.length > 200) {
         throw bad('backend, sessionId, and title (1-200 chars) are required');
       }
-      return hub.renameSession(backend, sessionId, title, { cwd: folderOf(str(message.cwd)) });
+      return hub.renameSession(backend, sessionId, title, sessionMutationOptions(message));
     },
     async 'session-delete'(message) {
       const backend = str(message.backend, 128);
       const sessionId = str(message.sessionId, 512);
-      if (!backend || !sessionId) throw bad('backend and sessionId are required');
-      return hub.deleteSession(backend, sessionId, { cwd: folderOf(str(message.cwd)) });
+      if (!backend?.trim() || !sessionId?.trim()) throw bad('backend and sessionId are required');
+      return hub.deleteSession(backend, sessionId, sessionMutationOptions(message));
     },
     async 'task-stop'(message) {
       return { stopped: await hub.stopTask(str(message.key, 1024) ?? '', taskIdOf(message)) };

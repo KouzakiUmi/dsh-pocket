@@ -190,9 +190,11 @@ export function serve(connection, hub, ownerSignal) {
     },
     async close(message) {
       const key = str(message.key, 1024) ?? '';
-      attaching.delete(key);
-      // The terminal releases this attachment. A refused close keeps it live.
-      await hub.close(key);
+      const pending = attaching.get(key);
+      // A stale close must leave a replacement attachment untouched, even
+      // while it is still waiting for capabilities.
+      await hub.close(key, { instanceId: message.instanceId });
+      if (pending && attaching.get(key) === pending) attaching.delete(key);
       return {};
     },
   };
