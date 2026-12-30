@@ -1722,7 +1722,11 @@ export class AgentHub {
     live.cost.accept(history);
     for (const event of this.#withContext(live, history)) this.#log(live, this.#relay(live, event));
     this.#tellState(live, { instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot() });
+    // Feed readers and direct listeners consume the same first-reader grace.
+    // The unary snapshot borrows a listener but is not such a reader.
+    live.feed.onJoined = () => this.#readerJoined(live);
     live.feed.onLeft = () => { live.lastActive = Date.now(); this.#notifySlot(); if (this.#idleMs === 0) this.#reap(); };
+    if (this.#idleMs === 0 && !live.claiming) this.#awaitReader(live);
     this.#live.set(key, live);
     // Room wakes already rebind via Peers. The direct resume path skips it.
     if (requestedKey === key) this.#peers?.rooms.resumed(key);
@@ -1749,9 +1753,29 @@ export class AgentHub {
     }
   }
 
+  // A client cannot follow until open (including capabilities) has returned.
+  // Expire abandoned opens, and never let a late timer reap a replacement.
+  #awaitReader(live) {
+    if (live.clients.size || live.feed.readers.size || live.claiming) return;
+    clearTimeout(live.readerTimer);
+    const until = Date.now() + FOLLOW_GRACE_MS;
+    live.awaited = until;
+    live.readerTimer = setTimeout(() => {
+      if (this.#idleMs === 0 && this.#live.get(live.key) === live && live.awaited === until) this.#reap();
+    }, FOLLOW_GRACE_MS + 1);
+    live.readerTimer.unref?.();
+  }
+
+  #readerJoined(live) {
+    clearTimeout(live.readerTimer);
+    live.readerTimer = undefined;
+    live.awaited = 0;
+  }
+
   /** Attach to a live session: its log so far, then every later batch. */
-  attach(key, listener) {
+  attach(key, listener, { snapshot = false } = {}) {
     const live = this.#require(key);
+    if (!snapshot || this.#idleMs !== 0) this.#readerJoined(live);
     live.clients.add(listener);
     live.lastActive = Date.now();
     return {
@@ -1767,10 +1791,11 @@ export class AgentHub {
 
   /** A live session for a client that reads its feed: everything but the events. */
   async view(key) {
-    const live = this.#require(key), capabilities = await this.capabilities(key);
+    const live = this.#require(key);
+    this.#awaitReader(live);
+    const capabilities = await this.capabilities(key);
     if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
-    live.awaited = Date.now() + FOLLOW_GRACE_MS;
-    if (this.#idleMs === 0) setTimeout(() => this.#reap(), FOLLOW_GRACE_MS + 1).unref?.();
+    this.#awaitReader(live);
     return { key, feed: `${this.node.id}/s/${key}`, submissions: [...live.submissions.values()].map(entry => entry.receipt), ...this.#describe(live), capabilities };
   }
 
@@ -1778,10 +1803,12 @@ export class AgentHub {
   // attachment, after the caller resumes from discovery.
   async prepareAttachment(key) {
     const live = this.#require(key);
+    this.#awaitReader(live);
     const capabilities = await this.capabilities(key);
-    return listener => {
+    return (listener, options) => {
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
-      return { ...this.attach(key, listener), capabilities };
+      if (options?.snapshot && this.#idleMs === 0) this.#awaitReader(live);
+      return { ...this.attach(key, listener, options), capabilities };
     };
   }
 
@@ -2844,6 +2871,7 @@ export class AgentHub {
 
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
   #retire(live, disposeBackend) {
+    clearTimeout(live.readerTimer);
     const closing = (async () => {
       let stopped = true;
       if (disposeBackend) {

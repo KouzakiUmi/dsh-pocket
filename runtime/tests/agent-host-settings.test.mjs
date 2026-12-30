@@ -205,7 +205,7 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(f.sessions[1].status, 'disposed');
   });
 
-  test(`${name}: zero idle closes an unobserved opening and waits only for the last observer`, async t => {
+  test(`${name}: zero idle protects slow capability discovery and waits only for the last observer`, async t => {
     const listing = Promise.withResolvers(), entered = Promise.withResolvers();
     const f = fixture(t, AgentHub, commandOf, { status: 'idle', capabilities: {
       models: { current: () => ({ model: 'fixture' }), list: () => { entered.resolve(); return listing.promise; } },
@@ -218,9 +218,13 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     const busyKey = await open(f.hub);
     f.sessions[2].emitStatus('running');
     value(await f.call({ idleMinutes: 0 }));
-    assert.equal(f.sessions[0].status, 'disposed', 'capability discovery is not an observer');
+    assert.equal(f.sessions[0].status, 'idle', 'changing policy cannot strand an open');
     listing.resolve([]);
-    assert.equal((await opening).error?.code, 'not-live');
+    const { key } = value(await opening);
+    const watch = watchAgent(f.hub, key);
+    assert.equal((await watch.next()).value.op, 'attached');
+    await watch.return();
+    assert.equal(f.sessions[0].status, 'disposed');
     assert.deepEqual(f.hub.liveSessions().map(live => live.key).sort(), [busyKey, watchedKey].sort());
     first.detach();
     assert.equal(f.sessions[1].status, 'idle');
@@ -229,28 +233,55 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.deepEqual(f.hub.liveSessions().map(live => live.key), [busyKey]);
   });
 
-  test(`${name}: zero idle closes a running unary open when it becomes idle before watch`, async t => {
+  test(`${name}: zero idle protects a running unary open that becomes idle before watch`, async t => {
     const f = fixture(t, AgentHub, commandOf);
     value(await f.call({ idleMinutes: 0 }));
     const opened = value(await f.command({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/settings-fixture' } }));
     f.sessions[0].emitStatus('requires-action');
     assert.equal(f.hub.liveSessions().length, 1);
     f.sessions[0].emitStatus('idle');
+    assert.equal(f.sessions[0].status, 'idle');
+    const watch = watchAgent(f.hub, opened.key);
+    assert.equal((await watch.next()).value.op, 'attached');
+    await watch.return();
     assert.equal(f.sessions[0].status, 'disposed');
     assert.deepEqual(f.hub.liveSessions(), []);
-    const watch = watchAgent(f.hub, opened.key);
-    await assert.rejects(watch.next(), { code: 'not-live' });
   });
 
-  test(`${name}: a saved zero policy closes an initially idle session before its first attachment`, async t => {
+  test(`${name}: a saved zero policy lets the first watch follow an idle unary open`, async t => {
     const f = fixture(t, AgentHub, commandOf, { status: 'idle' });
     value(await f.call({ idleMinutes: 0 }));
     await f.hub.dispose();
     const restarted = f.restart();
-    const reply = await restarted.command({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/settings-fixture' } });
-    assert.equal(reply.error?.code, 'not-live');
+    const { key } = value(await restarted.command({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/settings-fixture' } }));
+    const watch = watchAgent(restarted.hub, key);
+    assert.equal((await watch.next()).value.op, 'attached');
+    f.sessions[0].emitStatus('running');
+    f.sessions[0].emitStatus('idle');
+    assert.equal(f.sessions[0].status, 'idle');
+    await watch.return();
     assert.equal(f.sessions[0].status, 'disposed');
     assert.deepEqual(restarted.hub.liveSessions(), []);
+  });
+
+  test(`${name}: zero idle bounds both the first attachment and the wait from view to reader`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 0 });
+    const f = fixture(t, AgentHub, commandOf, { status: 'idle' });
+    value(await f.call({ idleMinutes: 0 }));
+    await open(f.hub);
+    const later = await open(f.hub);
+    const watched = f.hub.attach(await open(f.hub), () => {});
+    t.mock.timers.tick(14_000);
+    assert.ok(f.sessions.every(session => session.status === 'idle'));
+    await f.hub.view(later);
+    t.mock.timers.tick(1_001);
+    assert.equal(f.sessions[0].status, 'disposed');
+    assert.equal(f.sessions[1].status, 'idle');
+    t.mock.timers.tick(14_000);
+    assert.equal(f.sessions[1].status, 'disposed');
+    assert.equal(f.sessions[2].status, 'idle');
+    watched.detach();
+    assert.equal(f.sessions[2].status, 'disposed');
   });
 
   test(`${name}: zero idle also observes a submit refusal without a backend status event`, async t => {

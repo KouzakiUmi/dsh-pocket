@@ -300,6 +300,7 @@ export class Node {
     };
     reader.wake = () => this.#pump(link);
     feed.readers.add(reader.wake);
+    feed.onJoined?.();
     copy?.readers.add(reader);
     link.serving.set(ch, reader);
     if (addressed && agrees) reader.onDone(from.done);
