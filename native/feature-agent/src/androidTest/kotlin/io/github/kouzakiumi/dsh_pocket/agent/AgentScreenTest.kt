@@ -93,6 +93,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlGoalBudget
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRestoreDraftBusy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLoginSignedIn
