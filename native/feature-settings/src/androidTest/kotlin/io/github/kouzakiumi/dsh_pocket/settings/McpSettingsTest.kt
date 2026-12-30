@@ -4,6 +4,14 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performTextReplacement
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +135,130 @@ class McpSettingsTest {
             back.onBackPressed()
             assertEquals(1, exits)
         }
+    }
+
+    private class AdvancedHost : PluginSettingsGateway by CarrierPluginSettingsGateway(UnsupportedCarrier()) {
+        private val value = buildJsonObject {
+            put("transport", "streamable-http")
+            put("url", "https://docs.example.test")
+            put("startupTimeoutMs", 1000)
+        }
+        val server = CustomMcpServer("id", "docs", false, "on", value)
+        val edit = McpAdvancedEdit(server)
+        val rows = object : McpSettingsGateway by CarrierMcpSettingsGateway(UnsupportedCarrier()) {
+            override fun capabilities() = McpHostCapabilities(canListCustom = true, canSave = true)
+            override suspend fun listCustomServers() = CustomMcpServerList(true, "r1", listOf(server))
+        }
+        var reads = 0
+        val writes = mutableListOf<String>()
+        val release = CompletableDeferred<Unit>()
+        var failure: Exception? = null
+        var readFailure: Exception? = null
+        var authorized = true
+        var closed = 0
+        lateinit var back: OnBackPressedDispatcher
+
+        override fun isCurrent() = authorized
+        override suspend fun readPluginConfig(entryId: String): PluginConfigEntryDetail {
+            val rev = ++reads
+            readFailure?.let { throw it }
+            val next = if (rev == 1) value else buildJsonObject {
+                put("transport", "streamable-http")
+                put("url", "https://docs.example.test")
+                put("startupTimeoutMs", 3000)
+                put("closeTimeoutMs", 4000)
+            }
+            return PluginConfigEntryDetail(entryId, "r$rev", JsonObject(emptyMap()), next)
+        }
+
+        override suspend fun writePluginConfig(
+            entryId: String, revision: String, ops: List<PluginConfigOp>,
+        ): PluginConfigEntryDetail {
+            writes += revision
+            release.await()
+            failure?.let { throw it }
+            return PluginConfigEntryDetail(entryId, "ok", JsonObject(emptyMap()), value)
+        }
+    }
+
+    private fun openAdvanced(host: AdvancedHost) {
+        rule.setContent {
+            host.back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            val scope = rememberCoroutineScope()
+            val controller = remember { McpSettingsController(host.rows, scope) }
+            var ready by remember { mutableStateOf(false) }
+            LaunchedEffect(controller) {
+                controller.load()
+                controller.state.first { it.servers.isNotEmpty() }
+                controller.startEdit(host.server)
+                ready = true
+            }
+            DshTheme(darkTheme = false) {
+                if (ready && host.edit.visible) McpAdvancedPage(host, controller, host.edit, en, Modifier, scope) {
+                    host.closed++
+                    host.edit.visible = false
+                }
+            }
+        }
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").performScrollTo().performTextReplacement("2")
+        rule.onNodeWithTag("mcp-advanced-save").performClick()
+    }
+
+    @Test fun advancedConflictRefreshOnlyReadsAndDoesNotOverwriteOtherFields() {
+        val host = AdvancedHost()
+        host.failure = DshRemoteException("plugin-config/conflict", "private message")
+        host.release.complete(Unit)
+        openAdvanced(host)
+        rule.runOnIdle { host.readFailure = DshTransportException("offline") }
+        rule.onNodeWithTag("mcp-advanced-refresh").assertIsEnabled().performClick()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("2").assertIsNotEnabled()
+        rule.runOnIdle { host.readFailure = null }
+        rule.onNodeWithTag("mcp-advanced-refresh").performClick()
+        rule.onNodeWithTag("mcp-advanced-keep").performClick()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("2").assertIsEnabled()
+        rule.onNodeWithTag("mcp-host-closeTimeoutMs").assertTextContains("4")
+        rule.runOnIdle {
+            assertEquals(listOf("r1"), host.writes)
+            host.failure = null
+        }
+        rule.onNodeWithTag("mcp-advanced-save").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("r1", "r3"), host.writes)
+            assertEquals(1, host.closed)
+        }
+    }
+
+    @Test fun advancedUncertainWriteCanUseFreshHostValuesWithoutAnotherWrite() {
+        val host = AdvancedHost()
+        host.failure = DshTransportException("lost")
+        host.release.complete(Unit)
+        openAdvanced(host)
+        rule.onNodeWithTag("mcp-advanced-refresh").performClick()
+        rule.onNodeWithTag("mcp-advanced-latest").performClick()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("3").assertIsEnabled()
+        rule.onNodeWithTag("mcp-advanced-save").performClick()
+        rule.runOnIdle { assertEquals(listOf("r1"), host.writes); assertEquals(1, host.closed) }
+    }
+
+    @Test fun backDuringAnAdvancedSaveLeavesTheEditorAndTheParentRetainsTheReceipt() {
+        val host = AdvancedHost()
+        openAdvanced(host)
+        rule.runOnIdle { assertTrue(host.edit.saving); host.back.onBackPressed() }
+        rule.onNodeWithTag("mcp-advanced-form").assertDoesNotExist()
+        rule.runOnIdle {
+            assertTrue(host.edit.saving)
+            host.failure = DshTransportException("lost")
+            host.release.complete(Unit)
+        }
+        rule.runOnIdle {
+            assertTrue(host.edit.locked)
+            assertEquals(0, host.closed)
+            assertEquals(listOf("r1"), host.writes)
+            host.edit.visible = true
+        }
+        rule.onNodeWithTag("mcp-advanced-refresh").assertIsEnabled()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("2")
+        rule.runOnIdle { assertEquals(1, host.reads) }
     }
 
     private fun manager(snapshot: String, method: String, response: String, calls: MutableList<String>) =

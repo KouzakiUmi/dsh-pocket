@@ -70,6 +70,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaved
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAddTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAdvanced
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAdvancedHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineProviderSaving
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpArgLines
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpArgs
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAuth
@@ -184,12 +185,12 @@ private fun McpSettingsPage(
     val gateway = remember(carrier) { CarrierMcpSettingsGateway(carrier) { active() } }
     val controller = remember(gateway, scope) { McpSettingsController(gateway, scope) }
     var importing by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf<CustomMcpServer?>(null) }
     val plugins = remember(carrier) { CarrierPluginSettingsGateway(carrier) { active() } }
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
     val official = remember(plugins, scope) { OfficialConnectors(plugins, scope, local, safeMode) { active() } }
     var bundle by remember { mutableStateOf<String?>(null) }
     val state by controller.state.collectAsState()
+    var advanced by remember(controller, state.page) { mutableStateOf<McpAdvancedEdit?>(null) }
     val hosted = remember(carrier, scope) { McpHostPage(PresetHost(carrier) { active() }, scope) }
     val runtime = remember(carrier, scope) {
         McpRuntime(carrier, scope, { name ->
@@ -206,7 +207,7 @@ private fun McpSettingsPage(
         official.load()
     }
     DisposableEffect(controller) { onDispose { controller.cancel(); hosted.dispose() } }
-    BackHandler(enabled = state.page is McpPageMode.Edit && advanced == null) { controller.navigateBack() }
+    BackHandler(enabled = state.page is McpPageMode.Edit && advanced?.visible != true) { controller.navigateBack() }
 
     val hostEditor = hosted.editor
     val row = advanced
@@ -225,8 +226,10 @@ private fun McpSettingsPage(
             PluginSettings(carrier, strings, onBack = ::closePlugin, current = { active() }, local = local,
                 safeMode = safeMode, initialBundle = selected)
         }
-    } else if (row != null) {
-        McpAdvancedPage(plugins, controller, row, strings, modifier) { advanced = null }
+    } else if (row != null && row.visible) {
+        McpAdvancedPage(plugins, controller, row, strings, modifier, scope) {
+            if (advanced === row) advanced = null
+        }
     } else if (hostEditor != null) {
         val names = state.servers.map { it.name } + runtime.rows.keys + hostEditor.before.rows.map { it.name }
         McpHostForm(hosted, hostEditor, runtime, names, strings, modifier, accounts)
@@ -257,8 +260,11 @@ private fun McpSettingsPage(
         openPlugin = { if (active() && validPluginName(it)) bundle = it },
         onAdvanced = if (plugins.capabilities().canConfigure) ({ server ->
             if (active() && controller.state.value.acceptsRuntime(server.name) &&
-                controller.state.value.servers.any { it === server }) advanced = server
+                controller.state.value.servers.any { it === server }) {
+                if (row != null && row.server === server) row.visible = true else advanced = McpAdvancedEdit(server)
+            }
         }) else null,
+        advancedStatus = row,
         onImport = if (gateway.canImport) ({ if (active()) importing = true }) else null,
     )
     if (importing) McpImportSheet(gateway, strings) {
@@ -289,6 +295,7 @@ internal fun McpSettingsContent(
     official: OfficialConnectors? = null,
     openPlugin: ((String) -> Unit)? = null,
     onAdvanced: ((CustomMcpServer) -> Unit)? = null,
+    advancedStatus: McpAdvancedEdit? = null,
     onImport: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -671,14 +678,18 @@ internal fun McpSettingsContent(
                             if (onAdvanced != null && existing != null) {
                                 DshSettingsSection {
                                     DshSettingsRow(strings.mcpAdvanced, Modifier.testTag("mcp-advanced"),
-                                        subtitle = strings.mcpAdvancedHint, onClick = { onAdvanced(existing) },
-                                        enabled = state.acceptsRuntime(existing.name) && runtime?.busy.isNullOrEmpty())
+                                        subtitle = if (advancedStatus?.saving == true) strings.engineProviderSaving
+                                            else advancedStatus?.error ?: strings.mcpAdvancedHint,
+                                        onClick = { onAdvanced(existing) },
+                                        enabled = state.acceptsRuntime(existing.name) && advancedStatus?.saving != true &&
+                                            runtime?.busy.isNullOrEmpty())
                                 }
                             }
                         }
                         FormGroupSection(title = null, tag = "mcp-group-probe") {
                             if (runtime != null && managed != null && existing != null) {
-                                McpEditorActions(runtime, managed, strings, state.acceptsRuntime(managed.name))
+                                McpEditorActions(runtime, managed, strings,
+                                    advancedStatus?.saving != true && state.acceptsRuntime(managed.name))
                             }
                         }
                         Button(
@@ -691,7 +702,7 @@ internal fun McpSettingsContent(
                                     }
                                 }
                             },
-                            enabled = !state.saving && runtime?.busy.isNullOrEmpty(),
+                            enabled = !state.saving && advancedStatus?.saving != true && runtime?.busy.isNullOrEmpty(),
                             modifier = Modifier.fillMaxWidth().testTag(McpSettingsTags.Save),
                         ) {
                             Text(strings.commonSave)

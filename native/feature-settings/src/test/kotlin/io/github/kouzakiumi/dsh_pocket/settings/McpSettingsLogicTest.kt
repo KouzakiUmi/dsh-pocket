@@ -466,6 +466,25 @@ class McpSettingsLogicTest {
         assertTrue(runCatching { draft.text("toolCallTimeoutMs", "0.0001").advancedOps(detail, s) }.isFailure)
     }
 
+    @Test fun advancedRecoveryKeepsOnlyEditedControlsAndRejectsAReplacementEndpoint() {
+        fun detail(url: String, timeout: Int) = PluginConfigEntryDetail("docs", "r$timeout", buildJsonObject {},
+            value = buildJsonObject {
+                put("transport", "streamable-http")
+                put("url", url)
+                put("startupTimeoutMs", timeout)
+            })
+        val old = detail("https://one.example.test", 1000)
+        val original = McpHostDraft.from(McpHostServer(old.entryId, old.value, false))
+        val mine = original.copy(onDemand = true).text("closeTimeoutMs", "9")
+        val fresh = detail("https://one.example.test", 3000)
+        val restored = checkNotNull(restoreAdvancedEdits(old, mine, fresh))
+        assertEquals("3", restored["startupTimeoutMs"])
+        assertEquals("9", restored["closeTimeoutMs"])
+        assertTrue(restored.onDemand)
+        assertEquals(null, restoreAdvancedEdits(old, mine, detail("https://two.example.test", 1000)))
+        assertEquals(null, restoreAdvancedEdits(old, mine, old.copy(entryId = "other")))
+    }
+
     @Test(timeout = 10_000) fun advancedUpdatesRebaseOnlyAnUnchangedBasicForm(): Unit = runBlocking {
         fun row(url: String, seconds: Int) = CustomMcpServer("i", "docs", false, "on", Json.parseToJsonElement(
             """{"transport":"streamable-http","url":"https://$url","startupTimeoutMs":${seconds * 1000}}"""
