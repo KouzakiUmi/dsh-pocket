@@ -70,6 +70,7 @@ internal fun McpAdvancedPage(
     val server = edit.server
     var refresh by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf(false) }
+    var readJob by remember { mutableStateOf<Job?>(null) }
     var discard by remember { mutableStateOf(false) }
     var comparison by remember { mutableStateOf<Pair<PluginConfigEntryDetail, McpHostDraft>?>(null) }
     val before = edit.detail
@@ -99,6 +100,7 @@ internal fun McpAdvancedPage(
         // Reopening while a write is in flight must not overwrite its draft.
         if (refresh == 0 && (edit.detail != null || edit.locked)) return@LaunchedEffect
         reading = true
+        readJob = coroutineContext.job
         try {
             check(stillEditing())
             val row = gateway.readPluginConfig(server.id)
@@ -128,7 +130,12 @@ internal fun McpAdvancedPage(
         } catch (failure: Exception) {
             if (!stillEditing() || failure.revokesPluginAccess()) withdraw()
             else edit.error = strings.mcpAdvancedUnavailable
-        } finally { reading = false }
+        } finally {
+            if (readJob === coroutineContext.job) {
+                reading = false
+                readJob = null
+            }
+        }
     }
     fun save() {
         if (before == null || !enabled || edit.saving || edit.locked || !stillEditing()) return
@@ -149,11 +156,12 @@ internal fun McpAdvancedPage(
                 check(updated.entryId == server.id && stillEditing())
                 // The basic editor can be used while the watch catches up to the confirmed write.
                 edit.visible = false
-                try { controller.refreshAdvanced(server) }
+                fun ownsForm() = owner.isActive && gateway.isCurrent() && controller.state.value.page === page
+                try { controller.refreshAdvanced(server, ::ownsForm) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* the next form save still checks the original base */ }
                 ensureActive()
-                close()
+                if (ownsForm()) close() else withdraw()
             } catch (cancelled: CancellationException) {
                 if (!isActive) throw cancelled
                 edit.locked = true
@@ -176,6 +184,8 @@ internal fun McpAdvancedPage(
         }
     }
     fun back() {
+        // A delayed read must not replace the draft underneath the discard confirmation.
+        readJob?.cancel()
         when {
             edit.saving -> edit.visible = false
             initial != null && initial != edit.draft -> discard = true

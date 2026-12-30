@@ -509,12 +509,23 @@ class McpSettingsLogicTest {
         ).jsonObject)
         val original = row("a.example", 1)
         var rows = CustomMcpServerList(true, "1", listOf(original))
-        val controller = McpSettingsController(FakeGateway(onList = { rows }), this)
+        var retire = false
+        var current = true
+        val controller = McpSettingsController(FakeGateway(onList = {
+            if (retire) current = false
+            rows
+        }), this)
         controller.load()
         yield()
         controller.startEdit(original)
         val advanced = row("a.example", 2)
         rows = CustomMcpServerList(true, "2", listOf(advanced))
+        retire = true
+        controller.refreshAdvanced(original) { current }
+        assertFalse(current)
+        assertEquals("1", controller.state.value.revision)
+        assertTrue(controller.state.value.servers.single() === original)
+        retire = false
         controller.refreshAdvanced(original)
         assertEquals("2", controller.state.value.revision)
         rows = CustomMcpServerList(true, "3", listOf(row("another.example", 3)))

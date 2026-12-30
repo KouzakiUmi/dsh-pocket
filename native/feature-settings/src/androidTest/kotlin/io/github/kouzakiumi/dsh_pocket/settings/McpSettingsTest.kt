@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigDiscard
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -163,6 +164,7 @@ class McpSettingsTest {
         val release = CompletableDeferred<Unit>()
         var failure: Exception? = null
         var readFailure: Exception? = null
+        var pauseRead: (suspend () -> Unit)? = null
         var authorized = true
         var closed = 0
         lateinit var back: OnBackPressedDispatcher
@@ -170,6 +172,7 @@ class McpSettingsTest {
         override fun isCurrent() = authorized
         override suspend fun readPluginConfig(entryId: String): PluginConfigEntryDetail {
             val rev = ++reads
+            pauseRead?.invoke()
             readFailure?.let { throw it }
             val next = if (rev == 1) value else buildJsonObject {
                 put("transport", "streamable-http")
@@ -271,6 +274,59 @@ class McpSettingsTest {
         rule.onNodeWithTag("mcp-advanced-refresh").assertIsEnabled()
         rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("2")
         rule.runOnIdle { assertEquals(1, host.reads) }
+    }
+
+    @Test fun advancedSaveFromARetiredGrantCannotPopTheFormOrExposeItsDraft() {
+        val host = AdvancedHost()
+        openAdvanced(host)
+        rule.runOnIdle {
+            assertTrue(host.edit.saving)
+            host.authorized = false
+            host.release.complete(Unit)
+        }
+        rule.onNodeWithTag("mcp-advanced-form").assertExists()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(null, host.edit.detail)
+            assertEquals("", host.edit.draft["startupTimeoutMs"])
+            assertEquals(0, host.closed)
+            assertEquals(listOf("r1"), host.writes)
+        }
+    }
+
+    @Test fun backDuringAdvancedRecheckRejectsLateValuesAndKeepsTheDiscardDecision() {
+        val host = AdvancedHost()
+        host.failure = DshRemoteException("plugin-config/conflict", "private message")
+        host.release.complete(Unit)
+        openAdvanced(host)
+        val started = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        host.pauseRead = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                started.complete(Unit)
+                reply.await()
+                done.complete(Unit)
+            }
+        }
+        try {
+            rule.onNodeWithTag("mcp-advanced-refresh").performClick()
+            rule.waitUntil(5_000) { started.isCompleted }
+            rule.runOnIdle { host.back.onBackPressed() }
+            rule.onNodeWithText(en.pluginConfigDiscard).assertExists()
+        } finally { reply.complete(Unit) }
+        rule.waitUntil(5_000) { done.isCompleted }
+        rule.onNodeWithTag("mcp-advanced-keep").assertDoesNotExist()
+        rule.onNodeWithText(en.commonCancel).performClick()
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").assertTextContains("2")
+        rule.onNodeWithTag("mcp-advanced-refresh").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(0, host.closed)
+            assertEquals(listOf("r1"), host.writes)
+            host.back.onBackPressed()
+        }
+        rule.onNodeWithText(en.pluginConfigDiscard).performClick()
+        rule.runOnIdle { assertEquals(1, host.closed) }
     }
 
     private fun manager(snapshot: String, method: String, response: String, calls: MutableList<String>) =
