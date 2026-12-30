@@ -77,10 +77,7 @@ internal fun HiveRoomDock(
     }
     val haptic = LocalHapticFeedback.current
     val now = LocalHiveRoomTime.current
-    val workers = view.seats.values.mapNotNull { seat ->
-        val session = state.host.observedSession(room, seat)?.takeIf { it.busy } ?: return@mapNotNull null
-        seat to session
-    }
+    val workers = view.workers(state.host, room)
     val tasks = view.tasks.values
     val stuck = view.stalledTask(state.host, room, now)
     val hasTasks = view.paused || tasks.isNotEmpty()
@@ -136,7 +133,7 @@ internal fun HiveRoomDock(
                 CustomAccessibilityAction(s.chatDockPrevious, ::turn))
         } else Modifier
 
-    val stop = callbacks.onStopRoom?.takeIf { !view.paused && stuck == null }
+    val stop = callbacks.onStopRoom?.takeIf { view.stopScope(state.host, room, now, workers) != null }
     val done = tasks.count { it.state == HiveRoomTaskState.Done }
     val question = tasks.firstOrNull { it.state == HiveRoomTaskState.Need }
     val doing = tasks.filter { it.state == HiveRoomTaskState.Doing }.sortedByDescending { it.progress }
@@ -151,6 +148,7 @@ internal fun HiveRoomDock(
             ((now - checkNotNull(silent.second.still)) / 60_000).coerceAtLeast(1))
         question != null -> s.hiveWaitsOn(question.title)
         waiting != null -> s.roomHeldUp(waiting.displayName)
+        current == null && workers.isNotEmpty() -> s.hiveThinking(workers.joinToString("、") { it.first.displayName })
         done == tasks.size -> s.hiveAllDone
         view.each && doing.isNotEmpty() -> s.hiveThinking(doing.joinToString("、") { view.seats[it.who]?.displayName.orEmpty() })
         who != null && current != null -> s.hiveDoing(who.displayName, current.title)

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAllDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveViewOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -430,6 +432,53 @@ class HiveRoomScreenTest {
             assertEquals(listOf("check again"), answers)
             assertEquals(listOf("room-1" to "Next"), sent)
         }
+    }
+
+    @Test
+    fun fiveCompletedTasksKeepStopOnlyDuringRealWorkAndNeverUnmountTheDraft() {
+        val seed = buildHost()
+        val worker = seed.sessions.single().copy(waiting = false, asks = emptyList())
+        fun snapshot(done: Boolean, busy: Boolean, finished: Boolean = false): HiveHostView {
+            val log = HiveRoomLog()
+            seed.rooms.getValue("room-1").all.take(2).forEach { log.know(it) }
+            fun add(id: String, at: Int, fields: String) {
+                log.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                    """{"id":"$id","at":[$at],"time":$at,"by":"s1",$fields}"""
+                ))))
+            }
+            for (i in 1..5) {
+                add("a$i", i * 3, """"add":{"id":"t$i","title":"Work $i"}""")
+                if (done) {
+                    add("c$i", i * 3 + 1, """"on":"a$i","change":{"state":"doing","who":"s1"}""")
+                    add("d$i", i * 3 + 2, """"on":"c$i","change":{"state":"done"}""")
+                }
+            }
+            if (finished) add("summary", 18, """"finished":5""")
+            return seed.copy(rooms = mapOf("room-1" to log), sessions = listOf(worker.copy(busy = busy)))
+        }
+        var state by mutableStateOf(HiveRoomScreenState(host = snapshot(false, false),
+            selectedRoomId = "room-1", messageDraft = "Keep"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }, onStopRoom = {}))
+            }
+        }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertDoesNotExist()
+        rule.runOnIdle { state = state.copy(host = snapshot(true, true)) }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertIsDisplayed()
+        rule.onNodeWithText(en.hiveAllDone).assertDoesNotExist()
+        rule.onNodeWithTag("hive-side-show").performClick()
+        rule.onNodeWithTag("hive-side-list").performScrollToNode(hasTestTag("hive-side-stop"))
+        rule.onNodeWithTag("hive-side-stop").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(host = snapshot(true, false, finished = true)) }
+        rule.onNodeWithTag("hive-side-stop").assertDoesNotExist()
+        rule.onNodeWithTag("hive-side").performTouchInput { swipeRight() }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertDoesNotExist()
+        rule.onNodeWithText("5/5").assertIsDisplayed()
+        rule.onNodeWithText(en.hiveAllDone).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).assertTextContains("Keep")
+        rule.runOnIdle { state = state.copy(host = snapshot(true, true, finished = true)) }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertIsDisplayed()
     }
 
     @Test

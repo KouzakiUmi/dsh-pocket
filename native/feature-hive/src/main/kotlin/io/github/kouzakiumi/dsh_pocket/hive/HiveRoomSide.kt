@@ -56,7 +56,7 @@ internal fun HiveRoomFrame(
     val scope = rememberCoroutineScope()
     val dial = rememberHiveDial(state, view, strings, callbacks)
     val owner = LocalLifecycleOwner.current
-    val now by produceState(System.currentTimeMillis(), owner, id, view != null) {
+    val now by produceState(System.currentTimeMillis(), owner, id, view?.records?.lastOrNull()?.id) {
         if (view != null && id != null) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 value = System.currentTimeMillis()
@@ -293,8 +293,7 @@ private fun HiveRoomSide(
                         Modifier.testTag("hive-copy-folder")) { Text(if (copied) s.commonCopied else s.roomSideCopyFolder) }
                 }
             }
-            if (!view.paused && callbacks.onStopRoom != null &&
-                view.seats.values.any { state.host.observedSession(room, it)?.busy == true }) item {
+            if (callbacks.onStopRoom != null && view.stopScope(state.host, room, now) != null) item {
                 TextButton({ callbacks.onStopRoom.invoke(room) }, Modifier.testTag("hive-side-stop")) {
                     Text(s.roomStopAll, color = MaterialTheme.colorScheme.error)
                 }

@@ -206,7 +206,16 @@ private fun rememberHiveLocation(initial: String?) = HiveLocation(
     rememberSaveable(initial) { mutableStateOf(HiveRoomTab.Timeline) },
 )
 
-private data class StopTarget(val room: String, val name: String, val member: HiveMemberStop? = null)
+private data class StopTarget(
+    val room: String, val name: String, val member: HiveMemberStop? = null, val work: HiveRoomStopScope? = null,
+) {
+    fun current(host: HiveHostView, selected: String?): Boolean {
+        if (selected != room) return false
+        if (member != null) return host.seatTarget(room, member.target.seat) == member.target &&
+            host.directSession(member.target)?.busy == true
+        return work != null && host.rooms[room]?.view()?.stopScope(host, room, System.currentTimeMillis()) == work
+    }
+}
 
 /** Match the exact prompt and seat again on the issuing watch immediately before the RPC. */
 internal suspend fun HiveWatchClient.answerDisplayedAsk(
@@ -613,6 +622,10 @@ internal fun HiveConnected(
         }
 
         stopping?.let { stop ->
+            if (!stop.current(host, roomId)) {
+                SideEffect { if (stopping == stop) stopping = null }
+                return@let
+            }
             val title = if (stop.member == null) strings.roomStopAll else strings.botsStopMember
             AlertDialog(
                 onDismissRequest = { stopping = null },
@@ -628,8 +641,7 @@ internal fun HiveConnected(
                                     cancellation.send()
                                 }
                             } else runAction(listOf("stop", stop.room), strings.stateChatStopFailed) {
-                                check(client.current(it).rooms[stop.room]?.view()?.paused == false)
-                                client.stopRoom(stop.room)
+                                if (stop.current(client.current(it), selectedRoomId)) client.stopRoom(stop.room)
                             }
                         }
                     }, Modifier.testTag("hive-stop-confirm")) { Text(title) }
@@ -773,8 +785,13 @@ internal fun HiveConnected(
                             }
                         }
                     }) else null,
-                    onStopRoom = if (roomOwner != null && room != null) ({ id ->
-                        stopping = StopTarget(id, room.title.ifBlank { id })
+                    onStopRoom = if (roomOwner != null && roomId != null && room != null && listOf("stop", roomId) !in pending) ({ id ->
+                        if (id == roomId && id == selectedRoomId && client.connection.value === roomOwner && stopping == null) {
+                            room.stopScope(host, id, System.currentTimeMillis())?.let { work ->
+                                val stop = StopTarget(id, room.title.ifBlank { id }, work = work)
+                                if (stop.current(client.view.value, selectedRoomId)) stopping = stop
+                            }
+                        }
                     }) else null,
                     onAnswerTask = if (roomOwner != null) ({ id, task, response ->
                         val revision = room?.tasks?.get(task)?.rev

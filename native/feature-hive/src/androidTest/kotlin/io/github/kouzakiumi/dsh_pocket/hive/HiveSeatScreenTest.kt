@@ -34,6 +34,7 @@ class HiveSeatScreenTest {
 
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
+        lateinit var finishWork: () -> Unit
         var boardScenario = false
         var idleNode = "phone"
         var noRoomMode = false
@@ -48,6 +49,15 @@ class HiveSeatScreenTest {
                 val frame = raw.jsonArray
                 if (frame.first().jsonPrimitive.content == "open") {
                     val channel = frame[1]
+                    if (frame[2].jsonPrimitive.content == "node/hive") {
+                        finishWork = {
+                            onFrame(Json.parseToJsonElement("""["data",$channel,[
+                                [2,{"here":{"id":"phone","name":"Device","sessions":[
+                                    {"key":"codex/one","agent":"codex","room":"r","seat":"s","busy":false}
+                                ]}}]
+                            ]]"""))
+                        }
+                    }
                     val entries = when (frame[2].jsonPrimitive.content) {
                         "node/hive" -> """
                             [1,{"room":"r","here":{"id":"phone","name":"Device",
@@ -492,6 +502,18 @@ class HiveSeatScreenTest {
                 host.calls.single { it.first == "cancel" }.second)
             assertEquals(Json.parseToJsonElement("""{"room":"r"}"""), host.calls.last().second)
         }
+    }
+
+    @Test
+    fun completedWorkRetiresThePendingRoomStopWithoutPausingTheNextTurn() {
+        show()
+        node(HiveRoomTags.StopRoom).performClick()
+        node("hive-stop-confirm").assertIsDisplayed()
+        rule.runOnIdle { host.finishWork() }
+        node("hive-stop-confirm").assertDoesNotExist()
+        node(HiveRoomTags.StopRoom).assertDoesNotExist()
+        node(HiveRoomTags.Timeline).assertExists()
+        rule.runOnIdle { assertTrue(host.calls.none { it.first == "room-stop" }) }
     }
 
     @Test
