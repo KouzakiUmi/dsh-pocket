@@ -1228,6 +1228,7 @@ class NativeChatDeviceTest {
         node("composer-field").performTextReplacement("still my draft")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
+        enabledNode("home-rename").performClick()
         node("session-title").performTextReplacement("Saved title")
         val confirm = checkNotNull(enabledNode("session-rename").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         // With no queued reply the fixture refuses this one write.
