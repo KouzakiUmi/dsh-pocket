@@ -369,6 +369,7 @@ private fun NoticeBar(
         AgentNotice.AlreadyAccepted -> strings.hostCardAccepted
         is AgentNotice.WithdrawFailed -> strings.chatWithdrawFailed
         AgentNotice.Busy -> strings.agentBackendBusy
+        AgentNotice.StopUnconfirmed -> strings.androidShellErrorStopFailed
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
         AgentNotice.ImageReadFailed -> strings.chatReadImageFailed
         AgentNotice.UploadFailed -> strings.stateAttachmentUploadFailed
@@ -1121,12 +1122,18 @@ private fun BoxWithConstraintsScope.ChatPage(
                             actions.onDelivery != null && !disconnected -> ({
                             actions.onDelivery.invoke(chat, unknownRow.id, false)
                         })
+                        notice == AgentNotice.StopUnconfirmed && chat.connection == AgentConnection.Connected &&
+                            !chat.sending && !chat.stopping && !chat.configuring -> actions.onReconnect
                         (disconnected || chat.connection == AgentConnection.Ended) &&
                             (notice is AgentNotice.Failed || notice == AgentNotice.ChannelRestartFailed) -> actions.onReconnect
                         notice == AgentNotice.ConfigReadFailed && !chat.configuring -> actions.controls.onRefresh
                         else -> null
                     },
-                    retryLabel = if (notice == AgentNotice.SubmitUnsure && unknownRow != null) strings.chatCheckDelivery else strings.commonRetry,
+                    retryLabel = when {
+                        notice == AgentNotice.SubmitUnsure && unknownRow != null -> strings.chatCheckDelivery
+                        notice == AgentNotice.StopUnconfirmed -> strings.androidShellRefresh
+                        else -> strings.commonRetry
+                    },
                 )
                 if (disconnected && chat.sessionId == null && chat.createTooManySessions && actions.onManageLiveSessions != null) {
                     TextButton(actions.onManageLiveSessions, Modifier.padding(horizontal = 12.dp).testTag("agent-manage-live")) {

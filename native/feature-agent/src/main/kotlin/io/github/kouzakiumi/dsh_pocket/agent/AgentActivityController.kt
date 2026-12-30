@@ -97,7 +97,9 @@ private fun AgentAction.allowed(chat: AgentChat): Boolean {
 
 /** Retire stale dialogs synchronously with the push, even if Compose skips an intermediate frame. */
 internal fun AgentChat.reconcileActivity(old: AgentChat): AgentChat {
-    if (old.connection != connection || old.key != key) return copy(activity = AgentActivityState())
+    // A pending cancel belongs to the retired attachment. Its eventual reply
+    // cannot clear the spinner on a replacement watch (including a failed one).
+    if (old.connection != connection || old.key != key) return copy(activity = AgentActivityState(), stopping = false)
     var next = activity
     val panel = next.panel
     if (panel == AgentPanel.Usage && (old.timeline.usage.accountRevision != timeline.usage.accountRevision ||

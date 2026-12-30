@@ -97,7 +97,9 @@ fun composerControls(
     ComposerControls(
         mode = mode,
         enabled = enabled && !keyBusy,
-        busy = keyBusy,
+        // Clearing the draft can switch Send to Stop while an upload or model change
+        // is pending. Disable the key without announcing an unrequested cancellation.
+        busy = keyBusy && (!showStop || stopping),
         quiet = (showStop && waiting && !stopping) || emptySend,
         readOnly = !sendAllowed || dictating || voice == ComposerVoiceState.Starting,
         dictating = dictating,

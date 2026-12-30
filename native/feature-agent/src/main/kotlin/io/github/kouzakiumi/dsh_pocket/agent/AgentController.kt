@@ -28,6 +28,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTurnTarget
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentWatchException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.CodexForkOffer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.util.UUID
@@ -82,6 +83,7 @@ sealed interface AgentNotice {
 
     /** This agent takes no input until its turn ends. */
     data object Busy : AgentNotice
+    data object StopUnconfirmed : AgentNotice
 
     /** The pictures exceed what this session admits; nothing was sent. */
     data object ImagesTooLarge : AgentNotice
@@ -260,6 +262,7 @@ class AgentController(
     private val lang: String,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val reattachDelays: LongArray = ReattachDelays,
+    private val stopWaitMs: Long = 8_000,
     internal var newChatCwd: () -> String? = { null },
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
@@ -1016,6 +1019,7 @@ class AgentController(
         }
         val owner = generation
         reattach?.cancel()
+        clearStopNotice()
         updateChat(owner) { it.copy(connection = AgentConnection.Reconnecting) }
         reattach = scope.launch { readAgain(owner, chat) }
     }
@@ -1150,6 +1154,7 @@ class AgentController(
             return
         }
         val owner = generation
+        val grant = commandGrant
         fun currentSubmission(): Boolean {
             if (owner != generation) return false
             if (interrupt != null && (!interrupt() || mutable.value.history != null)) return false
@@ -1192,7 +1197,8 @@ class AgentController(
                     val live = mutable.value.chat ?: return false
                     if (replacing != null && dispatched == null && (!outbox.has(replacing) || !replacing.ownsRetry(live) ||
                         mutable.value.history != null || mutable.value.changingSessions)) return false
-                    return currentSubmission() && live.key == key && live.connection == AgentConnection.Connected &&
+                    return currentSubmission() && grant == commandGrant && live.key == key && live.connection == AgentConnection.Connected &&
+                        live.quotaScope == source.quotaScope && live.timeline.usage.accountRevision == source.timeline.usage.accountRevision &&
                         live.activity.attachment === source.activity.attachment && live.capabilities == source.capabilities &&
                         (selectedTurn == null || live.activity.inputTurn === selectedTurn)
                 }
@@ -1258,31 +1264,39 @@ class AgentController(
                     val requested = selectedTurn ?: return@launch
                     updateChat(owner) { it.copy(stopping = true) }
                     try {
-                        val target = turn ?: operations.list(lang, only = emptyList()).live.singleOrNull { it.key == key }?.turn
+                        val target = turn ?: lookupTurn(key)
                         if (!attached()) return@launch
                         if (target == null || chat.instanceId != null && target.instanceId != chat.instanceId) {
                             notice(AgentNotice.SessionChanged)
                             return@launch
                         }
                         operations.cancel(key, target)
-                        // A cancel receipt can precede the authoritative end push by several
-                        // seconds. As on the original client, wait up to eight seconds before
-                        // trying the ordinary send path with the backend's current capabilities.
-                        withTimeoutOrNull(8_000) { state.first { !attached() || it.chat?.timeline?.running != true } }
+                        // A cancel receipt alone never authorizes a follow-up. Only the
+                        // watched transition of this very turn to idle can release it.
+                        val result = withTimeoutOrNull(stopWaitMs) {
+                            state.first { !attached() || it.chat?.timeline?.running != true }
+                        }
+                        if (result == null) {
+                            if (attached()) notice(AgentNotice.StopUnconfirmed)
+                            return@launch
+                        }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (error: Exception) {
-                        if (currentSubmission()) notice(AgentNotice.Failed(error.message.orEmpty()))
+                        if (attached()) stopFailure(error)
                         return@launch
                     } finally {
                         updateChat(owner) {
-                            if (it.activity.attachment === chat.activity.attachment) it.copy(stopping = false) else it
+                            if (it.activity.attachment === chat.activity.attachment && it.activity.inputTurn === requested)
+                                it.copy(stopping = false) else it
                         }
                     }
                     val live = mutable.value.chat ?: return@launch
-                    if (!currentSubmission() || live.key != key || live.instanceId != chat.instanceId ||
+                    if (!currentSubmission() || grant != commandGrant || live.key != key || live.instanceId != chat.instanceId ||
                         live.connection != AgentConnection.Connected || live.capabilities != source.capabilities ||
-                        (if (live.timeline.running) live.activity.inputTurn else live.activity.endedInputTurn) !== requested
+                        live.timeline.running || live.activity.endedInputTurn !== requested ||
+                        live.timeline.usage.accountRevision != source.timeline.usage.accountRevision ||
+                        live.quotaScope != source.quotaScope
                     ) return@launch
                 }
                 val current = mutable.value.chat ?: return@launch
@@ -1518,28 +1532,42 @@ class AgentController(
                 row.phase == DeliveryPhase.Refused && row.proof != null && row.proof != AgentDelivery.Refused)) settle(row, owner)
     }
 
+    private suspend fun lookupTurn(key: String): AgentTurnTarget? {
+        val roster = withTimeoutOrNull(stopWaitMs) { operations.list(lang, only = emptyList()) }
+            ?: throw DshTransportException("Agent turn lookup timed out")
+        return roster.live.singleOrNull { it.key == key }?.turn
+    }
+
+    private fun stopFailure(error: Exception) {
+        notice(if (error is DshTransportException || (error as? DshRemoteException)?.code == "agent-backends/cancel-result-unknown")
+            AgentNotice.StopUnconfirmed else AgentNotice.Failed(error.message.orEmpty()))
+    }
+
     fun stop() {
         val chat = mutable.value.chat ?: return
         val key = chat.key ?: return
         if (chat.stopping || !chat.timeline.running || chat.connection != AgentConnection.Connected) return
         val owner = generation
         val target = turn
+        val grant = commandGrant
         val warning = chat.timeline.stall
         fun ownsTurn(live: AgentChat) = owner == generation && live.key == key && live.instanceId == chat.instanceId &&
             live.activity.attachment === chat.activity.attachment && live.activity.inputTurn === chat.activity.inputTurn
         fun current(): Boolean {
             val live = mutable.value.chat ?: return false
-            return ownsTurn(live) && live.connection == AgentConnection.Connected && live.timeline.running &&
+            return ownsTurn(live) && grant == commandGrant && live.connection == AgentConnection.Connected && live.timeline.running &&
+                live.quotaScope == chat.quotaScope && live.timeline.usage.accountRevision == chat.timeline.usage.accountRevision &&
                 (warning == null || live.timeline.stall === warning && activity.ownsComposer(chat))
         }
+        clearStopNotice()
         updateChat(owner) { it.copy(stopping = true) }
         scope.launch {
             try {
                 if (!current()) return@launch
                 // A list reply can arrive after progress, a new turn, or even a new process at the same key.
-                val resolved = target ?: operations.list(lang, only = emptyList()).live.singleOrNull { it.key == key }?.turn
+                val resolved = target ?: lookupTurn(key)
                 if (!current()) return@launch
-                if ((resolved == null && warning != null) ||
+                if ((resolved == null && (warning != null || chat.instanceId != null)) ||
                     (resolved != null && chat.instanceId != null && resolved.instanceId != chat.instanceId)) {
                     notice(AgentNotice.SessionChanged)
                     return@launch
@@ -1548,7 +1576,7 @@ class AgentController(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                if (current()) notice(AgentNotice.Failed(error.message.orEmpty()))
+                if (current()) stopFailure(error)
             } finally {
                 updateChat(owner) { if (ownsTurn(it)) it.copy(stopping = false) else it }
             }
@@ -2497,6 +2525,7 @@ class AgentController(
                         },
                     )
                 }
+                if (reset || changedTurn || !snapshot.running) clearStopNotice()
                 observeDelivery(owner, push.events)
                 // A reset replaces the attachment ticket above. Bind the new read to
                 // that ticket, never replay unfiltered command names from the log.
@@ -2606,6 +2635,7 @@ class AgentController(
     }
 
     private fun endCurrent(owner: Int) {
+        clearStopNotice()
         commandHints?.cancel()
         turn = null
         configRequest = null
@@ -2622,6 +2652,10 @@ class AgentController(
             )
         }
         if (provisional) notice(AgentNotice.SessionChanged)
+    }
+
+    private fun clearStopNotice() {
+        if (mutable.value.notice == AgentNotice.StopUnconfirmed) dismissNotice()
     }
 
     private fun notice(notice: AgentNotice) = mutable.update { it.copy(notice = notice) }

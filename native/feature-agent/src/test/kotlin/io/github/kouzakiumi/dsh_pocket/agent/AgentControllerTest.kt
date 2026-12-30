@@ -1901,6 +1901,26 @@ class AgentControllerTest {
         assertEquals(1, ops("cancel"))
     }
 
+    @Test fun aCancelReceiptWithoutTheMatchingIdleEventNeverQueuesTheDraft() {
+        val pi = AgentController(AgentOperations(channel), pushes, scope, "zh", stopWaitMs = 0)
+        val key = "acp:pi/s1"
+        replies["open"] = { attachment("acp:pi").replace("\"capabilities\":{}", "\"capabilities\":{\"queues\":true}") }
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        pi.startNew("acp:pi")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = key, turn = """{"instanceId":"i","turnToken":1}"""))
+        pi.interruptAndSend(requireNotNull(pi.state.value.chat?.interruptOwner), "keep this", emptyList(), emptyList()) { true }
+        val active = requireNotNull(pi.state.value.chat)
+        assertEquals(1, ops("cancel"))
+        assertEquals(0, ops("submit"))
+        assertEquals(AgentNotice.StopUnconfirmed, pi.state.value.notice)
+        assertTrue(active.timeline.running && !active.stopping && !active.sending)
+        assertTrue(pi.outbox.shown(active).isEmpty())
+        pushes.tryEmit(events("""{"type":"turn.end"}""", key = key))
+        assertNull(pi.state.value.notice)
+        assertEquals(0, pi.state.value.chat?.acceptedCount)
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun anInterruptedDraftCannotCrossATurnOrAReplacedVisitEvenWhenCancelRepliesLate() {
         open()
         val start = """{"type":"turn.start"}"""
@@ -2388,6 +2408,22 @@ class AgentControllerTest {
         assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
         assertEquals(0, ops("cancel"))
         assertFalse(chat.stopping)
+    }
+
+    @Test fun aLostAttachmentCannotLeaveItsStopSpinnerOnTheFailedReconnection() {
+        open()
+        pushes.tryEmit(events("""{"type":"turn.start"}""", turn = """{"instanceId":"i","turnToken":9}"""))
+        val reply = CompletableDeferred<String>()
+        replies["cancel"] = { reply.await() }
+        replies["attach"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.stop()
+        assertTrue(chat.stopping)
+        pushes.tryEmit(AgentPush.Down)
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertFalse(chat.stopping)
+        reply.completeExceptionally(IllegalStateException("late"))
+        assertFalse(chat.stopping)
+        assertNull(controller.state.value.notice)
     }
 
     @Test fun lateCancelFailureCannotDisarmOrReportOnTheNextTurn() {

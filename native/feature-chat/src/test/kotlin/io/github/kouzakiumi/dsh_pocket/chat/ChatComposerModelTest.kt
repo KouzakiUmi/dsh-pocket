@@ -52,6 +52,10 @@ class ChatComposerModelTest {
         assertTrue(stopping.busy)
         assertFalse(stopping.enabled)
         assertTrue(controls(running.copy(waiting = true), blank = true).quiet)
+        val cleared = controls(running.copy(busy = true), blank = true)
+        assertEquals(ComposerKeyMode.StopRun, cleared.mode)
+        assertFalse(cleared.enabled || cleared.busy || cleared.readOnly)
+        assertTrue(controls(running.copy(busy = true)).busy)
     }
 
     @Test fun emptySendIsQuiet() {
