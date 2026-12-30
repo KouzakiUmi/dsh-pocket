@@ -55,6 +55,29 @@ function sandbox(vendor, t) {
                   model_providers: { 'dshtui-first': { base_url: 'http://127.0.0.1:9997/v1' } }
                 } };
                 break;
+              case 'thread/start':
+                result = { thread: { id: 'fresh', cwd, turns: [] }, model: 'shortcut', modelProvider: selected, cwd };
+                break;
+              case 'turn/start': {
+                const n = calls.filter(call => call.method === method).length;
+                const turnId = 't-' + n, session = { threadId: 'fresh' };
+                const notify = (method, part) => onLine(JSON.stringify({ method, params: { ...session, ...part } }));
+                const user = { type: 'userMessage', id: 'u-' + n, clientId: params.clientUserMessageId, content: params.input };
+                const assistant = { type: 'agentMessage', id: 'r-' + n, text: 'answer ' + n };
+                const started = { id: turnId, status: 'inProgress', items: [] };
+                const done = { id: turnId, status: 'completed', items: [user, assistant] };
+                queueMicrotask(() => {
+                  if (n === 2) onLine(JSON.stringify({ id, result: { turn: started } }));
+                  notify('turn/started', { turn: started });
+                  notify('item/started', { turnId, item: user });
+                  notify('item/completed', { turnId, item: user });
+                  notify('item/started', { turnId, item: { ...assistant, text: '' } });
+                  notify('item/completed', { turnId, item: assistant });
+                  notify('turn/completed', { turn: done });
+                  if (n === 1) onLine(JSON.stringify({ id, result: { turn: started } }));
+                });
+                return true;
+              }
               case 'thread/resume':
                 error = control.resumeError;
                 result = control.resumeReply ?? { thread: recorded, modelProvider: recorded.modelProvider };
@@ -84,8 +107,8 @@ function sandbox(vendor, t) {
   );
   t.after(async () => {
     await vendor.closeAllCodexHubs();
-    assert.equal(methods('thread/start').length, 0);
-    assert.equal(methods('turn/start').length, 0);
+    assert.equal(methods('thread/start').length, control.creating ? 1 : 0);
+    assert.equal(methods('turn/start').length, control.creating ? 2 : 0);
   });
   return { calls, control, methods, open, offer, fork };
 }
@@ -100,6 +123,33 @@ for (const dir of ['agent-host', 'bridge/dsh-go-bridge']) {
   const base = new URL('../' + dir + '/lib/vendor/agent-backends/', import.meta.url);
   const name = 'agent-backends.mjs';
   const vendor = await import(new URL(name, base));
+  test(dir + ' new chat accepts its first two prompts, even when the first turn finishes before the RPC returns', async t => {
+    const { open, methods, control } = sandbox(vendor, t);
+    control.creating = true;
+    const chat = await open({ kind: 'create', cwd });
+    const events = [];
+    chat.subscribe(batch => events.push(...batch));
+    const of = type => events.filter(e => e.type === type);
+    try {
+      for (let n = 1; n <= 2; ++n) {
+        const id = 'cold-' + n;
+        const result = await chat.submit({ text: 'first ' + n, clientMessageId: id }, 'turn');
+        assert.equal(result.accepted, true);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(of('user.message').at(-1).id, id);
+        assert.equal(of('assistant.message').at(-1).blocks[0].text, 'answer ' + n);
+        assert.equal(of('user.message').length, n);
+        assert.equal(of('turn.start').length, n);
+        assert.equal(of('turn.end').length, n);
+        assert.equal(of('turn.end').at(-1).reason.kind, 'completed');
+        assert.equal(chat.status, 'idle');
+      }
+      assert.deepEqual(methods('turn/start').map(c => c.params.clientUserMessageId), ['cold-1', 'cold-2']);
+    } finally {
+      await chat.dispose();
+    }
+  });
+
   test(dir + ' ships a pinned fork implementation', () => {
     const bundle = readFileSync(new URL(name, base));
     const manifest = JSON.parse(readFileSync(new URL('manifest.json', base)));

@@ -296,3 +296,85 @@ test('Claude auth reports the host login requirement instead of advertising a mi
     socket.close();
   } finally { await hub.dispose(); rmSync(root, { recursive: true, force: true }); }
 });
+
+// The adapter reads process.env before opening. Exercise it inside an empty
+// profile with a fake SDK that consumes the actual prompt iterator.
+test('Claude consumes two cold prompts once via lifecycle and replay acknowledgements', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pocket-claude-'));
+  const sources = ['agent-host', 'bridge/dsh-go-bridge'].map(name =>
+    new URL('../' + name + '/lib/vendor/agent-backends/agent-backends.mjs', import.meta.url).href);
+  try {
+    await run(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      ${roundTrip.toString()}
+      for (const source of ${JSON.stringify(sources)}) {
+        const vendor = await import(source);
+        for (const lifecycle of [true, false]) await roundTrip(vendor, lifecycle);
+      }
+    `], {
+      cwd, timeout: 10000, windowsHide: true,
+      env: {
+        HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd,
+        CLAUDE_CONFIG_DIR: cwd, CLAUDE_CODE_EXECUTABLE: process.execPath,
+        PATH: cwd, TEMP: cwd, TMP: cwd, TMPDIR: cwd,
+        ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
+      },
+    });
+  } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+async function roundTrip(vendor, lifecycle) {
+  const sdk = `
+    export const resolveSettings = async () => ({ effective: {} });
+    export const filterEscalatingDefaultMode = settings => settings.effective;
+    export function query({ prompt, options }) {
+      return {
+        async initializationResult() { return { model: 'demo', capabilities: ${lifecycle ? "['msg_lifecycle_v1']" : "[]"} }; },
+        async supportedModels() { return [{ value: 'demo', displayName: 'Demo' }]; },
+        async supportedCommands() { return []; },
+        async getContextUsage() { return { totalTokens: 1, maxTokens: 200000, categories: [], memoryFiles: [], mcpTools: [] }; },
+        close() {},
+        async *[Symbol.asyncIterator]() {
+          let n = 0;
+          for await (const input of prompt) {
+            if (!n) yield { type: 'system', subtype: 'init', session_id: options.sessionId, cwd: options.cwd, model: 'demo', permissionMode: 'default' };
+            if (${lifecycle}) yield { type: 'command_lifecycle', state: 'started', command_uuid: input.uuid };
+            yield { ...input, isReplay: true };
+            yield { type: 'assistant', parent_tool_use_id: null, message: {
+              id: 'a-' + (++n), role: 'assistant', model: 'demo',
+              content: [{ type: 'text', text: 'ok ' + n }],
+            } };
+            yield { type: 'result', subtype: 'success', is_error: false };
+          }
+        },
+      };
+    }`;
+  vendor.useClaudeSdkModule('data:text/javascript,' + encodeURIComponent(sdk), vendor.CLAUDE_SDK_VERSION);
+  const cwd = process.cwd();
+  const chat = await vendor.claudeBackend.open({ kind: 'create', cwd }, {
+    cwd, locale: () => 'en', debug() {}, sandboxAvailable: true,
+  });
+  const events = [], of = type => events.filter(e => e.type === type);
+  let turn;
+  chat.subscribe(batch => {
+    events.push(...batch);
+    if (batch.some(event => event.type === 'turn.end')) turn.resolve();
+  });
+  try {
+    for (let n = 1; n <= 2; ++n) {
+      const id = 'client-' + n;
+      turn = Promise.withResolvers();
+      const result = await chat.submit({ text: 'message ' + n, clientMessageId: id }, 'turn');
+      assert.equal(result.accepted, true);
+      await turn.promise;
+      assert.equal(of('session.ready').length, 1);
+      assert.equal(of('turn.start').length, n);
+      assert.equal(of('user.message').length, n);
+      assert.equal(of('user.message').at(-1).id, id);
+      assert.equal(of('assistant.message').at(-1).blocks.find(b => b.type === 'text')?.text, 'ok ' + n);
+      assert.equal(of('turn.end').length, n);
+      assert.equal(of('turn.end').at(-1).reason.kind, 'completed');
+      assert.equal(chat.status, 'idle');
+    }
+  } finally { await chat.dispose(); }
+}
