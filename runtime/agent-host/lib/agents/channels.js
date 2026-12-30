@@ -14,6 +14,7 @@
 // and key under several agents become one.
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { AgentError } from './errors.js';
 import {
   activeApiKey, apiKeyRows, backupPiOAuth, checkedKey, checkedUrl, credentialScopeOf,
@@ -321,7 +322,7 @@ function fieldsOf(module, raw) {
       name,
       endpoints: endpointsOf(module, raw.endpoints, { allowEmpty: isGateway, allowLanHttp: isGateway }),
       models: [...modelIds],
-      ...(thinking?.length ? { piReasoningModels: [...new Set(thinking)] } : {}),
+      ...(thinking === undefined ? {} : { piReasoningModels: [...new Set(thinking)] }),
       ...(piProvider === undefined ? {} : { piProvider }),
       ...(note === undefined ? {} : { note }),
       ...(modelSlots === undefined ? {} : { modelSlots }),
@@ -819,6 +820,7 @@ export class ModelChannels {
           url,
           api: PI_APIS[protocol],
           models: modelsList,
+          gateway: isGateway,
           piReasoningModels: channel.piReasoningModels,
         });
       } else {
@@ -897,8 +899,11 @@ export class ModelChannels {
     }
     const before = this.#find(channels, raw.channelId);
     const natives = this.#natives(store.bindings);
+    // A gateway can keep its local URL even when the actual upstream changes.
+    const samePiEndpoint = isDeepStrictEqual(before.endpoints, fields.endpoints) &&
+      (before.transport === 'gateway') === (fields.transport === 'gateway');
     // Older clients do not send the field. An explicit [] clears it.
-    if (raw.piReasoningModels === undefined && before.piReasoningModels?.length) {
+    if (samePiEndpoint && raw.piReasoningModels === undefined && before.piReasoningModels?.length) {
       const keep = before.piReasoningModels.filter(id => fields.models.includes(id));
       if (keep.length) fields.piReasoningModels = keep;
     }
@@ -917,7 +922,10 @@ export class ModelChannels {
     const offers = await this.#offers([after]);
     const fits = fitsOf(after, offers, allTargets, natives.auth);
     for (const backend of used) {
-      if (backend === 'acp:pi' || !fits.includes(backend)) {
+      // Replace matching endpoints in place so Pi's per-model metadata survives.
+      const keepPi = backend === 'acp:pi' && samePiEndpoint && !piSignedIn(before, oldKey, natives.auth)
+        && piRoute(after, offers, natives.auth) === 'endpoint';
+      if ((backend === 'acp:pi' && !keepPi) || !fits.includes(backend)) {
         await this.#unapply(backend, before, oldKey, natives, store);
       }
       if (fits.includes(backend)) {

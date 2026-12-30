@@ -404,16 +404,31 @@ function piView() {
 // Pi only advertises the two extended levels when a mapping is present.
 export const piExtendedLevels = Object.freeze({ xhigh: 'xhigh', max: 'max' });
 
+// Only Pocket gateway routes can rotate their loopback port on restart.
+const piRouteUrl = url => String(url).replace(/^http:\/\/127\.0\.0\.1:\d+(?=\/gw\/c-[0-9a-f]{8}(?:\/|$))/, 'gateway:');
+
 /** Adds or replaces the hub-owned provider `dsh-go-<id>`. */
-export function putPiEndpoint({ id, name, key, url, api, models, piReasoningModels }) {
+export function putPiEndpoint({ id, name, key, url, api, models, piReasoningModels, gateway = false }) {
   if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
   const file = piModelsFile();
   const data = readPiJson(file);
-  const reasoning = new Set(piReasoningModels);
-  data.providers = { ...data.providers, [PI_OWNED + id]: {
-    name, baseUrl: url.replace(/\/$/, ''), api, apiKey: piKey(key),
-    models: models.map(id => reasoning.has(id) ? { id, reasoning: true, thinkingLevelMap: piExtendedLevels } : { id }),
-  } };
+  const baseUrl = url.replace(/\/$/, '');
+  const old = data.providers?.[PI_OWNED + id];
+  const previous = new Map();
+  if (old?.api === api && Array.isArray(old.models) &&
+      (old.baseUrl === baseUrl || (gateway && piRouteUrl(old.baseUrl) === piRouteUrl(baseUrl)))) {
+    for (const row of old.models) if (row?.id) previous.set(row.id, row);
+  }
+  // Keep local model limits, never old credentials, headers or routing overrides.
+  // An omitted selection leaves local reasoning settings intact. [] opts out.
+  const selected = piReasoningModels === undefined ? undefined : new Set(piReasoningModels);
+  const entries = models.map(id => {
+    const { name, input, contextWindow, maxTokens, cost, reasoning, thinkingLevelMap } = previous.get(id) ?? {};
+    const model = { id, name, input, contextWindow, maxTokens, cost };
+    if (!selected) return { ...model, reasoning, thinkingLevelMap };
+    return selected.has(id) ? { ...model, reasoning: true, thinkingLevelMap: thinkingLevelMap ?? piExtendedLevels } : model;
+  });
+  data.providers = { ...data.providers, [PI_OWNED + id]: { name, baseUrl, api, apiKey: piKey(key), models: entries } };
   writeJson(file, data);
   return piView();
 }
