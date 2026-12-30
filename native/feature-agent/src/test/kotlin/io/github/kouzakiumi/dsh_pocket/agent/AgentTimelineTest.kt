@@ -217,6 +217,29 @@ class AgentTimelineTest {
         assertEquals(listOf("401"), errors())
     }
 
+    @Test fun onlyTheExactPiSmallSessionResultIsInformationalAcrossEchoes() {
+        val raw = "Internal error: pi compact failed: Nothing to compact (session too small)"
+        val s = L10n.forTag("zh")
+        fun result(backend: String, message: String): AgentTimelineSnapshot {
+            val log = AgentTimeline(strings = s)
+            fun push(event: String) = log.apply(listOf(Json.parseToJsonElement(event).jsonObject), backend)
+            push("""{"type":"turn.start"}""")
+            push("""{"type":"turn.end","reason":{"kind":"error","message":"$message"}}""")
+            push("""{"type":"notice","level":"error","text":"$message"}""")
+            return log.snapshot()
+        }
+        val pi = result("acp:pi", raw)
+        val item = pi.items.single() as NoticeChatItem
+        assertEquals("info", item.kind)
+        assertEquals(s.chatCommandNothingToCompact, item.text)
+        assertEquals("completed", pi.turns.single().reason)
+        assertFalse(pi.running)
+        for (other in listOf(result("acp:pi", "$raw. Failed to save"), result("acp:other", raw))) {
+            assertEquals("error", (other.items.single() as NoticeChatItem).kind)
+            assertEquals("error", other.turns.single().reason)
+        }
+    }
+
     @Test fun onlyExactAcpAuthenticationErrorsGetLocalizedRecoveryAcrossReplayedBatches() {
         val templates = listOf(
             "Authentication is required. Use /login, then submit your message again.",

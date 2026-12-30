@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.chatPatchPaths
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentHostPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentStallPrompt
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandNothingToCompact
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -178,6 +179,7 @@ data class AgentTimelineSnapshot(
 private const val TOOL_OUTPUT_TAIL = 4096
 private const val STALL = "codex-model-stalled"
 private const val STALL_ROW = "notice:$STALL"
+private const val PI_EMPTY_COMPACT = "Internal error: pi compact failed: Nothing to compact (session too small)"
 // The bundled Codex adapter validates the 0.177 release line. Never hide prerelease or unknown versions.
 private val stableCodex = Regex("""0[.](\d+)[.]\d+""")
 
@@ -334,12 +336,15 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 }
                 val stopped = rawKind == "aborted" || (rawKind == "interrupted" && requested)
                 val otherLabel = if (rawKind == "other") agentHostPrompt(reasonObj?.text("label").orEmpty(), strings) else ""
+                val emptyCompact = backendId == "acp:pi" && rawKind == "error" && reasonObj?.text("message") == PI_EMPTY_COMPACT
                 val finalKind = when {
+                    emptyCompact -> "completed"
                     stopped -> "aborted"
                     rawKind == "other" && "max" in otherLabel.lowercase() -> "max-tokens"
                     else -> rawKind
                 }
-                turnEnd(reasonObj, rawKind, stopped, otherLabel, finalKind)
+                turnEnd(reasonObj, if (emptyCompact) finalKind else rawKind, stopped, otherLabel, finalKind)
+                if (emptyCompact) notice("info", (strings ?: L10n.forTag("en")).chatCommandNothingToCompact)
                 if (rawKind == "error") {
                     reasonObj?.text("message")?.takeIf { it.isNotBlank() }?.let {
                         pendingErrorEcho = TurnError(endingTurn, it)

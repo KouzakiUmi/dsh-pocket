@@ -109,9 +109,15 @@ internal fun agentCommands(
             val detail = command.description.orEmpty().trim()
             val localized = detail.isEmpty() || !s.locale.tag.startsWith("en") && detail.none { it in '㐀'..'鿿' }
             val hint = command.argumentHint?.trim()?.takeIf { !opens && it.isNotEmpty() }
+            // Pi advertises a hint even for commands that can show their current value without an argument.
+            val optional = chat.backendId == "acp:pi" && when (name) {
+                "compact", "steering", "follow-up" -> true
+                "name", "autocompact" -> false
+                else -> hint.equals("optional arguments", ignoreCase = true)
+            }
             val wire = if (opens) name else command.name
             add(ComposerCommand(wire, label?.title ?: wire, if (localized && label != null) label.detail else detail,
-                hint, app = opens, group = source?.label ?: chat.backendId, glyph = label?.glyph))
+                hint, app = opens, group = source?.label ?: chat.backendId, glyph = label?.glyph, optionalArgument = optional))
         }
     }
 }
@@ -121,6 +127,7 @@ internal fun agentCommandKind(commands: List<ComposerCommand>, name: String): Ag
     val match = commands.firstOrNull { it.name.equals(name, ignoreCase = true) }
     if (match != null) return when {
         match.app -> AgentCommandKind.App
+        match.optionalArgument -> AgentCommandKind.OptionalArgument
         match.hint != null -> AgentCommandKind.Argument
         else -> AgentCommandKind.Vendor
     }

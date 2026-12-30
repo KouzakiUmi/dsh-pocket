@@ -922,7 +922,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         }
         val token = query.takeWhile { !it.isWhitespace() }
         val knownToken = picked && source.resolve(chat, info, token) in
-            setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument)
+            setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument, AgentCommandKind.OptionalArgument)
         val disposition = slashDisposition(query, kind, picked, !knownToken && draft.selection.end < draft.text.length)
         if (disposition == SlashDisposition.Ignore) return
         if (disposition == SlashDisposition.Prompt && kind == AgentCommandKind.Unknown) {
@@ -1254,7 +1254,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("agent-command-error")) }
                 if (commandQuery != null && palette != null && draft.selection.collapsed &&
                     chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()) {
-                    palette.Candidates(chat, info, draft, commandQuery, allowDefault = !commandMissing, current = {
+                    // An exact optional command already has everything it needs. Enter and Send submit
+                    // it, while tapping its row or choosing a different candidate still completes the token.
+                    val allowDefault = !commandMissing && commandKind != AgentCommandKind.OptionalArgument
+                    palette.Candidates(chat, info, draft, commandQuery, allowDefault = allowDefault, current = {
                         commandCurrent() && draft.selection.collapsed &&
                             slashQuery(draft.text) == commandQuery
                     }) { name, app -> dispatch(name, app) }

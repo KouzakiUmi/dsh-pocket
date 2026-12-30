@@ -203,12 +203,14 @@ class AgentScreenTest {
 
     private class TestPalette : AgentPalette {
         var last: (() -> Unit)? = null
+        var defaultPick: (() -> Unit)? = null
         var reviewAvailable by mutableStateOf(true)
         override fun key(event: androidx.compose.ui.input.key.KeyEvent) = false
-        override fun pick() = false
+        override fun pick() = defaultPick?.let { it(); true } ?: false
         override fun destination(chat: AgentChat, name: String, current: () -> Boolean) = Unit
         override fun resolve(chat: AgentChat, backend: AgentBackendInfo?, name: String) = when (name.lowercase()) {
             "channel", "login", "model" -> AgentCommandKind.App
+            "compact" -> AgentCommandKind.OptionalArgument
             "review" -> if (reviewAvailable) AgentCommandKind.Argument else AgentCommandKind.Unknown
             "init" -> AgentCommandKind.Unsupported
             else -> AgentCommandKind.Unknown
@@ -217,14 +219,21 @@ class AgentScreenTest {
             chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
             allowDefault: Boolean, current: () -> Boolean, run: (String, Boolean) -> Unit,
         ) {
-            val name = if (query.startsWith("ch")) "channel" else "review"
+            val name = when {
+                query.startsWith("ch") -> "channel"
+                query.startsWith("co") -> "compact"
+                else -> "review"
+            }
             val pick = { if (current()) run(name, name == "channel") }
-            androidx.compose.runtime.SideEffect { last = pick }
+            androidx.compose.runtime.SideEffect {
+                last = pick
+                defaultPick = pick.takeIf { allowDefault && name == "compact" && query == name }
+            }
             TextButton(pick, Modifier.testTag("slash-choice")) { Text("/" + name) }
         }
     }
 
-    private fun commandScreen(palette: TestPalette, authorized: () -> Boolean = { true }) {
+    private fun commandScreen(palette: TestPalette, backend: String = "claude", authorized: () -> Boolean = { true }) {
         compose.setContent {
             DshTheme(darkTheme = false) {
                 val controller = host.controller
@@ -241,7 +250,12 @@ class AgentScreenTest {
                 ))
             }
         }
-        compose.runOnIdle { host.open("", """"auth":{"login":true}""") }
+        compose.runOnIdle {
+            host.replies["open"] = {
+                """{"key":"$backend/s","backendId":"$backend","sessionId":"s","capabilities":{"auth":{"login":true}}}"""
+            }
+            host.controller.startNew(backend)
+        }
     }
 
     @Test fun codexProviderChangeShowsTheDestinationAndKeepsTheOriginalDraftAfterCopying() {
@@ -311,6 +325,23 @@ class AgentScreenTest {
         choice.performClick()
         compose.onNodeWithTag("slash-channel").assertExists()
         assertEquals(listOf("send:/review PR 37"), recorded())
+    }
+
+    @Test fun piOptionalCommandPickOnlyCompletesAndSendRunsWithOrWithoutInstructions() {
+        commandScreen(TestPalette(), "acp:pi")
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        val send = compose.onNodeWithTag(ChatComposerTags.Primary)
+        field.performTextInput("/co")
+        compose.onNodeWithTag("slash-choice").performClick()
+        field.assertTextContains("/compact ")
+        assertTrue(recorded().isEmpty())
+        send.performClick()
+        assertEquals(listOf("send:/compact"), recorded())
+        field.performTextReplacement("/compact")
+        send.performClick()
+        field.performTextReplacement("/compact 保留用户要求")
+        send.performClick()
+        assertEquals(listOf("send:/compact", "send:/compact", "send:/compact 保留用户要求"), recorded())
     }
 
     @Test fun withdrawnArgumentCommandKeepsItsDraftWhileNewUnknownPathsStillSend() {

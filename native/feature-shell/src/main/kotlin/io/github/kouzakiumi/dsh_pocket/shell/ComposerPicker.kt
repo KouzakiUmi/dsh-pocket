@@ -60,11 +60,11 @@ internal fun agentCommandMatches(commands: List<ComposerCommand>, token: String)
 
 /** A wire changing from a CLI command to an app action (or losing its argument)
  * must not inherit the previous Enter key. Titles, order and descriptions may change. */
-internal data class AgentPickerFocus(val wire: String, val app: Boolean, val argument: Boolean) {
-    constructor(command: ComposerCommand) : this(command.name, command.app, command.hint != null)
+internal data class AgentPickerFocus(val wire: String, val app: Boolean, val argument: Boolean, val optional: Boolean) {
+    constructor(command: ComposerCommand) : this(command.name, command.app, command.hint != null, command.optionalArgument)
 
     fun indexIn(commands: List<ComposerCommand>): Int = commands.indexOfFirst {
-        it.name == wire && it.app == app && (it.hint != null) == argument
+        it.name == wire && it.app == app && (it.hint != null) == argument && it.optionalArgument == optional
     }
 }
 

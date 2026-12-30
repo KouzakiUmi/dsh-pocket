@@ -2270,7 +2270,7 @@ class AgentController(
             val preview = operations.preview(original.backendId, sessionId, original.cwd.ifBlank { null },
                 limit = limit, catalogScope = original.catalogScope)
             if (!current()) return
-            AgentTimeline(strings = strings).apply { apply(preview?.events.orEmpty()) }.snapshot().readOnly()
+            AgentTimeline(strings = strings).apply { apply(preview?.events.orEmpty(), original.backendId) }.snapshot().readOnly()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
