@@ -124,7 +124,7 @@ def verify_launcher(xml):
 
 def verify_manifest(badging, release_number=None):
     version, number = re.search(r"^version: ([0-9.]+)\+(\d+)$",
-                                (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
+                                (ROOT / "app/pubspec.yaml").read_text(encoding="utf-8"), re.M).groups()
     lines = [line.strip() for line in badging.splitlines()]
 
     def field(*names):

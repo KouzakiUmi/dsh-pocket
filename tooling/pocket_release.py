@@ -26,6 +26,7 @@ CORE_LOCK = 'ceb2d249a15dd86e2d6a2b3d1017348470f47d93cc53ddca6800ce7afe72fbb1'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
 AGENT_HOST = 'assets/agent-host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
+               'lib/agents/routes.js', 'lib/agents/commands.js',
                'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
                'lib/hive/feed.js', 'lib/hive/node.js', 'lib/hive/room.js', 'lib/gateway/gateway.js', 'lib/gateway/noise.js',
                'lib/service/install.js', 'lib/vendor/agent-backends/manifest.json',

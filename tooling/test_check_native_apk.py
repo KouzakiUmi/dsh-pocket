@@ -21,11 +21,11 @@ class NativeApkTest(unittest.TestCase):
 
     def test_manifest_requires_exact_identity_sdk_levels_launcher_and_abi(self):
         version, code = re.search(r"^version: ([0-9.]+)\+(\d+)$",
-                                  (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
+                                  (ROOT / "app/pubspec.yaml").read_text(encoding="utf-8"), re.M).groups()
         badge = (f"package: name='{PACKAGE}.nativecheck' versionCode='{code}' versionName='{version}' "
                  "platformBuildVersionName='16'\nminSdkVersion:'26'\ntargetSdkVersion:'28'\n"
                  "native-code: 'arm64-v8a'\n")
-        xml = (ROOT / "app/android/app/src/main/AndroidManifest.xml").read_text().replace(
+        xml = (ROOT / "app/android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8").replace(
             'android:name=".', f'android:name="{PACKAGE}.'
         ).replace('android:targetActivity=".', f'android:targetActivity="{PACKAGE}.')
         verify_launcher(xml)

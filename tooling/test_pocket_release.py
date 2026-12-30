@@ -59,14 +59,17 @@ class PocketReleaseTests(unittest.TestCase):
             release.extract(self.apk, self.out, self.sha)
         self.assertEqual(list(self.out.iterdir()), [])
 
-    def release_apk(self, checksum=None, corrupt_backend=False, *, revision='r31', core='0.4.0-rc.2', lock=None):
+    def release_apk(self, checksum=None, corrupt_backend=False, *, revision='r31', core='0.4.0-rc.2', lock=None,
+                    missing=None, empty=None):
         engine = b'rebuilt engine'
         asset = 'engine-arm64-v8a.tar.xz'
         with zipfile.ZipFile(self.apk) as old, zipfile.ZipFile(self.work / 'release.apk', 'w') as new:
             new.writestr('assets/runtime/' + asset, engine)
             backend = b'export const test = true;'
             for name in release.AGENT_FILES:
-                content = b'fixture'
+                if name == missing:
+                    continue
+                content = b'' if name == empty else b'fixture'
                 if name.endswith('agent-backends.mjs'):
                     content = b'corrupt' if corrupt_backend else backend
                 elif name.endswith('manifest.json'):
@@ -86,6 +89,15 @@ class PocketReleaseTests(unittest.TestCase):
                     data = json.dumps(manifest)
                 new.writestr(path, data)
         return self.work / 'release.apk'
+
+    def test_agent_host_command_dispatch_must_ship_intact(self):
+        for path in ('lib/agents/routes.js', 'lib/agents/commands.js'):
+            with self.subTest(path=path):
+                self.assertIn(path, release.AGENT_FILES)
+                with self.assertRaisesRegex(KeyError, path):
+                    release.verify_apk(self.release_apk(missing=path), self.work, '1.9.2', 42)
+                with self.assertRaisesRegex(ValueError, 'Empty Android asset'):
+                    release.verify_apk(self.release_apk(empty=path), self.work, '1.9.2', 42)
 
     def test_signer_requires_rebuilt_engine_and_current_lock(self):
         lock = release.ROOT / 'runtime/locks/dsh-0.4.0-rc.2/package-lock.json'
