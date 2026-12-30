@@ -81,18 +81,24 @@ const MAX_IMAGES = 200;
 const MAX_QUEUED = 20;
 /** What changes the context's size or its window. */
 const CONTEXT_MOVES = new Set(['turn.end', 'compaction.end', 'model.changed']);
+// A parent and several children can all start the same numbered attempt.
+const attemptKey = event => event.parentCallId === undefined
+  ? `a/${event.attemptId}`
+  : `lane/${JSON.stringify([event.parentCallId, event.attemptId])}`;
 /** What an event supersedes in the session's feed once it is there (hive/feed.js). */
 const notesOf = event => {
   switch (event.type) {
-    case 'assistant.delta': return { k: `a/${event.attemptId}` };
+    case 'assistant.delta': return { k: attemptKey(event) };
     case 'assistant.message':
-      return event.parentCallId === undefined && event.attemptId !== undefined && event.canonical !== false
-        ? { x: `a/${event.attemptId}` }
-        : undefined;
-    case 'assistant.attempt.end': return { x: `a/${event.attemptId}` };
+      return event.attemptId !== undefined && event.canonical !== false ? { x: attemptKey(event) } : undefined;
+    case 'assistant.attempt.end': return { x: attemptKey(event) };
     case 'tool.output': return { k: `o/${event.parentCallId ?? ''}/${event.callId}` };
     case 'tool.result': return { x: `o/${event.parentCallId ?? ''}/${event.callId}` };
-    case 'context.usage': case 'host.state': return { k: event.type, x: event.type };
+    case 'context.usage': {
+      const key = event.parentCallId === undefined ? event.type : `context.usage/${event.parentCallId}`;
+      return { k: key, x: key };
+    }
+    case 'host.state': return { k: event.type, x: event.type };
   }
   return undefined;
 };
@@ -2781,11 +2787,11 @@ export class AgentHub {
       batch = [...batch, this.#pending(live, change), ...receipts];
       for (const id of [...dropped, ...discarded]) this.#peers?.dropped(live.key, id, 'its session ended');
     }
-    if (live.claiming && batch.some(event => event.type === 'turn.start')) live.claiming = false;
+    if (live.claiming && batch.some(event => event.parentCallId === undefined && event.type === 'turn.start')) live.claiming = false;
     if (batch.length > 0) {
       this.#publish(live, this.#withContext(live, batch));
       if (this.#peers) this.#tellPeers(live, batch);
-      if (batch.some(event => CONTEXT_MOVES.has(event.type))) this.#readContext(live);
+      if (batch.some(event => event.parentCallId === undefined && CONTEXT_MOVES.has(event.type))) this.#readContext(live);
       if (this.#idle(live) || this.#parkable(live)) this.#notifySlot();
     }
     this.#drain(live);
@@ -2836,6 +2842,10 @@ export class AgentHub {
       }
       if (event.type === 'turn.end' && event.parentCallId === undefined) {
         live.pendingPermissions.clear();
+        out.push(event);
+        continue;
+      }
+      if (event.parentCallId !== undefined) {
         out.push(event);
         continue;
       }
@@ -2898,7 +2908,7 @@ export class AgentHub {
    */
   #withContext(live, batch) {
     return batch.flatMap(event => {
-      if (event.type === 'context.usage') live.tellsContext = true;
+      if (event.type === 'context.usage' && event.parentCallId === undefined) live.tellsContext = true;
       if (live.tellsContext || event.type !== 'assistant.message' || event.parentCallId !== undefined || !event.usage) return [event];
       const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = event.usage;
       const used = input + output + cacheRead + cacheWrite;
@@ -3220,8 +3230,10 @@ export class AgentHub {
 
   #updateMetadata(live, batch) {
     for (const event of batch) {
-      if (event.type === 'commands.changed' && event.parentCallId == null && Array.isArray(event.commands)) live.commandRevision++;
-      if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
+      if (event.parentCallId != null) continue;
+      if (event.type === 'commands.changed' && Array.isArray(event.commands)) live.commandRevision++;
+      if ((event.type === 'session.ready' || event.type === 'model.changed') &&
+          event.model !== undefined && event.model !== '<synthetic>') live.model = event.model;
       if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
   }
