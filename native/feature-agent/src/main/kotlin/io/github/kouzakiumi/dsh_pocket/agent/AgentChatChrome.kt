@@ -139,7 +139,8 @@ internal fun AgentOverviewRows(
         caps.efforts.firstOrNull { it.id == caps.effort }?.label ?: caps.effort,
     ).joinToString(" · ")
     val transfer = connected && chat.key != null && onHandoff != null
-    if (!chat.hasModelPicker && model.isBlank() && !chat.showsMode && hostLabel.isNullOrBlank() &&
+    val startup = chat.timeline.startupInfo?.takeIf { chat.backendId == "acp:pi" }
+    if (startup == null && !chat.hasModelPicker && model.isBlank() && !chat.showsMode && hostLabel.isNullOrBlank() &&
         chat.cwd.isBlank() && !transfer) return
     DshSheetGroup {
         if (chat.hasModelPicker || model.isNotBlank()) {
@@ -176,6 +177,17 @@ internal fun AgentOverviewRows(
             }
         } else if (!hostLabel.isNullOrBlank()) DshSettingsRow(strings.remoteHost, subtitle = hostLabel,
             leading = { ChatGlyph(0xe07b, size = 20, color = MaterialTheme.colorScheme.primary) })
+        if (startup != null) {
+            var expanded by remember(chat.activity.attachment, startup) { mutableStateOf(false) }
+            DshSettingsRow("Pi · " + strings.commonDetails, Modifier.testTag("agent-overview-startup"),
+                leading = { ChatGlyph(0xe07b, size = 20, color = MaterialTheme.colorScheme.primary) },
+                trailing = { ChatGlyph(if (expanded) 0xe008 else 0xe007, size = 18, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = { expanded = !expanded })
+            if (expanded) SelectionContainer {
+                Text(startup, Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }
 

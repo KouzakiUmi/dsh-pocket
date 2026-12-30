@@ -149,6 +149,8 @@ data class AgentTimelineSnapshot(
     val relays: List<AgentRelay> = emptyList(),
     /** The exact warning still owned by this transcript, never just its reusable row id. */
     internal val stall: NoticeChatItem? = null,
+    /** Session metadata, never a model response or evidence of a running turn. */
+    val startupInfo: String? = null,
 ) {
     val composerQuestion: AgentQuestionRequest?
         get() = questions.singleOrNull()?.takeIf {
@@ -184,6 +186,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private val plans = LinkedHashMap<String, AgentPlan>()
     private val stoppedTurns = mutableSetOf<Int>()
     private var title: String? = null
+    private var startupInfo: String? = null
     private var status = "idle"
     private var cursor = 0
     /** Count only accepted root boundaries. A late end for another turn is ignored above the fold. */
@@ -203,6 +206,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         plans.clear()
         stoppedTurns.clear()
         title = null
+        startupInfo = null
         status = "idle"
         cursor = 0
     }
@@ -238,6 +242,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         permissions = permissions.values.toList(),
         questions = questions.values.toList(),
         title = title,
+        startupInfo = startupInfo,
         running = status == "running" || status == "requires-action",
         tasks = activity?.tasks.orEmpty(),
         lanes = activity?.lanes.orEmpty(),
@@ -273,6 +278,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         }
         when (type) {
             "session.ready" -> {
+                startupInfo = event.text("startupInfo")?.take(8192)?.trim()?.takeIf { it.isNotEmpty() }
                 event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
                 event.text("backendVersion")?.let { version ->
                     newerCodexRelease = (stableCodex.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull() ?: 0) > 177

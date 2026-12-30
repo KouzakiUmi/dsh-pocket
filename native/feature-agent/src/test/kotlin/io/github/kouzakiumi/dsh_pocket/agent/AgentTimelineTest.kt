@@ -161,6 +161,16 @@ class AgentTimelineTest {
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
 
+    @Test fun startupDetailsDoNotStartATurnOrTakeTheEmptyEditorsWorkspacePicker() {
+        apply("""{"type":"session.ready","startupInfo":"Pi startup"}""")
+        val chat = timeline.snapshot()
+        assertTrue(chat.items.isEmpty())
+        assertFalse(chat.running)
+        assertEquals("Pi startup", chat.startupInfo)
+        apply("""{"type":"session.reset"}""")
+        assertEquals(null, timeline.snapshot().startupInfo)
+    }
+
     @Test fun modelLabelsUseConfirmedProvidersAndKeepArbitraryAcpIdentifiersIntact() {
         val caps = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities.fromJson(
             Json.parseToJsonElement("""{"models":{"options":[
