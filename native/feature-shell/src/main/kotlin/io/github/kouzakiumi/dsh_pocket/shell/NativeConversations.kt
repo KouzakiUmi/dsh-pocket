@@ -1282,6 +1282,9 @@ private fun HostDestinations(
         @Composable fun Providers(entry: androidx.navigation.NavBackStackEntry, action: ProviderEntry) {
             val local = remember(model, carrier) { model.providerStore(carrier) }
             val origin = model.localOrigin
+            val grant = model.agentDirectory
+            fun ownsGrant() = nav.currentBackStackEntry === entry && model.owns(carrier) &&
+                model.agentDirectory === grant && !model.safeMode
             fun ownsLocal() = nav.currentBackStackEntry === entry && model.owns(carrier) &&
                 origin != null && model.localOrigin == origin && model.managedLocal && !model.safeMode
             ProviderSettings(carrier, strings, local, model.workOnly, action,
@@ -1295,7 +1298,9 @@ private fun HostDestinations(
                 }) else null,
                 onConfigurationChanged = { if (ownsLocal()) model.credentialsChanged(carrier) }, onBack = back,
                 localOrigin = origin, current = ::ownsLocal,
-                currentHost = { nav.currentBackStackEntry === entry && model.owns(carrier) && !model.safeMode })
+                currentHost = ::ownsGrant, auxiliaryGrant = grant,
+                // An auxiliary route changes no login credentials or selected chat model.
+                onAuxiliaryChanged = { if (ownsGrant()) model.chatCatalog?.refresh() })
         }
         composable<ProviderSettingsPage> { entry ->
             Providers(entry, ProviderEntry.List)

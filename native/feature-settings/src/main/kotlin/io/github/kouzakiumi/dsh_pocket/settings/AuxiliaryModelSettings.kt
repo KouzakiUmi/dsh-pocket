@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.foundation.layout.padding
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
@@ -13,6 +12,11 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
@@ -24,6 +28,45 @@ internal fun auxiliaryEdits(level: Boolean, choice: JsonElement?): List<EngineCh
     else listOf(EngineChange("model", checkNotNull(choice)), EngineChange(EFFORT, null))
 
 private data class AuxiliaryView(val api: EngineSettingsApi, val catalog: ModelCatalog, val settings: EngineSnapshot)
+
+/** Owned by one provider page and grant. Reads can stop immediately, but after dispatch
+ * the directory still owns the confirmation, even if the user has closed the editor. */
+internal class AuxiliarySave(private val scope: CoroutineScope) {
+    var saving by mutableStateOf<String?>(null)
+        private set
+    var problem by mutableStateOf<String?>(null)
+    private var job: Job? = null
+    private var dispatched = false
+
+    fun start(ns: String, block: suspend (() -> Unit) -> Unit) {
+        if (job != null) return
+        saving = ns
+        problem = null
+        dispatched = false
+        val work = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block { dispatched = true }
+            } finally {
+                if (job === coroutineContext[Job]) {
+                    saving = null
+                    job = null
+                }
+            }
+        }
+        job = work
+        work.start()
+    }
+
+    fun leave() {
+        if (!dispatched) close()
+    }
+
+    fun close() {
+        job?.cancel()
+        job = null
+        saving = null
+    }
+}
 
 private fun ModelCatalog.routeFor(target: JsonElement): EngineRoute? {
     if (target is JsonObject) return target.subagentRoute()
@@ -74,19 +117,18 @@ private suspend fun loadAuxiliary(carrier: DshCarrier, locale: String, current: 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AuxiliaryModelSettings(
-    carrier: DshCarrier, s: L10n, current: () -> Boolean, back: () -> Unit, changed: () -> Unit,
+    carrier: DshCarrier, s: L10n, save: AuxiliarySave, current: () -> Boolean, back: () -> Unit, changed: () -> Unit,
 ) {
     val owns by rememberUpdatedState(current)
-    val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var view by remember { mutableStateOf<AuxiliaryView?>(null) }
-    var saving by remember { mutableStateOf<String?>(null) }
-    var leaveAfterSave by remember { mutableStateOf(false) }
+    val saving = save.saving
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     LaunchedEffect(carrier, reload) {
         try {
             error = null
+            save.problem = null
             view = loadAuxiliary(carrier, s.locale.tag) { owns() }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -106,44 +148,38 @@ internal fun AuxiliaryModelSettings(
         }
     }
     fun choose(shown: AuxiliaryView, key: Pair<String, Boolean>, value: JsonElement?, selected: JsonElement?) {
-        if (expanded != key || !owns() || view !== shown || saving != null) return
+        if (expanded != key || !owns() || view !== shown || save.saving != null) return
         expanded = null
         if (value == selected) return
         val (ns, level) = key
-        saving = ns
-        scope.launch {
+        save.start(ns) { onMutating ->
             try {
                 val fresh = shown.api.models()
                 shown.checkSelection(fresh, ns, level, value)
-                val after = shown.api.save(shown.settings, ns, auxiliaryEdits(level, value))
-                view = shown.copy(settings = after)
+                val after = shown.api.save(shown.settings, ns, auxiliaryEdits(level, value), onMutating)
+                if (!owns()) return@start
+                view = shown.copy(catalog = fresh, settings = after)
                 changed()
-                if (leaveAfterSave && owns()) back()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: EngineFailure) {
-                error = when (failure.issue) {
+                currentCoroutineContext().ensureActive()
+                if (owns()) save.problem = when (failure.issue) {
                     EngineIssue.Conflict, EngineIssue.Unconfirmed -> s.engineNewChatDefaultsUnconfirmed
                     else -> s.engineProblem(failure.issue)
                 }
             } catch (_: Exception) {
-                error = s.commonSaveFailed
-            } finally {
-                saving = null
-                leaveAfterSave = false
+                currentCoroutineContext().ensureActive()
+                if (owns()) save.problem = s.commonSaveFailed
             }
         }
     }
-    if (view != null && error != null) {
+    if (view != null && save.problem != null) {
         AlertDialog(onDismissRequest = ::refresh, title = { Text(s.commonSaveFailed) },
-            text = { Text(error.orEmpty()) },
+            text = { Text(save.problem.orEmpty()) },
             confirmButton = { TextButton(::refresh) { Text(s.engineAccountRefresh) } })
     }
-    fun leave() {
-        if (saving == null) back() else leaveAfterSave = true
-    }
-    BackHandler(enabled = saving != null, onBack = ::leave)
-    DshSettingsScaffold(title = s.auxiliaryModels, onNavigateBack = ::leave,
+    DshSettingsScaffold(title = s.auxiliaryModels, onNavigateBack = back,
         backContentDescription = s.commonBack,
         modifier = Modifier.testTag("provider-auxiliary-settings")) {
         if (view == null) item {
@@ -202,7 +238,7 @@ internal fun AuxiliaryModelSettings(
                 DshSettingsSection(title = title, footer = problem) {
                     if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                    val enabled = saving == null && error == null
+                    val enabled = saving == null && error == null && save.problem == null
                     val routeKey = ns to false
                     val levelKey = ns to true
                     DshSettingsRow(

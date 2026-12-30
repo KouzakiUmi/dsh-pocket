@@ -51,6 +51,7 @@ fun ProviderSettings(
     onAccount: (() -> Unit)?, onConfigurationChanged: () -> Unit, onBack: () -> Unit,
     localOrigin: String? = null, current: () -> Boolean = { false },
     currentHost: () -> Boolean = current,
+    auxiliaryGrant: Any? = null, onAuxiliaryChanged: () -> Unit = onConfigurationChanged,
 ) {
     key(ProviderOwner(carrier, localSecrets), workOnly, entry) {
         val scope = rememberCoroutineScope()
@@ -74,13 +75,18 @@ fun ProviderSettings(
         }
         var pending by remember { mutableStateOf(entry) }
         var auxiliary by remember { mutableStateOf(false) }
+        val auxiliarySave = remember(auxiliaryGrant) { AuxiliarySave(scope) }
+        DisposableEffect(auxiliarySave) { onDispose { auxiliarySave.close() } }
         LaunchedEffect(controller) { controller.load() }
         DisposableEffect(controller) { onDispose { controller.close() } }
         var discard by remember { mutableStateOf(false) }
 
         fun back() {
             when {
-                auxiliary -> auxiliary = false
+                auxiliary -> {
+                    auxiliarySave.leave()
+                    auxiliary = false
+                }
                 state.busy && state.task != ProviderTask.Load -> controller.back()
                 state.page == ProviderPage.List -> onBack()
                 state.page == ProviderPage.Editor && state.dirty -> discard = true
@@ -89,12 +95,13 @@ fun ProviderSettings(
         }
 
         BackHandler(enabled = auxiliary || state.page != ProviderPage.List || state.busy, onBack = ::back)
-        if (auxiliary) {
-            AuxiliaryModelSettings(carrier, strings, currentHost, ::back) { changed() }
+        if (auxiliary) key(auxiliarySave) {
+            AuxiliaryModelSettings(carrier, strings, auxiliarySave, currentHost, ::back, onAuxiliaryChanged)
         } else key(state.page, state.route) {
             when (state.page) {
                 ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null,
-                    pending, { pending = ProviderEntry.List }, onAccount, account, ::back, { auxiliary = true })
+                    pending, { pending = ProviderEntry.List }, onAccount, account, ::back, auxiliarySave,
+                    { if (auxiliarySave.saving == null) auxiliary = true })
                 ProviderPage.Detail -> ProviderDetails(state, controller, strings, ::back)
                 ProviderPage.Editor -> ProviderEditor(state, controller, strings, ::back)
                 ProviderPage.Candidates -> ProviderCandidates(state, controller, strings, ::back)
@@ -231,6 +238,7 @@ private fun ProviderDirectory(
     onAccount: (() -> Unit)?,
     accountLabel: String?,
     back: () -> Unit,
+    auxiliarySave: AuxiliarySave,
     auxiliary: () -> Unit,
 ) {
     val snapshot = state.snapshot
@@ -297,7 +305,9 @@ private fun ProviderDirectory(
         }
         if (snapshot.hasAuxiliarySettings) item("provider-auxiliary") {
             DshSettingsSection {
-                DshSettingsRow(s.auxiliaryModels, Modifier.testTag("provider-auxiliary"), enabled = !state.busy,
+                DshSettingsRow(s.auxiliaryModels, Modifier.testTag("provider-auxiliary"),
+                    subtitle = if (auxiliarySave.saving != null) s.engineProviderSaving else auxiliarySave.problem,
+                    enabled = !state.busy && auxiliarySave.saving == null,
                     onClick = auxiliary)
             }
         }

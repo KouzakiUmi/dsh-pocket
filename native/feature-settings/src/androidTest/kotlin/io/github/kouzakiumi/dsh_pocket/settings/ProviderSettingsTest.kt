@@ -128,6 +128,7 @@ class ProviderSettingsTest {
         val shared = "auxiliary-model"
         val title = "$shared-session-title"
         val writes = CopyOnWriteArrayList<JsonObject>()
+        var beforeReply: suspend (String) -> Unit = {}
         var lastRead = 0
             private set
         private val revisions = mutableMapOf(shared to 0, title to 0)
@@ -201,6 +202,7 @@ class ProviderSettingsTest {
                 }
                 else -> return providers.call(endpoint, args, timeout)
             }
+            beforeReply(endpoint)
             return DshRpcResult.Ok(result)
         }
     }
@@ -434,6 +436,87 @@ class ProviderSettingsTest {
         route(host.shared).assertTextContains(strings.auxiliaryAutomatic)
         assertEquals(5, host.writes.size)
         assertEquals(listOf(1, 2, 3, 4, 5), confirmed.toList())
+    }
+
+    @Test fun auxiliaryBackAndGrantChangesDuringPreflightNeverWriteOrBlockTheDirectory() {
+        val host = AuxiliaryHost()
+        val grant = mutableStateOf(Any(), referentialEqualityPolicy())
+        compose.setContent {
+            val opened = grant.value
+            DshTheme(darkTheme = false) {
+                ProviderSettings(host, strings, null, false, ProviderEntry.List, onAccount = null,
+                    onConfigurationChanged = { error("abandoned choice") }, onBack = { error("left providers") },
+                    currentHost = { opened === grant.value }, auxiliaryGrant = opened)
+            }
+        }
+        for (endpoint in listOf("models/catalog", "settings/describe")) {
+            await("provider-default")
+            row("provider-auxiliary").assertIsEnabled().performClick()
+            val tag = "auxiliary-${host.shared}-false"
+            await(tag)
+            row(tag).performClick()
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val finished = CompletableDeferred<Unit>()
+            host.beforeReply = {
+                if (it == endpoint && started.complete(Unit)) {
+                    withContext(NonCancellable) { release.await(); finished.complete(Unit) }
+                }
+            }
+            try {
+                compose.onNodeWithTag("engine-route-lab-alpha-model-a").performClick()
+                compose.waitUntil(5_000) { started.isCompleted }
+                if (endpoint == "models/catalog") {
+                    compose.onNodeWithContentDescription(strings.commonBack).performClick()
+                    await("provider-default")
+                    row("provider-auxiliary").assertIsEnabled()
+                } else {
+                    // A new grant can reuse this carrier and all its model IDs.
+                    compose.runOnIdle { grant.value = Any() }
+                    compose.waitForIdle()
+                    await(tag)
+                    row(tag).assertIsEnabled()
+                }
+            } finally { release.complete(Unit) }
+            compose.waitUntil(5_000) { finished.isCompleted }
+            compose.waitForIdle()
+            assertTrue(host.writes.isEmpty())
+        }
+    }
+
+    @Test fun returningAfterAuxiliaryDispatchFinishesOneReadbackWithoutLeavingTheProviderPage() {
+        val host = AuxiliaryHost()
+        val confirmed = CopyOnWriteArrayList<Int>()
+        val verifying = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        host.beforeReply = {
+            if (it == "settings/describe" && host.writes.isNotEmpty() && verifying.complete(Unit)) release.await()
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ProviderSettings(host, strings, null, false, ProviderEntry.List, onAccount = null,
+                    onConfigurationChanged = { error("auxiliary edits cannot replace credentials") },
+                    onBack = { error("left providers") }, currentHost = { true },
+                    onAuxiliaryChanged = { confirmed += host.lastRead })
+            }
+        }
+        await("provider-default")
+        row("provider-auxiliary").performClick()
+        await("auxiliary-${host.shared}-false")
+        row("auxiliary-${host.shared}-false").performClick()
+        try {
+            compose.onNodeWithTag("engine-route-lab-alpha-model-a").performClick()
+            compose.waitUntil(5_000) { verifying.isCompleted }
+            compose.onNodeWithContentDescription(strings.commonBack).performClick()
+            await("provider-default")
+            row("provider-auxiliary").assertIsNotEnabled().assertTextContains(strings.engineProviderSaving)
+            assertTrue(confirmed.isEmpty())
+        } finally { release.complete(Unit) }
+        compose.waitUntil(5_000) { confirmed.isNotEmpty() }
+        row("provider-auxiliary").assertIsEnabled()
+        assertEquals(listOf(1), confirmed.toList())
+        assertEquals(1, host.writes.size)
+        compose.onNodeWithTag("provider-auxiliary-settings").assertDoesNotExist()
     }
 
     @Test fun subscriptionSignOutNeedsExplicitConfirmationAndReadback() {

@@ -138,8 +138,9 @@ internal class EngineSettingsApi(
         return field
     }
 
-    suspend fun save(snapshot: EngineSnapshot, ns: String, edits: List<EngineChange>): EngineSnapshot =
-        write(snapshot, ns, edits, secret = false)
+    suspend fun save(
+        snapshot: EngineSnapshot, ns: String, edits: List<EngineChange>, onMutating: () -> Unit = {},
+    ): EngineSnapshot = write(snapshot, ns, edits, secret = false, onMutating = onMutating)
 
     suspend fun saveSecret(snapshot: EngineSnapshot, ns: String, path: List<String>, value: String?): EngineSnapshot {
         if (value != null && (value.isBlank() || value.any { it == '\u0000' || it == '\r' || it == '\n' })) invalidEngine()
@@ -148,6 +149,7 @@ internal class EngineSettingsApi(
 
     private suspend fun write(
         snapshot: EngineSnapshot, ns: String, edits: List<EngineChange>, secret: Boolean,
+        onMutating: () -> Unit = {},
     ): EngineSnapshot = serial.withLock {
         if (snapshot.owner !== owner) engineFailure(EngineIssue.Host)
         if (edits.isEmpty() || edits.distinctBy { it.path }.size != edits.size) invalidEngine()
@@ -219,6 +221,8 @@ internal class EngineSettingsApi(
                         if (next != null) put("value", next)
                     })
                 } else {
+                    checkLive()
+                    onMutating()
                     val result = call("settings/mutate", buildJsonObject {
                         put("ns", ns)
                         put("expectedRevision", section.revision)
