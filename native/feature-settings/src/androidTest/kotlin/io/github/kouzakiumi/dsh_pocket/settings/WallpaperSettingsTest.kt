@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -27,6 +28,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
@@ -179,7 +182,9 @@ class WallpaperSettingsTest {
         rule.onNodeWithTag("media-choice-custom").assertIsDisplayed()
     }
 
-    private fun withCustomWallpaper(content: @Composable (L10n) -> Unit, verify: (L10n) -> Unit) {
+    private fun withCustomWallpaper(
+        content: @Composable (L10n) -> Unit, darkTheme: Boolean = false, verify: (L10n) -> Unit,
+    ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val slot = MediaSlot.Wallpaper
         val prefs = WallpaperFiles(context, slot).prefs
@@ -198,7 +203,7 @@ class WallpaperSettingsTest {
             }
             check(prefs.putString(slot.key, WallpaperMedia(slot, file, 24, 24, guard = false).encode()))
             val strings = L10n.forTag("en")
-            rule.setContent { DshTheme(false) { if (visible.value) content(strings) } }
+            rule.setContent { DshTheme(darkTheme) { if (visible.value) content(strings) } }
             rule.waitUntil(5_000) {
                 rule.onAllNodes(hasTestTag("media-choice-custom") and isSelected()).fetchSemanticsNodes().isNotEmpty()
             }
@@ -211,17 +216,29 @@ class WallpaperSettingsTest {
         }
     }
 
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun checkPreviewWindow(darkIcons: Boolean) {
+        val node = rule.onNodeWithTag("media-preview-full").assertIsDisplayed().fetchSemanticsNode()
+        rule.runOnIdle {
+            val view = (node.root as ViewRootForTest).view
+            val window = (view.parent as DialogWindowProvider).window
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            assertEquals(darkIcons, bars.isAppearanceLightStatusBars)
+            assertEquals(darkIcons, bars.isAppearanceLightNavigationBars)
+        }
+    }
+
     @Test fun standalonePreviewAndCropReturnToTheSameAdjustmentInsteadOfThePageTitle() {
         withCustomWallpaper({ strings ->
             Box(Modifier.height(360.dp)) {
                 WallpaperSettings(strings, "wallpaper", reducedMotion = true, lightweight = true, onBack = {})
             }
-        }) { strings ->
+        }, darkTheme = true) { strings ->
             fun roundTrip(tag: String, cancel: Boolean = false) {
                 val entry = rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
                 val before = entry.getUnclippedBoundsInRoot()
                 entry.performClick()
-                rule.onNodeWithTag("media-preview-full").assertIsDisplayed()
+                checkPreviewWindow(darkIcons = false)
                 assertEquals(before, entry.getUnclippedBoundsInRoot())
                 if (cancel) rule.onNodeWithText(strings.commonCancel).performClick()
                 else rule.onNodeWithTag("media-preview-done").performClick()
@@ -253,7 +270,7 @@ class WallpaperSettingsTest {
             val preview = rule.onNodeWithTag("media-preview").performScrollTo()
             val before = section.getUnclippedBoundsInRoot()
             preview.performClick()
-            rule.onNodeWithTag("media-preview-full").assertIsDisplayed()
+            checkPreviewWindow(darkIcons = true)
             assertEquals(before, section.getUnclippedBoundsInRoot())
             rule.runOnIdle { state.requestScrollToItem(9) }
             section.assertDoesNotExist()

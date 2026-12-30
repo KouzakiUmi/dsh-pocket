@@ -53,6 +53,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.settings.LaunchScreenOverlay
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
+import io.github.kouzakiumi.dsh_pocket.settings.ThemeWindowBars
 import io.github.kouzakiumi.dsh_pocket.settings.share.ShareScreen
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearancePrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -93,7 +94,7 @@ open class NativeMainActivity : ComponentActivity() {
         enableEdgeToEdge()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent {
-            ShellFeedback(shell) { NativeShell(engine = engineSettings, model = shell) }
+            ShellFeedback(shell) { NativeShell(window, engine = engineSettings, model = shell) }
         }
     }
 
@@ -242,7 +243,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 }
 
 @Composable
-private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
+private fun NativeShell(window: android.view.Window, engine: EngineSettingsHost?, model: ShellModel) {
     RecordVisits(model.visits)
     val result by model.configuration.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
@@ -253,6 +254,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     val systemDark = isSystemInDarkTheme()
     if (settings == null) {
         DshTheme(darkTheme = systemDark) {
+            ThemeWindowBars(window)
             DshSettingsScaffold(title = strings.commonSettings) {
                 item {
                     DshSettingsSection {
@@ -287,6 +289,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             MonoFontChoice.fromPref(settings.monoFont.wireValue),
         ),
     ) {
+        ThemeWindowBars(window)
         val nav = rememberNavController()
         val standalone = model.getApplication<Application>() is StandaloneChatHost
         if (standalone) ShellRefreshRate(options.refresh)

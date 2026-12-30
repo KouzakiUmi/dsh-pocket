@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -246,6 +248,7 @@ private fun L10n.mediaSettings(
     preview?.let { mode ->
         Dialog(onDismissRequest = { preview = null },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            (LocalView.current.parent as? DialogWindowProvider)?.window?.let { ThemeWindowBars(it) }
             if (mode != WallpaperPreviewMode.Default && current != null) {
                 WallpaperPreview(strings, current, mode == WallpaperPreviewMode.Frame, reducedMotion, lightweight,
                     onCancel = { preview = null },

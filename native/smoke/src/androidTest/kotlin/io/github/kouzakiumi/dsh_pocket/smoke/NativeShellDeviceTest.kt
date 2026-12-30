@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
@@ -20,6 +21,15 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 
 class NativeShellDeviceTest {
+    private fun assertSystemBarIcons(darkIcons: Boolean) {
+        compose.waitForIdle()
+        compose.activityRule.scenario.onActivity { activity ->
+            val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            assertEquals("status icons", darkIcons, bars.isAppearanceLightStatusBars)
+            assertEquals("navigation icons", darkIcons, bars.isAppearanceLightNavigationBars)
+        }
+    }
+
     // Seed the actual legacy wire keys before the activity reads its snapshot.
     @get:Rule(order = 0)
     val fixture = object : ExternalResource() {
@@ -88,10 +98,14 @@ class NativeShellDeviceTest {
         }
         compose.onNodeWithTag("theme-mode").assertTextContains("外观模式").assertTextContains("浅色").performClick()
         compose.onNodeWithTag("mode-light").assertIsSelected()
+        assertSystemBarIcons(darkIcons = true)
         compose.onNodeWithTag("mode-dark").performClick().assertIsSelected()
-        compose.waitForIdle()
+        assertSystemBarIcons(darkIcons = false)
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("mode-dark").assertIsSelected()
+        assertSystemBarIcons(darkIcons = false)
+        compose.onNodeWithTag("mode-light").performClick().assertIsSelected()
+        assertSystemBarIcons(darkIcons = true)
         compose.onNodeWithTag("mode-system").performClick().assertIsSelected()
         assertEquals(initial, prefs.all)
     }
@@ -108,8 +122,10 @@ class NativeShellDeviceTest {
         assertEquals("light", prefs.getString("flutter.theme_mode", null))
         compose.onNodeWithTag("save-theme-mode").performClick()
         compose.waitUntil(5_000) { prefs.getString("flutter.theme_mode", null) == "dark" }
+        assertSystemBarIcons(darkIcons = false)
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("mode-dark").assertIsSelected()
+        assertSystemBarIcons(darkIcons = false)
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("settings-search").performClick()
         compose.onNodeWithTag("settings-query").performTextInput("notifications")
