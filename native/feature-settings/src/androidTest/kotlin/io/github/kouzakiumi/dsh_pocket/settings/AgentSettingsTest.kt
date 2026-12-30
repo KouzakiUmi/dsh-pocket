@@ -125,8 +125,9 @@ class AgentSettingsTest {
         assertEquals("true", change.getValue("on").jsonPrimitive.content)
         rule.onNodeWithContentDescription(strings.commonBack).performClick()
         awaitRow("agents-channels", "Work、Home")
-        await(AgentSettingsTags.backend("claude"))
+        awaitRow(AgentSettingsTags.backend("claude"), strings.modelChannelsRunsOn("Work"))
         rule.onNodeWithTag(AgentSettingsTags.backend("claude")).performClick()
+        awaitRow("agent-settings-status", strings.modelChannelsRunsOn("Work"))
         awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
         rule.onNodeWithTag("agent-settings-channels").performClick()
         await("channel-all")
@@ -135,6 +136,41 @@ class AgentSettingsTest {
         rule.onNodeWithContentDescription(strings.commonBack).performClick()
         awaitRow("agent-settings-channels", strings.channelOfficial)
         assertEquals(1, host.ops("channel-use").size)
+    }
+
+    @Test fun returningToOfficialDropsTheOldApiKeyFromTheHeaderAndUseAction() {
+        var manager by mutableStateOf(false)
+        var used = false
+        host.assigned = true
+        host.official = "missing"
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (manager) ChannelSettings(host, strings, "claude", { manager = false })
+                else AgentSettings(host, strings, onBack = {}, initialBackend = "claude",
+                    onChannels = { manager = true }, onUse = { used = true },
+                    authentication = { request ->
+                        if (request.onChoose != null && request.backend.signInMissing) {
+                            DshSettingsRow("Sign in", Modifier.testTag("test-choice-login"))
+                        }
+                    })
+            }
+        }
+        awaitRow("agent-settings-status", strings.modelChannelsRunsOn("Work"))
+        await("agent-settings-channels")
+        rule.onNodeWithTag("agent-settings-channels").performClick()
+        await("channel-all")
+        val reads = host.ops("channels").size
+        val probes = host.ops("list").size
+        host.assigned = false
+        rule.onNodeWithContentDescription(strings.commonBack).performClick()
+        awaitRow("agent-settings-status", strings.agentBackendNeedsLogin)
+        awaitRow("agent-settings-sign-in", strings.agentSignInMissing)
+        await("agent-settings-use")
+        rule.onNodeWithTag("agent-settings-use").performClick()
+        rule.waitUntil(5_000) { count("test-choice-login") == 1 }
+        assertEquals(reads + 1, host.ops("channels").size)
+        assertEquals(probes, host.ops("list").size)
+        assertTrue(!used && host.ops("open").isEmpty() && host.ops("auth").isEmpty())
     }
 
     @Test
@@ -725,6 +761,7 @@ private class FakeAgentCarrier : DshCarrier {
     @Volatile var launchSettings = false
     @Volatile private var docsBudget: Int? = null
     @Volatile var assigned = false
+    @Volatile var official: String? = null
     @Volatile var channelsError: String? = null
     @Volatile var channelGate: CompletableDeferred<Unit>? = null
     private val requests = CopyOnWriteArrayList<JsonObject>()
@@ -763,6 +800,7 @@ private class FakeAgentCarrier : DshCarrier {
                             addJsonObject {
                                 put("backend", "claude")
                                 put("label", "Claude fixture")
+                                official?.let { put("oauth", it); put("account", "ok") }
                                 if (assigned) put("active", "work")
                             }
                         }
@@ -816,6 +854,10 @@ private class FakeAgentCarrier : DshCarrier {
                                     if (canVerifyInstall && !managed) put("canVerifyInstall", true)
                                 } else put("label", "Claude")
                                 put("installed", installed)
+                                if (assigned) {
+                                    putJsonObject("activeChannel") { put("id", "work"); put("name", "Work") }
+                                    putJsonObject("apiKey") { put("id", "work"); put("name", "Work") }
+                                }
                                 if (missing) put("auth", "missing")
                                 if (managed) put("canUninstall", true)
                                 if (!installed) putJsonObject("install") { put("version", "1") }

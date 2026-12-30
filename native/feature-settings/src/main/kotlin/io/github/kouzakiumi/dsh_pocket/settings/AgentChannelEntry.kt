@@ -42,7 +42,14 @@ fun AgentChannelEntry(
     channel: AgentChannel, strings: L10n, open: () -> Unit, detection: Int = 0,
     inSection: Boolean = true, leading: (@Composable () -> Unit)? = null,
 ) {
-    val directory = rememberAgentChannels(channel, detection)
+    AgentChannelEntry(rememberAgentChannels(channel, detection), strings, open, inSection, leading)
+}
+
+@Composable
+internal fun AgentChannelEntry(
+    directory: AgentChannels, strings: L10n, open: () -> Unit,
+    inSection: Boolean = true, leading: (@Composable () -> Unit)? = null,
+) {
     val subtitle = when (directory) {
         is AgentChannels.Ready -> directory.caption(strings, directory.data.rows.joinToString(strings.listSeparator()) { it.name }
             .ifEmpty { strings.modelChannelsSubtitle })
@@ -304,7 +311,7 @@ internal suspend fun loadAgentChannels(
 }
 
 @Composable
-private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
+internal fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
     val owner = LocalLifecycleOwner.current
     val entry = channelEntry(channel)
     return key(entry) {
@@ -329,6 +336,7 @@ private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentC
 internal data class AgentChannelStatus(
     val label: String, val assigned: Boolean = false, val route: AgentModelRoute = AgentModelRoute.Unknown,
     val check: ChannelCheck = ChannelCheck.Verified,
+    val target: ChannelTarget? = null, val assignedName: String? = null,
 )
 
 /** The login and backend screens use the Host's targets. Only an absent target offers legacy keys. */
@@ -341,13 +349,21 @@ internal fun rememberAgentChannelStatus(
     channel: AgentChannel, backend: String, s: L10n, detection: Int,
 ): AgentChannelStatus? {
     if (backend in setOf("dsh", "acp:dsh", "acp:gemini")) return null
-    return when (val snapshot = rememberAgentChannels(channel, detection)) {
+    return rememberAgentChannels(channel, detection).statusFor(backend, s)
+}
+
+internal fun AgentChannels.statusFor(backend: String, s: L10n): AgentChannelStatus? {
+    if (backend in setOf("dsh", "acp:dsh", "acp:gemini")) return null
+    return when (val snapshot = this) {
         AgentChannels.Loading -> AgentChannelStatus(s.modelChannelsSubtitle, check = ChannelCheck.Checking)
         AgentChannels.Failed -> AgentChannelStatus(s.modelChannelsLoadFailed, check = ChannelCheck.Failed)
         AgentChannels.Unsupported -> null
         is AgentChannels.Ready -> if (backend in snapshot.data.targets) {
+            val target = snapshot.data.targets.getValue(backend)
             AgentChannelStatus(snapshot.caption(s, snapshot.data.agentRouteLabel(backend, s) ?: s.modelChannelsLoadFailed),
-                assigned = snapshot.data.hasAgentRoute(backend), route = snapshot.data.modelRoute(backend), check = snapshot.check)
+                assigned = snapshot.data.hasAgentRoute(backend), route = snapshot.data.modelRoute(backend), check = snapshot.check,
+                target = target, assignedName = snapshot.data.rows.filter { target.uses(backend, it) }
+                    .joinToString(s.listSeparator()) { it.name }.ifEmpty { null })
         } else if (snapshot.check == ChannelCheck.Verified) null
         else AgentChannelStatus(if (snapshot.check == ChannelCheck.Failed) s.modelChannelsLoadFailed else s.modelChannelsSubtitle,
             check = snapshot.check)

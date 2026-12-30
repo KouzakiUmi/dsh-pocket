@@ -145,7 +145,9 @@ internal fun AgentBackendSettings(
                     backContentDescription = s.commonBack) {
                     item { DshSettingsRow(s.agentLoginChecking, trailing = { CircularProgressIndicator() }) }
                 }
-            } else authentication(AgentAuthentication(controller.channel, backend, visit.page == AgentAuthPage.Keys,
+            } else authentication(AgentAuthentication(controller.channel,
+                if (onChannels == null) backend else backend.accountFor(displayedAgentChannels(controller.channel).statusFor(id, s)),
+                visit.page == AgentAuthPage.Keys,
                 onChoose = if (choosing) ::choose else null,
                 onChannels = if (onChannels == null) null else ({
                     if (currentVisit()) {
@@ -161,7 +163,8 @@ internal fun AgentBackendSettings(
         rememberAgentChannelStatus(controller.channel, id, s, state.detection)
     } else null
     val account = authentication != null && backend.supportsAccountManagement
-    val prompt = backend.offerSignIn && channel?.assigned != true
+    val signIn = backend.accountFor(channel)
+    val prompt = signIn.offerSignIn && channel?.assigned != true
     val assigned = channel?.assigned == true && channel.check == ChannelCheck.Verified
     var confirmation by remember(controller, id, state.detection) { mutableStateOf<AgentMaintenance?>(null) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
@@ -206,8 +209,8 @@ internal fun AgentBackendSettings(
     LaunchedEffect(route, verifiedRoute) {
         if (!verifiedRoute && defaultsPicker in setOf("model", "effort", "pair")) defaultsPicker = null
     }
-    LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving) {
-        if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0 &&
+    LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving, signIn.signInMissing, assigned) {
+        if (verified && id == "acp:agy" && (!signIn.signInMissing || assigned) && state.detection > 0 &&
             controller.needsAgyLoad(state.detection)
         ) {
             controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection)
@@ -340,7 +343,7 @@ internal fun AgentBackendSettings(
         state.maintenance == AgentMaintenance.Uninstall || state.maintenance == AgentMaintenance.VerifyInstall -> s.commonInProgress
         state.maintenance == AgentMaintenance.Update -> s.agentSettingsUpdating
         state.maintenance != null -> s.agentBackendInstalling
-        else -> agentBackendDetail(s, backend, disabled)
+        else -> agentBackendDetail(s, backend, disabled, channel)
     }
     val result = when (state.outcome) {
         AgentMaintenanceResult.Installed -> s.agentBackendInstalled(backend.label)
@@ -357,7 +360,7 @@ internal fun AgentBackendSettings(
         onNavigateBack = back, backContentDescription = s.commonBack) {
         if (state.refreshing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item { DshSettingsSection {
-            DshSettingsRow(status, subtitle = if (backend.acp) s.agentBackendAcp else null)
+            DshSettingsRow(status, Modifier.testTag("agent-settings-status"), subtitle = if (backend.acp) s.agentBackendAcp else null)
             if (result != null) {
                 DshSettingsDivider()
                 DshSettingsRow(result, Modifier.testTag("agent-maintenance-result"))
@@ -369,12 +372,12 @@ internal fun AgentBackendSettings(
             if (verified && onUse != null) {
                 DshSettingsDivider()
                 DshSettingsRow(s.agentsUse, Modifier.testTag("agent-settings-use"),
-                    enabled = idle && !disabled && (!backend.signInMissing || assigned || authentication != null),
+                    enabled = idle && !disabled && (!signIn.signInMissing || assigned || authentication != null),
                     onClick = {
                         if (owns() && canChoose() && !disabled && controller.state.value.authentication == null) {
-                            val activeChannel = assigned && ownsRoute() && (peekAgentChannels(controller.channel) as? AgentChannels.Ready)
-                                ?.data?.hasAgentRoute(id) == true
-                            if (!backend.signInMissing || activeChannel) onUse(id)
+                            val latest = if (onChannels == null) null else displayedAgentChannels(controller.channel).statusFor(id, s)
+                            val activeChannel = latest?.assigned == true && latest.check == ChannelCheck.Verified
+                            if (!backend.accountFor(latest).signInMissing || activeChannel) onUse(id)
                             else if (authentication != null) controller.authentication(AgentAuthPage.Choose)
                         }
                     })
@@ -422,7 +425,7 @@ internal fun AgentBackendSettings(
         if (verified && (account || channel != null)) item { DshSettingsSection(title = s.agentSettingsSignInGroup) {
             if (account) DshSettingsRow(if (prompt) s.agentSettingsSignIn else s.agentControlAccount,
                 Modifier.testTag(if (prompt) "agent-settings-sign-in" else "agent-settings-account"),
-                subtitle = if (channel?.assigned == true) channel.label else agentSignIn(s, backend) ?: s.agentSignInUnknown,
+                subtitle = if (channel?.assigned == true) channel.label else agentSignIn(s, signIn) ?: s.agentSignInUnknown,
                 enabled = idle, onClick = {
                     if (owns() && controller.state.value.authentication == null) controller.authentication(AgentAuthPage.Login)
                 })

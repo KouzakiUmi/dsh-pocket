@@ -93,6 +93,26 @@ class AgentSettingsLogicTest {
         assertEquals(s.agentNotChecked, agentBackendProblem(s, timeout.copy(unchecked = true)))
     }
 
+    @Test fun managerResultsUpdateTheHeaderWithoutOverridingInstallOrLocalLoginState() {
+        val s = L10n.of(L10nLocale.En)
+        val old = buildJsonObject { put("id", "old"); put("name", "Old key") }
+        val row = AgentBackendInfo("codex", "Codex", false, true, version = "1", auth = "ok",
+            activeChannel = old, apiKey = old)
+        val work = AgentChannelStatus("Work", assigned = true, assignedName = "Work")
+        assertEquals("1 · " + s.modelChannelsRunsOn("Work"), agentBackendDetail(s, row, false, work))
+        assertEquals("1 · " + s.agentBackendStale, agentBackendDetail(s, row.copy(stale = true), false, work))
+        val official = AgentChannelStatus(s.channelOfficial, target = ChannelTarget("Codex", "missing", null, false))
+        assertTrue(row.accountFor(official).signInMissing)
+        assertNull(row.accountFor(official).apiKey)
+        assertEquals("1 · " + s.agentBackendNeedsLogin, agentBackendDetail(s, row, false, official))
+        val local = row.copy(id = "acp:qwen", acp = true)
+        val configured = official.copy(target = ChannelTarget("Qwen", "missing", null, false, cliConfigured = true))
+        assertTrue(local.accountFor(configured).localCliReady)
+        assertEquals("1 · " + s.agentCliConfigured, agentBackendDetail(s, local, false, configured))
+        assertFalse(local.accountFor(configured.copy(check = ChannelCheck.Failed)).localCliReady)
+        assertEquals("1 · " + s.modelChannelsRunsOn("Old key"), agentBackendDetail(s, row, false))
+    }
+
     @Test
     fun liveChoiceRequiresTheFirstSuccessfulEnabledAndKnownDetection(): Unit = runBlocking {
         val prefs = FakePrefs()

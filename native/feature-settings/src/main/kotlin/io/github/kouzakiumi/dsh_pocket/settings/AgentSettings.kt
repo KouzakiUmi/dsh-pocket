@@ -278,14 +278,19 @@ fun AgentSettings(
     }
     fun listCurrent() = active() && model.owns(controller) && !custom && controller.state.value.detail == null &&
         controller.state.value.phase == AgentSettingsPhase.Ready
+    // Keep a single subscription even if the channels row is outside the visible list.
+    val directory = if (state.phase == AgentSettingsPhase.Ready && (onAllChannels != null || onChannels != null)) {
+        rememberAgentChannels(controller.channel, state.detection)
+    } else null
     AgentSettingsScreen(
         state,
         strings,
         AgentSettingsActions(
             onBack = leave,
             hiveEntry = hiveEntry,
-            channels = if (onAllChannels == null) null else ({
-                AgentChannelEntry(controller.channel, strings, { if (listCurrent()) manageChannels(onAllChannels) }, state.detection)
+            directory = directory,
+            channels = if (onAllChannels == null || directory == null) null else ({
+                AgentChannelEntry(directory, strings, { if (listCurrent()) manageChannels(onAllChannels) })
             }),
             onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
             onReload = { controller.load(refresh = false) },
@@ -332,6 +337,7 @@ internal class AgentSettingsActions(
     val channels: (@Composable () -> Unit)? = null,
     val hiveEntry: (@Composable () -> Unit)? = null,
     val onProviders: (() -> Unit)? = null,
+    val directory: AgentChannels? = null,
 )
 
 private enum class AgentPicker { Idle, MaxLive }
@@ -561,7 +567,7 @@ private fun Message(
 @Composable
 private fun BackendRow(state: AgentSettingsState, backend: AgentBackendInfo, strings: L10n, actions: AgentSettingsActions) {
     val disabled = state.disabled?.contains(backend.id) == true
-    val detail = agentBackendDetail(strings, backend, disabled)
+    val detail = agentBackendDetail(strings, backend, disabled, actions.directory?.statusFor(backend.id, strings))
     val tag = Modifier.testTag(AgentSettingsTags.backend(backend.id))
     if (actions.onDetails != null) {
         DshSettingsRow(backend.label, tag, subtitle = detail,
@@ -657,22 +663,46 @@ internal fun noticeText(strings: L10n, notice: AgentNotice): String = when (noti
 }
 
 /** Keep the live picker and its details consistent when more than one condition applies. */
-internal fun agentBackendProblem(strings: L10n, backend: AgentBackendInfo): String? = when {
+internal fun agentBackendProblem(strings: L10n, backend: AgentBackendInfo, assigned: Boolean = false): String? = when {
     backend.unchecked -> strings.agentNotChecked
     backend.detectionTimedOut -> strings.agentDetectionTimeout
     !backend.installed -> strings.agentBackendNotInstalled
     backend.installVersion != null -> strings.agentBackendInstallComponent
     backend.stale -> strings.agentBackendStale
-    backend.signInMissing -> strings.agentBackendNeedsLogin
+    !assigned && backend.signInMissing -> strings.agentBackendNeedsLogin
     else -> null
 }
 
+/** An earlier list probe may describe the key which the manager just deactivated.
+ * Keep the original row for identity checks and use the independent sign-in probe for display and login. */
+internal fun AgentBackendInfo.accountFor(channel: AgentChannelStatus?): AgentBackendInfo {
+    if (channel == null) return this
+    val target = channel.target?.takeIf { channel.check == ChannelCheck.Verified }
+    val previousKey = activeChannel != null || apiKey != null
+    val status = target?.oauth ?: oauth
+    val account = when {
+        status == "ok" -> "ok"
+        previousKey || target?.oauth != null && id in setOf("claude", "codex") ->
+            status ?: auth?.takeIf { it == "missing" } ?: "unknown"
+        else -> auth
+    }
+    return copy(activeChannel = null, apiKey = null, oauth = status, auth = account,
+        cliConfigured = target?.cliConfigured ?: (cliConfigured && target?.oauth == null && !previousKey))
+}
+
 /** The version, then what stands in the way or how a ready agent signs in. */
-internal fun agentBackendDetail(strings: L10n, backend: AgentBackendInfo, disabled: Boolean): String {
+internal fun agentBackendDetail(
+    strings: L10n, backend: AgentBackendInfo, disabled: Boolean, channel: AgentChannelStatus? = null,
+): String {
     if (disabled && backend.installed) return strings.agentMcpDisabled
-    val problem = agentBackendProblem(strings, backend)
+    val account = backend.accountFor(channel)
+    val problem = agentBackendProblem(strings, account, channel?.assigned == true)
     if (!backend.installed) return problem ?: strings.agentBackendNotInstalled
-    val about = problem ?: agentSignIn(strings, backend)
+    val about = problem ?: when {
+        channel?.assigned != true -> agentSignIn(strings, account)
+        channel.check != ChannelCheck.Verified || channel.assignedName == null -> channel.label
+        else -> strings.modelChannelsRunsOn(channel.assignedName)
+    }
     return listOfNotNull(backend.version, about).joinToString(" · ").ifEmpty { strings.agentBackendReady }
 }
 

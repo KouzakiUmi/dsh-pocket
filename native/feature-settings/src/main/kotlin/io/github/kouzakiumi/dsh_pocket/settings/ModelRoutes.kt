@@ -39,7 +39,8 @@ internal data class ChannelGateway(val running: Boolean, val host: String, val p
 internal data class ChannelProbe(val ok: Boolean, val method: String?, val latencyMs: Long?, val modelCount: Long?)
 
 internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean,
-    val live: Int = 0, val installed: Boolean = false, val nativeProtocol: String = "multi") {
+    val live: Int = 0, val installed: Boolean = false, val nativeProtocol: String = "multi",
+    val cliConfigured: Boolean? = null) {
     // Single-route hosts may report only the active channel. Multi-route agents use each row's membership.
     fun uses(backend: String, row: ChannelSummary): Boolean =
         if (!many && active != null) active == row.id else backend in row.uses
@@ -171,6 +172,7 @@ internal class ModelRoutes(
                     put(backend, ChannelTarget(
                         label = target.textField("label").orEmpty().ifBlank { backend },
                         oauth = target.textField("oauth") ?: target.textField("account"),
+                        cliConfigured = (target["cliConfigured"] as? JsonPrimitive)?.booleanOrNull,
                         active = target.textField("active")?.takeIf { it.isNotBlank() },
                         many = target.textField("mode") == "many",
                         live = (target["liveCount"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
