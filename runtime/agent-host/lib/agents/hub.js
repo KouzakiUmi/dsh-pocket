@@ -1593,6 +1593,9 @@ export class AgentHub {
       }
     }
     if (this.#live.has(requestedKey)) {
+      if (expected && this.#live.get(requestedKey).catalogScope !== expected.scope) {
+        throw new AgentError('session-changed', 'a previous account still has this session open');
+      }
       if (wrongDirectory(this.#live.get(requestedKey).session)) {
         throw new AgentError('session-changed', 'the session is running in a different directory');
       }
@@ -1642,6 +1645,7 @@ export class AgentHub {
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
     const servers = lent ? [...own ?? [], lent.server] : own;
     const catalogSource = catalogSourceOf(backend.catalog);
+    const openedScope = this.#catalogOwner(backendId).scope;
     const codexOwner = backendId === 'codex' && target.kind === 'resume' ? this.#catalogOwner(backendId) : null;
     if (codexOwner) this.#codexCopies.delete(target.sessionId);
     let session;
@@ -1677,7 +1681,7 @@ export class AgentHub {
     }
     const startedAt = Date.now();
     const live = {
-      piDefaultsPending: configurePi, catalogSource,
+      piDefaultsPending: configurePi, catalogSource, catalogScope: openedScope,
       // Keep one extra slot for the latest host.state and its active turn.
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, activeChannel, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG + 1 }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
@@ -1700,6 +1704,7 @@ export class AgentHub {
       // A direct chat may reopen before persisted seats finish loading.
       if (requestedKey === key && this.#peers) await this.#peers.rooms.ready;
       retired?.owner.check();
+      expected?.check();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
       live.unsubscribe?.();
@@ -2335,7 +2340,8 @@ export class AgentHub {
     const key = `${backendId}/${sessionId}`;
     const live = instanceId === undefined ? this.#live.get(key) : this.#require(key, instanceId);
     const changed = () => { throw new AgentError('session-changed', 'refresh the session list and confirm again'); };
-    if ((expectInactive && live) || (cwd && live && cwd !== live.session.cwd)) changed();
+    if ((expectInactive && live) || (cwd && live && cwd !== live.session.cwd) ||
+        (live && catalogScope !== undefined && live.catalogScope !== catalogScope)) changed();
     const dir = cwd || live?.session.cwd || undefined;
     const deleting = title === undefined;
     const owner = this.#catalogOwner(backendId, catalogScope);
@@ -2634,6 +2640,9 @@ export class AgentHub {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
       instanceId: live.instanceId,
+      // Keep the launch scope even when the default changes. Management can still
+      // reach this process by instance, but the new account must not adopt its title.
+      catalogScope: live.catalogScope,
       ...(live.quotaScope ? { quotaScope: live.quotaScope } : {}),
       // Report the route pinned to this process, even after the next-chat default changed.
       ...(live.activeChannel !== undefined ? { activeChannel: live.activeChannel, viaGateway: live.viaGateway } : {}),

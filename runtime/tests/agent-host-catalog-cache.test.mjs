@@ -159,6 +159,17 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
     assert.equal((await resume('/right', current)).ok, true);
     assert.equal((await resume('/wrong', current)).error?.code, 'session-changed');
     assert.equal((await resume('/right', { ...current, instanceId: 'other' })).error?.code, 'session-changed');
+    const running = f.hub.liveSessions().find(it => it.key === 'codex/existing');
+    assert.equal(running.catalogScope, current.catalogScope);
+    await f.hub.useApiKey('codex', null);
+    const next = await scope();
+    assert.notEqual(next, running.catalogScope);
+    assert.equal((await resume('/right', { catalogScope: next })).error?.code, 'session-changed');
+    assert.equal((await socket.request({ op: 'session-rename', backend: 'codex', sessionId: 'existing',
+      title: 'Wrong owner', cwd: '/right', instanceId: running.instanceId, catalogScope: next })).error?.code, 'session-changed');
+    const retained = f.hub.liveSessions().find(it => it.key === 'codex/existing');
+    assert.equal(retained.instanceId, running.instanceId);
+    assert.equal(retained.catalogScope, running.catalogScope);
     assert.equal(calls, 3);
     assert.equal(disposed, 2);
   });
