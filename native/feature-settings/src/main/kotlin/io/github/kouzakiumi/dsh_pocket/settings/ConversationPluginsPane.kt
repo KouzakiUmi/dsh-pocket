@@ -64,7 +64,13 @@ internal class VisibleConversationPlugins(val scope: PaneScope, val panes: Conve
     val revision = pluginSurfaceRevision.longValue
 }
 
-internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
+internal data class PanelLoad(val panes: ConversationPlugins? = null, val failure: PluginLoadFailure? = null) {
+    val failed get() = failure != null
+
+    fun afterFailure(error: Exception, revision: Long) = PanelLoad(
+        panes?.takeIf { it.revision == revision && !error.revokesPluginAccess() }, error.pluginLoadFailure(),
+    )
+}
 
 /** A handler can register after its manifest becomes visible. Publish other usable
  * contributions immediately and give the missing handler one chance on a cold visit. */
@@ -130,7 +136,9 @@ internal fun loadPanes(
 ): PanelLoad {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
-    val first = remember(scope, web, revision, panelsOnly) {
+    val access = remember(scope, web, revision, retry) { web.panelAccess }
+    if (access !== web.panelAccess) return PanelLoad(failure = web.panelAccess.failure)
+    val first = remember(scope, web, revision, panelsOnly, access) {
         PanelLoad(web.cachedPanes(scope, revision, panelsOnly))
     }
     val result by produceState(first, retry, revision, deferLoad) {
@@ -140,31 +148,34 @@ internal fun loadPanes(
             value = PanelLoad(loaded.panes)
             return@produceState
         }
-        if (retry == 0 && first.panes != null) {
-            value = first
-            return@produceState
-        }
+        if (retry == 0 && !value.failed && value.panes?.let {
+            it.revision == revision && !it.awaitingCatalog && it.pendingPanels.isEmpty()
+        } == true) return@produceState
         if (deferLoad) return@produceState
         if (retry != 0 && panelsOnly && value.panes?.panels.isNullOrEmpty()) value = PanelLoad()
         try {
             val panes = readPaneCatalog(scope, host, web, panelsOnly, initial = retry == 0, interim = { partial ->
                 host.verify()
-                if (revision == pluginSurfaceRevision.longValue && value.panes == null) value = PanelLoad(partial)
+                if (access === web.panelAccess && revision == pluginSurfaceRevision.longValue &&
+                    value.panes == null) value = PanelLoad(partial)
             }) {
                 FlutterSharedPrefsStore(context).string("native_plugins.off")
             }
             host.verify()
-            if (revision != pluginSurfaceRevision.longValue) return@produceState
+            if (revision != pluginSurfaceRevision.longValue || access !== web.panelAccess) return@produceState
             web.cachePanes(scope, revision, panelsOnly, panes)
             value = PanelLoad(panes)
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            if (host.live()) value = PanelLoad(failed = true)
+        } catch (error: Exception) {
+            if (isActive && host.live() && access === web.panelAccess && revision == pluginSurfaceRevision.longValue) {
+                if (error.revokesPluginAccess()) web.clearPanelAccess(error.pluginLoadFailure())
+                value = value.afterFailure(error, revision)
+            }
         }
     }
     val panes = result.panes
-    if (publish && panes != null) DisposableEffect(panes, host) {
+    if (publish && !result.failed && panes != null && panes.revision == revision) DisposableEffect(panes, host) {
         val visible = VisibleConversationPlugins(scope, panes, host::live)
         web.visiblePanes = visible
         onDispose { if (web.visiblePanes === visible) web.visiblePanes = null }
@@ -241,7 +252,8 @@ fun rememberAgentPluginPane(
         SideEffect { keepTab = showTab }
         val content: (@Composable () -> Unit)? = if (!showTab) null else ({
             when {
-                result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings, recheck)
+                result.failed && panes?.panels.isNullOrEmpty() ->
+                    PluginReadFailure(result.failure.description(strings, strings.pluginsListReadFailed), strings, recheck)
                 panes == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
@@ -251,7 +263,9 @@ fun rememberAgentPluginPane(
                     val host = rememberPaneHost(carrier, discovery::live)
                     val runtime = rememberPluginRuntime(host, scope, web, strings, panes, recheckPanels = recheck)
                     ConversationPluginContent(panes, strings, picked, select = { if (host.live()) picked = it },
-                        onPlugins = {}, onWeb = {}) { panel -> NativeConversationPanel(panel, runtime, recheckPanels = recheck) }
+                        onPlugins = {}, onWeb = {}, retry = recheck.takeIf { result.failed }) { panel ->
+                        NativeConversationPanel(panel, runtime, recheckPanels = recheck)
+                    }
                 }
             }
         })
@@ -311,7 +325,8 @@ fun ConversationPluginsPane(
                 NativeConversationPanel(panel, runtime, recheckPanels = recheck)
             }
             when {
-                result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings) { if (host.live()) retry++ }
+                result.failed && (panes == null || panes.choices == 0) ->
+                    PluginReadFailure(result.failure.description(strings, strings.pluginsListReadFailed), strings, recheck)
                 panes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 panes.choices == 0 && panes.pendingPanels.isNotEmpty() ->
                     PluginReadFailure(strings.shellPanelNoPlugins, strings, recheck)
@@ -345,6 +360,7 @@ fun ConversationPluginsPane(
                     onPlugins = settings,
                     onWeb = onWeb,
                     onPage = onPage,
+                    retry = recheck.takeIf { result.failed },
                     chatIsland = {
                         val source = panes.sources.firstOrNull()
                         if (source != null && views != null && panes.embedChat) {
@@ -442,6 +458,7 @@ internal fun ConversationPluginContent(
     onWeb: (String?) -> Unit,
     onPage: ((ConversationWebPage) -> Unit)? = null,
     chatIsland: (@Composable () -> Unit)? = null,
+    retry: (() -> Unit)? = null,
     content: @Composable (ConversationPanelEntry) -> Unit,
 ) {
     if (panes.choices == 0) {
@@ -463,6 +480,7 @@ internal fun ConversationPluginContent(
             if (selected == null) ConversationWebLinks(panes, strings, onWeb, onPage, chatIsland)
             else key(selected.key) { content(selected) }
         }
+        if (retry != null) PluginListRetry(strings, null, retry = retry)
     }
 }
 
@@ -552,16 +570,19 @@ private fun ConversationWebLinks(
 /** The initial hold spans the registration read, even when the live view has a different tree.
  * A later lifecycle start needs no passive connection if the panel already has a data source. */
 @Composable
-private fun ObserveStaticPanel(runtime: PluginRuntime, feed: PanelFeed, recheckPanels: () -> Unit) {
+private fun ObserveStaticPanel(
+    runtime: PluginRuntime, feed: PanelFeed, recheckPanels: () -> Unit, onDenied: (String) -> Unit,
+) {
     val initiallyStatic = remember { feed == PanelFeed.Static }
     if (!initiallyStatic) return
     val recheck by rememberUpdatedState(recheckPanels.takeIf { feed == PanelFeed.Static })
+    val denial by rememberUpdatedState(onDenied)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val mounted = { isActive && runtime.host.live() }
             if (recheck != null && runtime.web.supportsPanelStream(runtime.scope.local, mounted) && mounted()) {
-                runtime.stream.observeCatalog(mounted) { recheck?.invoke() }
+                runtime.stream.observeCatalog(mounted, onDenied = { denial(it) }) { recheck?.invoke() }
             }
         }
     }
@@ -623,17 +644,18 @@ internal fun NativeConversationPanel(
         val revision = pluginSurfaceRevision.longValue
         val state = remember { PluginPanelState() }
         val read = state.generation
+        val access = remember(runtime, read) { runtime.web.panelAccess }
         val cached = remember(runtime, panel.key, scope, revision) {
             runtime.web.cachedPanel(scope, panel, revision)
         }
         var model by remember { mutableStateOf(cached?.let { PanelContent(it, pluginTree(it.view, s)) }) }
         var requestedLive by remember { mutableStateOf(false) }
         fun refresh() { if (runtime.host.live()) state.refresh() }
-        fun current() = runtime.host.live() && read == state.generation
+        fun current() = runtime.host.live() && read == state.generation && access === runtime.web.panelAccess
         fun failed(reason: String) {
             if (!current()) return
             if (pluginAccessFailure(reason) != PluginLoadFailure.Other) {
-                runtime.web.clearPanelAccess()
+                runtime.web.clearPanelAccess(pluginAccessFailure(reason))
                 model = null
             } else if (reason in setOf("not-found", "not-native", "undeclared", "no-handler")) {
                 model?.publish?.invoke(null)
@@ -653,7 +675,7 @@ internal fun NativeConversationPanel(
                 val doc = runtime.web.pluginView(scope, panel, ::current)
                 val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
                 runtime.host.verify()
-                if (state.loaded(read)) {
+                if (current() && state.loaded(read)) {
                     publish(doc)
                     requestedLive = declaredLive
                     model = PanelContent(doc, tree, publish)
@@ -669,7 +691,7 @@ internal fun NativeConversationPanel(
         val content = model
         val feed = content?.document?.panelFeed(panel.live, requestedLive)
         if (feed != null && recheckPanels != null && state.failure == null) {
-            ObserveStaticPanel(runtime, feed, recheckPanels)
+            ObserveStaticPanel(runtime, feed, recheckPanels, ::failed)
         }
         val container = if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         Column(container.padding(top = 4.dp, bottom = 16.dp)) {
@@ -690,7 +712,8 @@ internal fun NativeConversationPanel(
                         PluginDrafts(doc.data, s, jobs, assets, state) { action, gesture ->
                             val call = PluginInvocation(panel.pkg, panel.id, "panel", target, scope.locale, action.id, action.args)
                             val guard = PluginPanelGuard(state)
-                            fun valid() = jobs.isActive && runtime.permits(panel) && guard.current()
+                            fun valid() = jobs.isActive && access === runtime.web.panelAccess &&
+                                runtime.permits(panel) && guard.current()
                             try {
                                 runtime.invoke(call, gesture, panel, guard, ::valid)
                             } catch (failure: Exception) {

@@ -236,6 +236,12 @@ internal class PluginSubscription(val sid: String, private val feed: PluginFeed)
 
     enum class Update { Ignore, Data, Sync, Resubscribe, Stale, End }
 
+    fun end() {
+        // A terminated subscription has no display value to acknowledge on resume.
+        feed.data = JsonNull
+        feed.rev = null
+    }
+
     fun receive(frame: JsonObject): Update {
         if (frame.field("sub") != sid) return Update.Ignore
         val next = when (frame.field("t")) {
@@ -247,9 +253,7 @@ internal class PluginSubscription(val sid: String, private val feed: PluginFeed)
             }
             "stale" -> return Update.Stale
             "end" -> {
-                // A terminated subscription has no display value to acknowledge on resume.
-                feed.data = JsonNull
-                feed.rev = null
+                end()
                 return Update.End
             }
             else -> return Update.Ignore

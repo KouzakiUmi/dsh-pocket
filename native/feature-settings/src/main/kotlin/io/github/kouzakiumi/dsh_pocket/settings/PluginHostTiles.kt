@@ -137,11 +137,13 @@ internal data class PluginHostCatalog(
 class PluginHostDirectory {
     private data class Entry(
         val scope: PaneScope, val web: PluginWebHost?, val revision: Long, val catalog: PluginHostCatalog,
+        val access: PluginWebHost.PanelAccess? = web?.panelAccess,
     )
     private val entries = mutableMapOf<Boolean, Entry>()
 
     internal fun read(scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long): PluginHostCatalog? =
-        entries[features]?.takeIf { it.scope == scope && it.web === web && it.revision == revision }?.catalog
+        entries[features]?.takeIf { it.scope == scope && it.web === web && it.revision == revision &&
+            it.access === web?.panelAccess }?.catalog
 
     internal fun forget(scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long) {
         if (read(scope, web, features, revision) != null) entries.remove(features)
@@ -205,14 +207,16 @@ private fun pluginHostCatalog(
 ): PluginHostVisit? {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
-    val initial = remember(host, directory, revision) {
+    val access = remember(host, web, revision, retry) { web?.panelAccess }
+    if (access !== web?.panelAccess) return PluginHostVisit(PluginHostCatalog(failure = web?.panelAccess?.failure))
+    val initial = remember(host, directory, revision, access) {
         if (reuse) directory?.read(scope, web, features, revision)?.let { PluginHostVisit(it) } else null
     }
     val state by key(revision, directory) { produceState(initial, host, retry) {
         if (initial != null && retry == 0) return@produceState
         suspend fun publish(catalog: PluginHostCatalog, firstPage: PluginFirstPage? = null, detailOnly: Boolean = false) {
             host.verify()
-            if (revision != pluginSurfaceRevision.longValue) return
+            if (revision != pluginSurfaceRevision.longValue || access !== web?.panelAccess) return
             val result = catalog.afterProbe(probed)
             directory?.publish(scope, web, features, revision, result, detailOnly)
             value = PluginHostVisit(result, firstPage?.takeUnless { result.failed }, detailOnly)
@@ -266,8 +270,8 @@ private fun pluginHostCatalog(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (host.live() && revision == pluginSurfaceRevision.longValue) {
-                if (failure.revokesPluginAccess()) web?.clearPanelAccess()
+            if (host.live() && revision == pluginSurfaceRevision.longValue && access === web?.panelAccess) {
+                if (failure.revokesPluginAccess()) web?.clearPanelAccess(failure.pluginLoadFailure())
                 val previous = value?.catalog?.takeIf { reuse && !failure.revokesPluginAccess() }
                 publish((previous ?: PluginHostCatalog()).copy(failure = failure.pluginLoadFailure()))
             }

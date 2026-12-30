@@ -188,6 +188,41 @@ class PluginBridgeTest {
         } finally { watch.cancelAndJoin() }
     }
 
+    @Test(timeout = 6_000)
+    fun aRefusedUpgradeRetiresTheSubscriptionAndDoesNotPostTheWaitingAction(): Unit = runBlocking {
+        val peer = Peer()
+        val feed = PluginFeed("tools", "quota", pluginScope("s"), json("""{"quota":75}"""), "v1")
+        val response = okhttp3.Response.Builder()
+            .request(Request.Builder().url("http://127.0.0.1/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("Forbidden").build()
+        var attempts = 0
+        val denials = mutableListOf<PluginLoadFailure>()
+        val stream = PluginStream("en", this, onDenied = { denials.add(it) }) { listener, _ ->
+            attempts++
+            peer.listener = listener
+            listener.onFailure(peer, java.io.IOException("upgrade denied"), response)
+            peer
+        }
+        val refused = CompletableDeferred<String>()
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+            stream.watch(feed, { true }, onData = { fail("unexpected data") }, onStale = { fail("not stale") },
+                onEnd = { refused.complete(it) })
+        }
+        var posts = 0
+        try {
+            val failure = runCatching {
+                stream.invoke({ true }, { posts++; json("{}") }, { _, _ -> }, { error("unexpected pending") })
+            }.exceptionOrNull()
+            assertTrue(failure is PluginFailure)
+            assertEquals("forbidden", refused.await())
+            assertEquals(listOf(PluginLoadFailure.Forbidden), denials)
+            assertEquals(1, attempts)
+            assertEquals(0, posts)
+            assertNull(feed.rev)
+            assertEquals(JsonNull, feed.data)
+        } finally { watch.cancelAndJoin() }
+    }
+
     @Test fun streamKeepsTheAcknowledgementWhileDoneRacesItAndCancelsOnlyOnce(): Unit = runBlocking {
         val peer = Peer()
         val stream = PluginStream("en", this) { events, _ -> peer.apply { listener = events } }

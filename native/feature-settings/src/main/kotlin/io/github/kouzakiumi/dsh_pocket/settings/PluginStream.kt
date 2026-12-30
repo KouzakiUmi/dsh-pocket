@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ internal class PluginPending(body: JsonObject, private val sendCancel: (JsonObje
 internal class PluginStream(
     private val locale: String,
     private val ui: CoroutineScope? = null,
+    private val onDenied: (PluginLoadFailure) -> Unit = {},
     private val connect: suspend (WebSocketListener, () -> Boolean) -> WebSocket,
 ) {
     private class Watch(
@@ -109,13 +111,15 @@ internal class PluginStream(
     /** Static panels need changed but have no data source to subscribe to yet.
      * A welcome closes the gap before hello or during a disconnect. A changed
      * frame already invalidates the directory, independently of this callback. */
-    suspend fun observeCatalog(current: () -> Boolean, onWelcome: () -> Unit) {
+    suspend fun observeCatalog(
+        current: () -> Boolean, onDenied: ((String) -> Unit)? = null, onWelcome: () -> Unit,
+    ) {
         if (!current()) return
-        val release = hold(current) {}
+        val key = add(Watch(current, null, {}, {}, {}, onEnd = onDenied))
         try {
             connection.filterNotNull().collect { if (current()) onWelcome() }
         } finally {
-            release()
+            remove(key)
         }
     }
 
@@ -192,6 +196,23 @@ internal class PluginStream(
         pending.forEach { it.disconnect() }
     }
 
+    private fun denied(reason: String) {
+        val retired = watches.values.toList()
+        watches.clear()
+        loop = null
+        reset()
+        captions.values.toList().forEach { it.pending.close() }
+        captions.clear()
+        onDenied(pluginAccessFailure(reason))
+        for (watch in retired) {
+            watch.target?.end()
+            if (!watch.current()) continue
+            if (watch.onEnd != null) watch.onEnd.invoke(reason)
+            else if (watch.target != null) watch.onStale(true)
+            else watch.lost()
+        }
+    }
+
     suspend fun watch(
         feed: PluginFeed, current: () -> Boolean,
         onData: (JsonElement) -> Unit, onStale: (ended: Boolean) -> Unit, onChanged: () -> Unit = {},
@@ -214,6 +235,8 @@ internal class PluginStream(
         try {
             val conn = withTimeoutOrNull(1000) { connection.filterNotNull().first() }
             check(current())
+            // A rejected upgrade is not a legacy host without a stream. Do not send a fallback POST.
+            if (key !in watches) throw PluginFailure("no-stream")
             val sameWelcome = owner(conn)
             val result = post(conn)
             val body = result["pending"] as? JsonObject
@@ -257,7 +280,11 @@ internal class PluginStream(
                         webSocket.cancel()
                     }
                 }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { frames.close() }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val code = response?.code ?: 0
+                    if (code == 401 || code == 403) frames.close(DshHttpException(code, "Plugin access denied"))
+                    else frames.close()
+                }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { frames.close() }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { frames.close() }
             }
@@ -279,6 +306,7 @@ internal class PluginStream(
                         client.send("""{"t":"ping"}""")
                         withTimeoutOrNull(30_000) { frames.receiveCatching() }
                     }
+                    raw?.exceptionOrNull()?.let { throw it }
                     val text = raw?.getOrNull() ?: break
                     val frame = withContext(Dispatchers.Default) { Json.parseToJsonElement(text) as? JsonObject } ?: continue
                     receive(frame, text)
@@ -286,7 +314,11 @@ internal class PluginStream(
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (failure.revokesPluginAccess()) {
+                    if (driver == loop) denied(failure.panelFailureCode())
+                    return
+                }
                 // A broken connection is re-established using the last delivered revisions.
             } finally {
                 frames.cancel()

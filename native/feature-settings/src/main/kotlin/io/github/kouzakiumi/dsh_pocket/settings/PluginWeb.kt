@@ -325,13 +325,18 @@ class PluginWebHost(
         return { document -> synchronized(cacheLock) { slot.document = document } }
     }
 
-    internal fun clearPanelAccess() {
+    internal class PanelAccess(val failure: PluginLoadFailure? = null)
+    internal var panelAccess by mutableStateOf(PanelAccess())
+        private set
+
+    internal fun clearPanelAccess(failure: PluginLoadFailure = PluginLoadFailure.Unverified) {
         synchronized(cacheLock) {
             catalogCache.clear()
             panelCache.clear()
         }
         visiblePanes = null
         selectedPane = null
+        panelAccess = PanelAccess(failure)
     }
 
     /** Retry a read-only GET once after evicting stale pooled connections.
@@ -354,7 +359,7 @@ class PluginWebHost(
     private val channels = mutableMapOf<Pair<Boolean, String>, PluginStream>()
 
     internal fun stream(local: Boolean, locale: String) = channels.getOrPut(local to locale) {
-        PluginStream(locale) { listener, current ->
+        PluginStream(locale, onDenied = ::clearPanelAccess) { listener, current ->
             var socket: okhttp3.WebSocket? = null
             try {
                 withContext(Dispatchers.IO) { Reader(local, current).connect(listener).also { socket = it } }

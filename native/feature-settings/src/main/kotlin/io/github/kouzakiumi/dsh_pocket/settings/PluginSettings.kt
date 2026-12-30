@@ -194,6 +194,10 @@ fun PluginSettings(
     // Only the contextual Web destination depends on chat selection, not the host catalog.
     var webPlace by remember(sessionId) { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
+    val rejected = state.error ?: state.configReadFailure
+    if (web != null && rejected != null && rejected != PluginLoadFailure.Other) {
+        LaunchedEffect(web, rejected) { web.clearPanelAccess(rejected) }
+    }
     val pageScroll = rememberPluginScroll(state.page)
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
 

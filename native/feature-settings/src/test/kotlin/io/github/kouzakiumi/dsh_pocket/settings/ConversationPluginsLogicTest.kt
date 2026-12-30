@@ -619,6 +619,19 @@ class ConversationPluginsLogicTest {
         }
     }
 
+    @Test fun ordinaryReadErrorsRetainOnlyTheCurrentAuthorizedDirectory() {
+        val entry = ConversationPanelEntry("tools", "quota", "Quota", "Tools", true, true, false)
+        val panes = ConversationPlugins(listOf(entry), revision = 12L)
+        val loaded = PanelLoad(panes)
+        val disconnected = java.io.EOFException()
+        assertSame(panes, loaded.afterFailure(disconnected, 12L).panes)
+        assertTrue(loaded.afterFailure(disconnected, 12L).failed)
+        assertNull(loaded.afterFailure(disconnected, 13L).panes)
+        val denied = loaded.afterFailure(PluginFailure("forbidden"), 12L)
+        assertNull(denied.panes)
+        assertEquals(PluginLoadFailure.Forbidden, denied.failure)
+    }
+
     @Test fun catalogAndPanelCachesReuseEntriesAcrossSessionsAndRespectExtensionsFlag() {
         val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
         val scopeA = PaneScope(PresetOwnerKey(carrier), "session-a", "zh", false, "ssh:1", "2.3.44", "codex")
@@ -657,7 +670,12 @@ class ConversationPluginsLogicTest {
         web.beginPanelRead(scopeA, global, 1L)(doc)
         assertEquals(doc, web.cachedPanel(scopeB, global, 1L))
         assertNull(web.cachedPanel(scopeB, global, 2L))
+        val directory = PluginHostDirectory()
+        val revision = pluginSurfaceRevision.longValue
+        directory.publish(scopeA, web, true, revision, PluginHostCatalog(plugins = full))
+        assertNotNull(directory.read(scopeA, web, true, revision))
         web.clearPanelAccess()
+        assertNull(directory.read(scopeA, web, true, revision))
         publish(latest)
         assertNull(web.cachedPanes(scopeA, 1L, false))
         assertNull(web.cachedPanel(scopeA, entry, 1L))
