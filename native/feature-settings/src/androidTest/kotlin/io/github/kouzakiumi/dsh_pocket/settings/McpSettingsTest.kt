@@ -1,5 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +95,38 @@ class McpSettingsTest {
         rule.onNodeWithTag("mcp-host-enabled").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithTag("mcp-host-save").assertDoesNotExist()
         rule.onNodeWithTag("mcp-host-delete").assertDoesNotExist()
+    }
+
+    @Test
+    fun backFromAnEmbeddedPluginListReturnsToMcpBeforeExitingSettings() {
+        var access = true
+        var exits = 0
+        lateinit var back: OnBackPressedDispatcher
+        val carrier = object : UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = access && endpoint == "pluginManager/listBundles"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) =
+                DshRpcResult.Ok(Json.parseToJsonElement("""[
+                    {"name":"${CarrierMcpSettingsGateway.CONNECTORS}","version":"0.4.0","installed":true},
+                    {"name":"${OfficialConnector.Feishu.pkg}","installed":true,"enabled":true}
+                ]"""))
+        }
+        rule.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            BackHandler { exits++ }
+            DshTheme(darkTheme = false) { McpSettings(carrier, en, onBack = { exits++ }) }
+        }
+        rule.onNodeWithTag("connector-feishu").performScrollTo().assertIsEnabled()
+        // The menu still has the connector, but opening it now yields the unsupported list.
+        rule.runOnIdle { access = false }
+        rule.onNodeWithTag("connector-feishu").performClick()
+        rule.onNodeWithTag(PluginSettingsTags.Unsupported).assertExists()
+        rule.runOnIdle { back.onBackPressed() }
+        rule.onNodeWithTag(McpSettingsTags.Root).assertExists()
+        rule.runOnIdle {
+            assertEquals(0, exits)
+            back.onBackPressed()
+            assertEquals(1, exits)
+        }
     }
 
     private fun manager(snapshot: String, method: String, response: String, calls: MutableList<String>) =

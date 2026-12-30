@@ -211,9 +211,18 @@ private fun McpSettingsPage(
     val hostEditor = hosted.editor
     val row = advanced
     val selected = bundle
+    fun closePlugin() {
+        if (selected != null && selected == bundle) {
+            bundle = null
+            official.load()
+        }
+    }
+    // The embedded plugin can return to its root list, e.g. when management becomes
+    // unavailable. Its nested handlers take priority while a detail or form is open.
+    BackHandler(enabled = selected != null, onBack = ::closePlugin)
     if (selected != null) {
         CompositionLocalProvider(LocalConnectorAccounts provides accounts) {
-            PluginSettings(carrier, strings, onBack = { bundle = null; official.load() }, current = { active() }, local = local,
+            PluginSettings(carrier, strings, onBack = ::closePlugin, current = { active() }, local = local,
                 safeMode = safeMode, initialBundle = selected)
         }
     } else if (row != null) {
