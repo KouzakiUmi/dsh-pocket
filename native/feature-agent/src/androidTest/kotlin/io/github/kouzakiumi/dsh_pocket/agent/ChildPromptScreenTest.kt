@@ -187,7 +187,7 @@ class ChildPromptScreenTest {
         val address = SubagentNode("root", "child", "Review", null, "continuable", 0, false, null, teamMember = true)
         rule.setContent {
             DshTheme(darkTheme = false) {
-                if (visible) TeamMemberVisit(carrier, "root", address, s, { visible }, drafts) { visible = false }
+                if (visible) TeamMemberVisit(carrier, "root", address, s, { visible }, drafts, back = { visible = false })
                 else androidx.compose.material3.Text("root chat")
             }
         }

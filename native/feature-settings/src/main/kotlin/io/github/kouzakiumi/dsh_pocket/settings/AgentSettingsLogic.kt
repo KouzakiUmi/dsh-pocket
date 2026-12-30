@@ -166,6 +166,7 @@ internal class AgentSettingsController(
     private var liveVersion = 0
     private var limitsGeneration = 0
     private var agySettingsGeneration = 0
+    private var agyRequestedDetection: Int? = null
     private var agyCatalogGeneration = 0
 
     internal val defaultsStore: AgentChatDefaultsStore? get() = availability?.defaultsStore
@@ -503,12 +504,16 @@ internal class AgentSettingsController(
 
     internal fun needsAgyLoad(detection: Int): Boolean {
         val current = state.value
-        return current.agyLoadedDetection != detection && !current.agySettingsLoading && !current.agyCatalogLoading
+        return !current.agySettingsSaving && current.agyLoadedDetection != detection &&
+            (agyRequestedDetection != detection || (!current.agySettingsLoading && !current.agyCatalogLoading))
     }
 
     /** Loads AGY CLI settings and available model catalog without blocking the detail screen. */
     fun loadAgyConfig(reloadCatalog: Boolean = false, detection: Int? = null) {
         if (mutableState.value.agySettingsSaving) return
+        val target = detection ?: mutableState.value.detection
+        val superseding = agyRequestedDetection != null && agyRequestedDetection != target
+        agyRequestedDetection = target
         val settingsGen = ++agySettingsGeneration
         mutableState.update { it.copy(agySettingsLoading = true, agySettingsFailed = false,
             agySettingsUnsupported = false) }
@@ -517,7 +522,7 @@ internal class AgentSettingsController(
                 val loaded = operations.agySettings()
                 if (settingsGen == agySettingsGeneration) {
                     mutableState.update { it.copy(agySettings = loaded, agySettingsLoading = false,
-                        agySettingsFailed = false, agyLoadedDetection = detection ?: it.detection) }
+                        agySettingsFailed = false, agyLoadedDetection = target) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -532,7 +537,7 @@ internal class AgentSettingsController(
                         agySettingsLoading = false,
                         agySettingsFailed = !unsupported,
                         agySettingsUnsupported = unsupported,
-                        agyLoadedDetection = if (unsupported) (detection ?: it.detection) else it.agyLoadedDetection,
+                        agyLoadedDetection = if (unsupported) target else it.agyLoadedDetection,
                     ) }
                 }
             } catch (_: Exception) {
@@ -541,12 +546,14 @@ internal class AgentSettingsController(
                 }
             }
         }
-        if (reloadCatalog || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
+        if (mutableState.value.agySettingsUnsupported) return
+        val refresh = reloadCatalog || superseding
+        if (refresh || (mutableState.value.agyCatalog == null && !mutableState.value.agyCatalogLoading)) {
             val catalogGen = ++agyCatalogGeneration
             mutableState.update { it.copy(agyCatalogLoading = true, agyCatalogFailed = false) }
             scope.launch {
                 try {
-                    val catalog = operations.agyModels()
+                    val catalog = operations.agyModels(refresh = refresh)
                     if (catalogGen == agyCatalogGeneration) {
                         mutableState.update {
                             if (it.agySettingsUnsupported) it.copy(agyCatalog = null, agyCatalogLoading = false)

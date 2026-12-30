@@ -346,8 +346,10 @@ fun AgentRoute(
                 !latest.listFailed && current()) onDetected?.invoke(latest.backends)
         }
         BackHandler(
-            enabled = state.history != null || overHive || directReturn ||
-                (if (agentDrawer != null) interceptEmptyBack else (state.chat != null || interceptEmptyBack)),
+            // A pending blank workspace can delegate Back to its host. An attached
+            // session must return to the selected engine, even with an empty transcript.
+            enabled = state.history != null || overHive || directReturn || interceptEmptyBack ||
+                state.chat?.let { agentDrawer == null || it.key != null || it.sessionId != null } == true,
         ) {
             when {
                 state.history != null -> controller.closeHistory()

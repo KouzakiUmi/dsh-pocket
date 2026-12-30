@@ -172,13 +172,11 @@ internal fun AgentBackendSettings(
             defaults = defaultsStore.load(id)
         }
     }
-    LaunchedEffect(controller, id, verified, state.detection) {
+    LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving) {
         if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0 &&
             controller.needsAgyLoad(state.detection)
         ) {
-            val reloadCatalog = state.agyCatalog == null || state.agyCatalogFailed ||
-                (state.agyLoadedDetection != null && state.agyLoadedDetection != state.detection)
-            controller.loadAgyConfig(reloadCatalog = reloadCatalog, detection = state.detection)
+            controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection)
         }
     }
     val modelOptions = remember(defaults, backend, state.agyCatalog) { modelPreferences(backend, defaults, state.agyCatalog) }

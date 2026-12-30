@@ -178,7 +178,7 @@ class AgentActivityScreenTest {
         var active by mutableStateOf(true)
         compose.setContent {
             DshTheme(darkTheme = false) {
-                if (active) TeamMemberVisit(carrier, "root", address, strings, { active }, null) { active = false }
+                if (active) TeamMemberVisit(carrier, "root", address, strings, { active }, null, back = { active = false })
             }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
@@ -203,7 +203,7 @@ class AgentActivityScreenTest {
         var closed = 0
         compose.setContent {
             DshTheme(darkTheme = false) {
-                TeamMemberVisit(carrier, "root", address, strings, { true }, null) { closed++ }
+                TeamMemberVisit(carrier, "root", address, strings, { true }, null, back = { closed++ })
             }
         }
         compose.runOnIdle { assertEquals(1, closed); assertEquals(emptyList<String>(), carrier.calls.toList()) }

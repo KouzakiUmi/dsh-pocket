@@ -461,12 +461,11 @@ class AgentOperationsTest {
 
         reply = { """{"id":"s1","title":"Renamed"}""" }
         operations.renameSession("claude", "s1", "  Renamed  ", "/work")
-        val renameArgs = sent.last().second
-        assertEquals("session-rename", sent.last().first)
-        assertEquals("Renamed", renameArgs["title"]?.jsonPrimitive?.content)
-
         reply = { """{"action":"archived"}""" }
         assertEquals("archived", operations.deleteSession("codex", "c1", "/work"))
-        assertEquals("session-delete", sent.last().first)
+        assertSent(
+            "session-rename" to """{"backend":"claude","sessionId":"s1","title":"Renamed","cwd":"/work"}""",
+            "session-delete" to """{"backend":"codex","sessionId":"c1","cwd":"/work"}""",
+        )
     }
 }

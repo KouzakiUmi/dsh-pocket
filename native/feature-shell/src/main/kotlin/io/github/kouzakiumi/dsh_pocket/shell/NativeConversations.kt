@@ -2198,8 +2198,9 @@ private fun ChatListContent(
                                         },
                                         onPickEngine = { if (ownsAgent()) pickingEngine = true },
                                         onLeaveAgents = {
-                                            if (ownsAgent() && (shell.sidebarPersistent || model.agentOnly)) {
-                                                pickingEngine = true
+                                            if (ownsAgent()) {
+                                                if (shell.sidebarPersistent || model.agentOnly) pickingEngine = true
+                                                else drawer()
                                             }
                                         },
                                         current = ::ownsAgent,
@@ -2211,16 +2212,14 @@ private fun ChatListContent(
                                 model.error?.let { message ->
                                     BackgroundNoticeRow(
                                         message, "entry-failed", strings.commonClose, "entry-dismiss", true,
-                                        retry = {
-                                            model.error = null
-                                            if (model.status != ChatHomeStatus.Ready) {
-                                                if (model.drawer === shell) model.refresh()
-                                            } else if (draft.field.text.isNotBlank() || images.attachments.isNotEmpty()) {
-                                                model.submitFirst(draft, images, strings)
-                                            } else if (model.drawer === shell) {
+                                        // This notice also reports attachment and navigation errors. Only
+                                        // the composer's Send button may submit a new conversation.
+                                        retry = if (model.status == ChatHomeStatus.Ready) null else ({
+                                            if (model.drawer === shell) {
+                                                model.error = null
                                                 model.refresh()
                                             }
-                                        },
+                                        }),
                                         retryLabel = strings.commonRetry,
                                     ) {
                                         model.error = null

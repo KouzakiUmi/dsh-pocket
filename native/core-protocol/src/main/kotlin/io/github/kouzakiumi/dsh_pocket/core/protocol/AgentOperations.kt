@@ -197,8 +197,8 @@ class AgentOperations(private val channel: AgentChannel) {
     )
 
     /** Available Antigravity model families and efforts from `agy models`. */
-    suspend fun agyModels(): AgyModelCatalog =
-        AgyModelCatalog.fromJson(send("agy-models", 15.seconds) {})
+    suspend fun agyModels(refresh: Boolean = false): AgyModelCatalog =
+        AgyModelCatalog.fromJson(send("agy-models", 15.seconds) { if (refresh) put("refresh", true) })
 
     /** User-level AGY CLI settings; non-null fields are updated before reading back. */
     suspend fun agySettings(

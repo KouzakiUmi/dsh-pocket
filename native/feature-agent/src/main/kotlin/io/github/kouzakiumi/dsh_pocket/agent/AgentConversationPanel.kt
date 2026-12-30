@@ -82,6 +82,18 @@ internal fun AgentDetails(
     }
 }
 
+@Composable
+private fun AgentPanelShortcut(icon: Int, label: String, tag: String, enabled: Boolean = true, click: () -> Unit) {
+    TextButton(
+        onClick = click, enabled = enabled, modifier = Modifier.testTag(tag),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+    ) {
+        ChatGlyph(icon, size = 17, color = LocalContentColor.current)
+        Spacer(Modifier.width(6.dp))
+        Text(label, maxLines = 1)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentPanelContent(
@@ -113,9 +125,10 @@ private fun AgentPanelContent(
     val links = if (actions.sessionNavigation) actions.quickLinks else emptyList()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
-    var renaming by remember(chat.key) { mutableStateOf(false) }
-    var renameText by remember(chat.key) { mutableStateOf("") }
-    var confirmEnd by remember(chat.key) { mutableStateOf(false) }
+    var more by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
+    var renaming by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
+    var renameText by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf("") }
+    var confirmEnd by remember(chat.id, chat.key, chat.instanceId) { mutableStateOf(false) }
     fun leavePanel(action: () -> Unit) {
         if (leaving || !scope.isActive || !actions.ownsComposer(chat)) return
         leaving = true
@@ -173,43 +186,62 @@ private fun AgentPanelContent(
         val status = chat.header(strings, backend, narrow = false).subtitle
         val style = DshThemeTokens.style
         val colors = MaterialTheme.colorScheme
-        Row(Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = 4.dp, top = 8.dp, bottom = 10.dp),
+        val canRename = chat.key != null && chat.capabilities.rename && actions.onRenameChat != null
+        val canEnd = chat.key != null && actions.onCloseChat != null
+        Row(Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = 4.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             AgentMark(chat.backendId, backend)
             Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = style.headerTitleTextStyle(MaterialTheme.typography.titleMedium),
+                Text(title, modifier = Modifier.testTag("agent-pane-title"),
+                    style = style.headerTitleTextStyle(MaterialTheme.typography.titleMedium),
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!status.isNullOrBlank() && status != title) Text(status,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (actions.sessionNavigation && chat.key != null && chat.capabilities.rename && actions.onRenameChat != null) {
-                IconButton({
-                    renameText = chat.title.orEmpty()
-                    renaming = true
-                }, Modifier.testTag("agent-pane-rename")) {
-                    ChatGlyph(0xe034, strings.commonRename)
+            if (actions.sessionNavigation && (canRename || canEnd)) Box {
+                IconButton({ more = true }, Modifier.testTag("agent-pane-more")) {
+                    ChatGlyph(0xe004, strings.commonMore)
                 }
-            }
-            if (actions.sessionNavigation && chat.key != null && actions.onCloseChat != null) {
-                IconButton({ confirmEnd = true }, Modifier.testTag("agent-pane-end-session")) {
-                    ChatGlyph(0xe035, strings.agentLiveEndSession)
+                DropdownMenu(more, { more = false }) {
+                    if (canRename) DropdownMenuItem(
+                        text = { Text(strings.commonRename) },
+                        leadingIcon = { ChatGlyph(0xe034, size = 18) },
+                        modifier = Modifier.testTag("agent-pane-rename"),
+                        onClick = {
+                            more = false
+                            renameText = chat.title.orEmpty()
+                            renaming = true
+                        },
+                    )
+                    if (canEnd) DropdownMenuItem(
+                        text = { Text(strings.agentLiveEndSession, color = colors.error) },
+                        leadingIcon = { ChatGlyph(0xe002, size = 18, color = colors.error) },
+                        modifier = Modifier.testTag("agent-pane-end-session"),
+                        onClick = { more = false; confirmEnd = true },
+                    )
                 }
-            }
-            if (actions.sessionNavigation && actions.onTerminal != null) {
-                IconButton({ leavePanel { actions.onTerminal.invoke(chat) { actions.ownsComposer(chat) } } },
-                    Modifier.testTag("agent-pane-terminal")) {
-                    ChatGlyph(0xe04d, strings.hubTerminal)
-                }
-            }
-            if (actions.sessionNavigation) IconButton({ leavePanel { actions.onHistory(chat.backendId) } }, Modifier.testTag("agent-pane-history")) {
-                ChatGlyph(0xe0ae, strings.agentBackendHistory)
-            }
-            if (actions.sessionNavigation && started) IconButton({ command { actions.onNew(chat.backendId) } }, Modifier.testTag("agent-pane-new-chat"),
-                enabled = !chat.configuring && !chat.stopping && !chat.sending && chat.connection == AgentConnection.Connected) {
-                ChatGlyph(0xe03f, strings.commonNewChat)
             }
             IconButton(close, Modifier.testTag("agent-pane-close")) { ChatGlyph(0xe002, strings.commonClose) }
+        }
+        if (actions.sessionNavigation) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (actions.onTerminal != null) AgentPanelShortcut(0xe04d, strings.hubTerminal, "agent-pane-terminal") {
+                    leavePanel { actions.onTerminal.invoke(chat) { actions.ownsComposer(chat) } }
+                }
+                AgentPanelShortcut(0xe0ae, strings.agentBackendHistory, "agent-pane-history") {
+                    leavePanel { actions.onHistory(chat.backendId) }
+                }
+                if (started) AgentPanelShortcut(
+                    0xe03f, strings.commonNewChat, "agent-pane-new-chat",
+                    enabled = !chat.configuring && !chat.stopping && !chat.sending && chat.connection == AgentConnection.Connected,
+                ) { command { actions.onNew(chat.backendId) } }
+            }
         }
         if (panes.size > 1) ChatDetailTabs(
             panes.map { (pane, title) ->

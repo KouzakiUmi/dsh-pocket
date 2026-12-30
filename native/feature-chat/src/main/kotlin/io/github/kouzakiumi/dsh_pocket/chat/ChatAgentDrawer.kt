@@ -152,8 +152,9 @@ internal class AgentDrawerCache {
     var lastSuccess: Long? = null
     var turns = 0
     var allFolders by mutableStateOf(false)
+        private set
 
-    fun setAllFolders(all: Boolean) {
+    fun selectFolderScope(all: Boolean) {
         if (allFolders == all) return
         allFolders = all
         lastSuccess = null
@@ -400,13 +401,13 @@ internal fun AgentSessionList(
                     ) {
                         FilterChip(
                             selected = !cache.allFolders,
-                            onClick = { cache.setAllFolders(false) },
+                            onClick = { cache.selectFolderScope(false) },
                             label = { Text(folderName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.weight(1f, fill = false).testTag("home-agent-scope-project"),
                         )
                         FilterChip(
                             selected = cache.allFolders,
-                            onClick = { cache.setAllFolders(true) },
+                            onClick = { cache.selectFolderScope(true) },
                             label = { Text(source.strings.remoteWorkspaceAllChats, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.testTag("home-agent-scope-all"),
                         )

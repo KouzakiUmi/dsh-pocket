@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
@@ -1596,6 +1597,37 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-pane-progress").assertDoesNotExist()
         compose.onNodeWithTag("agent-pane-close").performClick()
         compose.onNodeWithTag(AgentTags.Details).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun narrowAgentPanelKeepsTitleAndShortcutsAndGuardsSessionActions() {
+        val active = chat().copy(
+            instanceId = "first", acceptedCount = 1,
+            title = "修改首页的图标和布局", capabilities = chat().capabilities.copy(rename = true),
+        )
+        state = AgentUiState(chat = active)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 700.dp))) {
+                DshTheme(darkTheme = true) {
+                    AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                        onRenameChat = { _, _ -> events += "rename" }, onCloseChat = { events += "close" },
+                        onTerminal = { _, _ -> events += "terminal" }))
+                }
+            }
+        }
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag("agent-pane-title").assertIsDisplayed().assertWidthIsAtLeast(84.dp)
+        for (item in listOf("terminal", "history", "new-chat", "close")) {
+            compose.onNodeWithTag("agent-pane-$item").assertIsDisplayed()
+        }
+        compose.onNodeWithTag("agent-pane-end-session").assertDoesNotExist()
+        compose.onNodeWithTag("agent-pane-more").performClick()
+        compose.onNodeWithTag("agent-pane-end-session").assertIsDisplayed()
+        compose.onNodeWithTag("agent-pane-rename").performClick()
+        compose.onNodeWithTag("agent-pane-rename-input").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(chat = active.copy(instanceId = "replacement")) }
+        compose.onNodeWithTag("agent-pane-rename-input").assertDoesNotExist()
+        assertTrue(recorded().isEmpty())
     }
 
     @OptIn(ExperimentalTestApi::class)

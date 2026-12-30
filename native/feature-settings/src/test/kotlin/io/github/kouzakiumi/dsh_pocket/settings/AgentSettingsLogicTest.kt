@@ -36,6 +36,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -574,6 +575,29 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun agyRedetectSupersedesPendingReadsAndManualRefreshBypassesHostCache() {
+        val controller = controller()
+        val prior = CompletableDeferred<Unit>()
+        host.agyReadGate = prior
+        controller.loadAgyConfig(detection = 1)
+        assertFalse(controller.needsAgyLoad(1))
+        assertTrue(controller.needsAgyLoad(2))
+        assertTrue(host.calls.last { it.first == "agy-models" }.second.isEmpty())
+
+        host.agyReadGate = null
+        host.agyPlanner = "gemini-4-neon-high"
+        controller.loadAgyConfig(detection = 2)
+        assertEquals("true", host.calls.last { it.first == "agy-models" }.second["refresh"].toString())
+        prior.complete(Unit)
+        assertEquals(2, controller.state.value.agyLoadedDetection)
+        assertEquals("gemini-4-neon-high", controller.state.value.agySettings?.planner)
+        assertEquals("gemini-4-neon", controller.state.value.agyCatalog?.models?.single()?.id)
+        controller.loadAgyConfig(reloadCatalog = true, detection = 2)
+        assertEquals(3, host.calls.count { it.first == "agy-models" })
+        assertEquals("true", host.calls.last { it.first == "agy-models" }.second["refresh"].toString())
+    }
+
+    @Test
     fun agyNeedsLoadTracksDetectionAndReloadPreservesVisibleValuesUntilUnsupported() {
         val controller = controller()
         assertTrue(controller.needsAgyLoad(1))
@@ -657,6 +681,7 @@ private class FakeAgentHost : AgentChannel {
     var agyExecutor = ""
     var agyCredits = false
     var oldAgy = false
+    var agyReadGate: CompletableDeferred<Unit>? = null
 
     fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
 
@@ -665,6 +690,10 @@ private class FakeAgentHost : AgentChannel {
     override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement? {
         calls += op to args
         if (oldAgy && op.startsWith("agy-")) throw DshRemoteException("agent-backends/unknown-op", "old")
+        if (op.startsWith("agy-") && agyReadGate != null) {
+            agyReadGate?.await()
+            throw DshRemoteException("agent-backends/unknown-op", "late response from previous detection")
+        }
         return when (op) {
             "list" -> {
                 listError?.let { throw it }
