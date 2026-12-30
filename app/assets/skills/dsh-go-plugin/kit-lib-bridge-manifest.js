@@ -316,17 +316,20 @@ export function renderPlugin(parsed, caps, live) {
         });
       });
     }
+    const panelReady = (panel) => panel.viewFile !== undefined || live.panels.has(panel.id);
     parsed.items["composer.strip"].forEach((it) => {
       const liveStrip = live.strips.has(it.id);
-      const tappable = it.panel !== undefined || live.handlers.has(it.id);
+      const opensPanel = parsed.items.panels.some((panel) => panel.id === it.panel && panelReady(panel));
+      const tappable = opensPanel || live.handlers.has(it.id);
       const ready = liveStrip || tappable || it.text !== undefined;
-      if (!ready) issues.push(issue(itemPtr("composer.strip", it), "no-handler", "warn", `${it.id} has no text, panel, strip("${it.id}") or on("${it.id}")`));
+      // A pending panel reports its own missing registration below.
+      if (!ready && it.panel === undefined) issues.push(issue(itemPtr("composer.strip", it), "no-handler", "warn", `${it.id} has no text, panel, strip("${it.id}") or on("${it.id}")`));
       row.contributes["composer.strip"].push({
         id: it.id,
         ...(it.backends === undefined ? {} : { backends: [...it.backends] }),
         ...(it.icon === undefined ? {} : { icon: it.icon }),
         text: it.text === undefined ? null : text(it.text, LIMITS.textChars.stripText, itemPtr("composer.strip", it, "text")),
-        ...(it.panel === undefined ? {} : { panel: it.panel }),
+        ...(opensPanel ? { panel: it.panel } : {}),
         tappable,
         live: liveStrip,
         ready,
@@ -334,7 +337,7 @@ export function renderPlugin(parsed, caps, live) {
     });
     parsed.items.panels.forEach((it) => {
       const reg = live.panels.get(it.id);
-      const ready = reg !== undefined || it.viewFile !== undefined;
+      const ready = panelReady(it);
       if (!ready) issues.push(issue(itemPtr("panels", it), "no-handler", "warn", `${it.id} has no view file and no panel("${it.id}") registration`));
       row.contributes.panels.push({
         id: it.id,

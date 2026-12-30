@@ -58,7 +58,7 @@ jobs:
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs runtime/tests/agent-host-channel-lifecycle.test.mjs \
             runtime/tests/agent-host-catalog-cache.test.mjs runtime/tests/agent-host-catalog.test.mjs runtime/tests/agent-host-catalog-lifecycle.test.mjs runtime/tests/agent-host-preview.test.mjs runtime/tests/agent-host-session-management.test.mjs \
             runtime/tests/pocket-codex-quota.test.mjs runtime/tests/pocket-codex-fork.test.mjs runtime/tests/pocket-cli-quota.test.mjs runtime/tests/native-capabilities.test.mjs runtime/tests/native-unit.test.mjs runtime/tests/native-caps-absence.test.mjs \
-            sdk/plugin-kit/test/capabilities.test.js sdk/plugin-kit/test/sync.test.js sdk/plugin-kit/test/skill.test.js \
+            sdk/plugin-kit/test/check.test.js sdk/plugin-kit/test/capabilities.test.js sdk/plugin-kit/test/sync.test.js sdk/plugin-kit/test/skill.test.js \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-login.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-host-agy-api-keys.test.mjs runtime/tests/agent-host-claude-install.test.mjs runtime/tests/agent-host-install-group.test.mjs \

@@ -9,7 +9,9 @@ import { checkPlugin, checkViewText, exitCode, formatReport } from '../lib/check
 import { checkView, formatValue, imageSize, measureJson } from '../lib/view-check.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const examples = join(root, '..', '..', 'examples', 'plugins')
+// Pocket ships no example plugins. These test-only inputs (lib, manifest, Cordis patch, LICENSE)
+// come from upstream dsh-go 8d197d8a9f, examples/plugins/dsh-go-example-{quick,usage,weather}.
+const examples = join(root, 'test', 'fixtures', 'plugins')
 const broken = join(root, 'test', 'fixtures', 'plugins', 'broken')
 const cli = (args, input) => spawnSync(process.execPath, [join(root, 'bin', 'check.mjs'), ...args], { encoding: 'utf8', input })
 
