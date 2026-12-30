@@ -2176,7 +2176,6 @@ export class AgentHub {
       throw new AgentError('cancel-target-required', 'cancel needs the instanceId and turnToken of the turn it stops');
     }
     const current = this.#targets(live, target);
-    if (cause === 'interrupt') this.#discardQueue(live);
     if (current && live.cancellation) {
       const previous = live.cancellation;
       if (previous.target.turnToken !== target.turnToken) throw new AgentError('cancel-pending', 'a previous cancellation is still unsettled');
@@ -2204,6 +2203,8 @@ export class AgentHub {
     });
     live.cancellation = record;
     live.stoppedTurn = record.turn;
+    // Discard only for an accepted interrupt. Queue observers may cancel again synchronously.
+    if (cause === 'interrupt') this.#discardQueue(live);
     this.#publish(live, [request]);
     return record.promise;
   }

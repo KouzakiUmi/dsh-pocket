@@ -214,6 +214,47 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
   });
 
+  // Upstream 5f6509746f: stale interrupts must not discard the current turn's follow-ups.
+  test(`${name}: a stale interrupt leaves the new turn and its queue untouched`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, pending } = await f.open();
+    await f.submit(key, 'old', 'turn');
+    const { instanceId, activeTurn } = f.hub.liveSessions()[0];
+    session.finish();
+    await f.submit(key, 'current', 'turn');
+    await f.submit(key, 'queued');
+    const target = { instanceId, turnToken: activeTurn.turnToken };
+    assert.equal(ok(await f.call({ op: 'cancel', key, target, cause: 'interrupt' })).outcome, 'skipped');
+    assert.deepEqual(pending().at(-1).items, items('queued'));
+    session.finish();
+    await tick();
+    assert.deepEqual(session.submitted, ['old', 'current', 'queued']);
+  });
+
+  test(`${name}: queue observers see the reserved interrupt even when the turn ends before dispatch`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session, seen } = await f.open();
+    await f.submit(key, 'running', 'turn');
+    await f.submit(key, 'queued');
+    const { instanceId, activeTurn } = f.hub.liveSessions()[0];
+    const target = { instanceId, turnToken: activeTurn.turnToken };
+    let nested, calls = 0;
+    session.cancel = async () => { calls++; return { outcome: 'confirmed' }; };
+    const observer = f.hub.attach(key, message => {
+      if (!message.events?.some(event => event.discarded?.includes('queued'))) return;
+      assert.throws(() => f.hub.cancel(key, 'user', target), { code: 'cancel-conflict' });
+      nested = f.hub.cancel(key, 'interrupt', target);
+      session.finish();
+    });
+    const first = f.hub.cancel(key, 'interrupt', target);
+    observer.detach();
+    assert.equal(nested, first);
+    assert.equal((await first).outcome, 'skipped');
+    assert.equal(seen.filter(event => event.type === 'turn.cancel.request').length, 1);
+    assert.equal(calls, 0);
+    assert.deepEqual(session.submitted, ['running']);
+  });
+
   test(`${name}: a user stop keeps the queue for the next turn; an interrupt discards it`, async t => {
     const f = fixture(t, Hub, commands, run);
     const { key, session, pending } = await f.open();
@@ -369,11 +410,15 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     const answer = Promise.withResolvers();
     session.cancel = () => answer.promise;
     const live = f.hub.liveSessions()[0];
-    const cancelling = f.call({ op: 'cancel', key, target: { instanceId: live.instanceId, turnToken: live.activeTurn.turnToken } });
+    const target = { instanceId: live.instanceId, turnToken: live.activeTurn.turnToken };
+    const cancelling = f.call({ op: 'cancel', key, target });
+    assert.equal((await f.call({ op: 'cancel', key, cause: 'interrupt', target })).error?.code, 'cancel-conflict');
     view.detach();
     await f.call({ op: 'settings', idleMinutes: 0 });
     session.finish();
     await tick();
+    // Even an untargeted interrupt while idle cannot undo the pending user stop.
+    assert.equal(ok(await f.call({ op: 'cancel', key, cause: 'interrupt' })).outcome, 'skipped');
     // Idle, nobody attached, but b still waits for the cancel to settle.
     assert.deepEqual(session.submitted, ['a']);
     assert.equal(f.hub.liveSessions().length, 1);
