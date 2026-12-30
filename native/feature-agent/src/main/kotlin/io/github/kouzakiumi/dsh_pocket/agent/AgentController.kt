@@ -1185,7 +1185,7 @@ class AgentController(
         mutable.update { it.copy(notice = null) }
         scope.launch {
             var dispatched: DeliveryRow? = null
-            var tried = false
+            var submittedTo: AgentChat? = null
             try {
                 // An ended session is picked up again first; the person asked for this message now.
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
@@ -1248,8 +1248,7 @@ class AgentController(
                 val paths = try {
                     files.map { file -> operations.putFile(key, file.name, file.bytes, source.instanceId, ::attached) }
                 } catch (error: DshRemoteException) {
-                    if (attached()) notice(if (error.code.substringAfterLast('/') == "not-live")
-                        AgentNotice.SessionChanged else AgentNotice.UploadFailed)
+                    if (attached() && !expiredAttachment(owner, source, grant, error)) notice(AgentNotice.UploadFailed)
                     return@launch
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1283,7 +1282,7 @@ class AgentController(
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (error: Exception) {
-                        if (attached()) stopFailure(error)
+                        if (attached() && !expiredAttachment(owner, source, grant, error)) stopFailure(error)
                         return@launch
                     } finally {
                         updateChat(owner) {
@@ -1325,7 +1324,7 @@ class AgentController(
                     }
                     dispatched = reserved
                 }
-                tried = true
+                submittedTo = current
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
                 if (!receipt.accepted || receipt.dropped) {
                     val failure = AgentNotice.Failed(receipt.reason?.takeIf { it.isNotBlank() } ?: strings.stateSendFailed)
@@ -1351,21 +1350,27 @@ class AgentController(
                     }
                 }
             } catch (error: CancellationException) {
-                if (tried && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
+                if (submittedTo != null && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
                 dispatched?.phase = DeliveryPhase.Unknown
                 if (dispatched != null && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
                 throw error
             } catch (error: DshRemoteException) {
-                if (tried && error.code.substringAfterLast('/') == "submission-unknown") {
+                if (submittedTo != null && error.code.substringAfterLast('/') == "submission-unknown") {
                     if (dispatched != null) lostReceipt(dispatched, owner)
                     else if (retry != null && currentSubmission()) {
                         rememberRetry(retry, uncertain = true)
                         notice(AgentNotice.SubmitUnsure)
                     }
                 } else {
-                    if (error.code.substringAfterLast('/') == "not-live") {
-                        dispatched?.let(outbox::forget)
-                        if (currentSubmission()) notice(AgentNotice.SessionChanged)
+                    if (submittedTo != null && error.code == "agent-backends/not-live") {
+                        val row = dispatched
+                        if (row != null && row.proof != null && row.proof != AgentDelivery.Refused) {
+                            // The watch may already have confirmed this exact request.
+                            submissionRefused(row, owner, currentSubmission(), AgentNotice.Failed(error.message))
+                        } else {
+                            row?.let(outbox::forget)
+                            if (currentSubmission()) expiredAttachment(owner, submittedTo, grant, error)
+                        }
                     } else {
                         // Only a submit receipt with an explicit verdict can offer a shortcut.
                         submissionRefused(dispatched, owner, currentSubmission(), AgentNotice.Failed(error.message))
@@ -1485,7 +1490,7 @@ class AgentController(
             }
             if (row.phase == DeliveryPhase.Withdrawn) return
             notice(AgentNotice.WithdrawFailed(id))
-        } else if (row.proof == null) notice(AgentNotice.SubmitUnsure)
+        } else if (row.proof == null || row.proof == AgentDelivery.Unknown) notice(AgentNotice.SubmitUnsure)
         else settle(row, owner)
     }
 
@@ -1576,7 +1581,7 @@ class AgentController(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                if (current()) stopFailure(error)
+                if (current() && !expiredAttachment(owner, chat, grant, error)) stopFailure(error)
             } finally {
                 updateChat(owner) { if (ownsTurn(it)) it.copy(stopping = false) else it }
             }
@@ -1924,6 +1929,25 @@ class AgentController(
     } catch (error: Exception) {
         if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
         false
+    }
+
+    /** A typed refusal can arrive before the watch closes. Keep the editor, revoke
+     * the dead process and offer the same guarded recovery as a failed attach. */
+    private fun expiredAttachment(owner: Int, shown: AgentChat, grant: Long, error: Exception): Boolean {
+        if ((error as? DshRemoteException)?.code != "agent-backends/not-live") return false
+        val live = mutable.value.chat ?: return true
+        if (owner != generation || grant != commandGrant || live.connection != AgentConnection.Connected ||
+            live.activity.attachment !== shown.activity.attachment || live.activity.inputTurn !== shown.activity.inputTurn ||
+            live.key != shown.key || live.instanceId != shown.instanceId || live.quotaScope != shown.quotaScope ||
+            live.timeline.usage.accountRevision != shown.timeline.usage.accountRevision) return true
+        retryOpen = retiredRetry(live, error)
+        turn = null
+        commandHints?.cancel()
+        updateChat(owner) {
+            it.copy(connection = AgentConnection.Disconnected, timeline = it.timeline.readOnly(), answering = emptySet())
+        }
+        notice(if (retryOpen != null) AgentNotice.Failed(strings.chatDisconnected) else AgentNotice.SessionChanged)
+        return true
     }
 
     // A failed read never starts a process. Arm the *next explicit tap* only

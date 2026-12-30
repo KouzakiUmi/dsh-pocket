@@ -1120,6 +1120,66 @@ class AgentControllerTest {
         assertEquals(1, ops("submit"))
     }
 
+    @Test fun unknownDeliveryOffersAStatusCheckWithoutResending() {
+        open("acp:pi")
+        replies["submit"] = { throw DshRemoteException("agent-backends/submission-unknown", "pending") }
+        replies["submission"] = {
+            val id = requireNotNull(chat.lastSubmissionId)
+            """{"type":"input.delivery","clientMessageId":"$id","state":"unknown"}"""
+        }
+        controller.send("keep")
+        assertEquals(AgentNotice.SubmitUnsure, controller.state.value.notice)
+        controller.send("keep")
+        assertEquals(2, ops("submission"))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
+    }
+
+    @Test fun anExpiredPiSubmitOffersOnlyManualRecoveryOfItsOwnProcess() {
+        fun pi(instance: String) = scopedWork("original", instance).replace("claude", "acp:pi")
+        replies["open"] = { pi("old") }
+        controller.startNew("acp:pi")
+        val draft = chat.draftKey
+        replies["submit"] = { throw DshRemoteException("agent-backends/not-live", "gone") }
+        controller.send("keep")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals(0, chat.acceptedCount)
+        assertTrue(controller.outbox.shown(chat).isEmpty())
+        controller.send("keep")
+        assertEquals(0, ops("resume-retired"))
+        replies["resume-retired"] = { pi("replacement") }
+        controller.reconnect()
+        val request = sent.single { it.first == "resume-retired" }.second
+        assertEquals("old", request.text("instanceId"))
+        assertEquals("original", request.text("catalogScope"))
+        assertEquals(draft, chat.draftKey)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(1, ops("open"))
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun lateNotLiveCannotUndoAnExactReceiptOrDisconnectAReplacementWatch() {
+        replies["open"] = { inWork() }
+        controller.startNew("claude")
+        val first = CompletableDeferred<String>()
+        replies["submit"] = { first.await() }
+        controller.send("accepted")
+        pushes.tryEmit(events(message(requireNotNull(chat.lastSubmissionId))))
+        first.completeExceptionally(DshRemoteException("agent-backends/not-live", "gone"))
+        assertEquals(1, chat.acceptedCount)
+        assertEquals("accepted", chat.acceptedDraft?.text)
+        val second = CompletableDeferred<String>()
+        replies["submit"] = { second.await() }
+        controller.send("pending")
+        replies["attach"] = { inWork() }
+        pushes.tryEmit(AgentPush.Down)
+        second.completeExceptionally(DshRemoteException("agent-backends/not-live", "gone"))
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertNull(controller.state.value.notice)
+        assertEquals(2, ops("submit"))
+        assertEquals(0, ops("resume-retired"))
+    }
+
     @Test fun lostSubmissionQueriesOnlyItsOwnReceiptAndNeverDispatchesAgain() {
         open()
         replies["submit"] = { throw DshTransportException("lost") }

@@ -1107,7 +1107,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val unknownRow = if (notice == AgentNotice.SubmitUnsure) {
-                    drafts.outbox.pending(chat).firstOrNull { it.id != null && it.matches(chat) && it.phase == DeliveryPhase.Unknown }
+                    val pending = drafts.outbox.pending(chat).filter {
+                        it.id != null && it.matches(chat) && it.phase == DeliveryPhase.Unknown
+                    }
+                    pending.firstOrNull { it.id == chat.lastSubmissionId } ?: pending.firstOrNull()
                 } else null
                 if (!controls) NoticeBar(
                     notice, strings, actions.onDismissNotice,
@@ -1132,6 +1135,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                     retryLabel = when {
                         notice == AgentNotice.SubmitUnsure && unknownRow != null -> strings.chatCheckDelivery
                         notice == AgentNotice.StopUnconfirmed -> strings.androidShellRefresh
+                        disconnected && chat.key != null -> strings.remoteReconnect
                         else -> strings.commonRetry
                     },
                 )
