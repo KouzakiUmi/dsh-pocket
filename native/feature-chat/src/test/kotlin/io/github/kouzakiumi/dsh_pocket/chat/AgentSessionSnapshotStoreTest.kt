@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -12,6 +13,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentSessionSnapshotStoreTest {
+    @Test fun aRetainedProcessDoesNotBecomeCurrentWhenTheNextAccountReusesItsSessionId() {
+        val directory = AgentSessionCatalog("host", { null }, { _, _ -> true }, Dispatchers.Unconfined)
+        val backend = AgentBackendInfo("claude", "Claude", false, true, catalogScope = "official", canDelete = true)
+        val running = AgentLiveSession.fromJson(kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"key":"claude/s1","backendId":"claude","sessionId":"s1","cwd":"/work","status":"running",
+                "instanceId":"i","title":"Private","catalogScope":"official"}"""))
+        directory.confirm(listOf(backend), directory.revision, listOf(running))
+        val official = checkNotNull(directory["claude"])
+        assertEquals("official", running.catalogScope)
+        assertTrue(official.accepts(running))
+        directory.confirm(listOf(backend.copy(unchecked = true, installed = false)), directory.revision, listOf(running))
+        assertEquals(backend, official.backend)
+        val before = directory.revision
+        val api = backend.copy(catalogScope = "api", canDelete = false)
+        val resumed = running.copy(catalogScope = "api", title = "Work", instanceId = "j")
+        directory.confirm(listOf(api), before, listOf(running, resumed))
+        directory.confirm(listOf(backend), before, listOf(running))
+        val current = checkNotNull(directory["claude"])
+        assertEquals(api, current.backend)
+        assertEquals(listOf(resumed), current.live)
+        assertTrue(!current.accepts(running) && !official.active && official.live.isEmpty())
+        directory.reject("claude", current)
+        assertNull(current.backend)
+        assertTrue(current.live.isEmpty() && !current.accepts(resumed))
+    }
+
     @Test fun snapshotsNeedTheSameConfirmedScopeAndNeverReadLegacyRowsOnAnAuthorizedRoute(): Unit = runBlocking {
         AgentSessionSnapshotStore.clearMemory()
         val prefs = mutableMapOf<String, String>()
@@ -70,7 +97,10 @@ class AgentSessionSnapshotStoreTest {
         val key = kotlinx.serialization.json.buildJsonObject {
             put("id", kotlinx.serialization.json.JsonPrimitive("work"))
         }
-        first.confirm(listOf(backend.copy(activeChannel = key)), first.revision)
+        val kept = AgentLiveSession("codex/same", "codex", "same", "/work", "running", viaGateway = false)
+        val current = kept.copy(activeChannel = key, viaGateway = true, instanceId = "another")
+        first.confirm(listOf(backend.copy(activeChannel = key)), first.revision, listOf(kept, current))
+        assertEquals(listOf(current), first["codex"]?.live)
         assertNull(first["codex"]?.load("codex", null))
         assertNull(store.peek("codex", null))
         assertEquals(0, diskCalls)

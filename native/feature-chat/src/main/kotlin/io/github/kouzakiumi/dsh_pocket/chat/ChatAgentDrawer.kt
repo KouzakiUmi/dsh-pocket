@@ -109,6 +109,7 @@ internal data class AgentDrawerRow(
     val current: Boolean,
     val running: Boolean,
     val pending: String? = null,
+    val liveOnly: AgentLiveSession? = null,
 )
 
 /** Keep disambiguators visible even for truncated names. Never use a display name as a resume address. */
@@ -129,6 +130,22 @@ fun agentSessionTitles(names: List<String?>, untitled: String): List<String> {
 private fun String.inFolder(folder: String?): Boolean = folder == null ||
     (isNotBlank() && trimEnd('/', '\\') == folder.trimEnd('/', '\\'))
 
+/** The running CLI can announce a session before its first catalog write. Do not put
+ * these provisional titles on disk or use them as addresses for a future resume. */
+fun unsavedAgentSessions(
+    backendId: String, folder: String?, saved: List<AgentSessionSummary>, live: List<AgentLiveSession>,
+): Map<String, AgentLiveSession> {
+    val known = saved.mapTo(mutableSetOf()) { it.id }
+    return live.filter { it.backendId == backendId && it.status != "disposed" }
+        .groupBy { it.sessionId }.mapNotNull { (id, candidates) ->
+            val row = candidates.singleOrNull() ?: return@mapNotNull null
+            if (id.isBlank() || id in known || row.key != "$backendId/$id" || !row.cwd.inFolder(folder)) null else id to row
+        }.toMap()
+}
+
+fun AgentLiveSession.historyRow() =
+    AgentSessionSummary(sessionId, title.orEmpty(), cwd, lastActive ?: startedAt, model)
+
 internal fun agentDrawerRows(
     source: ChatAgentDrawerSource,
     history: List<AgentSessionSummary>,
@@ -141,6 +158,9 @@ internal fun agentDrawerRows(
     val rows = history.filter { it.id.isNotBlank() && it.cwd.inFolder(scope) }
         .groupBy { it.id }.values.mapNotNullTo(mutableListOf()) { it.singleOrNull() }
     val current = source.current?.takeIf { it.id.isNotBlank() }
+    val unsaved = if (source.onSelect == null || source.retryDetection != null || source.detecting) emptyMap()
+        else unsavedAgentSessions(source.backendId, scope, history, source.live)
+    for ((id, item) in unsaved) if (id != current?.id) rows.add(item.historyRow())
     if (current != null) {
         val saved = rows.firstOrNull { it.id == current.id }
         if (saved != null || current.cwd.inFolder(scope)) {
@@ -162,7 +182,7 @@ internal fun agentDrawerRows(
                     selected -> source.pending
                     tone == ChatEngineTone.Warn -> source.strings.agentLiveWaiting
                     else -> null
-                })
+                }, liveOnly = if (selected) null else unsaved[session.id])
         }
 }
 
@@ -261,6 +281,10 @@ internal class AgentDrawerList(
         if (!current() || cache.page !== page || rows.none { it === row }) return false
         if (row.current) {
             source.onRetryCurrent?.invoke()
+        } else if (row.liveOnly != null) {
+            val select = source.onSelect ?: return false
+            if (source.live.none { it === row.liveOnly }) return false
+            select(row.session, source.live)
         } else {
             if (page == null || page.history.none { it === row.session }) return false
             source.onSelect?.invoke(row.session, source.live) ?: source.onResume(row.session)
@@ -529,7 +553,7 @@ internal fun AgentSessionList(
                 val row = list.rows[index]
                 val liveRow = visibleLive[row.session.id]
                 val available = list.canOpen && !list.source.changingSessions
-                val editable = available && if (liveRow == null) !row.current || list.source.onRetryCurrent != null
+                val editable = available && row.liveOnly == null && if (liveRow == null) !row.current || list.source.onRetryCurrent != null
                     else list.source.canChangeLive && !liveRow.instanceId.isNullOrBlank()
                 key(cache?.page) {
                     AgentSessionTile(

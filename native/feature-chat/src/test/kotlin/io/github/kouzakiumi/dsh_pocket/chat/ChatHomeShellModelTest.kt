@@ -71,6 +71,30 @@ class ChatHomeShellModelTest {
         assertTrue(agentDrawerRows(new.copy(workspace = null), history).any { it.session.id == "outside" })
     }
 
+    @Test fun aLiveRowBeforeTheFirstHistoryReplyCanOnlyOpenItsDisplayedProcess() {
+        val running = AgentLiveSession("claude/one", "claude", "one", "/project", "running", title = "Work", instanceId = "i")
+        val ambiguous = running.copy(key = "claude/many", sessionId = "many")
+        val selected = mutableListOf<String?>()
+        val source = ChatAgentDrawerSource(Any(), "claude", "/project/", L10n.of(L10nLocale.En),
+            active = { true }, load = { error("still loading") }, onResume = { error("resume") }, onNew = { error("create") },
+            onSelect = { row, live -> selected.add(live.single { it.sessionId == row.id }.instanceId) },
+            live = listOf(running, ambiguous, ambiguous.copy(instanceId = "j"),
+                running.copy(key = "claude/two", sessionId = "two", cwd = "/project/other"),
+                running.copy(key = "codex/three", sessionId = "three", backendId = "codex"),
+                running.copy(key = "claude/four", sessionId = "four", status = "disposed")))
+        val cache = AgentDrawerCache()
+        val rows = agentDrawerRows(source, emptyList())
+        val list = AgentDrawerList(source, cache, rows)
+        assertTrue(rows.single().liveOnly === running)
+        assertTrue(list.open(rows.single()))
+        assertTrue(cache.page == null)
+        val saved = listOf(AgentSessionSummary("one", "Saved", "/project"))
+        cache.page = AgentDrawerPage(saved)
+        assertTrue(!list.open(rows.single()))
+        assertTrue(agentDrawerRows(source, saved).single().session === saved.single())
+        assertEquals(listOf("i"), selected)
+    }
+
     @Test fun openingADrawerRowUsesTheLatestDisplayedLiveRosterAndRejectsAnOldPage() {
         val saved = listOf(AgentSessionSummary("one", "Saved", "/project"))
         val live = AgentLiveSession("claude/one", "claude", "one", "/project", "running", instanceId = "new")

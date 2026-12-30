@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
 import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -29,11 +31,15 @@ class AgentDrawerBinding(
     private val catalog: AgentSessionCatalog? = null,
 ) {
     private var published by mutableStateOf<ChatAgentDrawerSource?>(null)
+    private var publishedCatalog: AgentSessionSnapshotStore? = null
 
     // Evaluate current() only in effects and actions. Reading the route's latest callback
     // from the composing parent would make a new callback invalidate that parent again.
     fun source(live: List<AgentLiveSession>?): ChatAgentDrawerSource? =
-        published?.let { current -> if (live == null) current else current.copy(live = live) }
+        published?.takeIf { publishedCatalog === catalog?.get(backendId) }?.let { current ->
+            // A Host-wide management probe also includes processes kept alive from other accounts.
+            if (live == null || catalog != null) current else current.copy(live = live)
+        }
 
     val catalogRevision: Int get() = published?.catalogRevision ?: 0
 
@@ -43,17 +49,26 @@ class AgentDrawerBinding(
         current: () -> Boolean,
     ) {
         val active by rememberUpdatedState(current)
-        val chat = state.chat
-        val backend = state.backends.singleOrNull { it.id == backendId }
         val snapshots = catalog?.get(backendId)
+        val backend = if (catalog == null) state.backends.singleOrNull { it.id == backendId } else snapshots?.backend
+        val roster = if (catalog == null) state.live else snapshots?.live.orEmpty()
+        val chat = state.chat?.takeIf {
+            it.backendId == backendId && (catalog == null || (snapshots != null && controller.conversationCatalog === snapshots))
+        }
         val unconfirmed = catalog != null && snapshots == null
+        LaunchedEffect(controller, snapshots, state.detection > 0) {
+            if (snapshots != null && backend?.unchecked == true && state.detection > 0 && !state.loading && active()) {
+                controller.loadList(null, target = AgentEntryTarget(backendId, browseOnly = true) { active() })
+            }
+        }
         val detecting = state.loading && state.detection == 0
         val unavailable = !detecting && (unconfirmed || backend == null || !backend.installed || backend.unchecked || backend.stale)
         val canCreate = !unconfirmed && !state.listFailed && backend != null && (!backend.signInMissing || backend.loginInSession || chat != null)
         val retryCurrent = chat?.connection == AgentConnection.Disconnected || chat?.connection == AgentConnection.Ended
         // Keep the same owner across background detection bumps so AgentDrawerCache is never wiped.
         val owner = remember(this, controller, channel, snapshots, backend?.catalogScope) { Any() }
-        val visit = chat?.id
+        val visit = state.chat?.id
+        val session = state.chat?.sessionId
         val running = chat?.timeline?.running == true
         val pending = when {
             chat == null -> null
@@ -81,18 +96,19 @@ class AgentDrawerBinding(
             else -> null
         }
         val installed = backend?.installed == true
-        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed,
-            canRename, canArchive, canDelete, canChangeLive, inactiveOnly, revision, changing, issue, state.live) {
+        val entry = remember(owner, visit, session, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed,
+            canRename, canArchive, canDelete, canChangeLive, inactiveOnly, revision, changing, issue, roster) {
             fun owns(): Boolean = published?.owner === owner && active() && catalog?.get(backendId) === snapshots &&
                 controller.state.value.let { latest ->
                 (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
             }
-            fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == summary?.id }
+            fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == session }
             fun select(row: AgentSessionSummary, live: List<AgentLiveSession>) {
                 val current = controller.state.value.chat
                 if (owns() && !detecting && !unavailable && sameVisit() &&
-                    (current?.backendId != backendId || current.sessionId != row.id)) {
+                    (snapshots == null || snapshots.live == live) &&
+                    (controller.conversationCatalog !== snapshots || current?.backendId != backendId || current.sessionId != row.id)) {
                     controller.selectSession(row, backendId, live)
                 }
             }
@@ -108,7 +124,7 @@ class AgentDrawerBinding(
             }
             fun canChange() = owns() && sameVisit() && controller.state.value.let { now ->
                 now.catalogRevision == revision && !now.changingSessions && !now.listFailed &&
-                    now.backends.singleOrNull { it.id == backendId }?.let { item ->
+                    (if (catalog == null) now.backends.singleOrNull { it.id == backendId } else snapshots?.backend)?.let { item ->
                         backend != null && item.installed && !item.unchecked && !item.stale && item.canRename == backend.canRename &&
                             item.canDelete == backend.canDelete && item.canArchive == backend.canArchive &&
                             item.inactiveRemovalOnly == inactiveOnly && item.canGuardSessionMutations == canChangeLive
@@ -118,7 +134,7 @@ class AgentDrawerBinding(
                 owner, backendId, workspace, strings, active = ::owns, sameVisit = ::sameVisit,
                 load = { sessions(workspace) },
                 loadAll = if (workspace == null) null else ({ sessions(null) }),
-                onResume = { row -> select(row, state.live) },
+                onResume = { row -> select(row, roster) },
                 onSelect = ::select,
                 onNew = {
                     if (owns() && canCreate && (!detecting || installed) && !unavailable && sameVisit()) {
@@ -129,7 +145,7 @@ class AgentDrawerBinding(
                 canRename = canRename,
                 canArchive = canArchive,
                 canDelete = canDelete,
-                live = state.live, canChangeLive = canChangeLive && !inactiveOnly,
+                live = roster, canChangeLive = canChangeLive && !inactiveOnly,
                 catalogRevision = revision, changingSessions = changing, changeError = issue,
                 onRename = { row, live, title ->
                     if (canChange() && canRename && (live == null || canChangeLive)) {
@@ -168,7 +184,10 @@ class AgentDrawerBinding(
                 detecting = detecting,
             )
         }
-        SideEffect { published = entry }
+        SideEffect {
+            publishedCatalog = snapshots
+            published = entry
+        }
         DisposableEffect(owner) {
             onDispose { if (published?.owner === owner) published = null }
         }

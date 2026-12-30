@@ -1,8 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
@@ -49,19 +53,21 @@ class AgentSessionCatalog internal constructor(
     operator fun get(backend: String) = entries[backend]
 
     /** A late probe cannot reinstate a directory superseded by a newer list or a refusal. */
-    fun confirm(rows: List<AgentBackendInfo>, started: Long) {
+    fun confirm(rows: List<AgentBackendInfo>, started: Long, live: List<AgentLiveSession> = emptyList()) {
         if (retired || started != revision) return
         val unique = rows.groupBy { it.id }.mapNotNull { (id, matches) -> matches.singleOrNull()?.let { id to it } }.toMap()
         for (id in entries.keys.toList()) if (id !in unique) reject(id, entries[id])
         for ((id, row) in unique) {
             val old = entries[id]
             val route = if (row.catalogScope == null) row.copy(unchecked = false, stale = false).modelRoute() else null
-            if (old != null && old.catalogScope == row.catalogScope && old.legacyRoute == route) continue
-            old?.retire()
-            entries[id] = AgentSessionSnapshotStore(hostKey, readPref, writePref, io,
-                lifetime = UUID.randomUUID().toString(), catalogScope = row.catalogScope,
-                legacyRoute = route, allowDiskRead = id !in rejected)
-            revision++
+            val store = if (old != null && old.catalogScope == row.catalogScope && old.legacyRoute == route) old else {
+                old?.retire()
+                revision++
+                AgentSessionSnapshotStore(hostKey, readPref, writePref, io,
+                    lifetime = UUID.randomUUID().toString(), catalogScope = row.catalogScope,
+                    legacyRoute = route, allowDiskRead = id !in rejected).also { entries[id] = it }
+            }
+            store.update(row, live)
         }
     }
 
@@ -105,6 +111,27 @@ class AgentSessionSnapshotStore internal constructor(
 
     @Volatile var active: Boolean = true
         private set
+    var backend by mutableStateOf<AgentBackendInfo?>(null)
+        private set
+    var live by mutableStateOf<List<AgentLiveSession>>(emptyList())
+        private set
+
+    /** Do not mix saved history with a retained process from another login. The complete
+     * process roster remains available independently to the running-session manager. */
+    fun accepts(session: AgentLiveSession): Boolean {
+        val info = backend ?: return false
+        if (!active || session.backendId != info.id || session.catalogScope != catalogScope) return false
+        if (catalogScope != null) return true
+        val route = session.modelRoute(info.copy(unchecked = false, stale = false))
+        return route == legacyRoute || (route == AgentModelRoute.Unknown && legacyRoute is AgentModelRoute.Channel)
+    }
+
+    internal fun update(row: AgentBackendInfo, sessions: List<AgentLiveSession>) {
+        // A live-only read does not probe the binary. Preserve a verified result in this scope.
+        if (!row.unchecked || backend?.unchecked != false) backend = row
+        live = sessions.filter { it.status != "disposed" && accepts(it) }
+    }
+
     private val persistent get() = lifetime == null || catalogScope != null
     private fun prefKey(backendId: String) = if (lifetime == null) "$PREFIX.$hostKey.$backendId"
         else "agent_sessions_v2.$hostKey.$backendId"
@@ -112,6 +139,8 @@ class AgentSessionSnapshotStore internal constructor(
 
     internal fun retire() {
         active = false
+        backend = null
+        live = emptyList()
         synchronized(memory) { memory.keys.removeAll { it.startsWith("$lifetime\n") } }
     }
 

@@ -110,6 +110,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nearbyNewChatDefault
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaveFailedRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
@@ -169,6 +170,8 @@ class AgentScreenTest {
                         ),
                         onNew = { events += "new:$it" },
                         onHistory = { events += "history:$it" },
+                        onAttach = { events += "attach:${it.instanceId}" },
+                        onResume = { row, _ -> events += "resume:${row.id}" },
                         onGoal = { _, action, objective -> events += "goal:$action:$objective" },
                         onSend = { text, _ -> events += "send:$text" },
                         onReview = { _, _, ask -> events += "review:$ask" },
@@ -1233,6 +1236,16 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
         compose.onNodeWithTag("agent-overview-location").performScrollTo().performClick()
         compose.onNodeWithText("/work/project").assertExists()
+    }
+
+    @Test fun pendingHistoryShowsWorkingSessionsBeforeTheirFirstSaveAndOnlyAttaches() {
+        val running = AgentLiveSession("claude/one", "claude", "one", "/work", "running", title = "Work", instanceId = "i")
+        val elsewhere = running.copy(key = "claude/two", sessionId = "two", cwd = "/other")
+        show(AgentUiState(history = AgentHistory("claude", workspace = "/work", allFolders = false),
+            live = listOf(running, elsewhere)))
+        compose.onNodeWithTag(AgentTags.saved("two")).assertDoesNotExist()
+        compose.onNodeWithTag(AgentTags.saved("one")).assertIsDisplayed().performClick()
+        assertEquals(listOf("attach:i"), recorded())
     }
 
     @Test fun failedHistoryReadsOfferTheSameBackendAgain() {

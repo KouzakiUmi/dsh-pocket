@@ -265,7 +265,7 @@ fun AgentScreen(
                 if (history != null) DshBottomSheet(
                     title = strings.agentBackendHistoryTitle(backendName(history.backendId)),
                     closeContentDescription = strings.commonClose, onDismissRequest = actions.onCloseHistory,
-                ) { HistoryPage(history, strings, actions) }
+                ) { HistoryPage(history, strings, actions, state.live) }
             }
         }
         return
@@ -292,7 +292,7 @@ fun AgentScreen(
             )
         }
         NoticeBar(state.notice, strings, actions.onDismissNotice)
-        if (history != null) HistoryPage(history, strings, actions) else ListPage(state, strings, actions)
+        if (history != null) HistoryPage(history, strings, actions, state.live) else ListPage(state, strings, actions)
     }
 }
 

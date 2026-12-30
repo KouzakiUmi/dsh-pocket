@@ -372,8 +372,12 @@ fun AgentRoute(
         // Hide disabled backends from new chat choices without ending live sessions.
         // An identical reply still belongs to a new detection. Do not keep the previous row instances.
         val detection = state.detection
-        val visible = remember(detection, state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
         val chat = state.chat
+        val scope = initialBackend.takeIf { takeNewChat != null && chat == null }
+        val scoped = scope != null && sessionSnapshots != null
+        val selected = scope?.let { sessionSnapshots?.get(it) }
+        val backends = if (scoped) listOfNotNull(selected?.backend) else state.backends
+        val visible = remember(detection, selected, backends, disabled) { backends.filterNot { it.id in disabled } }
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val login = visible.singleOrNull { it.id == model.signIn }
         var custom by remember { mutableStateOf(false) }
@@ -421,8 +425,10 @@ fun AgentRoute(
             }
             fun ownsRow(backend: AgentBackendInfo, welcome: Boolean = false): Boolean {
                 val latest = controller.state.value
+                val currentRow = if (scoped) sessionSnapshots?.get(backend.id)?.backend
+                    else latest.backends.singleOrNull { it.id == backend.id }
                 return (listCurrent() || (welcome && chat?.backendId == backend.id && emptyCurrent())) && latest.detection == detection && !latest.loading && !latest.listFailed &&
-                    backend.id !in hidden && latest.backends.singleOrNull { it.id == backend.id } === backend
+                    backend.id !in hidden && currentRow === backend
             }
             // The roster's actions intentionally reject active chats. Bind this menu to the
             // current attachment and detection instead, including resumed conversations.
@@ -454,7 +460,6 @@ fun AgentRoute(
                     }),
                 )
             }
-            val scope = initialBackend.takeIf { takeNewChat != null && chat == null }
             val defaultsScope = rememberCoroutineScope()
             val defaultsRev by AgentChatDefaultsStore.revision.collectAsStateWithLifecycle()
             val activeBackend = state.chat?.backendId ?: initialBackend
@@ -469,13 +474,17 @@ fun AgentRoute(
                     perAgentBusySend,
                     hostBusyEnter ?: if (busySteer) "steer" else null,
                 )
-            val shown = if (shownHistory != null && shownHistory.catalog !== catalog) {
-                state.copy(history = shownHistory.copy(sessions = emptyList(), loading = true))
-            } else state
+            val shown = when {
+                shownHistory != null && shownHistory.catalog !== catalog ->
+                    state.copy(history = shownHistory.copy(sessions = emptyList(), loading = true), live = emptyList())
+                shownHistory != null && sessionSnapshots != null -> state.copy(live = catalog?.live.orEmpty())
+                scoped -> state.copy(live = selected?.live.orEmpty())
+                else -> state
+            }
             val screen = if (scope == null) shown.copy(backends = visible) else shown.copy(
-                backends = visible.filter { it.id == scope }, live = state.live.filter { it.backendId == scope },
+                backends = visible.filter { it.id == scope }, live = shown.live.filter { it.backendId == scope },
             )
-            AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current,
+            AgentScreen(screen, strings, controller.actions(images, { it !in hidden }, current, selectedBackend = scope,
                 copyCurrent = { !overHive && rosterCurrent() }, onBack = onBack)
                 .copy(onLeaveChat = if (overHive || directReturn || agentDrawer != null) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     onOpenDrawer = onOpenDrawer.takeUnless { overHive },
@@ -532,6 +541,7 @@ internal fun AgentController.actions(
     enabled: (String) -> Boolean = { true },
     current: () -> Boolean = { true },
     copyCurrent: () -> Boolean = current,
+    selectedBackend: String? = null,
     onBack: () -> Unit,
 ) = AgentScreenActions(
     loadImage = loadImage,
@@ -552,14 +562,25 @@ internal fun AgentController.actions(
         val history = state.value.history
         if (current() && history?.backendId == backend && history.catalog === sessionSnapshots?.get(backend) &&
             history.sessions.any { it === session }) {
-            selectSession(session, backend, state.value.live)
+            selectSession(session, backend, history.catalog?.live ?: state.value.live)
         }
     },
     onWorkspace = { shown, path -> if (current() && enabled(shown.backendId)) selectWorkspace(shown, path) },
     ownsReply = { shown, reply ->
         current() && activity.ownsComposer(shown) && state.value.chat?.timeline?.items?.any { it === reply } == true
     },
-    onAttach = this::attach,
+    onAttach = { item ->
+        val history = state.value.history
+        val roster = when {
+            sessionSnapshots == null -> state.value.live
+            history != null -> history.catalog?.takeIf { it === sessionSnapshots?.get(history.backendId) }?.live.orEmpty()
+            selectedBackend != null -> sessionSnapshots?.get(selectedBackend)?.live.orEmpty()
+            else -> state.value.live // Explicit running-process management includes retained instances.
+        }
+        if (current() && roster.any { it === item }) {
+            selectSession(AgentSessionSummary(item.sessionId, item.title.orEmpty(), item.cwd), item.backendId, roster)
+        }
+    },
     onLeaveChat = this::leaveChat,
     onCodexCopy = { shown, action ->
         val backend = shown.backendId
@@ -578,8 +599,14 @@ internal fun AgentController.actions(
     onRetrySend = this::retryFailedSend,
     onRenameChat = this::renameLive,
     onCloseChat = this::closeChat,
-    onCloseLive = { if (current()) closeLive(it) },
-    onCloseAllLive = { if (current()) closeAllLive(it) },
+    onCloseLive = { target ->
+        if (current() && (selectedBackend == null || sessionSnapshots == null ||
+                sessionSnapshots?.get(selectedBackend)?.accepts(target) == true)) closeLive(target)
+    },
+    onCloseAllLive = { targets ->
+        if (current() && (selectedBackend == null || sessionSnapshots == null ||
+                sessionSnapshots?.get(selectedBackend)?.let { targets.all(it::accepts) } == true)) closeAllLive(targets)
+    },
     onDelivery = { shown, id, withdraw ->
         if (current() && enabled(shown.backendId)) deliveryAction(shown, id, withdraw)
     },

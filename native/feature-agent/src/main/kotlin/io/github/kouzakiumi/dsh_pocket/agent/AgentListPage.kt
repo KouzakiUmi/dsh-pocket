@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatStatusDot
 import io.github.kouzakiumi.dsh_pocket.chat.agentSessionTitles
+import io.github.kouzakiumi.dsh_pocket.chat.historyRow
+import io.github.kouzakiumi.dsh_pocket.chat.unsavedAgentSessions
 import io.github.kouzakiumi.dsh_pocket.chat.agentEndMessage
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -70,7 +72,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
         state.backends.filter { it.id.isNotBlank() && counts[it.id] == 1 && (!showProviders || it.id != "acp:dsh") }
     }
     val live = remember(state.detection, state.live) {
-        state.live.sortedWith(compareBy<AgentLiveSession> {
+        state.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }.sortedWith(compareBy<AgentLiveSession> {
             when (it.status) { "requires-action" -> 0; "running" -> 1; else -> 2 }
         }.thenByDescending { it.lastActive ?: it.startedAt })
     }
@@ -78,8 +80,9 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
     var allLive by remember { mutableStateOf(false) }
     var allReady by remember { mutableStateOf(false) }
     var showMissing by remember { mutableStateOf(false) }
-    var endingLive by remember { mutableStateOf<AgentLiveSession?>(null) }
-    var confirmEndAll by remember { mutableStateOf<List<AgentLiveSession>?>(null) }
+    val account = state.backends.singleOrNull()?.catalogScope
+    var endingLive by remember(account) { mutableStateOf<AgentLiveSession?>(null) }
+    var confirmEndAll by remember(account) { mutableStateOf<List<AgentLiveSession>?>(null) }
 
     endingLive?.let { target ->
         if (actions.onCloseLive != null) DshConfirmDialog(
@@ -372,10 +375,16 @@ private fun SessionLine(
 }
 
 @Composable
-internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
+internal fun HistoryPage(
+    history: AgentHistory, strings: L10n, actions: AgentScreenActions, live: List<AgentLiveSession> = emptyList(),
+) {
+    val unsaved = remember(history, live) {
+        unsavedAgentSessions(history.backendId, history.workspace.takeUnless { history.allFolders }, history.sessions, live)
+    }
+    val sessions = remember(history.sessions, unsaved) { unsaved.values.map { it.historyRow() } + history.sessions }
     if (history.unsupported) {
         Text(strings.agentBackendHistoryUnsupported, Modifier.padding(16.dp))
-        return
+        if (unsaved.isEmpty()) return
     }
     val filter = actions.onFilterHistory?.takeIf { history.workspace != null }
     val visit = key(history) { rememberCoroutineScope() }
@@ -411,7 +420,7 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
             }
         }
     }
-    val hasRows = history.sessions.isNotEmpty() && !ambiguous
+    val hasRows = sessions.isNotEmpty() && !ambiguous
     val retry = {
         if (visit.isActive) {
             if (filter == null) actions.onHistory(history.backendId) else filter(history, history.allFolders)
@@ -422,7 +431,7 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
     when {
         history.loading && !hasRows -> LinearProgressIndicator(Modifier.fillMaxWidth())
         (history.failed || ambiguous) && !hasRows -> AgentReadError(strings.agentBackendHistoryFailed, strings, retry)
-        history.sessions.isEmpty() && !history.allFolders && filter != null -> {
+        sessions.isEmpty() && !history.allFolders && filter != null -> {
             // A scoped Host reply says nothing about saved sessions in other directories.
             val (title, viewAll) = when (strings.locale) {
                 L10nLocale.Zh -> "当前工作区没有可继续的会话" to "查看全部对话"
@@ -437,23 +446,23 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
                 compact = true, action = viewAll to { if (visit.isActive) filter(history, true) },
             )
         }
-        history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
+        sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
         else -> key(history.backendId, history.workspace, history.allFolders) {
             val clock = sessionClock(strings)
             var query by remember { mutableStateOf("") }
             val list = rememberLazyListState()
-            val titles = remember(history.sessions, strings) {
-                agentSessionTitles(history.sessions.map { it.title }, strings.commonUntitledChat)
+            val titles = remember(sessions, strings) {
+                agentSessionTitles(sessions.map { it.title }, strings.commonUntitledChat)
             }
-            val matches = remember(history.sessions, query, titles) {
+            val matches = remember(sessions, query, titles) {
                 val term = query.trim()
-                history.sessions.indices.filter { i ->
-                    val row = history.sessions[i]
+                sessions.indices.filter { i ->
+                    val row = sessions[i]
                     term.isEmpty() || titles[i].contains(term, true) || row.cwd.contains(term, true) ||
                         row.model?.contains(term, true) == true
                 }
             }
-            if (history.sessions.size > HISTORY_SEARCH) {
+            if (sessions.size > HISTORY_SEARCH) {
                 OutlinedTextField(query, { query = it; list.requestScrollToItem(0) },
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("agent-history-search"),
                     singleLine = true, shape = DshThemeTokens.style.cardShape(),
@@ -467,13 +476,25 @@ internal fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScr
             LazyColumn(Modifier.fillMaxSize().testTag("agent-history-sessions"), state = list,
                 contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp)) {
                 if (matches.isEmpty()) item { Text(strings.commonNoResults, Modifier.padding(16.dp)) }
-                itemsIndexed(matches, key = { _, idx -> history.sessions[idx].id }) { pos, i ->
-                    val session = history.sessions[i]
-                    val detail = listOfNotNull(folder(session.cwd), session.updatedAt?.let(clock::format), session.model)
+                itemsIndexed(matches, key = { _, idx -> sessions[idx].id }) { pos, i ->
+                    val session = sessions[i]
+                    val provisional = unsaved[session.id]
+                    val status = when (provisional?.status) {
+                        null -> null
+                        "requires-action" -> strings.agentLiveWaiting
+                        "running" -> strings.agentBackendRunning
+                        else -> strings.agentLiveIdle
+                    }
+                    val detail = listOfNotNull(status, folder(session.cwd), session.updatedAt?.let(clock::format), session.model)
                         .filter(String::isNotBlank).joinToString(" · ")
                     ListCardRow(first = pos == 0, last = pos == matches.lastIndex) {
                         SessionLine(titles[i], detail, AgentTags.saved(session.id),
-                            onClick = { if (visit.isActive) actions.onResume(session, history.backendId) },
+                            onClick = {
+                                if (visit.isActive) {
+                                    if (provisional != null) actions.onAttach(provisional)
+                                    else actions.onResume(session, history.backendId)
+                                }
+                            },
                             icon = { ChatGlyph(0xe0b3, size = 24, color = MaterialTheme.colorScheme.primary) },
                             trailing = { ChatGlyph(0xe006, size = 16, color = DshThemeTokens.colors.textTertiary) })
                     }

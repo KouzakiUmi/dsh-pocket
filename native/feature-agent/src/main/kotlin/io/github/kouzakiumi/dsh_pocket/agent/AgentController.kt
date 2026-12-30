@@ -258,6 +258,9 @@ class AgentController(
     private var detachedQuotaGrant: Pair<AgentWorkId, Any>? = null
     private var retiredCommandChat: Int? = null
     internal var sessionSnapshots: AgentSessionCatalog? = null
+    /** A still-running conversation can outlive its login or channel. */
+    internal var conversationCatalog: AgentSessionSnapshotStore? = null
+        private set
     private fun catalogScope(id: String) = if (sessionSnapshots == null) {
         mutable.value.backends.singleOrNull { it.id == id }?.catalogScope
     } else sessionSnapshots?.get(id)?.catalogScope
@@ -432,7 +435,7 @@ class AgentController(
                     operations.list(lang, refresh = refresh, only = selectiveOnly)
                 }
                 if (!isActive || read != listRead) return@launch
-                catalog?.confirm(snapshot.backends, started)
+                catalog?.confirm(snapshot.backends, started, snapshot.live)
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
@@ -542,8 +545,8 @@ class AgentController(
         val started = catalog.revision
         scope.launch {
             try {
-                val rows = operations.list(lang, only = emptyList()).backends
-                if (isActive && catalog === sessionSnapshots) catalog.confirm(rows, started)
+                val result = operations.list(lang, only = emptyList())
+                if (isActive && catalog === sessionSnapshots) catalog.confirm(result.backends, started, result.live)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -692,6 +695,11 @@ class AgentController(
     fun resume(session: AgentSessionSummary, backendId: String) {
         historyFreshAt = 0L
         val store = sessionSnapshots?.get(backendId)
+        if (sessionSnapshots != null && store == null) {
+            notice(AgentNotice.SessionChanged)
+            refreshCatalog()
+            return
+        }
         val expected = catalogScope(backendId)
         openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
             if (store?.active == false) throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
@@ -701,7 +709,7 @@ class AgentController(
                 if (error.invalidatesAgentHistory()) sessionSnapshots?.reject(backendId, store)
                 throw error
             }
-            if (store?.active == false) {
+            if (store != null && !store.accepts(opened.session)) {
                 discard(opened.session.key)
                 throw DshRemoteException("agent-backends/catalog-stale", "Session list changed")
             }
@@ -778,7 +786,7 @@ class AgentController(
 
     internal fun renameLive(shown: AgentChat, title: String) {
         val key = shown.key ?: return
-        val store = sessionSnapshots?.get(shown.backendId)
+        val store = conversationCatalog?.takeIf { it.active && sessionSnapshots?.get(shown.backendId) === it }
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200 || !activity.ownsComposer(shown)) return
         changeSessions { owner ->
@@ -790,6 +798,7 @@ class AgentController(
 
     private fun AgentChat.isEditedSession(backend: String, id: String, folder: String?, instance: String?): Boolean {
         if (backendId != backend || sessionId != id) return false
+        if (sessionSnapshots != null && (conversationCatalog == null || conversationCatalog !== sessionSnapshots?.get(backend))) return false
         if (!folder.isNullOrBlank() && cwd.isNotBlank() && cwd.trimEnd('/', '\\') != folder.trimEnd('/', '\\')) return false
         // An ended chat keeps its old instance id for display. Saved-only commands
         // confirm that there was no live instance, even if we still have that id.
@@ -1831,6 +1840,7 @@ class AgentController(
         timeline.reset()
         turn = null
         buffered = mutableListOf()
+        conversationCatalog = sessionSnapshots?.get(chat.backendId)?.takeIf { expected == null || it.accepts(expected) }
         mutable.update { it.copy(chat = chat.copy(id = owner), history = null, notice = null) }
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
@@ -1901,6 +1911,12 @@ class AgentController(
             } catch (error: Exception) {
                 if (owner != generation) return@launch
                 buffered = null
+                if (retiredInstance == null && expected == null && !copied && chat.sessionId != null &&
+                    (error as? DshRemoteException)?.code == "agent-backends/catalog-stale") {
+                    mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
+                    refreshCatalog()
+                    return@launch
+                }
                 val opened = (error as? AgentWatchException)?.opened
                 if (opened == null) {
                     retryOpen = if (attachOnly) ::retry else expected?.let { retiredRetry(chat, error, entry) } ?: ::retry
@@ -2083,6 +2099,7 @@ class AgentController(
     private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
         expected.key == attached.key && expected.backendId == attached.backendId &&
             expected.sessionId == attached.sessionId && attached.status != "disposed" &&
+            (expected.catalogScope == null || expected.catalogScope == attached.catalogScope) &&
             sameDirectory(expected.cwd, attached.cwd) && (expected.instanceId == null || expected.instanceId == attached.instanceId)
 
     private fun discard(key: String) {
@@ -2103,6 +2120,7 @@ class AgentController(
 
     private fun adopt(owner: Int, attachment: AgentAttachment, grant: Long) {
         val session = attachment.session
+        conversationCatalog = conversationCatalog?.takeIf { it.accepts(session) }
         val retired = grant != commandGrant
         // The attachment states the configuration; an older request no longer applies.
         configRequest = null

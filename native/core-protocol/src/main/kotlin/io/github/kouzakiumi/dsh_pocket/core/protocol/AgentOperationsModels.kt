@@ -142,6 +142,8 @@ data class AgentLiveSession(
     val instanceId: String? = null,
     /** Host-issued, opaque subscription identity for this process. Absent on older Hosts. */
     val quotaScope: String? = null,
+    /** The history this process was started from, even after switching accounts. */
+    val catalogScope: String? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentLiveSession {
@@ -165,6 +167,7 @@ data class AgentLiveSession(
                 activeChannel = map["activeChannel"].agentObject(),
                 instanceId = instance,
                 quotaScope = map.agentString("quotaScope")?.takeIf { it.isNotBlank() && it.length <= 128 },
+                catalogScope = map.agentString("catalogScope")?.takeIf { it.isNotBlank() && it.length <= 128 },
             )
         }
     }

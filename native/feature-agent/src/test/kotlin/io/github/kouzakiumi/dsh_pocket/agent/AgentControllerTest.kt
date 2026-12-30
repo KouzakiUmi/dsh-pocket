@@ -766,6 +766,17 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun openingStaleHistoryReturnsToTheRosterAndCannotRepeatTheOldOpen() {
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"current"}]}""" }
+        replies["open"] = { throw DshRemoteException("agent-backends/catalog-stale", "changed") }
+        controller.resume(AgentSessionSummary("s1", "Private", "/work"), "claude")
+        assertNull(controller.state.value.chat)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        controller.reconnect()
+        assertEquals(1, ops("open"))
+        assertEquals(0, ops("create"))
+    }
+
     @Test fun scopedHistoryCarriesTheVerifiedGuardOnReadsOpensAndChanges() {
         replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"current"}]}""" }
         replies["sessions"] = { """{"sessions":[{"id":"s1","cwd":"/work","title":"Saved"}]}""" }

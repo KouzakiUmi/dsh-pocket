@@ -57,7 +57,7 @@ internal class AgentBackendDirectory(
                 val started = sessionSnapshots?.revision ?: 0L
                 try {
                     val result = readWhenReady({ pending === task && active() }) { read(lang, refresh) }
-                    sessionSnapshots?.confirm(result.backends, started)
+                    sessionSnapshots?.confirm(result.backends, started, result.live)
                     completed = now()
                     latest = result
                     result
@@ -95,7 +95,7 @@ internal class AgentBackendDirectory(
         val started = sessionSnapshots?.revision ?: 0L
         return try {
             val result = readWhenReady({ active() }) { fast(lang) }
-            sessionSnapshots?.confirm(result.backends, started)
+            sessionSnapshots?.confirm(result.backends, started, result.live)
             result.live
         } catch (error: Exception) {
             if (error.invalidatesAgentHistory()) sessionSnapshots?.rejectAll(started)
