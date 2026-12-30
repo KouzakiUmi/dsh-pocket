@@ -24,6 +24,29 @@ class PluginInventoryTest {
         }
     }
 
+    @Test fun bundleLookupSharesOneDisconnectRecoveryAndNeverRetriesChanges(): Unit = runBlocking {
+        var reads = 0
+        val host = Reader { endpoint ->
+            if (endpoint == "pluginManager/listBundles" && ++reads == 2) {
+                DshRpcResult.Ok(Json.parseToJsonElement("""[{"name":"dsh-unified-router"}]"""))
+            } else throw java.net.ProtocolException("unexpected end of stream")
+        }
+        val gateway = CarrierPluginSettingsGateway(host)
+        assertEquals("dsh-unified-router", readWhenReady({ true }, gateway::listBundles).single().name)
+        assertTrue(runCatching { gateway.setBundleEnabled("dsh-unified-router", false) }.isFailure)
+        assertEquals(listOf("pluginManager/listBundles", "pluginManager/listBundles",
+            "pluginManager/setBundleEnabled"), host.calls)
+        var attempts = 0
+        val failure = runCatching {
+            readWhenReady({ true }) {
+                if (++attempts == 1) throw DshTransportException("idle", java.io.EOFException())
+                throw java.net.ProtocolException("unexpected end of stream")
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is java.net.ProtocolException)
+        assertEquals(2, attempts)
+    }
+
     @Test fun transientRosterFailuresAreRetriedBeforeLoadingSupplementsAndAreNeverWrites() = runBlocking {
         var tries = 0
         val host = Reader {

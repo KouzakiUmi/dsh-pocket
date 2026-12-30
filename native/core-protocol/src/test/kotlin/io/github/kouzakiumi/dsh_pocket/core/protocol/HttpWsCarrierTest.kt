@@ -22,6 +22,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,6 +31,34 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test(timeout = 10_000)
+    fun pluginConfigRetriesATruncatedReadOnceAndNeverRetriesARefusalWithABrokenBody(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            fun broken(code: Int) = MockResponse().setResponseCode(code)
+                .setHeader("Content-Type", "application/json").setBody("""{"entries":[],"error":{"code":"failed"}}""")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+            server.enqueue(broken(200))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("[]"))
+            server.enqueue(broken(401))
+            server.enqueue(broken(403))
+            val carrier = HttpWsCarrier(server.url("/").toString(), "dsh-auth-test=fixture")
+            try {
+                suspend fun read() = readWhenReady({ true }) { carrier.pluginConfig() }
+                assertEquals(Json.parseToJsonElement("[]"), read())
+                for (code in listOf(401, 403)) {
+                    val failure = runCatching { read() }.exceptionOrNull()
+                    assertEquals(code, (failure as? DshHttpException)?.statusCode)
+                }
+                assertEquals(4, server.requestCount)
+                repeat(4) {
+                    val request = server.takeRequest()
+                    assertEquals("GET", request.method)
+                    assertEquals("/dsh-go/v1/plugin-config", request.path)
+                }
+            } finally { carrier.close() }
+        }
+    }
+
     @Test(timeout = 15_000) fun voiceScribeRechecksTheLivePluginAndOnlyWritesTheChosenSetting(): Unit = runBlocking {
         MockWebServer().use { server ->
             var inventory = """{"entryId":"include:voice","moduleName":"dsh-voice-scribe","enabled":true,"fiberPhase":"active"}"""
