@@ -94,7 +94,7 @@ internal class AgentBackendDirectory(
         currentCoroutineContext().ensureActive()
         if (!active()) throw DshClosedException()
         val fast = readLive ?: return list(lang).live
-        return sessionSnapshots.readRoster(::active) {
+        return sessionSnapshots.readRoster(::active, liveOnly = true) {
             readWhenReady(::active) { fast(lang) }
         }.live
     }

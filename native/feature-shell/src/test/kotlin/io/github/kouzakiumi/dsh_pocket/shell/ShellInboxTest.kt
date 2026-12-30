@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShellInboxTest {
+    @Test fun switchingToAnAgentSupersedesALateDshShortcutButKeepsTheNextDraft() {
+        val inbox = ShellInbox()
+        val recent = checkNotNull(inbox.offer(ShellEntry.Recent("host", "old")))
+        val draft = checkNotNull(inbox.offer(ShellEntry.Compose()))
+        inbox.choseAgent()
+        assertSame(recent, inbox.current)
+        recent.routed = true
+        inbox.choseAgent()
+        assertSame(draft, inbox.current)
+        draft.routed = true
+        inbox.choseAgent()
+        assertFalse(inbox.finish(recent))
+        assertSame(draft, inbox.current)
+    }
+
     @Test fun communityDropsUntrustedLinksAndKeepsThePromptAsAnUnsentDraft() {
         val source = """
             {

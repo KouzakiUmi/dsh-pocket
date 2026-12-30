@@ -536,9 +536,10 @@ private fun HostDestinations(
                     val id = route.row?.id
                     if (!route.needsPage) {
                         val view = model.chatView ?: return
-                        val createFor = agentHost.takeUnless { route.browse || webHome || model.agentOnly }
-                        if (!view.engine.select(id, startFor = createFor) { model.owns(carrier) && model.chatView === view &&
+                        // A picker changes the visible engine. Creating a session is a separate tap.
+                        if (!view.engine.select(id) { model.owns(carrier) && model.chatView === view &&
                                 model.agentCarrier === agentHost && nav.currentBackStackEntry === pageEntry }) return
+                        if (id != null) inbox.choseAgent()
                         if (id == null || (!webHome && !model.agentOnly)) return
                     }
                 }
@@ -560,7 +561,8 @@ private fun HostDestinations(
                     val backend = requireNotNull(route.row)
                     if (route.needsPage) nav.navigate(AgentSettingsPage) else nav.navigate(AgentRoutePage)
                     nav.currentBackStackEntry?.takeIf { it !== pageEntry }?.let {
-                        AgentVisit.of(it).select(agentHost, backend.id, choose = route.chooseAfterLogin)
+                        AgentVisit.of(it).select(agentHost, backend.id, choose = route.chooseAfterLogin,
+                            browseOnly = !route.needsPage)
                     }
                 } else {
                     nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
@@ -862,6 +864,7 @@ private fun HostDestinations(
                         }
                     },
                     initialBackend = visit?.backend, initialLive = visit?.live,
+                    takeNewChat = if (visit?.browseOnly == true) ({ false }) else null,
                     takeLoginChoice = { id -> visit?.takeLoginChoice(agentHost, id) == true },
                     onBackendSettings = { row ->
                         if (current()) {
@@ -1348,6 +1351,7 @@ private fun HostDestinations(
                             agentHost.allowsEndpoint("agentBackends/call")
                     }) {
                     // The Web and Agent-only homes do not host an embedded Agent surface.
+                    inbox.choseAgent()
                     if (standalone) open(id, fromLogin = fromLogin) else returnToChat()
                 }
             }
@@ -1722,7 +1726,8 @@ private fun ChatListContent(
             else -> ChatHomeStatus.Loading
         }
         fun createChat(workspaceId: String?) {
-            if (model.drawer === shell && shell.workspaceId == workspaceId && workspaceActions != null &&
+            if (model.drawer === shell && model.chatView === view && view.engine.selected == null &&
+                shell.workspaceId == workspaceId && workspaceActions != null &&
                 model.workspaceActions === workspaceActions && model.status == ChatHomeStatus.Ready
             ) model.showNewChat(chat)
         }
@@ -1940,7 +1945,10 @@ private fun ChatListContent(
             }
             if (view.engine.select(id) {
                     model.owns(carrier) && model.chatView === view && model.agentCarrier === agentSocket
-                }) closePanels()
+                }) {
+                if (id != null) inbox.choseAgent()
+                closePanels()
+            }
         }
         val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
         var liveAgentSessions by remember(directory, strings.locale.tag, agentDrawer, agentDrawer?.catalogRevision) {
@@ -2392,7 +2400,7 @@ private fun ChatListContent(
                     switchingHost = false
                     if (route is SelectedBackend && !route.details && (route.row == null || route.needsPage)) shell.dismissOverlay()
                     else if (route is RoomsRoute) shell.rememberDrawerReturn(visit)
-                    navigate(if (route is SelectedBackend && !route.details) route.copy(browse = true) else route)
+                    navigate(route)
                 }
             }
             RemoteHostPicker(strings, model, source, null,

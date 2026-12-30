@@ -13,6 +13,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentSessionSnapshotStoreTest {
+    @Test fun legacyLivePollKeepsOnlyTheCurrentGrantAndCannotSuppressAFullAccountChange() {
+        val catalog = AgentSessionCatalog("host", { null }, { _, _ -> true }, Dispatchers.Unconfined)
+        val row = AgentBackendInfo("acp:agy", "Antigravity", false, true)
+        val active = AgentLiveSession("acp:agy/past", "acp:agy", "past", "/work", "running", viaGateway = false)
+        val first = catalog.beginProbe()
+        catalog.confirm(emptyList(), catalog.beginProbe(), liveOnly = true)
+        catalog.confirm(listOf(row), first)
+        val store = checkNotNull(catalog[row.id])
+        val full = catalog.beginProbe()
+        val slow = catalog.beginProbe()
+        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
+        catalog.confirm(emptyList(), slow, liveOnly = true)
+        assertTrue(catalog[row.id] === store)
+        assertEquals(listOf(active), store.live)
+        catalog.confirm(listOf(row.copy(catalogScope = "b")), full)
+        assertTrue(!store.active)
+        assertTrue(checkNotNull(catalog[row.id]).live.isEmpty())
+        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
+        assertNull(catalog[row.id])
+        catalog.confirm(listOf(row), catalog.beginProbe())
+        catalog.confirm(emptyList(), catalog.beginProbe())
+        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
+        assertNull(catalog[row.id])
+    }
+
     @Test fun probesKeepTheNewestRosterAcrossColdStartAndASecondVisitInEitherCompletionOrder() {
         val checked = AgentBackendInfo("claude", "Claude", false, true, catalogScope = "a", canDelete = true)
         val fast = checked.copy(installed = false, unchecked = true, canDelete = false)

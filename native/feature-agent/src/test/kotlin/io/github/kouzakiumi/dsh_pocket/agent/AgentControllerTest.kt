@@ -973,6 +973,38 @@ class AgentControllerTest {
         assertEquals(0, ops("open"))
     }
 
+    @Test fun aBusyHistoryReadUsesTheAttachedTurnBeforeTheLiveRosterCatchesUp() {
+        replies["open"] = { inWork(events = """[{"type":"turn.start"}]""") }
+        controller.startNew("claude")
+        replies["sessions"] = { throw DshRemoteException("agent-backends/busy", "working") }
+        controller.openHistory("claude")
+        val history = checkNotNull(controller.state.value.history)
+        assertFalse(history.loading || history.failed)
+        assertEquals(1, ops("open"))
+    }
+
+    @Test fun rejectedResumeKeepsTheSelectedListDuringRefreshButDropsItWhenTheGrantChanges() {
+        replies["sessions"] = { """{"sessions":[{"id":"s1","cwd":"/work","title":"Saved"}]}""" }
+        controller.openHistory("claude")
+        val slow = CompletableDeferred<String>()
+        replies["sessions"] = { slow.await() }
+        controller.openHistory("claude", force = true)
+        val shown = checkNotNull(controller.state.value.history)
+        assertTrue(shown.loading)
+        replies["open"] = { throw DshRemoteException("agent-backends/session-changed", "changed") }
+        controller.actions {}.onResume(shown.sessions.single(), "claude")
+        slow.complete("""{"sessions":[]}""")
+        val restored = checkNotNull(controller.state.value.history)
+        assertFalse(restored.loading)
+        assertEquals("Saved", restored.sessions.single().title)
+        replies["open"] = { throw DshRemoteException("agent-backends/catalog-stale", "changed") }
+        controller.actions {}.onResume(restored.sessions.single(), "claude")
+        val expired = checkNotNull(controller.state.value.history)
+        assertTrue(expired.failed && expired.sessions.isEmpty())
+        controller.reconnect()
+        assertEquals(2, ops("open"))
+    }
+
     @Test fun anExistingProcessOnTheOldAccountOffersManagementAndNoReplay() {
         replies["open"] = { throw DshRemoteException("agent-backends/session-account-in-use", "private details") }
         controller.resume(AgentSessionSummary("s1", "New account", "/work"), "claude")
