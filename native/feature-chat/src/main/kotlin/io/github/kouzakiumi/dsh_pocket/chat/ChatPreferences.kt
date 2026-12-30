@@ -81,7 +81,7 @@ fun currentChatMotion(): ChatMotion {
 
 /** Scale text without changing layout dp, touch targets, or the system's font-scale preference. */
 @Composable
-internal fun ChatTextScale(content: @Composable () -> Unit) {
+fun ChatTextScale(content: @Composable () -> Unit) {
     val base = LocalDensity.current
     val ratio = LocalChatPreferences.current.textScale
     val scaled = remember(base, ratio) {

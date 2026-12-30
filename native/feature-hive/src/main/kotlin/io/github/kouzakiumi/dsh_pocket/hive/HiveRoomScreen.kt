@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,13 +33,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,6 +61,10 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMotionLabel
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActionKey
+import io.github.kouzakiumi.dsh_pocket.chat.ComposerKeyMode
+import io.github.kouzakiumi.dsh_pocket.chat.chatComposerGlass
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTextScale
 import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
 import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
@@ -73,7 +72,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -361,10 +359,12 @@ fun HiveRoomScreen(
                         val roomForDetails = (maxHeight - 96.dp).coerceIn(0.dp, maxDetail)
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                HiveRoomTimelineContent(
-                                    roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
-                                    callbacks = callbacks,
-                                )
+                                ChatTextScale {
+                                    HiveRoomTimelineContent(
+                                        roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
+                                        callbacks = callbacks,
+                                    )
+                                }
                             }
                         if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
                             maxDetail = roomForDetails, wide = wide, live = live, showLive = { live = it })
@@ -396,87 +396,67 @@ fun HiveRoomScreen(
 private fun HiveRoomComposer(
     room: String, view: HiveRoomView?, state: HiveRoomScreenState, callbacks: HiveRoomCallbacks, s: L10n,
 ) {
-    val ready = !state.sending && (state.messageDraft.isNotBlank() || !LocalHiveFiles.current?.files.isNullOrEmpty())
+    val files = LocalHiveFiles.current
+    val ready = !state.sending && (state.messageDraft.isNotBlank() || !files?.files.isNullOrEmpty())
     fun send() { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
     val draftFocus = remember { FocusRequester() }
     var priorRecipient by remember { mutableStateOf(state.recipient) }
-    LaunchedEffect(state.recipient) {
-        if (priorRecipient != state.recipient) {
-            priorRecipient = state.recipient
-            draftFocus.requestFocus()
-        }
-    }
     val name = state.recipient?.let { view?.seats?.get(it)?.displayName ?: it }
     val label = name ?: s.hiveEverybody
     val spaced = if (s.locale == L10nLocale.Zh && label.all { it in ' '..'~' }) " $label " else label
     val colors = MaterialTheme.colorScheme
-    val style = DshThemeTokens.style
-    val surfaces = DshThemeTokens.surfaces
-    val composerGlass = style.composerGlass(colors, surfaces)
-    val composerShape = if (style.pack != null) {
-        DshShapeTokens.cornerShape(style.composerRadius, style = style.shapes.cornerStyle)
-    } else {
-        MaterialTheme.shapes.extraLarge
+    val attach = files?.limits != null
+    val typed = MaterialTheme.typography.bodyLarge
+    @Composable fun recipient() {
+        if (name == null) return
+        TextButton({ callbacks.onClearRecipient?.invoke(room) },
+            Modifier.widthIn(max = 112.dp).testTag("hive-recipient-clear")
+                .semantics { contentDescription = s.hiveRecipientKey(name) },
+            contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
-    val composerBorder = if (composerGlass.hairline.alpha > 0f) {
-        BorderStroke(composerGlass.hairlineWidthDp.dp, composerGlass.hairline)
-    } else null
-    val sendShape = when (style.components.sendButtonShape) {
-        ThemeSendButtonShape.circle -> CircleShape
-        ThemeSendButtonShape.squircle -> RoundedCornerShape(12.dp)
-        ThemeSendButtonShape.square -> RoundedCornerShape(4.dp)
-    }
-    Surface(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
-            .testTag(HiveRoomTags.Composer),
-        shape = composerShape,
-        color = composerGlass.effectiveFill(surfaces.blurEnabled),
-        border = composerBorder,
-    ) {
+    BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()
+        .padding(start = DshSpace.floatInset, end = DshSpace.floatInset, top = 6.dp, bottom = 10.dp)
+        .testTag(HiveRoomTags.Composer)
+        .chatComposerGlass(if (name != null || !files?.files.isNullOrEmpty()) 1f else 0f)) {
+        val separate = name != null && maxWidth < (if (attach) 344.dp else 296.dp)
+        LaunchedEffect(state.recipient) {
+            if (priorRecipient != state.recipient) {
+                priorRecipient = state.recipient
+                draftFocus.requestFocus()
+            }
+        }
         Column {
             HiveFileTray(s, enabled = !state.sending)
-            Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (separate) recipient()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 HiveAttachKey(s, enabled = !state.sending)
-                if (name != null) TextButton({ callbacks.onClearRecipient?.invoke(room) },
-                    Modifier.widthIn(max = 92.dp).heightIn(min = 40.dp).testTag("hive-recipient-clear")
-                        .semantics { contentDescription = s.hiveRecipientKey(name) },
-                    contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (!separate) recipient()
                 BasicTextField(
                     value = state.messageDraft,
                     onValueChange = { text -> callbacks.onMessageDraftChange(room, text) },
                     minLines = 1, maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                    textStyle = typed.copy(color = colors.onSurface),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                     cursorBrush = SolidColor(colors.primary),
                     modifier = Modifier.weight(1f).preferHorizontalChild()
                         .focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
                     decorationBox = { content ->
-                        Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 9.dp),
+                        val inset = if (attach || name != null && !separate) 4.dp else 16.dp
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .padding(start = inset, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             contentAlignment = Alignment.CenterStart) {
                             if (state.messageDraft.isEmpty()) Text(s.hiveSayTo(spaced),
-                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                style = typed, color = colors.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             content()
                         }
                     },
                 )
-                FilledIconButton(
-                    ::send,
-                    enabled = ready,
-                    shape = sendShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = style.sendButton ?: colors.primary,
-                        contentColor = style.onSendButton ?: colors.onPrimary,
-                    ),
-                    modifier = Modifier.size(40.dp).testTag(HiveRoomTags.ComposerSend)
-                        .semantics { contentDescription = s.hiveSend },
-                ) {
-                    Text("↑", style = MaterialTheme.typography.titleLarge)
-                }
+                ChatComposerActionKey(s.hiveSend, HiveRoomTags.ComposerSend, ComposerKeyMode.Send,
+                    enabled = ready, busy = state.sending, onTap = ::send)
             }
         }
     }

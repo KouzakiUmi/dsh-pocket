@@ -62,7 +62,7 @@ internal fun Modifier.messageRule(color: Color, width: Dp, end: Boolean = false)
 
 /** Optional role label and 24dp avatar above a message when the active theme pack defines them. */
 @Composable
-internal fun ThemeRoleTag(
+fun ThemeRoleTag(
     user: Boolean,
     languageTag: String?,
     modifier: Modifier = Modifier,
@@ -119,7 +119,7 @@ internal fun ThemeRoleTag(
 
 /** Same surface choices as the shipping Flutter message_surface.dart, without per-row blur. */
 @Composable
-internal fun UserBubbleSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun UserBubbleSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
     val colors = MaterialTheme.colorScheme
@@ -161,7 +161,7 @@ internal fun UserBubbleSurface(modifier: Modifier, content: @Composable ColumnSc
 }
 
 @Composable
-internal fun AssistantSurface(modifier: Modifier, content: @Composable () -> Unit) {
+fun AssistantSurface(modifier: Modifier, content: @Composable () -> Unit) {
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
     val colors = MaterialTheme.colorScheme

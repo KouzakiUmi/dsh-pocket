@@ -471,7 +471,9 @@ fun ChatComposer(
                 if (controls.dictating && voice != null) {
                     SmallKey(DshIcons.Close, labels.cancel, ChatComposerTags.CancelVoice, voice.onCancel)
                 } else key(draft, canExpand, onPlus != null) {
-                    AttachmentKey(labels, onPlus, if (canExpand) ({ resize(true) }) else null)
+                    ChatComposerAddKey(labels.addAttachment, ChatComposerTags.Plus, onPlus,
+                        onExpand = if (canExpand) ({ resize(true) }) else null,
+                        holdLabel = labels.fullscreen, showContext = true)
                 }
             },
             field = { editor((2f + 12f * open).dp) },
@@ -650,9 +652,6 @@ private fun ComposerSurface(
     typing: Boolean,
     content: @Composable (open: Float, onKeys: (Int) -> Unit) -> Unit,
 ) {
-    val style = DshThemeTokens.style
-    val surfaces = DshThemeTokens.surfaces
-    val glass = style.composerGlass(MaterialTheme.colorScheme, surfaces)
     val measurer = rememberTextMeasurer()
     val keyWidth = with(LocalDensity.current) { KeySlot.roundToPx() }
     val fieldPadding = with(LocalDensity.current) { 2.dp.roundToPx() * 2 }
@@ -674,15 +673,20 @@ private fun ComposerSurface(
             animationSpec = tween(280, easing = CubicBezierEasing(0.645f, 0.045f, 0.355f, 1f)),
             label = "composer",
         )
-        val radius = style.composerRadius + (style.scaleRadius(DshShapeTokens.lg.value) - style.composerRadius) * open
-        val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
-        Column(
-            Modifier.fillMaxWidth().testTag(ChatComposerTags.Root)
-                .dshGlassSurface(shape, glass, surfaces.blurEnabled),
-        ) {
+        Column(Modifier.fillMaxWidth().testTag(ChatComposerTags.Root).chatComposerGlass(open)) {
             content(open) { trailingWidth = it }
         }
     }
+}
+
+@Composable
+fun Modifier.chatComposerGlass(open: Float = 0f): Modifier {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val glass = style.composerGlass(MaterialTheme.colorScheme, surfaces)
+    val radius = style.composerRadius + (style.scaleRadius(DshShapeTokens.lg.value) - style.composerRadius) * open
+    val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
+    return dshGlassSurface(shape, glass, surfaces.blurEnabled)
 }
 
 /** Keep the same field node as the keys slide under it, preserving focus and the IME connection. */
@@ -750,49 +754,14 @@ private fun PrimaryKey(
     voice: ChatComposerVoice?,
     onVoiceStart: (hold: Boolean) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val style = DshThemeTokens.style
     val mode = controls.mode
-    val buttonStyle = style.components.sendButtonStyle
-    val inkMic = mode == ComposerKeyMode.Mic && buttonStyle == ThemeSendButtonStyle.ink
-    val quiet = mode == ComposerKeyMode.Mic || controls.quiet
-    val active = controls.enabled || controls.busy
-    val fill = when {
-        inkMic -> colors.onSurface
-        quiet -> colors.onSurface.copy(alpha = 0.06f)
-        !active -> colors.onSurface.copy(alpha = 0.12f)
-        else -> style.sendButton ?: when (buttonStyle) {
-            ThemeSendButtonStyle.outlined -> Color.Transparent
-            ThemeSendButtonStyle.tonal -> colors.primaryContainer
-            else -> colors.primary
-        }
-    }
-    val ink = when {
-        inkMic -> colors.surface
-        quiet -> colors.onSurface
-        !active -> colors.onSurface.copy(alpha = 0.38f)
-        else -> style.onSendButton ?: when (buttonStyle) {
-            ThemeSendButtonStyle.outlined -> colors.primary
-            ThemeSendButtonStyle.tonal -> colors.onPrimaryContainer
-            else -> colors.onPrimary
-        }
-    }
-    val outlined = buttonStyle == ThemeSendButtonStyle.outlined && !quiet && active
     val label = when (mode) {
         ComposerKeyMode.Send -> labels.send
         ComposerKeyMode.StopRun -> if (controls.busy) labels.stopping else labels.stop
         ComposerKeyMode.Mic -> labels.voiceInput
         ComposerKeyMode.StopVoice -> labels.stopVoiceInput
     }
-    val icon = when (mode) {
-        ComposerKeyMode.Send -> ChatComposerIcons.Send
-        ComposerKeyMode.StopRun, ComposerKeyMode.StopVoice -> ChatComposerIcons.Stop
-        ComposerKeyMode.Mic -> ChatComposerIcons.Mic
-    }
-    ComposerKeyBox(
-        label = label,
-        tag = ChatComposerTags.Primary,
-        enabled = controls.enabled,
+    ChatComposerActionKey(label, ChatComposerTags.Primary, mode, controls.enabled, controls.busy, controls.quiet,
         onTap = {
             when (mode) {
                 ComposerKeyMode.Send -> onSend()
@@ -807,11 +776,60 @@ private fun PrimaryKey(
             else -> null
         },
         onHoldEnd = if (mode == ComposerKeyMode.Mic && voice?.holdToTalk == true) voice.onRelease else null,
+    )
+}
+
+/** Share the visual and touch target without coupling an embedded editor to the main draft. */
+@Composable
+fun ChatComposerActionKey(
+    label: String, tag: String, mode: ComposerKeyMode, enabled: Boolean, busy: Boolean = false,
+    quiet: Boolean = false, onHold: (() -> Unit)? = null, onHoldEnd: ((Boolean) -> Unit)? = null,
+    onTap: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val style = DshThemeTokens.style
+    val buttonStyle = style.components.sendButtonStyle
+    val inkMic = mode == ComposerKeyMode.Mic && buttonStyle == ThemeSendButtonStyle.ink
+    val secondary = mode == ComposerKeyMode.Mic || quiet
+    val active = enabled || busy
+    val fill = when {
+        inkMic -> colors.onSurface
+        secondary -> colors.onSurface.copy(alpha = 0.06f)
+        !active -> colors.onSurface.copy(alpha = 0.12f)
+        else -> style.sendButton ?: when (buttonStyle) {
+            ThemeSendButtonStyle.outlined -> Color.Transparent
+            ThemeSendButtonStyle.tonal -> colors.primaryContainer
+            else -> colors.primary
+        }
+    }
+    val ink = when {
+        inkMic -> colors.surface
+        secondary -> colors.onSurface
+        !active -> colors.onSurface.copy(alpha = 0.38f)
+        else -> style.onSendButton ?: when (buttonStyle) {
+            ThemeSendButtonStyle.outlined -> colors.primary
+            ThemeSendButtonStyle.tonal -> colors.onPrimaryContainer
+            else -> colors.onPrimary
+        }
+    }
+    val outlined = buttonStyle == ThemeSendButtonStyle.outlined && !secondary && active
+    val icon = when (mode) {
+        ComposerKeyMode.Send -> ChatComposerIcons.Send
+        ComposerKeyMode.StopRun, ComposerKeyMode.StopVoice -> ChatComposerIcons.Stop
+        ComposerKeyMode.Mic -> ChatComposerIcons.Mic
+    }
+    ComposerKeyBox(
+        label = label,
+        tag = tag,
+        enabled = enabled,
+        onTap = onTap,
+        onHold = onHold,
+        onHoldEnd = onHoldEnd,
         shape = composerKeyShape(),
         fill = fill,
         outline = if (outlined) colors.primary else null,
     ) {
-        if (controls.busy) {
+        if (busy) {
             if (currentChatMotion().fluid) FluidLoadingArc(ink)
             else CircularProgressIndicator(Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)
         } else {
@@ -821,17 +839,20 @@ private fun PrimaryKey(
 }
 
 @Composable
-private fun AttachmentKey(labels: ChatComposerLabels, onPlus: (() -> Unit)?, onExpand: (() -> Unit)?) {
+fun ChatComposerAddKey(
+    label: String, tag: String, onPlus: (() -> Unit)?, onExpand: (() -> Unit)? = null,
+    holdLabel: String? = null, showContext: Boolean = false,
+) {
     var armed by remember { mutableStateOf(false) }
     val feedback = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     ComposerKeyBox(
-        label = labels.addAttachment,
-        tag = ChatComposerTags.Plus,
+        label = label,
+        tag = tag,
         enabled = onPlus != null || onExpand != null,
         onTap = onPlus,
         onHold = onExpand,
-        holdLabel = labels.fullscreen,
+        holdLabel = holdLabel,
         preview = { active ->
             armed = active
             if (active) feedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -839,7 +860,7 @@ private fun AttachmentKey(labels: ChatComposerLabels, onPlus: (() -> Unit)?, onE
         shape = composerKeyShape(),
         fill = if (armed) colors.primaryContainer else colors.onSurface.copy(alpha = 0.06f),
     ) {
-        SessionContextRing(composerKeyShape(), Modifier.size(KeySize))
+        if (showContext) SessionContextRing(composerKeyShape(), Modifier.size(KeySize))
         Icon(
             if (armed) ChatComposerIcons.Send else ChatComposerIcons.Add,
             contentDescription = null,

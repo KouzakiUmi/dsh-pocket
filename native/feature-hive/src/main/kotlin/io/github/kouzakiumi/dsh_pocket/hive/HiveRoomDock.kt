@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -41,9 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActionKey
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ComposerKeyMode
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
 import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -155,7 +159,9 @@ internal fun HiveRoomDock(
         else -> s.hiveNobodyYet
     }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).animateContentSize(tween(190)),
+    val motion = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val resize = if (motion) Modifier.animateContentSize(tween(190)) else Modifier
+    Column(Modifier.fillMaxWidth().padding(horizontal = DshSpace.floatInset, vertical = 2.dp).then(resize),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (hasTasks && (!stack || tasksFront)) Row(verticalAlignment = Alignment.Bottom) {
             HiveDockCard(Modifier.weight(1f).then(gesture), stack, board && canOpen && !stack, maxDetail,
@@ -171,8 +177,9 @@ internal fun HiveRoomDock(
                     state = state, onAction = callbacks.onTaskAction)
             }
             if (deck && !stack) {
-                IconButton({ fold(true) }, Modifier.size(40.dp).testTag("hive-dock-fold")
-                    .semantics { contentDescription = s.chatDockFold }) { Text("≡") }
+                IconButton({ fold(true) }, Modifier.size(48.dp).testTag("hive-dock-fold")) {
+                    ChatGlyph(0xe052, s.chatDockFold, size = 20)
+                }
             } else if (stop != null) StopRoomButton(s) { stop(room) }
         }
         if (lead != null && (!stack || !tasksFront)) Row(verticalAlignment = Alignment.Bottom) {
@@ -199,10 +206,8 @@ internal fun HiveRoomDock(
 
 @Composable
 private fun StopRoomButton(s: L10n, stop: () -> Unit) {
-    IconButton(stop, Modifier.size(40.dp).testTag(HiveRoomTags.StopRoom)
-        .semantics { contentDescription = s.roomStopAll }) {
-        Text("■", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleLarge)
-    }
+    ChatComposerActionKey(s.roomStopAll, HiveRoomTags.StopRoom, ComposerKeyMode.StopRun,
+        enabled = true, onTap = stop)
 }
 
 @Composable
@@ -213,7 +218,7 @@ private fun HiveDockCard(
 ) {
     val surfaces = DshThemeTokens.surfaces
     val style = DshThemeTokens.style
-    val cardShape = style.cardShape()
+    val cardShape = if (open) style.cardShape() else style.pillShape(40f)
     Box(modifier) {
         if (stack) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.95f).height(32.dp)
             .background(surfaces.card.effectiveFill(surfaces.blurEnabled).copy(alpha = 0.72f), cardShape))
@@ -228,14 +233,16 @@ private fun HiveDockCard(
                 val action = if (stack) Modifier else Modifier.testTag(tag)
                     .semantics { contentDescription = label }
                     .then(if (toggle == null) Modifier else Modifier.clickable(onClick = toggle))
-                Row(Modifier.fillMaxWidth().then(action).heightIn(min = 38.dp).padding(horizontal = 10.dp),
+                Row(Modifier.fillMaxWidth().then(action).heightIn(min = 40.dp).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (member != null) HiveLiveMark(member.agent, member.label, alive) else Text("☑")
+                    if (member != null) HiveLiveMark(member.agent, member.label, alive)
+                    else ChatGlyph(0xe02a, size = 18, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ChatShimmerText(title, alive, MaterialTheme.typography.labelLarge, Modifier.weight(1f),
                         overflow = TextOverflow.Ellipsis, maxLines = 1)
                     if (extra != null) Text(extra, style = MaterialTheme.typography.labelMedium)
                     if (progress != null) LinearProgressIndicator({ progress }, Modifier.width(34.dp))
-                    if (!stack && toggle != null) Text(if (open) "⌄" else "⌃")
+                    if (!stack && toggle != null) ChatGlyph(if (open) 0xe007 else 0xe008,
+                        size = 16, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -252,7 +259,7 @@ private fun liveWords(session: HiveHostSession, trace: HiveWorkTrace?, now: Long
 internal fun HiveLiveMark(agent: String, label: String, alive: Boolean) {
     val track = MaterialTheme.colorScheme.outlineVariant
     val light = MaterialTheme.colorScheme.primary
-    val turn = if (alive && systemMotionAllowed()) {
+    val turn = if (alive && LocalChatPreferences.current.animations && systemMotionAllowed()) {
         rememberInfiniteTransition(label = "work").animateFloat(0f, 360f,
             infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "work phase")
     } else null

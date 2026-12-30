@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
@@ -39,6 +38,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAddKey
+import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
 import kotlinx.coroutines.withContext
 
 /** Never rebind a platform picker result or a pending download to another room or login. */
@@ -145,13 +146,10 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
             error = s.hiveFilesFailed
         }
     }
-    IconButton({
+    ChatComposerAddKey(s.hiveFilesAdd, "hive-attach", onPlus = if (enabled && picking == null) ({
         if (binding.files.size >= limits.maxFiles) error = s.hiveFilesTooMany(limits.maxFiles.toLong())
         else panel = true
-    }, enabled = enabled && picking == null, modifier = Modifier.testTag("hive-attach")
-        .semantics { contentDescription = s.hiveFilesAdd }) {
-        Text("+", style = MaterialTheme.typography.headlineSmall)
-    }
+    }) else null)
     if (panel) DshBottomSheet(onDismissRequest = { panel = false }, title = s.hiveFilesAdd) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             TextButton({ pick(true) }, Modifier.fillMaxWidth().testTag("hive-pictures")) { Text(s.hiveFilesPictures) }
