@@ -108,8 +108,8 @@ function channelIdOf(message, optional = false) {
 
 /** Default unary snapshot: briefly borrow an attachment and retain no listener. */
 export async function agentSnapshot(hub, key) {
-  const attach = await hub.prepareAttachment(key);
-  const { detach, ...view } = attach(() => {}, { snapshot: true });
+  const attach = await hub.prepareAttachment(key, { snapshot: true });
+  const { detach, ...view } = attach(() => {});
   detach();
   return view;
 }

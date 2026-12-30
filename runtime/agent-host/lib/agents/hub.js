@@ -1801,14 +1801,16 @@ export class AgentHub {
 
   // Capabilities can outlive their session. Fence the actual synchronous
   // attachment, after the caller resumes from discovery.
-  async prepareAttachment(key) {
+  async prepareAttachment(key, { snapshot = false } = {}) {
     const live = this.#require(key);
-    this.#awaitReader(live);
+    // Only the unary reader still needs a second request after discovery.
+    // An abandoned channel or watch must not reserve another capacity slot.
+    if (snapshot) this.#awaitReader(live);
     const capabilities = await this.capabilities(key);
-    return (listener, options) => {
+    return listener => {
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
-      if (options?.snapshot && this.#idleMs === 0) this.#awaitReader(live);
-      return { ...this.attach(key, listener, options), capabilities };
+      if (snapshot && this.#idleMs === 0) this.#awaitReader(live);
+      return { ...this.attach(key, listener, { snapshot }), capabilities };
     };
   }
 

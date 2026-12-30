@@ -84,24 +84,6 @@ test('repeated attach and live resume keep exactly one event subscription', asyn
   assert.equal(sessions.length, 1);
 });
 
-test('closing while capabilities are pending leaves the live session detached', async t => {
-  const { hub, socket, sessions } = fixture(t);
-  const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
-  const entered = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  sessions[0].capabilities.models.list = () => { entered.resolve(); return release.promise; };
-  socket.emit('message', JSON.stringify({ id: 1, op: 'attach', key }));
-  await entered.promise;
-  socket.close();
-  const before = socket.sent.length;
-  release.resolve([]);
-  await tick();
-  sessions[0].emit({ type: 'turn.start', turn: 1 });
-  assert.equal(socket.sent.length, before, 'neither a late reply nor an event reaches the closed channel');
-  await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/other' } });
-  assert.equal(sessions[0].status, 'disposed', 'the idle session has no leaked attachment preventing eviction');
-});
-
 test('detach cancels an attachment still waiting for capabilities', async t => {
   const { hub, socket, sessions } = fixture(t);
   const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
@@ -159,6 +141,24 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     ['hub.js', 'routes.js', 'watch.js', 'commands.js'].map(file => import(new URL(path + file, import.meta.url))),
   );
   const implementation = { Hub, channel, watchAgent, createAgentCommands };
+  test(name + ' closing while capabilities are pending leaves the live session detached', async t => {
+    const { hub, socket, sessions } = fixture(t, implementation);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    sessions[0].capabilities.models.list = () => { entered.resolve(); return release.promise; };
+    socket.emit('message', JSON.stringify({ id: 1, op: 'attach', key }));
+    await entered.promise;
+    socket.close();
+    const before = socket.sent.length;
+    release.resolve([]);
+    await tick();
+    sessions[0].emit({ type: 'turn.start', turn: 1 });
+    assert.equal(socket.sent.length, before, 'neither a late reply nor an event reaches the closed channel');
+    await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/other' } });
+    assert.equal(sessions[0].status, 'disposed', 'the idle session has no leaked attachment preventing eviction');
+  });
+
   test(name + ' Codex provider change keeps the original read-only until one confirmed fork', async t => {
     const { socket, backend, sessions } = fixture(t, implementation);
     const target = { kind: 'resume', sessionId: 'original', cwd: '/w' };
