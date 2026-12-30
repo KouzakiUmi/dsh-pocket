@@ -131,8 +131,12 @@ class McpSettingsTest {
         rule.runOnIdle { access = false }
         rule.onNodeWithTag("connector-feishu").performClick()
         rule.onNodeWithTag(PluginSettingsTags.Unsupported).assertExists()
-        rule.runOnIdle { back.onBackPressed() }
-        rule.onNodeWithTag(McpSettingsTags.Root).assertExists()
+        rule.runOnIdle {
+            back.onBackPressed()
+            assertEquals("The embedded list must consume Back", 0, exits)
+        }
+        rule.onNodeWithTag(PluginSettingsTags.Unsupported).assertDoesNotExist()
+        rule.onNodeWithTag(McpSettingsTags.Root).assertIsDisplayed()
         rule.runOnIdle {
             assertEquals(0, exits)
             back.onBackPressed()
@@ -151,6 +155,8 @@ class McpSettingsTest {
         val rows = object : McpSettingsGateway by CarrierMcpSettingsGateway(UnsupportedCarrier()) {
             override fun capabilities() = McpHostCapabilities(canListCustom = true, canSave = true)
             override suspend fun listCustomServers() = CustomMcpServerList(true, "r1", listOf(server))
+            // Interface delegation would otherwise subscribe to the unsupported carrier.
+            override fun customServers() = kotlinx.coroutines.flow.flow { emit(listCustomServers()) }
         }
         var reads = 0
         val writes = mutableListOf<String>()
@@ -203,7 +209,10 @@ class McpSettingsTest {
                 }
             }
         }
-        rule.onNodeWithTag("mcp-host-startupTimeoutMs").performScrollTo().performTextReplacement("2")
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("mcp-host-startupTimeoutMs").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("mcp-host-startupTimeoutMs").performScrollTo().assertIsEnabled().performTextReplacement("2")
         rule.onNodeWithTag("mcp-advanced-save").performClick()
     }
 

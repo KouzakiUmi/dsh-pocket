@@ -184,12 +184,12 @@ internal fun McpAdvancedPage(
     }
     BackHandler { back() }
     DshSettingsScaffold(title = strings.mcpAdvanced, modifier = modifier.testTag("mcp-advanced-form"),
-        onNavigateBack = ::back, backContentDescription = strings.commonBack, contentPadding = PaddingValues(16.dp),
+        onNavigateBack = { back() }, backContentDescription = strings.commonBack, contentPadding = PaddingValues(16.dp),
         actions = {
             if (edit.saving || reading) {
                 CircularProgressIndicator(Modifier.padding(horizontal = 16.dp).size(20.dp), strokeWidth = 2.dp)
             } else if (before?.writable == true && !edit.locked) {
-                TextButton(::save, Modifier.testTag("mcp-advanced-save"), enabled = enabled) { Text(strings.commonSave) }
+                TextButton({ save() }, Modifier.testTag("mcp-advanced-save"), enabled = enabled) { Text(strings.commonSave) }
             }
         },
         bottomBar = {
@@ -205,7 +205,7 @@ internal fun McpAdvancedPage(
                             TextButton({ adopt(proposal.first, proposal.first.advancedDraft()) },
                                 Modifier.weight(1f).testTag("mcp-advanced-latest")) { Text(useLatest(strings)) }
                         }
-                        edit.replaced -> TextButton(::back) { Text(strings.commonBack) }
+                        edit.replaced -> TextButton({ back() }) { Text(strings.commonBack) }
                         edit.locked || before == null -> TextButton(
                             { if (!reading) { reading = true; refresh++ } },
                             Modifier.testTag("mcp-advanced-refresh"), enabled = !reading,
