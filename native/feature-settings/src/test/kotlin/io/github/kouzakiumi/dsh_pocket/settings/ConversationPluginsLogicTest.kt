@@ -650,6 +650,42 @@ class ConversationPluginsLogicTest {
         assertNull(web.cachedPanel(scopeB, global, 2L))
     }
 
+    @Test(timeout = 10_000)
+    fun returningToSshPluginsRecoversFromDroppedHeadersAndInterruptedContributions(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=fixture"
+            val web = PluginWebHost(server.port, cookie, 4100)
+            fun reply(body: String) { server.enqueue(MockResponse().setBody(body)) }
+            reply(inventory)
+            assertNotNull(web.pluginInventory(false) { true })
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            reply(inventory)
+            reply(contributions)
+            assertEquals(4, web.conversationPlugins(false, "en", bundles) { true }.choices)
+            reply(inventory)
+            server.enqueue(MockResponse().setBody(contributions)
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            reply(inventory)
+            reply(contributions)
+            assertEquals(4, web.conversationPlugins(false, "en", bundles) { true }.choices)
+            val paths = listOf("inventory", "inventory", "inventory", "contributions",
+                "inventory", "contributions", "inventory", "contributions")
+            assertEquals(paths.size, server.requestCount)
+            for (path in paths) {
+                val request = server.request()
+                assertEquals("GET", request.method)
+                assertEquals("/dsh-go/v1/$path", request.requestUrl?.encodedPath)
+                assertEquals("127.0.0.1:4100", request.getHeader("Host"))
+                assertEquals(cookie, request.getHeader("Cookie"))
+            }
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertTrue(checkNotNull(runCatching { web.pluginInventory(false) { true } }.exceptionOrNull())
+                .revokesPluginAccess())
+            assertEquals(9, server.requestCount)
+        }
+    }
+
     @Test fun pluginViewRecoversOnceFromDroppedSocketWithoutRetryingInvokePost(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()

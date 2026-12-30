@@ -32,8 +32,9 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.Proxy
-import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -314,7 +315,7 @@ class PluginWebHost(
             return block()
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (error: java.io.IOException) {
+        } catch (error: IOException) {
             if (!current()) throw CancellationException("Plugin read cancelled", error)
             http.connectionPool.evictAll()
             return block()
@@ -345,11 +346,7 @@ class PluginWebHost(
     private suspend fun <T> startupRead(
         local: Boolean, current: () -> Boolean, browserCookie: String? = null, read: (Reader) -> T,
     ): T = readWhenReady(current) {
-        try {
-            read(Reader(local, current, browserCookie, starting = true))
-        } catch (error: SocketException) {
-            throw DshTransportException("Plugin host unavailable", error)
-        }
+        read(Reader(local, current, browserCookie, starting = true))
     }
 
     /** Bridge reads keep the native login. Browser reads share the local guard
@@ -371,18 +368,26 @@ class PluginWebHost(
                 if (signed) header("Cookie", browserCookie ?: cookie)
             }
 
-        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()): okhttp3.Response {
-            val response = http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
-            // The anonymous probe must be refused. Only classify a refusal after sending credentials.
-            if (signed && (response.code == 401 || response.code == 403)) {
-                response.close()
-                throw DshHttpException(response.code, "Plugin access denied")
+        private fun <T> read(
+            path: String, signed: Boolean, query: Map<String, String> = emptyMap(),
+            consume: (okhttp3.Response) -> T,
+        ): T = try {
+            http.newCall(request(path, signed, query).build()).also { check(current()) }.execute().use { response ->
+                // The anonymous probe must be refused. Only classify a refusal after sending credentials.
+                if (signed && (response.code == 401 || response.code == 403)) {
+                    throw DshHttpException(response.code, "Plugin access denied")
+                }
+                if (starting && response.code in 502..504) {
+                    throw DshHttpException(response.code, "Plugin host unavailable")
+                }
+                consume(response)
             }
-            if (starting && response.code in 502..504) {
-                response.close()
-                throw DshHttpException(response.code, "Plugin host unavailable")
-            }
-            return response
+        } catch (error: IOException) {
+            // An idle SSH forward can disappear before headers (IOException) or in the body
+            // (ProtocolException). Retry the guarded startup sequence, never uploads or commands.
+            if (!starting || error is InterruptedIOException || !current()) throw error
+            http.connectionPool.evictAll()
+            throw DshTransportException("Plugin host unavailable", error)
         }
 
         fun connect(listener: WebSocketListener): okhttp3.WebSocket {
@@ -479,11 +484,11 @@ class PluginWebHost(
         }
 
         fun document(path: String, query: Map<String, String> = emptyMap(), optional: Boolean = false): JsonObject? =
-            read(path, true, query).use {
+            read(path, true, query) {
                 check(current())
                 if (it.code == 404 && optional) {
                     verifyMissingRoute(path, it)
-                    return@use null
+                    return@read null
                 }
                 requireSuccess(it)
                 val source = checkNotNull(it.body).source()
@@ -491,7 +496,7 @@ class PluginWebHost(
                 Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
             }
 
-        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true).use {
+        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true) {
             check(current() && it.code == 200)
             val source = checkNotNull(it.body).source()
             check(!source.request(4L * 1024 * 1024 + 1))
@@ -533,7 +538,7 @@ class PluginWebHost(
             inventory = if (local) {
                 // A bridge self-report alone does not prove other apps on this phone are fenced out.
                 val path = "dsh-go/v1/inventory"
-                read(path, false).use {
+                read(path, false) {
                     // A missing route during startup proves nothing. Never send a cookie
                     // until this exact request has actually been denied.
                     if (starting && it.code == 404) throw DshRemoteException("gateway/not-ready", "Plugin route unavailable")
@@ -546,7 +551,7 @@ class PluginWebHost(
             } else null
         }
 
-        fun module(path: String): ByteArray = read(path, true).use {
+        fun module(path: String): ByteArray = read(path, true) {
             check(current() && it.code == 200)
             check(it.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() in
                 setOf("text/javascript", "application/javascript"))
@@ -555,7 +560,7 @@ class PluginWebHost(
             source.readByteArray().also { check(current()) }
         }
 
-        fun html() = read("", true).use {
+        fun html() = read("", true) {
             check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
             val source = checkNotNull(it.body).source()
             check(!source.request(4L * 1024 * 1024 + 1))
