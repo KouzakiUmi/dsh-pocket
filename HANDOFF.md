@@ -1,4 +1,16 @@
-# 2.3.32 · Android 原生客户端与 DSH Core 0.4.0-rc.1
+# DSH Pocket · 当前交接
+
+## 2026-12-30 晚间 · Pi 实测反馈
+
+用户明确以手机本机引擎与本地 CLI 为主，远程 Agent 可选。本次先发一个固定版本让用户自行测试，已继续追查用户反馈的新对话 400 和 Bash 输出，见体验清单。手机只做轻量检查，重型验证交给 CI。
+
+- 正式体验包为 [2.3.47](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.47%2B12302215)，远端 main 与该标签对应 1712cf1005。[发布和增量包](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52767228506) 十个执行项全部通过。发布说明在 [RELEASE_NOTES.md](RELEASE_NOTES.md)。上一次 2.3.46 在 Android 实体机保留数据升级，只走首次选择远程主机和返回操作。临时测试应用与端口已撤下，未操作真实账号，未删除历史，也未改动本机引擎。
+- 本地 main 经 8984a532b1 和 8bb2ba861b 保留了 a19961e841、22e4ece481、577f9ae944、ab9c9bc607、bcfe7ac055、45196e8ba9。**本段的目录和工作区改动未进入本次发布。** 涉及从引擎选择器浏览历史、忙时列表、工作区读取、会话编辑、功能目录返回原草稿。保留 [完整审查跟踪](docs/design/ux-review-2026-12-30.md) 与 [Agent 体验清单](docs/design/agent-experience-tracker.md)，先跟进手机实际反馈。
+- 7f4dcba3d4 已把正式版的握手修复同步到本地主线。主线为原生 Android。已刷新 origin、upstream，后一个 main 仍为 8d197d8a9f。另有工作分支 upstream/fix/open-issues-20261227 到 07c1c2a789，73457fa067 的标准 SSH 隔离在本地由 1cb3d2419c、2207aea7fb 等覆盖。其余候选见体验清单。恢复时先查所有引用和工作树再分工，不要重置本地 main。
+
+## 历史记录
+
+## 2.3.32 · Android 原生客户端与 DSH Core 0.4.0-rc.1
 
 本次发布合并 2.3.31 之后的 [Agent 与设置改进](docs/design/agent-and-settings-ux.md) 和 [RC1 接入](docs/design/dsh-040-rc1.md)。详细升级注意见[发布说明](RELEASE_NOTES.md)。首次编辑后定时任务的 v3 存储无法降级，切换 SQLite 后新增历史不回写旧文件。覆盖安装前先备份。手机只做轻量检查，重型验证交给 CI。
 
