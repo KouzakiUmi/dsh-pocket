@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.automaticDiagnosticsRe
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplayQueued
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySourceChanged
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneSkillReplaySendUncertain
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceErrLoad
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatImageModelRequired
