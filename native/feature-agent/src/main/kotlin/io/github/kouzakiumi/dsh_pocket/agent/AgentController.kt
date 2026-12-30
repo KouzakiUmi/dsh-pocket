@@ -240,6 +240,7 @@ internal data class AgentSessionGrant(val mode: String, val onceId: String?)
 
 /** Use protocol ids, never labels, to distinguish the mode from the backend's persistent rules. */
 internal fun AgentChat.sessionGrant(request: AgentPermissionRequest): AgentSessionGrant? {
+    if (request.piQuestion) return null
     if (key.isNullOrBlank() || request.requestId.isBlank() || timeline.permissions.none { it === request }) return null
     val once = permissionChoices(request).singleOrNull { it.first == AgentPermissionDecision.ALLOW_ONCE } ?: return null
     val modes = capabilities.modes
@@ -2485,7 +2486,7 @@ class AgentController(
         val early = buffered.orEmpty()
         buffered = null
         timeline.reset()
-        timeline.apply(attachment.events)
+        timeline.apply(attachment.events, session.backendId)
         timeline.cost(session.cost)
         val snapshot = timeline.snapshot()
         turn = session.turn
@@ -2715,7 +2716,7 @@ class AgentController(
                 if (push.reset) timeline.reset()
                 else if (turn != null && target != null && target != turn) timeline.retireStall()
                 val priorTurn = timeline.turnRevision
-                timeline.apply(push.events)
+                timeline.apply(push.events, chat.backendId)
                 timeline.cost(AgentSessionCost.fromJson(push.cost))
                 val reset = push.reset || push.events.any { it.text("parentCallId") == null && it.text("type") == "session.reset" }
                 val boundary = timeline.turnRevision != priorTurn

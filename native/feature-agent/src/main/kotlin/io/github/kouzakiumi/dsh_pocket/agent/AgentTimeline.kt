@@ -44,6 +44,8 @@ data class AgentPermissionRequest(
     val displayReason: Map<String, String> = emptyMap(),
     /** True only for a command field of an identified terminal tool. */
     val command: Boolean = false,
+    /** Pi sends extension dialogs over ACP permissions. These choices grant no access. */
+    val piQuestion: Boolean = false,
 )
 
 private fun permissionToolName(name: String) = when (name) {
@@ -97,12 +99,13 @@ private fun AgentPermissionRequest.withToolContext(
 
 /** Only unambiguous backend choices are actionable. Refusal remains possible on malformed requests. */
 internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
-    if (request.choices.isEmpty() && request.defaultChoices) {
+    if (!request.piQuestion && request.choices.isEmpty() && request.defaultChoices) {
         return listOf(AgentPermissionDecision.ALLOW_ONCE to null, AgentPermissionDecision.REJECT to null)
     }
     val ids = request.choices.groupingBy { it.id }.eachCount()
     val offered = request.choices.mapNotNull { choice ->
         if (choice.id.isBlank() || ids[choice.id] != 1) return@mapNotNull null
+        if (request.piQuestion && (choice.label.isNullOrBlank() || choice.kind == "allow-always")) return@mapNotNull null
         AgentPermissionDecision.entries.firstOrNull { it.wire == choice.kind }?.let { it to choice.id }
     }
     return if (offered.any { it.first == AgentPermissionDecision.REJECT }) offered
@@ -162,6 +165,9 @@ data class AgentTimelineSnapshot(
     /** Session metadata, never a model response or evidence of a running turn. */
     val startupInfo: String? = null,
 ) {
+    internal val awaitingApproval get() = permissions.any { !it.piQuestion }
+    internal val awaitingAnswer get() = questions.isNotEmpty() || permissions.any { it.piQuestion }
+
     val composerQuestion: AgentQuestionRequest?
         get() = questions.singleOrNull()?.takeIf {
             permissions.isEmpty() && it.questions.size == 1 && it.allowsFreeText &&
@@ -225,7 +231,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         cursor = 0
     }
 
-    fun apply(events: List<JsonObject>) {
+    fun apply(events: List<JsonObject>, backendId: String? = null) {
         var index = 0
         while (index < events.size) {
             val event = events[index]
@@ -234,7 +240,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 pendingErrorEcho = null
                 index = log.output(events, index)
             } else {
-                applyOne(event)
+                applyOne(event, backendId)
                 index++
             }
         }
@@ -269,7 +275,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         relays = activity?.relays.orEmpty(),
     )
 
-    internal fun applyOne(event: JsonObject) {
+    internal fun applyOne(event: JsonObject, backendId: String? = null) {
         val echo = pendingErrorEcho
         pendingErrorEcho = null
         val type = event.text("type") ?: return
@@ -371,7 +377,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 }
             }
             "tool.result" -> toolResult(event)
-            "permission.request" -> permission(event["request"] as? JsonObject ?: return)
+            "permission.request" -> permission(event["request"] as? JsonObject ?: return, backendId)
             "permission.settled" -> {
                 val id = event.text("requestId") ?: return
                 permissions.remove(id)
@@ -583,7 +589,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         rows[key] = change(tool)
     }
 
-    private fun permission(request: JsonObject) {
+    private fun permission(request: JsonObject, backendId: String?) {
         val id = request.text("requestId")?.takeIf { it.isNotEmpty() } ?: return
         val input = request["input"] as? JsonObject
         val name = request.text("toolName")?.takeIf(String::isNotBlank)
@@ -592,12 +598,19 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         val direct = request.permissionDetail(name)
         val nested = input?.permissionDetail(name)
         val detail = direct?.takeIf { it.command } ?: nested?.takeIf { it.command } ?: direct ?: nested
+        val callId = request.text("callId")?.takeIf(String::isNotBlank)
+        val dialog = input?.takeIf {
+            backendId == "acp:pi" && callId?.startsWith("pi-ui-") == true && request.text("callKind") == "other" &&
+                (it.text("method") == "select" || it.text("method") == "confirm")
+        }
+        val message = dialog?.text("message")?.takeIf(String::isNotBlank)
         val prompt = AgentPermissionRequest(
             requestId = id,
-            title = title,
-            detail = detail?.text ?: request.text("blockedPath"),
+            title = dialog?.text("title")?.takeIf(String::isNotBlank) ?: title,
+            detail = detail?.text ?: request.text("blockedPath") ?: message,
+            piQuestion = dialog != null,
             command = detail?.command == true,
-            description = input?.text("description") ?: label?.takeIf { name != null && it != name },
+            description = if (dialog != null) message else input?.text("description") ?: label?.takeIf { name != null && it != name },
             reason = request.text("description") ?: request.text("reason"),
             displayReason = (request["displayReason"] as? JsonObject).orEmpty().mapNotNull { (language, value) ->
                 (value as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.let { language to it.content }
@@ -609,11 +622,11 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                     ?: option.text("name")?.trim()?.takeIf(String::isNotEmpty)
                 AgentPermissionChoice(optionId, option.text("kind").orEmpty(), optionLabel)
             },
-            defaultChoices = "options" !in request || (request["options"] as? JsonArray)?.isEmpty() == true,
+            defaultChoices = dialog == null && ("options" !in request || (request["options"] as? JsonArray)?.isEmpty() == true),
         )
         permissionCalls.remove(id)
         permissions[id] = prompt
-        val callId = request.text("callId")?.takeIf(String::isNotBlank) ?: return
+        if (callId == null || dialog != null) return
         permissionCalls[id] = PermissionCall(callId, prompt)
         val tool = toolInputs[callId] ?: rows["tool:$callId"] as? ToolChatItem
         if (tool != null) permissions[id] = prompt.withToolContext(tool)

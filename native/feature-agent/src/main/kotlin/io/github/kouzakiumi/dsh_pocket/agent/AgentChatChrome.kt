@@ -137,8 +137,8 @@ internal fun AgentChat.header(strings: L10n, backend: String, narrow: Boolean): 
         AgentConnection.Ended -> strings.agentAsleep
         AgentConnection.Connected -> when {
             stopping -> strings.commonStopping
-            timeline.permissions.isNotEmpty() -> strings.commonWaitingApproval
-            timeline.questions.isNotEmpty() -> strings.commonWaitingAnswer
+            timeline.awaitingApproval -> strings.commonWaitingApproval
+            timeline.awaitingAnswer -> strings.commonWaitingAnswer
             timeline.running -> strings.agentBackendRunning
             else -> backend
         }
