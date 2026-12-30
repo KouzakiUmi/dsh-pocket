@@ -73,12 +73,14 @@ class ChatChromeAndRiskLogicTest {
     }
 
     @Test fun timelineEdgeMaskStopsInvertVeilAlphaForDstInFade() {
-        val mask = timelineEdgeMaskStops(bottomVeilAlphaStops(0.25f), strength = 1f)
+        val mask = timelineEdgeMaskStops(bottomVeilAlphaStops(0.25f))
         assertEquals(1f, mask.first().second, 0.0001f)
         assertEquals(0f, mask.last().second, 0.0001f)
-        val half = timelineEdgeMaskStops(topFadeAlphaStops(0.5f), strength = 0.5f)
-        assertEquals(0.5f, half.first().second, 0.0001f)
-        assertEquals(1f, half.last().second, 0.0001f)
+        for (fraction in listOf(0f, 0.05f, 0.25f, 0.5f)) {
+            val top = timelineEdgeMaskStops(topFadeAlphaStops(fraction))
+            assertTrue(top.filter { it.first <= 1f - fraction }.all { it.second == 0f })
+            if (fraction > 0f) assertEquals(1f, top.last().second, 0.0001f)
+        }
     }
 
     @Test fun riskSilenceOnlyStoresRequestedIdsDeduplicatedAndSorted() {

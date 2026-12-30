@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.performSemanticsAction
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -34,6 +37,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeAssistantStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeColorOverrides
@@ -587,6 +591,32 @@ class ChatMarkdownTest {
         rule.onNodeWithContentDescription("Unwrap").assertIsDisplayed()
         rule.onNodeWithContentDescription("Copy").performClick()
         rule.onNodeWithContentDescription("Copied").assertIsDisplayed()
+    }
+
+    @Test fun tableFillsTheMessageAndStillScrollsWhenTheWindowNarrows() {
+        val width = mutableStateOf(340.dp)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Box(Modifier.requiredWidth(width.value).testTag("table-frame")) {
+                    ChatMarkdown("> | Name | Number |\n> | --- | ---: |\n> | label | value |", selectable = false)
+                }
+            }
+        }
+        val frame = rule.onNodeWithTag("table-frame")
+        val header = rule.onNodeWithText("Number")
+        val cell = rule.onNodeWithText("value")
+        fun checkAlignedEnd() {
+            val edge = frame.getUnclippedBoundsInRoot().right
+            val headerRight = header.getUnclippedBoundsInRoot().right
+            val cellRight = cell.getUnclippedBoundsInRoot().right
+            assertTrue(headerRight in edge - 16.dp..edge + 1.dp)
+            assertEquals(headerRight, cellRight)
+        }
+        checkAlignedEnd()
+        rule.runOnIdle { width.value = 254.dp }
+        assertTrue(cell.getUnclippedBoundsInRoot().right > frame.getUnclippedBoundsInRoot().right)
+        rule.onNodeWithTag("markdown_table_scroll_1").performTouchInput { swipeLeft() }
+        checkAlignedEnd()
     }
 
     @Test

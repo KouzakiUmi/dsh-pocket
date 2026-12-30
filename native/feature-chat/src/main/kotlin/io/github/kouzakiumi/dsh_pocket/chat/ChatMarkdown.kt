@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -947,7 +949,7 @@ private fun MarkdownTableBlock(
     val style = DshThemeTokens.style
     val colCount = table.alignments.size
     if (colCount == 0) return
-    val cellWidth = 148.dp
+    val minTableWidth = 148.dp * colCount
     val borderWidth = style.borderWidth.coerceAtLeast(0.5.dp)
 
     Surface(
@@ -958,60 +960,48 @@ private fun MarkdownTableBlock(
         tonalElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .preferHorizontalChild().horizontalScroll(scrollState)
+            Modifier.fillMaxWidth().preferHorizontalChild().horizontalScroll(scrollState)
+                // horizontalScroll preserves the viewport as minWidth but removes maxWidth.
+                // Fix the inner width once for all rows, including intrinsically sized quotes.
+                .layout { measurable, constraints ->
+                    val width = constraints.constrainWidth(minTableWidth.roundToPx())
+                    val child = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                    layout(child.width, child.height) { child.placeRelative(0, 0) }
+                }
                 .testTag("markdown_table_scroll_${table.groupId}"),
         ) {
             if (table.showHeader) {
-                Row(
-                    modifier = Modifier.background(fills.header),
-                ) {
-                    for (col in 0 until colCount) {
-                        val align = table.alignments[col].toTextAlign()
-                        val headerStyle = bodyStyle.copy(fontWeight = FontWeight.SemiBold, textAlign = align)
-                        Box(
-                            modifier = Modifier
-                                .width(cellWidth)
-                                .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                        ) {
-                            Text(
-                                text = buildInlineAnnotatedString(table.header[col], headerStyle, onLink),
-                                style = headerStyle,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
+                MarkdownTableRow(table.header, table.alignments, fills.header,
+                    bodyStyle.copy(fontWeight = FontWeight.SemiBold), onLink)
                 HorizontalDivider(thickness = borderWidth, color = scheme.outlineVariant)
             }
             for ((rowIndex, row) in table.rows.withIndex()) {
-                val fill = if (rowIndex % 2 == 1) {
-                    fills.stripe
-                } else {
-                    Color.Transparent
-                }
-                Row(modifier = Modifier.background(fill)) {
-                    for (col in 0 until colCount) {
-                        val align = table.alignments[col].toTextAlign()
-                        val cellStyle = bodyStyle.copy(textAlign = align)
-                        Box(
-                            modifier = Modifier
-                                .width(cellWidth)
-                                .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                        ) {
-                            Text(
-                                text = buildInlineAnnotatedString(row[col], cellStyle, onLink),
-                                style = cellStyle,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
+                val fill = if (rowIndex % 2 == 1) fills.stripe else Color.Transparent
+                MarkdownTableRow(row, table.alignments, fill, bodyStyle, onLink)
                 if (rowIndex < table.rows.lastIndex) {
                     HorizontalDivider(thickness = borderWidth, color = scheme.outlineVariant.copy(alpha = 0.7f))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableRow(
+    cells: List<List<MarkdownInline>>,
+    alignments: List<TableAlign>,
+    fill: Color,
+    style: TextStyle,
+    onLink: (String) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().background(fill)) {
+        for (col in alignments.indices) {
+            val cellStyle = style.copy(textAlign = alignments[col].toTextAlign())
+            Text(
+                text = buildInlineAnnotatedString(cells[col], cellStyle, onLink),
+                style = cellStyle,
+                modifier = Modifier.weight(1f).padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+            )
         }
     }
 }

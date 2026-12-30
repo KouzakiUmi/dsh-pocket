@@ -3,8 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
@@ -23,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -616,6 +619,42 @@ class ChatTimelineTest {
         assertEquals(edge, title.fetchSemanticsNode().boundsInRoot.bottom, 1f)
         next.performTouchInput { click(center) }
         assertEquals(listOf("long", "next"), taps)
+    }
+
+    @Test fun sharedChromeKeepsTheWallpaperClearBehindTheWholeHeaderDuringShortAndLongScrolls() {
+        lateinit var timeline: ChatTimelineState
+        var hidden by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = true, blurEnabled = false) {
+                timeline = rememberChatTimelineState()
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(wallpaper = true)) {
+                    ChatChromeFrame(
+                        timelineState = timeline, veiled = false, hideHeader = hidden, sessionKey = "thread",
+                        modifier = Modifier.height(240.dp).background(Color.Blue).testTag("transparent-chrome"),
+                        header = { Box(Modifier.fillMaxWidth().height(64.dp)) },
+                        bottom = {},
+                    ) { padding ->
+                        LazyColumn(Modifier.fillMaxSize(), state = timeline.listState, contentPadding = padding) {
+                            items(6) { Box(Modifier.fillMaxWidth().height(160.dp).background(Color.Red)) }
+                        }
+                    }
+                }
+            }
+        }
+        val frame = rule.onNodeWithTag("transparent-chrome")
+        val density = frame.fetchSemanticsNode().layoutInfo.density
+        fun checkColors(header: Color) {
+            val pixels = frame.captureToImage().toPixelMap()
+            val x = pixels.width / 2
+            assertEquals(header.toArgb(), pixels[x, with(density) { 62.dp.roundToPx() }].toArgb())
+            assertEquals(Color.Red.toArgb(), pixels[x, with(density) { 100.dp.roundToPx() }].toArgb())
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(0, with(density) { 16.dp.roundToPx() }) }
+        checkColors(Color.Blue)
+        rule.runOnIdle { timeline.listState.requestScrollToItem(1) }
+        checkColors(Color.Blue)
+        rule.runOnIdle { hidden = true }
+        checkColors(Color.Red)
     }
 
     @Test fun lateToolCardSlidesBehindTheRealHeaderWithoutPaintingOverTheBackdrop() {

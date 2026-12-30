@@ -82,18 +82,13 @@ internal fun topFadeAlphaStops(featherFraction: Float): List<Pair<Float, Float>>
 
 /**
  * Converts opaque-veil stops `(pos, veilAlpha)` into `BlendMode.DstIn` keep-alpha stops
- * `(pos, 1f - veilAlpha * strength)` so scrolling messages fade into transparency over
+ * `(pos, 1f - veilAlpha)` so scrolling messages fade into transparency over
  * wallpapers, theme-pack textures, and radial glows with zero solid-color patch bands.
  */
-internal fun timelineEdgeMaskStops(
-    veilStops: List<Pair<Float, Float>>,
-    strength: Float = 1f,
-): List<Pair<Float, Float>> {
-    val k = strength.coerceIn(0f, 1f)
-    return veilStops.map { (pos, veilAlpha) ->
-        pos.coerceIn(0f, 1f) to (1f - veilAlpha.coerceIn(0f, 1f) * k).coerceIn(0f, 1f)
+internal fun timelineEdgeMaskStops(veilStops: List<Pair<Float, Float>>): List<Pair<Float, Float>> =
+    veilStops.map { (pos, veilAlpha) ->
+        pos.coerceIn(0f, 1f) to (1f - veilAlpha.coerceIn(0f, 1f))
     }
-}
 
 private fun LazyListState.chatEdgeDistances(): Pair<Int, Int> {
     val info = layoutInfo
@@ -112,24 +107,25 @@ private fun LazyListState.chatEdgeDistances(): Pair<Int, Int> {
 }
 
 private fun Modifier.chatTimelineEdgeFade(
-    topActive: Boolean,
-    topProgress: Float,
-    topHeightPx: Float,
+    topSolidPx: Float,
     topFeatherPx: Float,
     bottomActive: Boolean,
     bottomSolidPx: Float,
     bottomFeatherPx: Float,
 ): Modifier {
-    if (!topActive && !bottomActive) return this
+    if (topSolidPx <= 0f && !bottomActive) return this
     return this
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             if (size.width <= 0f || size.height <= 0f) return@drawWithContent
-            if (topActive && topHeightPx > 0f) {
-                val fadeH = minOf(topHeightPx, size.height * 0.5f)
-                val featherFrac = (minOf(fadeH, topFeatherPx) / fadeH).coerceIn(0f, 1f)
-                val maskStops = timelineEdgeMaskStops(topFadeAlphaStops(featherFrac), strength = topProgress)
+            if (topSolidPx > 0f) {
+                // Mask only the timeline. Even with blur disabled, no glyph may show through
+                // the measured header. Scroll distance grows the feather *below* its buttons.
+                val available = size.height - topSolidPx - (if (bottomActive) bottomSolidPx else 0f)
+                val feather = minOf(topFeatherPx, available.coerceAtLeast(0f) / 2f)
+                val fadeH = minOf(topSolidPx + feather, size.height)
+                val maskStops = timelineEdgeMaskStops(topFadeAlphaStops(feather / fadeH))
                     .map { (pos, keepAlpha) -> pos to Color.Black.copy(alpha = keepAlpha) }
                     .toTypedArray()
                 drawRect(
@@ -148,7 +144,7 @@ private fun Modifier.chatTimelineEdgeFade(
                 if (bandPx > 0f) {
                     val bandTopY = (size.height - bandPx).coerceAtLeast(0f)
                     val featherFrac = (bottomFeatherPx / bandPx).coerceIn(0f, 1f)
-                    val maskStops = timelineEdgeMaskStops(bottomVeilAlphaStops(featherFrac), strength = 1f)
+                    val maskStops = timelineEdgeMaskStops(bottomVeilAlphaStops(featherFrac))
                         .map { (pos, keepAlpha) -> pos to Color.Black.copy(alpha = keepAlpha) }
                         .toTypedArray()
                     drawRect(
@@ -211,10 +207,9 @@ public fun ChatChromeFrame(
     val surfaces = DshThemeTokens.surfaces
     val glassBackdrop = rememberDshGlassBackdrop(enabled = surfaces.blurEnabled)
 
-    val topActive = !hideHeader && topProgress > 0.001f
+    val topSolidPx = if (!hideHeader && topProgress > 0f) topBarHeightPx.toFloat() else 0f
     val bottomActive = veiled && bottomHeightPx > 0
-    val topFadePx = topBarHeightPx.toFloat() + with(ld) { 24.dp.toPx() }
-    val topFeatherPx = with(ld) { 56.dp.toPx() }
+    val topFeatherPx = with(ld) { 24.dp.toPx() } * topProgress
     val bottomSolidPx = chatBottomSolidPx(bottomHeightPx.toFloat(), with(ld) { CHAT_OVERLAP_DP.dp.toPx() })
     val bottomFeatherPx = chatBottomFeatherPx(
         bottomProgress,
@@ -241,9 +236,7 @@ public fun ChatChromeFrame(
                 Modifier
                     .fillMaxSize()
                     .chatTimelineEdgeFade(
-                        topActive = topActive,
-                        topProgress = topProgress,
-                        topHeightPx = topFadePx,
+                        topSolidPx = topSolidPx,
                         topFeatherPx = topFeatherPx,
                         bottomActive = bottomActive,
                         bottomSolidPx = bottomSolidPx,
