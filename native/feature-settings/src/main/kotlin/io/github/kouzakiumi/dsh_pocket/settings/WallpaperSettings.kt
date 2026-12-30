@@ -123,6 +123,8 @@ private fun LaunchDefaultBrandScreen(modifier: Modifier = Modifier, markTag: Str
     }
 }
 
+private enum class WallpaperPreviewMode { Default, Custom, Frame }
+
 @Composable
 private fun L10n.mediaSettings(
     slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
@@ -140,9 +142,7 @@ private fun L10n.mediaSettings(
     var broken by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf(false) }
-    var previewDefault by remember { mutableStateOf(false) }
-    var framing by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<WallpaperPreviewMode?>(null) }
     LaunchedEffect(files) {
         try {
             val loaded = withContext(Dispatchers.IO) { runCatching { files.load() } }
@@ -235,33 +235,25 @@ private fun L10n.mediaSettings(
     }
     fun back() {
         when {
-            preview -> preview = false
-            previewDefault -> previewDefault = false
+            preview != null -> preview = null
             !saving -> onBack()
         }
     }
-    BackHandler(enabled = if (embedded) preview || previewDefault else true) { back() }
+    BackHandler(enabled = !embedded || preview != null) { back() }
     val current = draft
-    if (current != null && preview) {
-        val customPreview: @Composable () -> Unit = {
-            WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
-                onDone = { updated ->
-                    preview = false
-                    if (updated != original) applyChange(updated)
-                }, onFailure = { preview = false; error = unreadable })
-        }
-        if (embedded) {
-            Dialog(onDismissRequest = { preview = false },
-                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-                customPreview()
-            }
-        } else return customPreview
-        // The inline section still occupies its normal height under the dialog.
-    }
-    if (previewDefault) {
-        Dialog(onDismissRequest = { previewDefault = false },
+    // Keep the standalone scaffold and the inline rows at their exact scroll positions.
+    // A preview is read-only. Only a changed, confirmed crop should persist another draft.
+    preview?.let { mode ->
+        Dialog(onDismissRequest = { preview = null },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("media-preview-full")) {
+            if (mode != WallpaperPreviewMode.Default && current != null) {
+                WallpaperPreview(strings, current, mode == WallpaperPreviewMode.Frame, reducedMotion, lightweight,
+                    onCancel = { preview = null },
+                    onDone = { updated ->
+                        preview = null
+                        if (mode == WallpaperPreviewMode.Frame && updated != current) applyChange(updated)
+                    }, onFailure = { preview = null; error = unreadable })
+            } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("media-preview-full")) {
                 if (launch) {
                     LaunchDefaultBrandScreen(Modifier.fillMaxSize())
                 } else {
@@ -270,7 +262,7 @@ private fun L10n.mediaSettings(
                 }
                 Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
                     shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {
-                    TextButton(onClick = { previewDefault = false }, modifier = Modifier.testTag("media-preview-done")) {
+                    TextButton(onClick = { preview = null }, modifier = Modifier.testTag("media-preview-done")) {
                         Text(commonDone)
                     }
                 }
@@ -339,11 +331,11 @@ private fun L10n.mediaSettings(
         DshSettingsRow(if (launch) launchPreview else wallpaperPreview,
             modifier = Modifier.testTag("media-preview"), enabled = !busy,
             onClick = {
-                if (current != null && current.on) { framing = false; preview = true } else previewDefault = true
+                preview = if (current?.on == true) WallpaperPreviewMode.Custom else WallpaperPreviewMode.Default
             })
         if (current != null && current.on && !current.center) {
-            DshSettingsRow(if (launch) launchFrame else wallpaperFrame,
-                subtitle = wallpaperEditorHint, enabled = !busy, onClick = { framing = true; preview = true })
+            DshSettingsRow(if (launch) launchFrame else wallpaperFrame, Modifier.testTag("media-frame"),
+                subtitle = wallpaperEditorHint, enabled = !busy, onClick = { preview = WallpaperPreviewMode.Frame })
         }
         DshSettingsRow(if (launch) launchReplace else wallpaperReplaceMedia, Modifier.testTag("media-pick"),
             enabled = !busy && !saving, onClick = {

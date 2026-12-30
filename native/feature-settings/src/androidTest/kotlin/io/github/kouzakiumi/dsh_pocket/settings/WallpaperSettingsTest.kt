@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +31,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.wallpaperSampleTitle
 import java.io.File
@@ -176,7 +179,7 @@ class WallpaperSettingsTest {
         rule.onNodeWithTag("media-choice-custom").assertIsDisplayed()
     }
 
-    @Test fun customPreviewPreservesItsSectionHeightAndSurvivesLazyItemDisposal() {
+    private fun withCustomWallpaper(content: @Composable (L10n) -> Unit, verify: (L10n) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val slot = MediaSlot.Wallpaper
         val prefs = WallpaperFiles(context, slot).prefs
@@ -194,22 +197,58 @@ class WallpaperSettingsTest {
                 bitmap.recycle()
             }
             check(prefs.putString(slot.key, WallpaperMedia(slot, file, 24, 24, guard = false).encode()))
-            val state = LazyListState()
             val strings = L10n.forTag("en")
-            rule.setContent {
-                DshTheme(false) {
-                    if (visible.value) {
-                        val rows = rememberWallpaperRows(strings, "wallpaper", reducedMotion = true, lightweight = true)
-                        LazyColumn(Modifier.height(360.dp), state = state) {
-                            item { rows() }
-                            items(12) { Spacer(Modifier.height(120.dp)) }
-                        }
-                    }
-                }
-            }
+            rule.setContent { DshTheme(false) { if (visible.value) content(strings) } }
             rule.waitUntil(5_000) {
                 rule.onAllNodes(hasTestTag("media-choice-custom") and isSelected()).fetchSemanticsNodes().isNotEmpty()
             }
+            verify(strings)
+            rule.runOnIdle { visible.value = false }
+            rule.waitForIdle()
+        } finally {
+            if (previous == null) prefs.remove(slot.key) else prefs.putString(slot.key, previous)
+            file.delete()
+        }
+    }
+
+    @Test fun standalonePreviewAndCropReturnToTheSameAdjustmentInsteadOfThePageTitle() {
+        withCustomWallpaper({ strings ->
+            Box(Modifier.height(360.dp)) {
+                WallpaperSettings(strings, "wallpaper", reducedMotion = true, lightweight = true, onBack = {})
+            }
+        }) { strings ->
+            fun roundTrip(tag: String, cancel: Boolean = false) {
+                val entry = rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+                val before = entry.getUnclippedBoundsInRoot()
+                entry.performClick()
+                rule.onNodeWithTag("media-preview-full").assertIsDisplayed()
+                assertEquals(before, entry.getUnclippedBoundsInRoot())
+                if (cancel) rule.onNodeWithText(strings.commonCancel).performClick()
+                else rule.onNodeWithTag("media-preview-done").performClick()
+                rule.onNodeWithTag("media-preview-full").assertDoesNotExist()
+                assertEquals(before, entry.assertIsDisplayed().getUnclippedBoundsInRoot())
+            }
+            roundTrip("media-preview")
+            roundTrip("media-frame", cancel = true)
+            roundTrip("media-frame")
+            rule.onNodeWithTag("media-choice-default").performScrollTo().performClick()
+            rule.waitUntil(5_000) {
+                rule.onAllNodes(hasTestTag("media-choice-default") and isSelected() and isEnabled())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            roundTrip("media-preview")
+        }
+    }
+
+    @Test fun customPreviewPreservesItsSectionHeightAndSurvivesLazyItemDisposal() {
+        val state = LazyListState()
+        withCustomWallpaper({ strings ->
+            val rows = rememberWallpaperRows(strings, "wallpaper", reducedMotion = true, lightweight = true)
+            LazyColumn(Modifier.height(360.dp), state = state) {
+                item { rows() }
+                items(12) { Spacer(Modifier.height(120.dp)) }
+            }
+        }) {
             val section = rule.onNodeWithTag("appearance-wallpaper-inline")
             val preview = rule.onNodeWithTag("media-preview").performScrollTo()
             val before = section.getUnclippedBoundsInRoot()
@@ -223,12 +262,8 @@ class WallpaperSettingsTest {
             rule.onNodeWithTag("media-choice-custom").assertIsSelected()
             val after = section.getUnclippedBoundsInRoot()
             assertEquals((before.bottom - before.top).value, (after.bottom - after.top).value, .01f)
-            rule.runOnIdle { visible.value = false }
-            section.assertDoesNotExist()
-        } finally {
-            if (previous == null) prefs.remove(slot.key) else prefs.putString(slot.key, previous)
-            file.delete()
         }
+        rule.onNodeWithTag("appearance-wallpaper-inline").assertDoesNotExist()
     }
 
     @Test fun inlineLaunchShowsDefaultBrandPreviewAndInlineControlsWithoutJumpRows() {
