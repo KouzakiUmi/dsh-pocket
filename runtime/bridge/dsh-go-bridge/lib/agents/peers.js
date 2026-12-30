@@ -179,7 +179,9 @@ export class Peers {
         try {
           return await (options ? driver.open(agent, cwd, id, options) : driver.open(agent, cwd, id));
         } catch (error) {
-          if (error?.code === 'dsh-mode-failed') throw error;
+          // A moved workspace still belongs to the original seat. Opening a new
+          // CLI in that directory would discard the seat without restoring it.
+          if (error?.code === 'dsh-mode-failed' || error?.code === 'cwd-unavailable') throw error;
           if (agent === 'dsh' && options?.mode === 'danger-full-access') options = undefined;
           afresh?.();
         }

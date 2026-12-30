@@ -32,6 +32,13 @@ function fakeModule() {
   return { set, module: { claudeBackend: backend('claude', 'Claude Code'), codexBackend: backend('codex', 'Codex'), ACP_PRESETS: [], createAcpBackend: spec => backend(`acp:${spec.key}`, spec.label), useClaudeSdkModule() {}, closeAllCodexHubs() {} } };
 }
 
+// A resumed AGY peer checks that its original directory is still usable.
+function agyFolder(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'peer agy-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  return cwd;
+}
+
 const hubs = (t, Hub = AgentHub) => {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-peer-hub-'));
   const all = []; t.after(async () => { for (const hub of all) await hub.dispose().catch(() => {}); rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -171,10 +178,19 @@ for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeHub]]) {
       return backend;
     };
     const hub = hubs(t, Hub)(fake, { peers: [] });
-    const open = session => hub.peers.open('acp:agy', '/w', session);
+    const cwd = agyFolder(t);
+    const open = session => hub.peers.open('acp:agy', cwd, session);
     await open();
     assert.deepEqual(changes.splice(0), ['gemini-helium', 'high']);
-    await open('acp:agy/old');
+    assert.equal(await open('acp:agy/old'), 'acp:agy/old');
+    const live = hub.liveSessions().map(item => item.key);
+    let replaced = false;
+    await assert.rejects(
+      hub.peers.open('acp:agy', join(cwd, 'moved'), 'acp:agy/original', () => { replaced = true; }),
+      { code: 'cwd-unavailable' },
+    );
+    assert.equal(replaced, false, 'missing folders do not retire an existing seat');
+    assert.deepEqual(hub.liveSessions().map(item => item.key), live);
     assert.deepEqual(changes, []);
     await hub.keepPeerDefaults({ 'acp:agy': { model: 'neon', effort: 'medium' } });
     await open();
@@ -259,7 +275,8 @@ test('an evicted acp:agy/<uuid> session remains readable and resumable by addres
     useClaudeSdkModule() {}, closeAllCodexHubs() {},
   };
   const hub = hubs(t)({ module }, { peers: [], maxLive: 2 });
-  const agy = await hub.start({ backendId: 'acp:agy', target: { kind: 'create', cwd: '/proj-a' } });
+  const cwd = agyFolder(t);
+  const agy = await hub.start({ backendId: 'acp:agy', target: { kind: 'create', cwd } });
   await hub.submit(agy, { text: 'initial check', clientMessageId: 'c1' }, 'turn');
   await new Promise(resolve => setImmediate(resolve));
   const dsh = await hub.start({ backendId: 'acp:dsh', target: { kind: 'create', cwd: '/proj-b' } });
@@ -270,9 +287,15 @@ test('an evicted acp:agy/<uuid> session remains readable and resumable by addres
   assert.equal(hub.liveSessions().some(session => session.key === agy), false, 'agy was evicted by maxLive');
 
   assert.match(await hub.peers.call(dsh, 'read', { from: agy }), /#c1 asked: initial check\n\n#a-1 said: reply from acp:agy\/uuid-1/);
+  await assert.rejects(
+    hub.peers.call(dsh, 'send', { to: agy, folder: join(cwd, 'moved'), message: 'do not send' }),
+    { code: 'cwd-unavailable' },
+  );
+  assert.deepEqual(resumedTargets, []);
+  assert.equal(submitted.length, 1);
   assert.match(await hub.peers.call(dsh, 'send', { to: agy, message: 'ping evicted agy' }), new RegExp(`is with Antigravity \\(${agy}\\)`));
   assert.match(await hub.peers.call(dsh, 'wait'), /reply from acp:agy\/uuid-1/);
-  assert.deepEqual(resumedTargets, [['acp:agy', 'uuid-1', '/proj-a']], 'resumes in the evicted session original cwd, not caller cwd');
+  assert.deepEqual(resumedTargets, [['acp:agy', 'uuid-1', cwd]], 'resumes in the evicted session original cwd, not caller cwd');
   // Claude saved-only session falls back to catalog.preview without starting a live process.
   assert.equal(await hub.peers.call(dsh, 'read', { from: 'claude/disk-only' }), '#u1 asked: from disk');
   await assert.rejects(hub.peers.call(dsh, 'read', { from: 'acp:agy/never-existed' }), /there is no conversation acp:agy\/never-existed/);

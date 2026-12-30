@@ -3095,7 +3095,7 @@ export class AgentHub {
           setImmediate(() => unclaim(resumed));
           return resumed;
         } catch (error) {
-          if (error instanceof AgentError && error.code === 'too-many-sessions') throw error;
+          if (error instanceof AgentError && (error.code === 'too-many-sessions' || error.code === 'cwd-unavailable')) throw error;
           return undefined;
         }
       },
