@@ -257,14 +257,19 @@ private fun pluginHostCatalog(
                     }
                 }
                 val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
-                val partial = value?.catalog?.takeIf { reuse && it.bundles == bundles }?.plugins
-                publish(PluginHostCatalog(bundles, plugins.getOrDefault(partial ?: ConversationPlugins()), configs.getOrNull().orEmpty(),
+                    ?: PluginLoadFailure.Other.takeIf { reuse && features && plugins.getOrNull()?.pendingPanels?.isNotEmpty() == true }
+                val previous = value?.catalog?.takeIf { reuse && it.bundles == bundles }
+                publish(PluginHostCatalog(bundles, plugins.getOrDefault(previous?.plugins ?: ConversationPlugins()),
+                    configs.getOrDefault(previous?.configs.orEmpty()),
                     failure, installed.size, webRevision))
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (host.live()) publish(PluginHostCatalog(failure = failure.pluginLoadFailure()))
+            if (host.live()) {
+                val previous = value?.catalog?.takeIf { reuse && !failure.revokesPluginAccess() }
+                publish((previous ?: PluginHostCatalog()).copy(failure = failure.pluginLoadFailure()))
+            }
         }
     } }
     return state
@@ -296,6 +301,7 @@ fun PluginHostTiles(
         val views = PluginWebHost.views
         val render = web != null && views != null
         val rows = remember(catalog, seats, render) { catalog?.rows(features, seats, strings, render).orEmpty() }
+        val latestRows by rememberUpdatedState(rows)
         // Native declarations above are independent of WebView and of the browser's occupancy report.
         val boot = catalog?.takeUnless { it.failed }?.plugins?.probeBoot
         // The island sends "ready" even without a bridge. Recheck the signed directory
@@ -326,7 +332,7 @@ fun PluginHostTiles(
                     retry++
                 }
             }) { row ->
-                if (host.live() && revision == pluginSurfaceRevision.longValue)
+                if (host.live() && revision == pluginSurfaceRevision.longValue && row in latestRows)
                     onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, row.id,
                         webSelected = row.seam?.webOnly == true))
             }
@@ -344,15 +350,15 @@ internal fun PluginHostRows(
     val failed = catalog?.failed == true
     if (rows.isEmpty() && !failed) return
     val entries: @Composable () -> Unit = {
-        if (failed) {
-            if (management != null) DshSettingsDivider(indented = true)
-            PluginListRetry(strings, catalog?.failure, retry = retry)
-        }
         for (row in rows) {
             if (management != null) DshSettingsDivider(indented = true)
             DshSettingsRow(row.title, Modifier.testTag("plugin-seat:" + row.id),
                 subtitle = row.subtitle, value = if (row.seam?.webOnly == true) strings.commonWeb else null,
                 leading = { PluginAvatar(row.pkg, row.title, row.icon) }, onClick = { open(row) })
+        }
+        if (failed) {
+            if (management != null) DshSettingsDivider(indented = true)
+            PluginListRetry(strings, catalog?.failure, retry = retry)
         }
     }
     if (management != null) entries() else DshSettingsSection(title = strings.catalogPlugins) { entries() }

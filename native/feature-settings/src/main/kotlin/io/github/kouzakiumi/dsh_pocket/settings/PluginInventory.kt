@@ -194,8 +194,10 @@ internal suspend fun readInventory(
         return try {
             readWhenReady(current, read)
         } catch (cancel: CancellationException) { throw cancel }
-        catch (closed: DshClosedException) { throw closed }
-        catch (_: Exception) { null }
+        catch (failure: Exception) {
+            if (failure.revokesPluginAccess()) throw failure
+            null
+        }
     }
     val sources = async { supplement(capabilities.canListBundles) { gateway.listBundles() } }
     val settings = async { supplement(capabilities.canConfigure) { gateway.listPluginConfig().orEmpty() } }

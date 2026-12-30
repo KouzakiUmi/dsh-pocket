@@ -1,9 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -707,11 +705,7 @@ data class PluginSettingsState(
 
 /** A failed connection can leave a useful snapshot. A rejected or unverified login cannot. */
 internal fun Throwable.revokesPluginAccess(): Boolean =
-    this is DshClosedException || this is DshCarrierRefusedException ||
-        this is DshHttpException && requiresSignIn || pluginLoadFailure() == PluginLoadFailure.Unverified ||
-        this is DshRemoteException && code.substringAfterLast('/') in setOf(
-            "forbidden", "owner-required", "unauthorized", "unauthenticated", "access-denied", "permission-denied",
-        )
+    this is DshClosedException || pluginLoadFailure() != PluginLoadFailure.Other
 
 /** After the bundle check, the loader and config summaries are independent reads.
  * A refusal retires both results. Ordinary loader errors still allow a partial catalogue. */

@@ -110,6 +110,10 @@ class PluginSettingsTest {
         rule.onNodeWithText(en.pluginsListReadFailed).assertDoesNotExist()
         rule.onNodeWithText(en.catalogPlugins).assertDoesNotExist()
         rule.onNodeWithText("Manage 4").assertExists()
+        val top = rule.onNodeWithTag("plugin-seat:form").getUnclippedBoundsInRoot().top
+        rule.runOnIdle { catalog = catalog?.copy(failure = PluginLoadFailure.Other) }
+        rule.onNodeWithText(en.pluginsListReadFailed).assertExists()
+        assertEquals(top, rule.onNodeWithTag("plugin-seat:form").getUnclippedBoundsInRoot().top)
         rule.onNodeWithTag("plugin-seat:form").performClick()
         rule.runOnIdle {
             assertEquals(listOf("form"), opened)

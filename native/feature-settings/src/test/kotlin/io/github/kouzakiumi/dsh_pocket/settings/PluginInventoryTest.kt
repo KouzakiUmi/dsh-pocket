@@ -81,6 +81,28 @@ class PluginInventoryTest {
         assertEquals(listOf("pluginInventory/list"), retired.calls)
     }
 
+    @Test fun supplementaryRefusalRetiresEvenAnAlreadyDisplayedRoster(): Unit = runBlocking {
+        for ((denial, expected) in listOf(
+            DshHttpException(403, "refused") to PluginLoadFailure.Forbidden,
+            DshRemoteException("pluginManager/unauthorized", "login") to PluginLoadFailure.SignIn,
+        )) {
+            val published = CompletableDeferred<Unit>()
+            val host = Reader { endpoint ->
+                when (endpoint) {
+                    "pluginInventory/list" -> DshRpcResult.Ok(Json.parseToJsonElement("""{"entries":[]}"""))
+                    "pluginManager/listBundles" -> { published.await(); throw denial }
+                    else -> error("Unexpected lookup")
+                }
+            }
+            val failure = runCatching {
+                withTimeout(5_000) { readInventory(host, s, { published.complete(Unit) }) { true } }
+            }.exceptionOrNull()
+            assertTrue(published.isCompleted)
+            assertEquals(expected, checkNotNull(failure).pluginLoadFailure())
+            assertEquals(listOf("pluginInventory/list", "pluginManager/listBundles"), host.calls)
+        }
+    }
+
     @Test fun missingApiCanUseListAndFailedSourcesDoNotBlockTheRoster() = runBlocking {
         val published = CompletableDeferred<Unit>()
         val host = Reader {

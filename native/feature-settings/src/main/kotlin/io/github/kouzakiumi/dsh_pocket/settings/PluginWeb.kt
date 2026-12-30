@@ -27,6 +27,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
@@ -116,7 +117,16 @@ private fun pluginHttpFailure(status: Int) = when (status) {
 
 internal fun Throwable.pluginLoadFailure() = when (this) {
     is DshHttpException -> pluginHttpFailure(statusCode)
+    is DshCarrierRefusedException -> PluginLoadFailure.Forbidden
+    is DshRemoteException -> pluginAccessFailure(code)
+    is PluginFailure -> pluginAccessFailure(code)
     is PluginGuardFailure -> PluginLoadFailure.Unverified
+    else -> PluginLoadFailure.Other
+}
+
+internal fun pluginAccessFailure(code: String) = when (code.substringAfterLast('/')) {
+    "unauthorized", "unauthenticated" -> PluginLoadFailure.SignIn
+    "forbidden", "owner-required", "access-denied", "permission-denied" -> PluginLoadFailure.Forbidden
     else -> PluginLoadFailure.Other
 }
 
