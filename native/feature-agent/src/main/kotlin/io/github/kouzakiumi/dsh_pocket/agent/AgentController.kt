@@ -72,7 +72,7 @@ sealed interface AgentNotice {
     data object SubmitUnsure : AgentNotice
     data object HoldFull : AgentNotice
     data object AlreadyAccepted : AgentNotice
-    data object WithdrawFailed : AgentNotice
+    data class WithdrawFailed(val id: String) : AgentNotice
 
     data class AlreadyAnswered(val allowed: Boolean) : AgentNotice
 
@@ -1265,7 +1265,7 @@ class AgentController(
                 settle(row, owner)
             }
             if (row.phase == DeliveryPhase.Withdrawn) return
-            notice(AgentNotice.WithdrawFailed)
+            notice(AgentNotice.WithdrawFailed(id))
         } else if (row.proof == null) notice(AgentNotice.SubmitUnsure)
         else settle(row, owner)
     }
@@ -1297,7 +1297,9 @@ class AgentController(
             null -> return
         }
         mutable.update { state ->
-            if (state.notice == AgentNotice.SubmitUnsure || state.notice === row.rejection?.notice) state.copy(notice = null)
+            if (state.notice == AgentNotice.SubmitUnsure || state.notice === row.rejection?.notice ||
+                (state.notice as? AgentNotice.WithdrawFailed)?.id == row.id && row.phase != DeliveryPhase.Queued
+            ) state.copy(notice = null)
             else state
         }
     }

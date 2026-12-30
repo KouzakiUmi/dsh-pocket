@@ -112,6 +112,10 @@ internal fun AgentSavedInputs(
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(row.input.preview, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (notice is AgentNotice.WithdrawFailed && notice.id == row.id) {
+                    Text(s.chatWithdrawFailed, Modifier.testTag("agent-withdraw-failed-$index"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 if (row.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     val canWithdraw = queued && chat.capabilities.withdrawQueued

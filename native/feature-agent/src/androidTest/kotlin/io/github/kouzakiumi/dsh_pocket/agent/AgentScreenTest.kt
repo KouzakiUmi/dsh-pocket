@@ -94,6 +94,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlGoalBudget
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatRestoreDraftBusy
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWithdrawFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLoginSignedIn
@@ -1482,6 +1483,40 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-retry-0").assertDoesNotExist()
         compose.onNodeWithTag("agent-restore-0").assertDoesNotExist()
         compose.onNodeWithText(strings.chatRestoreDraftBusy).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }
+    }
+
+    @Test fun failedWithdrawalIsExplainedOnThePendingItemAndClearsOnConfirmation() {
+        val controller = host.controller
+        host.replies["open"] = { """{"key":"acp:agy/s","backendId":"acp:agy","sessionId":"s","instanceId":"stream",
+            "capabilities":{"queues":true,"withdrawQueued":true}}""" }
+        host.replies["submit"] = { """{"accepted":true,"queued":true}""" }
+        host.replies["withdraw-input"] = { throw DshRemoteException("not-pending", "checking") }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val live by controller.state.collectAsState()
+                AgentScreen(live, strings, controller.actions {}, drafts = controller.localDrafts)
+            }
+        }
+        compose.runOnIdle {
+            controller.startNew("acp:agy")
+            controller.send("one queued input")
+        }
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-withdraw-0").performClick()
+        compose.onNodeWithTag("agent-withdraw-failed-0").assertIsDisplayed().assertTextContains(strings.chatWithdrawFailed)
+        compose.runOnIdle {
+            assertEquals(1, host.requests.count { it.first == "withdraw-input" })
+            assertEquals(1, host.requests.count { it.first == "submission" })
+            val id = requireNotNull(controller.state.value.chat?.lastSubmissionId)
+            host.replies["withdraw-input"] = {
+                """{"type":"input.delivery","clientMessageId":"$id","state":"withdrawn","result":{"accepted":false,"dropped":true}}"""
+            }
+        }
+        compose.onNodeWithTag("agent-withdraw-0").performClick()
+        compose.onNodeWithTag("agent-withdraw-failed-0").assertDoesNotExist()
+        compose.onNodeWithTag("agent-restore-0").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("one queued input")
         compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }
     }
 

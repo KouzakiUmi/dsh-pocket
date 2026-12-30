@@ -11,6 +11,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,6 +63,10 @@ class AgentAccountQuotaScreenTest {
         val context = compose.onNodeWithText("3% · 12 / 400")
         context.assertExists()
         val before = panel.fetchSemanticsNode().boundsInRoot
+        val window = compose.onNode(isRoot() and hasAnyDescendant(hasTestTag(AgentActivityTags.Panel)),
+            useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("The sheet must stay anchored to the bottom ($before in $window)",
+            before.bottom > window.bottom - window.height * .12f)
         compose.runOnIdle {
             pending.complete("""{"kind":"ok","buckets":[{"label":"Claude","windows":[
                 {"name":"five_hour","utilization":0.31},{"name":"seven_day","utilization":0.12}]}]}""")

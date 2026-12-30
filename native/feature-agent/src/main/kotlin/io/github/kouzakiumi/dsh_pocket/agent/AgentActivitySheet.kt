@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -158,11 +159,7 @@ private fun ActivitySheet(
         title = title,
         showDragHandle = false,
         closeContentDescription = strings.commonClose,
-        // Keep the close target stationary as the quota and context arrive independently.
-        modifier = Modifier.testTag(AgentActivityTags.Panel).then(
-            if (panel == AgentPanel.Usage && (chat.canReadQuota || chat.capabilities.context))
-                Modifier.heightIn(max = 660.dp).fillMaxHeight(.76f) else Modifier
-        ),
+        modifier = Modifier.testTag(AgentActivityTags.Panel),
         onDismissRequest = { actions.open(chat, null) },
     ) {
         val failure = chat.activity.failed
@@ -176,7 +173,13 @@ private fun ActivitySheet(
         when (panel) {
             AgentPanel.Tasks -> AgentTasks(chat, strings, actions)
             AgentPanel.Lanes -> AgentLanes(chat, strings, actions)
-            AgentPanel.Usage -> AgentUsagePanel(chat, strings, actions)
+            AgentPanel.Usage -> {
+                // Size the body, not the modal window. Material must own the full
+                // window to anchor the sheet to its bottom edge.
+                val extent = if (chat.canReadQuota || chat.capabilities.context)
+                    Modifier.heightIn(max = 560.dp).fillMaxHeight(.72f) else Modifier
+                Box(extent) { AgentUsagePanel(chat, strings, actions) }
+            }
             AgentPanel.Queue -> QueuedInputs(chat, strings, actions)
             is AgentPanel.Output -> chat.timeline.tasks.firstOrNull { it.ref === panel.ref }?.let {
                 AgentOutput(chat, it, strings, actions)
