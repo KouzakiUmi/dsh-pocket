@@ -15,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheetTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPanelLayer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimelineState
@@ -42,11 +43,23 @@ class ChildPromptScreenTest {
     @Volatile private var loseReply = false
     @Volatile private var running = false
     @Volatile private var echo: String? = null
+    private val modelChanges = CopyOnWriteArrayList<JsonObject>()
+    private val firstModelReply = CompletableDeferred<Unit>()
     private val carrier = object : DshCarrier {
         override val kind = "fixture"
         override val hostVersion = "0.3.0"
         override fun allowsEndpoint(endpoint: String) = endpoint != "session/control"
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            if (endpoint == "models/catalog") return DshRpcResult.Ok(Json.parseToJsonElement(
+                """{"groups":[{"id":"provider","models":[{"id":"fast"},{"id":"other"}]}]}"""))
+            if (endpoint == "subagents/selectModelByUser") {
+                modelChanges.add(args.getValue("request").jsonObject)
+                if (modelChanges.size == 1) {
+                    firstModelReply.await()
+                    return DshRpcResult.Error(DshRemoteException("model/unavailable", "unavailable"))
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"selected":{"provider":"provider","model":"other"}}"""))
+            }
             if (endpoint == "session/projections") return DshRpcResult.Ok(Json.parseToJsonElement(
                 """{"values":{"agentTeam":{"enabled":true},"subagentCatalog":[{"id":"child","mode":"continuable"}]}}"""))
             if (endpoint == "session/list") return DshRpcResult.Ok(Json.parseToJsonElement(
@@ -101,6 +114,43 @@ class ChildPromptScreenTest {
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("child-grant") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun slowChildModelSelectionLeavesTheEditorAndGrantInPlaceEvenAfterRefusal() {
+        show()
+        waitForGrant()
+        val grant = rule.onNodeWithTag("child-grant")
+        grant.performClick()
+        val picker = rule.onNodeWithTag("child-model-open")
+        fun choose(id: String) {
+            picker.assertIsEnabled().performClick()
+            val row = ChatModelSheetTags.modelRow("provider", id)
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag(row).performClick()
+        }
+        try {
+            choose("fast")
+            rule.waitUntil(5_000) { modelChanges.size == 1 }
+            rule.onNodeWithTag(ChatModelSheetTags.Sheet).assertDoesNotExist()
+            picker.assertIsNotEnabled()
+            rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("still writing")
+            rule.onNodeWithTag(ChatComposerTags.Primary).assertIsNotEnabled()
+            grant.assertIsSelected()
+            assertEquals("child", modelChanges.single().text("childSessionId"))
+        } finally {
+            firstModelReply.complete(Unit)
+        }
+        rule.onNodeWithTag("child-model-failed").assertExists()
+        rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("still writing")
+        grant.assertIsSelected()
+        rule.onNodeWithTag(ChatComposerTags.Primary).assertIsEnabled()
+        choose("other")
+        rule.waitUntil(5_000) { modelChanges.size == 2 }
+        picker.assertIsEnabled().assertTextContains("other")
+        rule.onNodeWithTag("child-model-failed").assertDoesNotExist()
+        rule.onNodeWithTag(ChatModelSheetTags.Sheet).assertDoesNotExist()
+        assertEquals(listOf("fast", "other"), modelChanges.map { it.text("model") })
+        assertTrue(prompts.isEmpty())
     }
 
     @Test fun childHistoryAtTheButtonHeightBoundaryKeepsItsViewportAndReadingAnchor() {

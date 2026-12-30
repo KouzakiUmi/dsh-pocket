@@ -62,6 +62,7 @@ private fun ChildFollowScreen(
     val visit = remember(attempt) { ChildVisit(carrier, parent, member.id) { attempt == retry && owner() } }
     var page by remember { mutableStateOf<ChildScreenState?>(null) }
     var connection by remember(visit) { mutableStateOf(ChildConnection.Opening) }
+    val modelChange = remember(visit) { ChildModelChange() }
     DisposableEffect(visit) { onDispose { visit.retire() } }
     LaunchedEffect(visit) {
         try {
@@ -106,8 +107,13 @@ private fun ChildFollowScreen(
                 }), strings, onNavigateBack = ::leave,
                 onTitle = slide?.let { panel -> { panel.open() } },
                 modelPicker = if (ready && view?.eligible == true && visit.canSelectModel) ({
-                    key(visit) { ChildModelPicker(visit, carrier, member, strings) }
+                    key(visit) { ChildModelPicker(visit, carrier, member, strings, modelChange) }
                 }) else null)
+            if (ready && modelChange.failed) {
+                Text(strings.stateChatModelSwitchFailed, Modifier.padding(horizontal = 12.dp)
+                    .testTag("child-model-failed"), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+            }
             when (connection) {
                 ChildConnection.Failed -> AgentReadError(strings.stateChatSyncInterrupted, strings, ::reconnect)
                 ChildConnection.Opening -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -121,7 +127,7 @@ private fun ChildFollowScreen(
             if (view?.eligible == true) {
                 val draft = remember(storage, parent, member.id) { storage.entry(parent, member.id) }
                 CompositionLocalProvider(LocalViewModelStoreOwner provides draft) {
-                    ChildEditorContent(visit, view, strings, draft, ready)
+                    ChildEditorContent(visit, view, strings, draft, ready, modelChange)
                 }
             }
         }
@@ -137,35 +143,45 @@ private fun ChildFollowScreen(
     }
 }
 
+private class ChildModelChange {
+    var pending by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+}
+
 @Composable
-private fun ChildModelPicker(visit: ChildVisit, carrier: DshCarrier, member: TeamMember, s: L10n) {
+private fun ChildModelPicker(
+    visit: ChildVisit, carrier: DshCarrier, member: TeamMember, s: L10n, change: ChildModelChange,
+) {
     val scope = rememberCoroutineScope()
     val directory = remember(visit) { SessionDirectory.from(carrier) }
     var selected by remember(member.selectedModel) { mutableStateOf(member.selectedModel) }
     var open by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    TextButton(onClick = { if (visit.canSelectModel && !busy) { open = true; error = null } },
+    TextButton(onClick = { if (visit.canSelectModel && !change.pending) open = true },
+        enabled = !change.pending,
         shape = io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens.style.pillShape(36f),
         modifier = Modifier.testTag("child-model-open")) {
+        if (change.pending) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(selected?.model ?: member.model ?: s.viewModelSelect, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
-    if (open) NewChatModelSheet(directory, selected, s, onDismiss = { if (!busy) open = false },
-        readOnly = busy, saveError = error) { choice ->
-        if (!open || busy || !visit.canSelectModel) return@NewChatModelSheet
-        busy = true
-        error = null
+    if (open) NewChatModelSheet(directory, selected, s, onDismiss = { open = false }) { choice ->
+        if (!open || change.pending || !visit.canSelectModel) return@NewChatModelSheet
+        // The visit owns the receipt, so a slow read or write need not keep the modal over the editor.
+        open = false
+        change.pending = true
+        change.failed = false
         scope.launch {
             try {
                 selected = visit.selectModel(choice)
-                open = false
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (visit.canSelectModel) error = s.stateChatModelSwitchFailed
+                if (visit.canSelectModel) change.failed = true
             } finally {
-                busy = false
+                change.pending = false
             }
         }
     }
@@ -225,7 +241,10 @@ private class ChildSendChoice(
 )
 
 @Composable
-private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10n, entry: ChildDraft, ready: Boolean) {
+private fun ChildEditorContent(
+    visit: ChildVisit, page: ChildScreenState, s: L10n, entry: ChildDraft, ready: Boolean,
+    modelChange: ChildModelChange,
+) {
     val scope = rememberCoroutineScope()
     var request by remember(visit) { mutableStateOf<Job?>(null) }
     DisposableEffect(visit, ready) { onDispose { request?.cancel() } }
@@ -255,10 +274,10 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
             error = null
         }
     }
-    val busy = sending || images.busy
+    val busy = sending || images.busy || modelChange.pending
     val activeRunning by rememberUpdatedState(running)
     fun send(delivery: PromptMode?, expected: Any?, turn: AgentWorkId? = null) {
-        if (!live || (delivery != null && expected == null) || grant !== expected || sending ||
+        if (!live || (delivery != null && expected == null) || grant !== expected || sending || modelChange.pending ||
             images.busy || !visit.live() || received || turn != null && !visit.ownsTurn(turn)) return
         val text = draft.text.toString()
         val ids = images.attachments.map { it.id }
@@ -350,8 +369,8 @@ private fun ChildEditorContent(visit: ChildVisit, page: ChildScreenState, s: L10
                 mode = ChildSendChoice(page.inputTurn, token, draft.text.toString(), images.attachments.map { it.id })
             }
         }) else null,
-        onPlus = if (allowed && !busy) ({ picking = true }) else null,
+        onPlus = if (allowed && !sending && !images.busy) ({ picking = true }) else null,
         attachments = images.attachments, onRemoveAttachment = images::remove,
-        onReceiveImages = if (allowed && !busy) images::receive else null,
+        onReceiveImages = if (allowed && !sending && !images.busy) images::receive else null,
     )
 }
