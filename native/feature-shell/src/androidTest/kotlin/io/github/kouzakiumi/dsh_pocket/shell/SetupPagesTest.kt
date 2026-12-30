@@ -680,8 +680,9 @@ class SetupPagesTest {
         val selections = mutableListOf<String>()
         compose.setContent {
             DshTheme(darkTheme = false) {
+                var choice by remember { mutableStateOf<Boolean?>(null) }
                 OnboardingScaffold {
-                    RuntimeChoice(strings, SetupFootprint(4000, null, null), false, true,
+                    RuntimeChoice(strings, SetupFootprint(4000, null, null), false, true, choice, { choice = it },
                         local = { selections.add("local") }, remote = { selections.add("remote") })
                 }
             }
@@ -690,6 +691,27 @@ class SetupPagesTest {
         click("runtime-option-local")
         click("runtime-continue")
         compose.runOnIdle { assertEquals(listOf("remote", "local"), selections) }
+    }
+
+    @Test fun returningFromRemoteDoesNotTurnContinueIntoAnEngineInstall() {
+        var remotePage by mutableStateOf(false)
+        var opened = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                var choice by remember { mutableStateOf<Boolean?>(null) }
+                if (!remotePage) OnboardingScaffold {
+                    RuntimeChoice(strings, null, false, true, choice, { choice = it },
+                        local = { error("must not start a local installation") },
+                        remote = { opened++; remotePage = true })
+                }
+            }
+        }
+        click("runtime-option-remote")
+        click("runtime-continue")
+        compose.onNodeWithTag("runtime-continue").assertDoesNotExist()
+        compose.runOnIdle { remotePage = false }
+        click("runtime-continue")
+        compose.runOnIdle { assertEquals(2, opened) }
     }
 
     @Test fun keyFormRequiresExplicitSaveAndTrimsWhitespace() {

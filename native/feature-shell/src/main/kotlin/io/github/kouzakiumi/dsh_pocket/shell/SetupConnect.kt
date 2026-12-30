@@ -107,8 +107,7 @@ internal fun SetupConnect(
 
 @Composable
 internal fun RuntimeChoice(s: L10n, footprint: SetupFootprint?, light: Boolean, enabled: Boolean,
-    local: () -> Unit, remote: () -> Unit) {
-    var chosen by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    chosen: Boolean?, onChoose: (Boolean) -> Unit, local: () -> Unit, remote: () -> Unit) {
     val recommendRemote = light || footprint?.suggestRemote == true
     val useRemote = chosen ?: recommendRemote
     SetupHeader(0xe07b, s.localEnvChooseTitle, s.localEnvChooseMessage)
@@ -120,10 +119,10 @@ internal fun RuntimeChoice(s: L10n, footprint: SetupFootprint?, light: Boolean, 
         else -> s.localEnvThisPhoneDetailShort(300)
     }
     SetupOption("runtime-option-local", s.commonThisPhone, detail, 0xe085, !useRemote,
-        s.localEnvRecommended.takeUnless { recommendRemote }, enabled) { chosen = false }
+        s.localEnvRecommended.takeUnless { recommendRemote }, enabled) { onChoose(false) }
     SetupOption("runtime-option-remote", s.commonRemoteHost,
         if (light) s.performanceRemoteHint else s.localEnvRemoteDetail, 0xe07b, useRemote,
-        s.localEnvRecommended.takeIf { recommendRemote }, enabled) { chosen = true }
+        s.localEnvRecommended.takeIf { recommendRemote }, enabled) { onChoose(true) }
     Spacer(Modifier.height(24.dp))
     SetupButton(s.commonContinue, "runtime-continue", enabled) { if (useRemote) remote() else local() }
 }

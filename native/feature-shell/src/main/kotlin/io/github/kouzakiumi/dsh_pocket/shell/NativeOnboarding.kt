@@ -327,6 +327,9 @@ internal fun BeforeLocalLogin(
     var choosing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    // The remote page replaces RuntimeChoice. Keep the user's choice across that round trip
+    // without committing an engine preference until they actually continue.
+    var useRemote by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var target by rememberSaveable { mutableStateOf<SetupConnection?>(null) }
     var requested by remember { mutableStateOf(false) }
     val options = config.options
@@ -434,6 +437,7 @@ internal fun BeforeLocalLogin(
         }
     }
     fun chooseRemote() {
+        useRemote = true
         model.askRemoteSlim = choosing && !model.workOnly
         target = null
         page = LaunchPage.Remote
@@ -500,7 +504,8 @@ internal fun BeforeLocalLogin(
                 }
                 when {
                     shown == LaunchPage.Runtime && choosing -> RuntimeChoice(strings, footprint, options.lightweight,
-                        enabled, local = { advance(shown) }, remote = ::chooseRemote)
+                        enabled, chosen = useRemote, onChoose = { useRemote = it },
+                        local = { advance(shown) }, remote = ::chooseRemote)
                     paneWaiting -> {
                         val updating = report?.installed != null && !done
                         SetupHeader(0xe085, when {
