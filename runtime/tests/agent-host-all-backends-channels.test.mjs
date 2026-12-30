@@ -849,6 +849,9 @@ test('P1-2 regression: acp:pi with both direct and gateway channels still starts
   const direct = before.providers['dsh-go-aaa-direct'].models;
   delete direct[0].thinkingLevelMap; // A previously enabled endpoint.
   direct[1].thinkingLevelMap = { max: null };
+  const gateway = before.providers['dsh-go-zzz-gateway'].models[0];
+  gateway.maxTokens = 1024;
+  gateway.thinkingLevelMap = { medium: 'medium', max: null };
   writeFileSync(file, JSON.stringify(before));
 
   // Restart with new gateway port & token -> hub2.start('acp:pi') must start gateway and refresh zzz-gateway while keeping aaa-direct.
@@ -863,9 +866,79 @@ test('P1-2 regression: acp:pi with both direct and gateway channels still starts
   assert.deepEqual(models['dsh-go-aaa-direct'].models[0].thinkingLevelMap, extended);
   assert.deepEqual(models['dsh-go-aaa-direct'].models[1].thinkingLevelMap, { max: null });
   assert.deepEqual(models['dsh-go-aaa-direct'].models[2], { id: 'plain' });
-  assert.deepEqual(models['dsh-go-zzz-gateway'].models[0].thinkingLevelMap, extended);
+  assert.deepEqual(models['dsh-go-zzz-gateway'].models[0], gateway);
   assert.match(models['dsh-go-zzz-gateway'].baseUrl, /:56222\/gw\//);
   assert.equal(models['dsh-go-zzz-gateway'].apiKey, 'newpitoken00112233445566778899aa');
+});
+
+for (const transport of ['direct', 'gateway']) test(`Pi ${transport} edits keep limits by full model id only on the same upstream`, async t => {
+  const f = fixture(t);
+  const id = 'team/a/flash';
+  const draft = { op: 'channel-save', name: 'Relay', transport,
+    endpoints: { openai: 'https://relay.example.com/v1' }, models: ['old', id] };
+  assert.equal((await f.run({ ...draft, key: KEY_A })).ok, true);
+  const channelId = 'relay';
+  assert.equal((await f.run({ op: 'channel-use', channelId, backend: 'acp:pi', on: true })).ok, true);
+  const providers = f.piModels();
+  const row = providers['dsh-go-relay'];
+  const original = { ...row };
+  const model = { id, name: 'Flash', input: ['text', 'image'], contextWindow: 128000, maxTokens: 1024,
+    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, reasoning: true, thinkingLevelMap: { medium: 'medium', max: null } };
+  providers.external = { models: [{ id, maxTokens: 2048 }] };
+  row.headers = { Authorization: 'stale' };
+  row.apiKey = '!stale-command';
+  row.models[1] = { ...model, api: 'other-api', baseUrl: 'https://stale.invalid', apiKey: '!stale',
+    headers: { 'X-Old-Key': 'stale' }, compat: { supportsStore: true }, command: 'stale' };
+  writeFileSync(join(f.piDir, 'models.json'), JSON.stringify({ providers }));
+
+  const edit = { ...draft, channelId, note: 'Only the note changed' };
+  assert.equal((await f.run(edit)).ok, true);
+  assert.deepEqual(f.piModels()['dsh-go-relay'], { ...original, models: [{ id: 'old' }, model] });
+  assert.deepEqual(f.piModels().external, providers.external);
+  const reordered = { ...edit, models: [id, 'team/b/flash'] };
+  assert.equal((await f.run({ ...reordered, key: KEY_B })).ok, true);
+  const current = () => f.piModels()['dsh-go-relay'];
+  assert.equal(current().apiKey, transport === 'gateway' ? original.apiKey : KEY_B);
+  assert.deepEqual(current().models, [model, { id: 'team/b/flash' }]);
+
+  // A gateway keeps its local address while the upstream or the API changes.
+  const changed = { ...reordered, endpoints: { openai: 'https://other.example.com/v1' } };
+  assert.equal((await f.run(changed)).ok, true);
+  const bare = [{ id }, { id: 'team/b/flash' }];
+  assert.deepEqual(current().models, bare);
+  const reset = f.piModels();
+  reset['dsh-go-relay'].models[0] = model;
+  writeFileSync(join(f.piDir, 'models.json'), JSON.stringify({ providers: reset }));
+  assert.equal((await f.run({ ...changed, endpoints: { responses: changed.endpoints.openai } })).ok, true);
+  assert.equal(current().api, 'openai-responses');
+  assert.deepEqual(current().models, bare);
+});
+
+test('Pi reasoning edits preserve custom levels on selected models and clear only thinking metadata on opt-out', async t => {
+  const f = fixture(t);
+  const draft = { op: 'channel-save', name: 'Relay', endpoints: { responses: 'https://relay.example.com/v1' },
+    models: ['on', 'off'], piReasoningModels: ['on'] };
+  assert.equal((await f.run({ ...draft, key: KEY_A })).ok, true);
+  const channelId = 'relay';
+  assert.equal((await f.run({ op: 'channel-use', channelId, backend: 'acp:pi', on: true })).ok, true);
+  const providers = f.piModels();
+  const model = providers['dsh-go-relay'].models[0];
+  model.maxTokens = 1024;
+  model.thinkingLevelMap = { xhigh: 'high', max: null };
+  writeFileSync(join(f.piDir, 'models.json'), JSON.stringify({ providers }));
+  const current = () => f.piModels()['dsh-go-relay'].models;
+  const edit = { ...draft, channelId, note: 'edited' };
+  assert.equal((await f.run(edit)).ok, true);
+  assert.deepEqual(current()[0], model);
+  assert.equal((await f.run({ ...edit, piReasoningModels: ['off'] })).ok, true);
+  assert.deepEqual(current(), [{ id: 'on', maxTokens: 1024 }, { id: 'off', reasoning: true, thinkingLevelMap: { xhigh: 'xhigh', max: 'max' } }]);
+  assert.equal((await f.run({ ...edit, piReasoningModels: [] })).ok, true);
+  assert.deepEqual(current(), [{ id: 'on', maxTokens: 1024 }, { id: 'off' }]);
+
+  assert.equal((await f.run(edit)).ok, true);
+  const changed = await f.run({ ...edit, endpoints: { openai: draft.endpoints.responses }, piReasoningModels: undefined });
+  assert.equal(changed.result.channel.piReasoningModels, undefined);
+  assert.deepEqual(current(), [{ id: 'on' }, { id: 'off' }]);
 });
 
 test('P2-6 & P2-7 regressions: missing-key channel refuses activation cleanly, and Gemini root URL auto-appends /v1beta in channel-models', async t => {
