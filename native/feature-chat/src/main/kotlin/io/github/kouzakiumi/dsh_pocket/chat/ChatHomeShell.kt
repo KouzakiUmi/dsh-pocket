@@ -857,13 +857,20 @@ private fun AgentEngineBar(
         Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp)
             .testTag(ChatHomeTags.EngineBar),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+            // Keep the route back to the DSH draft reachable when a long CLI label,
+            // a status dot or larger type makes the rest of the strip scroll.
+            options.firstOrNull { it.backendId == null }?.let { dsh ->
+                EngineCapsule(option = dsh, selected = chosenId == null, modifier = Modifier,
+                    tone = null, onClick = { onSelect(null) })
+                Spacer(Modifier.width(6.dp))
+            }
             Row(
-                Modifier.weight(1f).horizontalScroll(scroll).selectableGroup(),
+                Modifier.weight(1f).horizontalScroll(scroll),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (option in options) key(option.backendId) {
+                for (option in options) if (option.backendId != null) key(option.backendId) {
                     val id = option.backendId
                     val selected = chosenId == id
                     // Reveal a restored or newly selected engine once. A live status update must
@@ -878,7 +885,7 @@ private fun AgentEngineBar(
                     } else Modifier
                     EngineCapsule(
                         option = option, selected = selected, modifier = reveal,
-                        tone = if (id != null) tones[id] else null,
+                        tone = tones[id],
                         onClick = { onSelect(id) },
                     )
                 }

@@ -13,6 +13,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentDrawerSource
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandHistoryChanged
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
@@ -30,7 +31,10 @@ class AgentDrawerBinding(
 
     // Evaluate current() only in effects and actions. Reading the route's latest callback
     // from the composing parent would make a new callback invalidate that parent again.
-    fun source(live: List<AgentLiveSession>): ChatAgentDrawerSource? = published?.copy(live = live)
+    fun source(live: List<AgentLiveSession>?): ChatAgentDrawerSource? =
+        published?.let { current -> if (live == null) current else current.copy(live = live) }
+
+    val catalogRevision: Int get() = published?.catalogRevision ?: 0
 
     @Composable
     internal fun Bind(
@@ -60,16 +64,35 @@ class AgentDrawerBinding(
         }
         // Publishing the whole chat or a fresh callback on every frame would invalidate the
         // enclosing shell and, in turn, compose this route again. Only project drawer fields.
-        val canRename = backend?.canRename == true
-        val canArchive = backend?.canArchive == true
-        val canDelete = backend?.canDelete == true
+        val ready = !detecting && !unavailable && !state.listFailed
+        val canChangeLive = ready && backend?.canGuardSessionMutations == true
+        val inactiveOnly = backend?.inactiveRemovalOnly == true
+        val canRename = canChangeLive && backend?.canRename == true
+        val canArchive = ready && (canChangeLive || inactiveOnly) && backend?.canArchive == true
+        val canDelete = ready && (canChangeLive || inactiveOnly) && backend?.canDelete == true
+        val revision = state.catalogRevision
+        val changing = state.changingSessions
+        val issue = if (revision == 0 || changing) null else when (val note = state.sessionChangeNotice?.takeIf { it === state.notice }) {
+            AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
+            is AgentNotice.Failed -> agentFailureText(note.message, strings)
+            else -> null
+        }
         val installed = backend?.installed == true
-        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed, canRename, canArchive, canDelete) {
+        val entry = remember(owner, visit, summary, running, pending, strings.locale, detecting, unavailable, retryCurrent, canCreate, installed,
+            canRename, canArchive, canDelete, canChangeLive, inactiveOnly, revision, changing, issue, state.live) {
             fun owns(): Boolean = published?.owner === owner && active() && controller.state.value.let { latest ->
                 (latest.chat == null || latest.chat.backendId == backendId) &&
                     (workspace == null || controller.newChatCwd() == workspace)
             }
             fun sameVisit() = controller.state.value.chat.let { it?.id == visit && it?.sessionId == summary?.id }
+            fun canChange() = owns() && sameVisit() && controller.state.value.let { now ->
+                now.catalogRevision == revision && !now.changingSessions && !now.listFailed &&
+                    now.backends.singleOrNull { it.id == backendId }?.let { item ->
+                        backend != null && item.installed && !item.unchecked && !item.stale && item.canRename == backend.canRename &&
+                            item.canDelete == backend.canDelete && item.canArchive == backend.canArchive &&
+                            item.inactiveRemovalOnly == inactiveOnly && item.canGuardSessionMutations == canChangeLive
+                    } == true
+            }
             ChatAgentDrawerSource(
                 owner, backendId, workspace, strings, active = ::owns, sameVisit = ::sameVisit,
                 load = {
@@ -93,14 +116,20 @@ class AgentDrawerBinding(
                 canRename = canRename,
                 canArchive = canArchive,
                 canDelete = canDelete,
-                onRename = { row, title ->
-                    if (owns() && canRename) controller.renameSession(backendId, row.id, title, row.cwd.ifBlank { workspace })
+                live = state.live, canChangeLive = canChangeLive && !inactiveOnly,
+                catalogRevision = revision, changingSessions = changing, changeError = issue,
+                onRename = { row, live, title ->
+                    if (canChange() && canRename && (live == null || canChangeLive)) {
+                        controller.renameSession(backendId, row.id, title, row.cwd.ifBlank { null }, live?.instanceId)
+                    }
                 },
-                onCloseLive = { live -> if (owns()) controller.closeLive(live) },
-                onCloseAllLive = { if (owns()) controller.closeAllLive(backendId) },
-                onRemove = { row ->
-                    if (owns() && (canArchive || canDelete)) {
-                        controller.deleteSession(backendId, row.id, row.cwd.ifBlank { workspace })
+                onCloseLive = { live -> if (canChange()) controller.closeLive(live) },
+                onCloseAllLive = { targets ->
+                    if (canChange() && targets.all { it.backendId == backendId }) controller.closeAllLive(targets)
+                },
+                onRemove = { row, live ->
+                    if (canChange() && (canArchive || canDelete) && (live == null || (canChangeLive && !inactiveOnly))) {
+                        controller.deleteSession(backendId, row.id, row.cwd.ifBlank { null }, live, inactiveOnly)
                     }
                 },
                 onRetryCurrent = if (!retryCurrent) null else ({
@@ -112,7 +141,15 @@ class AgentDrawerBinding(
                 }),
                 snapshot = snapshots?.peek(backendId, workspace),
                 readSnapshot = snapshots?.let { store -> { store.load(backendId, workspace) } },
-                saveSnapshot = snapshots?.let { store -> { rows -> store.save(backendId, workspace, rows) } },
+                saveSnapshot = snapshots?.let { store -> { rows ->
+                    if (controller.state.value.let { it.catalogRevision == revision && !it.changingSessions })
+                        store.save(backendId, workspace, rows)
+                } },
+                readAllSnapshot = snapshots?.let { store -> { store.load(backendId, null) } },
+                saveAllSnapshot = snapshots?.let { store -> { rows ->
+                    if (controller.state.value.let { it.catalogRevision == revision && !it.changingSessions })
+                        store.save(backendId, null, rows)
+                } },
                 detecting = detecting,
             )
         }

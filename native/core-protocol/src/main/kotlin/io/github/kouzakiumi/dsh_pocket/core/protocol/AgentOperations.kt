@@ -167,8 +167,8 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     /** Ends the session on the Host. */
-    suspend fun close(key: String) {
-        session("close", key)
+    suspend fun close(key: String, instanceId: String? = null) {
+        session("close", key) { if (instanceId != null) put("instanceId", instanceId) }
     }
 
     /** Ends every live session of [backend] (all when null), working ones too; returns the count. */
@@ -440,34 +440,55 @@ class AgentOperations(private val channel: AgentChannel) {
         }
     }
 
-    suspend fun rename(key: String, title: String) {
+    suspend fun rename(key: String, title: String, instanceId: String? = null) {
         requireText(title, "title")
-        session("rename", key) { put("title", title) }
-    }
-
-    /** Renames a saved or live session through the Host catalog (or live rename when active). */
-    suspend fun renameSession(backend: String, sessionId: String, title: String, cwd: String? = null) {
-        requireText(backend, "backend")
-        requireText(sessionId, "sessionId")
-        val trimmed = title.trim()
-        require(trimmed.isNotEmpty() && trimmed.length <= 200) { "title must be 1 to 200 characters" }
-        send("session-rename", 20.seconds) {
-            put("backend", backend)
-            put("sessionId", sessionId)
-            put("title", trimmed)
-            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        session("rename", key) {
+            put("title", title)
+            if (instanceId != null) put("instanceId", instanceId)
         }
     }
 
-    /** Archives (Codex -> `"archived"`) or deletes (Claude -> `"deleted"`) a saved session. */
-    suspend fun deleteSession(backend: String, sessionId: String, cwd: String? = null): String {
+    /** Never extend a confirmation for a saved session to a process that just started. */
+    private fun JsonObjectBuilder.sessionTarget(backend: String, sessionId: String, cwd: String?, instanceId: String?) {
         requireText(backend, "backend")
         requireText(sessionId, "sessionId")
-        return send("session-delete", 30.seconds) {
-            put("backend", backend)
-            put("sessionId", sessionId)
-            if (!cwd.isNullOrBlank()) put("cwd", cwd)
-        }.agentObjectOrEmpty().agentString("action") ?: "deleted"
+        put("backend", backend)
+        put("sessionId", sessionId)
+        if (!cwd.isNullOrBlank()) put("cwd", cwd)
+        if (instanceId != null) put("instanceId", instanceId) else put("expectInactive", true)
+    }
+
+    suspend fun renameSession(
+        backend: String, sessionId: String, title: String, cwd: String? = null, instanceId: String? = null,
+    ) {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 200) { "title must be 1 to 200 characters" }
+        val reply = send("session-rename", 20.seconds) {
+            sessionTarget(backend, sessionId, cwd, instanceId)
+            put("title", trimmed)
+        }.agentObjectOrEmpty()
+        if (reply.agentString("id") != sessionId || reply.agentString("title") != trimmed) {
+            throw DshProtocolException("agent-backends: unconfirmed rename")
+        }
+    }
+
+    /** Use the advertised command exactly once. Never retry an archive as a deletion. */
+    suspend fun deleteSession(
+        backend: String, sessionId: String, cwd: String? = null, instanceId: String? = null,
+        inactiveOnly: Boolean = false,
+    ): String {
+        require(backend == "claude" || backend == "codex")
+        require(!inactiveOnly || instanceId == null)
+        val archive = backend == "codex"
+        val op = if (inactiveOnly && archive) "session-archive" else "session-delete"
+        val reply = send(op, 30.seconds) {
+            sessionTarget(backend, sessionId, cwd, instanceId)
+        } as? JsonObject ?: throw DshProtocolException("agent-backends: missing session change result")
+        val expected = if (archive) "archived" else "deleted"
+        if (reply.agentString("action") != expected && !(inactiveOnly && reply.isEmpty())) {
+            throw DshProtocolException("agent-backends: unconfirmed session change")
+        }
+        return expected
     }
 
     /** A completed RPC can still mean the Host could not stop this task. */

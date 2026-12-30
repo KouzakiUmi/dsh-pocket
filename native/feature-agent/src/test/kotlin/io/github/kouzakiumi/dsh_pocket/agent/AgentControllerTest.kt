@@ -2074,10 +2074,44 @@ class AgentControllerTest {
         assertTrue(chat.createTooManySessions)
     }
 
+    @Test fun closingASelectionCannotEndAnotherProjectOrASuccessorProcess() {
+        val one = inWork()
+        val two = one.replace("s1", "s2")
+        val another = one.replace("s1", "s3").replace("/work", "/elsewhere")
+        replies["list"] = { """{"live":[$one,$two,$another]}""" }
+        controller.refresh()
+        val targets = controller.state.value.live.filter { it.cwd == "/work" }
+        assertEquals(2, targets.size)
+        replies["list"] = { """{"live":[$one,${two.replace("\"i\"", "\"replacement\"")},$another]}""" }
+        controller.closeAllLive(targets)
+        assertEquals(0, ops("close"))
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        replies["list"] = { """{"live":[$one,$two,$another,${one.replace("s1", "s4")}]}""" }
+        controller.closeAllLive(targets)
+        assertEquals(0, ops("close-all"))
+        val ended = sent.filter { it.first == "close" }.map { it.second }
+        assertEquals(listOf("claude/s1", "claude/s2"), ended.map { it["key"]?.jsonPrimitive?.content })
+        assertTrue(ended.all { it["instanceId"]?.jsonPrimitive?.content == "i" })
+    }
+
+    @Test fun savedSessionChangeRefreshesOnlyAfterAcknowledgementAndSkipsDuplicateTaps() {
+        val ack = CompletableDeferred<String>()
+        replies["session-rename"] = { ack.await() }
+        repeat(2) { controller.renameSession("claude", "s1", "Renamed", "/work", null) }
+        assertTrue(controller.state.value.changingSessions)
+        assertEquals(1, ops("session-rename"))
+        assertEquals(0, ops("list"))
+        assertEquals(0, controller.state.value.catalogRevision)
+        ack.complete("""{"id":"s1","title":"Renamed"}""")
+        assertEquals(1, controller.state.value.catalogRevision)
+        assertFalse(controller.state.value.changingSessions)
+        assertEquals(1, ops("list"))
+    }
+
     @Test fun renameAndDeleteSessionCallExpectedOperationsAndLeaveDeletedChat() {
         open()
         replies["session-rename"] = { """{"id":"s1","title":"New Title"}""" }
-        controller.renameSession("claude", "s1", "  New Title  ", "/work")
+        controller.renameSession("claude", "s1", "  New Title  ", "/work", chat.instanceId)
         val renameReq = sent.last { it.first == "session-rename" }.second
         assertEquals("claude", renameReq["backend"]?.jsonPrimitive?.content)
         assertEquals("s1", renameReq["sessionId"]?.jsonPrimitive?.content)
@@ -2086,10 +2120,15 @@ class AgentControllerTest {
         assertEquals("New Title", controller.state.value.chat?.title)
 
         replies["session-delete"] = { """{"action":"deleted"}""" }
-        controller.deleteSession("claude", "s1", "/work")
+        assertEquals("i", renameReq["instanceId"]?.jsonPrimitive?.content)
+        replies["list"] = { """{"live":[${inWork()}]}""" }
+        controller.refresh()
+        controller.deleteSession("claude", "s1", "/work", controller.state.value.live.single(), inactiveOnly = false)
         val delReq = sent.last { it.first == "session-delete" }.second
         assertEquals("claude", delReq["backend"]?.jsonPrimitive?.content)
         assertEquals("s1", delReq["sessionId"]?.jsonPrimitive?.content)
+        assertEquals("/work", delReq["cwd"]?.jsonPrimitive?.content)
+        assertEquals("i", delReq["instanceId"]?.jsonPrimitive?.content)
         assertNull(controller.state.value.chat)
     }
 }

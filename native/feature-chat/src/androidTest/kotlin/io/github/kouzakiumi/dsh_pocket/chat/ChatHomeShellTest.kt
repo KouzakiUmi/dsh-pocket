@@ -288,8 +288,10 @@ class ChatHomeShellTest {
         fullyShown(null)
         compose.runOnIdle { chosen = "codex" }
         fullyShown("codex")
-        tag(ChatHomeTags.engine(null)).performScrollTo().assertIsDisplayed()
+        tag(ChatHomeTags.engine(null)).assertIsDisplayed()
+        tag(ChatHomeTags.engine("claude")).performScrollTo().assertIsDisplayed()
         compose.runOnIdle { busy = true }
+        tag(ChatHomeTags.engine("claude")).assertIsDisplayed()
         tag(ChatHomeTags.engine(null)).assertIsDisplayed()
         tag(ChatHomeTags.engine("codex")).assertIsNotDisplayed()
     }
@@ -395,6 +397,31 @@ class ChatHomeShellTest {
         Any(), "claude", null, L10n.of(L10nLocale.Zh), active = { true }, load = load,
         onResume = { events += "resume:" + it.id }, onNew = { events += "create" },
     )
+
+    @Test fun endingVisibleSessionsPinsMatchingProjectAndEngineBeforeConfirmation() {
+        val rows = listOf("one", "two", "other", "later").map {
+            AgentSessionSummary(it, it, if (it == "other") "/other" else "/project", now)
+        }
+        val sessions = rows.map {
+            AgentLiveSession("claude/" + it.id, "claude", it.id, it.cwd, "idle", title = it.title, instanceId = it.id)
+        }
+        var agent by mutableStateOf(agentSource { rows }.copy(
+            workspace = "/project", loadAll = { rows },
+            live = sessions.take(3) + sessions[0].copy(key = "codex/one", backendId = "codex"),
+            onCloseAllLive = { confirmed -> events += confirmed.map { it.key } },
+        ))
+        compose.setContent { Shell(host = true, agent = agent) }
+        openDrawer()
+        tag("home-agent-session-other").assertDoesNotExist()
+        tag("home-agent-end-all").performClick()
+        compose.runOnIdle { agent = agent.copy(live = sessions) }
+        tag("home-agent-end-all-confirm").performClick()
+        assertEquals(listOf("claude/one", "claude/two"), recorded())
+        tag("home-agent-scope-all").performClick()
+        tag("home-agent-session-other").assertIsDisplayed()
+        tag(ChatHomeTags.Search).performTextInput("other")
+        tag("home-agent-end-all").assertDoesNotExist()
+    }
 
     @Test fun agentSearchStaysInThisEngineAndRetriesOnlyTheFailedVisit() {
         val agent = agentSource {

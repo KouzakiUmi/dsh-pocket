@@ -52,6 +52,9 @@ data class AgentBackendInfo(
     val canRename: Boolean = false,
     val canArchive: Boolean = false,
     val canDelete: Boolean = false,
+    /** Upstream supports only saved sessions and separates archive from delete. */
+    val inactiveRemovalOnly: Boolean = false,
+    val canGuardSessionMutations: Boolean = false,
 ) {
     val localCliReady: Boolean get() = id in LOCAL_CLI && cliConfigured
 
@@ -100,8 +103,16 @@ data class AgentBackendInfo(
                 cliConfigured = map.agentBoolean("cliConfigured") ?: false,
                 canVerifyInstall = map.agentBoolean("canVerifyInstall") == true,
                 canRename = map.agentBoolean("canRename") == true,
-                canArchive = map.agentBoolean("canArchive") == true,
-                canDelete = map.agentBoolean("canDelete") == true,
+                canArchive = id == "codex" && (map.agentBoolean("canArchive") == true ||
+                    map.agentBoolean("canArchiveSessions") == true),
+                canDelete = id == "claude" && (map.agentBoolean("canDelete") == true ||
+                    map.agentBoolean("canDeleteSessions") == true),
+                inactiveRemovalOnly = when (id) {
+                    "codex" -> map.agentBoolean("canArchiveSessions") == true && map.agentBoolean("canArchive") != true
+                    "claude" -> map.agentBoolean("canDeleteSessions") == true && map.agentBoolean("canDelete") != true
+                    else -> false
+                },
+                canGuardSessionMutations = map.agentBoolean("canGuardSessionMutations") == true,
             )
         }
     }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -83,14 +85,31 @@ internal fun AgentPlanReviewCard(
         }
         val revise = plan.decline?.takeIf { it.isNotBlank() }
         if (revising && revise != null) {
-            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().testTag("agent-plan-note"),
-                enabled = enabled, placeholder = { Text(s.agentPlanReviewNoteHint) }, maxLines = 5, shape = style.cardShape())
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton({ revising = false }, Modifier.weight(1f), enabled, shape = button) { Text(s.commonCancel) }
-                Button({ submit(revise, note.trim().ifEmpty { null }) }, Modifier.weight(1f), enabled, shape = button) {
-                    Text(s.agentPlanReviewSendNote)
-                }
-            }
+            // The plan sits in a short scrolling request list. Keep editing and
+            // confirmation together even while the keyboard changes its height.
+            val focus = remember { FocusRequester() }
+            AlertDialog(
+                onDismissRequest = { revising = false },
+                title = { Text(s.agentPlanReviewTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = {
+                    OutlinedTextField(note, { note = it },
+                        Modifier.fillMaxWidth().focusRequester(focus).testTag("agent-plan-note"),
+                        enabled = enabled, placeholder = { Text(s.agentPlanReviewNoteHint) },
+                        minLines = 2, maxLines = 4, shape = style.cardShape())
+                    LaunchedEffect(focus) { focus.requestFocus() }
+                },
+                dismissButton = {
+                    TextButton({ revising = false }, shape = button) { Text(s.commonCancel) }
+                },
+                confirmButton = {
+                    Button({
+                        if (enabled) {
+                            revising = false
+                            submit(revise, note.trim().ifEmpty { null })
+                        }
+                    }, enabled = enabled, shape = button) { Text(s.agentPlanReviewSendNote) }
+                },
+            )
         } else {
             plan.approve?.takeIf { it.isNotBlank() }?.let { choice ->
                 Button({ submit(choice) }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled, shape = button) { Text(choice) }

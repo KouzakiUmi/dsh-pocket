@@ -932,13 +932,13 @@ class AgentScreenTest {
         show(AgentUiState(chat = chat(AgentTimelineSnapshot(questions = listOf(plan)))))
         compose.onNodeWithText("Alternate").assertExists()
         compose.onNodeWithText("Revise").performScrollTo().performClick()
-        val note = compose.onNodeWithTag("agent-plan-note").performScrollTo()
-        note.performTextInput("more tests")
-        note.assertTextContains("more tests")
+        val note = compose.onNodeWithTag("agent-plan-note").assertIsDisplayed()
+        val changes = (1..6).joinToString("\n") { "more tests $it" }
+        note.performTextInput(changes)
+        note.assertTextContains(changes)
         assertEquals(emptyList<String>(), recorded())
-        compose.onNodeWithText(strings.agentPlanReviewSendNote).performScrollTo()
-            .assertIsDisplayed().assertIsEnabled().performClick()
-        assertEquals(listOf("answer:q:[[Revise]]:more tests"), recorded())
+        compose.onNodeWithText(strings.agentPlanReviewSendNote).assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(listOf("answer:q:[[Revise]]:$changes"), recorded())
     }
 
     @Test fun replacingAnAuthCardDropsTheInputEvenForTheSameRequestId() {

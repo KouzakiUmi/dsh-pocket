@@ -447,7 +447,7 @@ class AgentSettingsLogicTest {
         val controller = controller()
         host.live["claude/2"] = "requires-action"
 
-        controller.requestEnd(setOf("claude/1", "claude/2"))
+        controller.requestEnd(controller.state.value.live)
         assertEquals(2, controller.state.value.confirmEnd?.size)
         assertTrue(host.closed().isEmpty())
 
@@ -459,10 +459,20 @@ class AgentSettingsLogicTest {
     }
 
     @Test
+    fun endingALateRowDoesNotTouchTheNewInstance() {
+        host.live = mutableMapOf("claude/1" to "idle")
+        val controller = controller()
+        val prior = controller.state.value.live.single().copy(instanceId = "earlier-process")
+        controller.requestEnd(listOf(prior))
+        assertTrue(host.closed().isEmpty())
+        assertEquals(AgentNotice.Unconfirmed, controller.state.value.notice)
+    }
+
+    @Test
     fun cancelledConfirmationEndsNothing() {
         host.live = mutableMapOf("claude/1" to "running")
         val controller = controller()
-        controller.requestEnd(setOf("claude/1"))
+        controller.requestEnd(controller.state.value.live.filter { it.key == "claude/1" })
         controller.cancelEnd()
 
         assertNull(controller.state.value.confirmEnd)
@@ -475,13 +485,13 @@ class AgentSettingsLogicTest {
         host.live = mutableMapOf("claude/1" to "idle")
         val controller = controller()
         host.closeError = DshRemoteException("agent-backends/failed", "busy")
-        controller.requestEnd(setOf("claude/1"))
+        controller.requestEnd(controller.state.value.live.filter { it.key == "claude/1" })
         assertEquals(AgentNotice.EndFailed("busy"), controller.state.value.notice)
         assertTrue(controller.state.value.ending.isEmpty())
 
         host.closeError = DshRemoteException("agent-backends/not-live", "gone")
         host.closeRemoves = true
-        controller.requestEnd(setOf("claude/1"))
+        controller.requestEnd(controller.state.value.live.filter { it.key == "claude/1" })
         assertNull(controller.state.value.notice)
         assertTrue(controller.state.value.live.isEmpty())
     }
@@ -547,7 +557,7 @@ class AgentSettingsLogicTest {
     fun readLiveUsesEmptyOnlyFilterAndAgyConfigSavesAndReadsBack() {
         host.live = mutableMapOf("claude/1" to "idle")
         val controller = controller()
-        controller.requestEnd(setOf("claude/1"))
+        controller.requestEnd(controller.state.value.live.filter { it.key == "claude/1" })
         val liveCheck = host.calls.last { it.first == "list" }.second
         assertEquals("[]", liveCheck["only"].toString())
 

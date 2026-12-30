@@ -51,13 +51,14 @@ class AgentSessionSnapshotStore internal constructor(
         if (hostKey.isBlank() || backendId.isBlank()) return null
         peek(backendId, cwd)?.let { return it }
         return try {
-            val loaded = withContext(io) {
-                val raw = readPref(prefKey(backendId)) ?: return@withContext null
-                decodeScope(raw, cwd.orEmpty())
+            serial.withLock {
+                val loaded = withContext(io) {
+                    val raw = readPref(prefKey(backendId)) ?: return@withContext null
+                    decodeScope(raw, cwd.orEmpty())
+                }
+                val key = memKey(backendId, cwd)
+                synchronized(memory) { memory[key] ?: loaded?.also { memory[key] = it } }
             }
-            val key = memKey(backendId, cwd)
-            // A slow disk read can finish after the network already refreshed this scope.
-            synchronized(memory) { memory[key] ?: loaded?.also { memory[key] = it } }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -99,6 +100,43 @@ class AgentSessionSnapshotStore internal constructor(
             throw cancelled
         } catch (_: Exception) {
             // Snapshot persistence is best-effort; memory already holds the fresh list.
+        }
+    }
+
+    /** Update both the folder and all-projects views without making an old snapshot fresh. */
+    suspend fun change(backendId: String, sessionId: String, title: String?) {
+        if (hostKey.isBlank() || backendId.isBlank() || sessionId.isBlank()) return
+        val prefix = memKey(backendId, null)
+        try {
+            serial.withLock {
+                synchronized(memory) {
+                    for (entry in memory.entries) if (entry.key.startsWith(prefix)) {
+                        entry.setValue(entry.value.mapNotNull { row ->
+                            if (row.id != sessionId) row else title?.let { row.copy(title = it) }
+                        })
+                    }
+                }
+                withContext(io) {
+                    val key = prefKey(backendId)
+                    val raw = readPref(key) ?: return@withContext
+                    val scopes = Json.parseToJsonElement(raw).jsonObject
+                    val result = scopes.mapValues { (_, value) ->
+                        val folder = value as? JsonObject ?: return@mapValues value
+                        val rows = folder["rows"] as? JsonArray ?: return@mapValues value
+                        val updated = rows.mapNotNull { item ->
+                            val row = item as? JsonObject ?: return@mapNotNull item
+                            if ((row["id"] as? JsonPrimitive)?.content != sessionId) row
+                            else title?.let { JsonObject(row + ("title" to JsonPrimitive(it))) }
+                        }
+                        JsonObject(folder + ("rows" to JsonArray(updated)))
+                    }
+                    writePref(key, JsonObject(result).toString())
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A successful host change still stands if local persistence is unavailable.
         }
     }
 

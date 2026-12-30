@@ -230,6 +230,33 @@ class AgentOperationsTest {
         )
     }
 
+    @Test fun savedOnlyHostsNeverReceiveADeleteForCodexOrImplicitFallback() = runBlocking {
+        fun info(raw: String) = AgentBackendInfo.fromJson(Json.parseToJsonElement(raw))
+        val codex = info("""{"id":"codex","canArchiveSessions":true,"canDeleteSessions":true}""")
+        val claude = info("""{"id":"claude","canDeleteSessions":true,"canArchiveSessions":true}""")
+        assertTrue(codex.canArchive && !codex.canDelete && codex.inactiveRemovalOnly)
+        assertTrue(claude.canDelete && !claude.canArchive && claude.inactiveRemovalOnly)
+        assertFalse(info("""{"id":"acp:any","canDeleteSessions":true}""").canDelete)
+        reply = { "{}" }
+        assertEquals("archived", operations.deleteSession("codex", "c", inactiveOnly = true))
+        assertEquals("deleted", operations.deleteSession("claude", "a", "/work", inactiveOnly = true))
+        operations.close("codex/c", "process")
+        assertSent(
+            "session-archive" to """{"backend":"codex","sessionId":"c","expectInactive":true}""",
+            "session-delete" to """{"backend":"claude","sessionId":"a","cwd":"/work","expectInactive":true}""",
+            "close" to """{"key":"codex/c","instanceId":"process"}""",
+        )
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.deleteSession("codex", "c") } }
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.renameSession("claude", "a", "new") } }
+        reply = { """{"action":"deleted"}""" }
+        val count = sent.size
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking { operations.deleteSession("codex", "c", inactiveOnly = true) }
+        }
+        assertEquals(count + 1, sent.size)
+        assertEquals("session-archive", sent.last().op)
+    }
+
     @Test fun managingAnExistingAccountDoesNotPromptForAnotherLogin() {
         val missing = AgentBackendInfo("claude", "Claude", false, true, auth = "missing")
         assertTrue(missing.offerSignIn)
@@ -460,12 +487,12 @@ class AgentOperationsTest {
         assertFalse(codex.canDelete)
 
         reply = { """{"id":"s1","title":"Renamed"}""" }
-        operations.renameSession("claude", "s1", "  Renamed  ", "/work")
+        operations.renameSession("claude", "s1", "  Renamed  ", "/work", "instance-a")
         reply = { """{"action":"archived"}""" }
         assertEquals("archived", operations.deleteSession("codex", "c1", "/work"))
         assertSent(
-            "session-rename" to """{"backend":"claude","sessionId":"s1","title":"Renamed","cwd":"/work"}""",
-            "session-delete" to """{"backend":"codex","sessionId":"c1","cwd":"/work"}""",
+            "session-rename" to """{"backend":"claude","sessionId":"s1","title":"Renamed","cwd":"/work","instanceId":"instance-a"}""",
+            "session-delete" to """{"backend":"codex","sessionId":"c1","cwd":"/work","expectInactive":true}""",
         )
     }
 }

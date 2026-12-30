@@ -1913,12 +1913,11 @@ private fun ChatListContent(
                 }) closePanels()
         }
         val engineDrawerShown = shell.overlayVisible || shell.sidebarPersistent
-        var liveAgentSessions by remember(directory, strings.locale.tag) {
-            mutableStateOf(emptyList<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>())
+        var liveAgentSessions by remember(directory, strings.locale.tag, agentDrawer, agentDrawer?.catalogRevision) {
+            mutableStateOf<List<io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession>?>(null)
         }
-        LaunchedEffect(directory, engineDrawerShown, strings.locale.tag, model.connecting) {
+        LaunchedEffect(directory, engineDrawerShown, strings.locale.tag, model.connecting, agentDrawer, agentDrawer?.catalogRevision) {
             if (agentSocket == null || directory == null || !engineDrawerShown || carrier == null || model.connecting) {
-                liveAgentSessions = emptyList()
                 return@LaunchedEffect
             }
             model.refreshKnownAgents(carrier)
@@ -1939,8 +1938,8 @@ private fun ChatListContent(
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    // Keep the last visible live indicators across transient errors; avoid spinning.
-                    return@LaunchedEffect
+                    // Keep the last good indicators. Retry only while the drawer remains visible.
+                    kotlinx.coroutines.delay(4_000L)
                 }
                 kotlinx.coroutines.delay(4_000L)
             }
@@ -1949,7 +1948,7 @@ private fun ChatListContent(
             if (agentSocket == null) emptyList()
             else resolveChatEngineOptions(model.knownAgents, labels.engine, hasNativeDsh = !model.agentOnly)
         }
-        val engineTones = remember(liveAgentSessions) { chatEngineTones(liveAgentSessions) }
+        val engineTones = remember(liveAgentSessions) { chatEngineTones(liveAgentSessions.orEmpty()) }
         ChatHomeShell(
             agentSessions = agentDrawer?.source(liveAgentSessions),
             unreadIds = unread,

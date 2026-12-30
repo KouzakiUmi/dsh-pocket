@@ -179,6 +179,9 @@ data class AgentUiState(
     val history: AgentHistory? = null,
     val chat: AgentChat? = null,
     val notice: AgentNotice? = null,
+    val catalogRevision: Int = 0,
+    val changingSessions: Boolean = false,
+    val sessionChangeNotice: AgentNotice? = null,
     /** Only an accepted list reply can advance this counter. */
     val detection: Int = 0,
 )
@@ -381,7 +384,7 @@ class AgentController(
                         (now.status != "running" || expected.status == "running" && expected.turn != null &&
                             now.turn == expected.turn) &&
                         (now.key != shown.key || shown.instanceId == null || now.instanceId == shown.instanceId))
-                    operations.close(now.key)
+                    operations.close(now.key, now.instanceId)
                 }
                 if (!active()) return@launch
                 val after = operations.list(lang, only = emptyList()).live
@@ -516,8 +519,9 @@ class AgentController(
     }
 
     internal fun filterHistory(shown: AgentHistory, allFolders: Boolean) {
-        if (mutable.value.history !== shown || shown.workspace == null) return
-        readHistory(AgentHistory(shown.backendId, workspace = shown.workspace, allFolders = allFolders))
+        if (mutable.value.history !== shown || (shown.workspace == null && !allFolders)) return
+        readHistory(AgentHistory(shown.backendId, workspace = shown.workspace, allFolders = allFolders),
+            force = allFolders == shown.allFolders)
     }
 
     private fun readHistory(query: AgentHistory, force: Boolean = false) {
@@ -660,100 +664,113 @@ class AgentController(
         refresh()
     }
 
+    // One confirmed change at a time. Don't publish a refresh while the host is
+    // still closing a session or writing its catalog. A lost reply merits a read,
+    // never a second mutation.
+    private fun changeSessions(block: suspend (Int) -> Unit) {
+        if (mutable.value.changingSessions) return
+        val owner = generation
+        historyRead++
+        mutable.update { it.copy(changingSessions = true, sessionChangeNotice = null) }
+        fun changeFailed(note: AgentNotice) = mutable.update { it.copy(notice = note, sessionChangeNotice = note) }
+        scope.launch {
+            try {
+                block(owner)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owner == generation) {
+                    val changed = (error as? DshRemoteException)?.code in setOf(
+                        "agent-backends/not-live", "agent-backends/session-changed", "agent-backends/session-live",
+                        "agent-backends/catalog-stale", "agent-backends/session-not-found",
+                    )
+                    changeFailed(if (changed) AgentNotice.SessionChanged else AgentNotice.Failed(error.message.orEmpty()))
+                }
+            } finally {
+                historyFreshAt = 0L
+                mutable.update { it.copy(changingSessions = false, catalogRevision = it.catalogRevision + 1) }
+                if (isActive) {
+                    mutable.value.history?.let { readHistory(it.copy(loading = true, failed = false), force = true) }
+                    if (owner == generation) refresh()
+                }
+            }
+        }
+    }
+
     internal fun renameLive(shown: AgentChat, title: String) {
         val key = shown.key ?: return
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200 || !activity.ownsComposer(shown)) return
-        val owner = generation
-        scope.launch {
-            try {
-                operations.rename(key, trimmed)
-                if (owner == generation) updateChat(owner) { it.copy(title = trimmed) }
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
-            }
+        changeSessions { owner ->
+            operations.rename(key, trimmed, shown.instanceId)
+            if (owner == generation && activity.ownsComposer(shown)) updateChat(owner) { it.copy(title = trimmed) }
+            shown.sessionId?.let { sessionSnapshots?.change(shown.backendId, it, trimmed) }
         }
     }
 
-    internal fun renameSession(backendId: String, sessionId: String, title: String, cwd: String?) {
+    internal fun renameSession(backendId: String, sessionId: String, title: String, cwd: String?, instanceId: String?) {
         val trimmed = title.trim()
         if (trimmed.isEmpty() || trimmed.length > 200) return
-        val owner = generation
-        scope.launch {
-            try {
-                operations.renameSession(backendId, sessionId, trimmed, cwd)
-                historyFreshAt = 0L
-                if (owner == generation && mutable.value.chat?.let { it.backendId == backendId && it.sessionId == sessionId } == true) {
-                    updateChat(owner) { it.copy(title = trimmed) }
-                }
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
-            }
+        changeSessions { owner ->
+            operations.renameSession(backendId, sessionId, trimmed, cwd, instanceId)
+            if (owner == generation && mutable.value.chat?.let {
+                    it.backendId == backendId && it.sessionId == sessionId && it.instanceId == instanceId
+                } == true) updateChat(owner) { it.copy(title = trimmed) }
+            sessionSnapshots?.change(backendId, sessionId, trimmed)
         }
     }
 
-    internal fun closeLive(session: AgentLiveSession) {
-        scope.launch {
-            try {
-                operations.close(session.key)
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                notice(AgentNotice.Failed(error.message.orEmpty()))
-            }
-        }
-    }
+    internal fun closeLive(session: AgentLiveSession) = closeAllLive(listOf(session))
 
     internal fun closeChat(shown: AgentChat) {
         val key = shown.key ?: return
-        scope.launch {
-            try {
-                operations.close(key)
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                notice(AgentNotice.Failed(error.message.orEmpty()))
+        if (!activity.ownsComposer(shown)) return
+        changeSessions { operations.close(key, shown.instanceId) }
+    }
+
+    internal fun closeAllLive(confirmed: List<AgentLiveSession>) {
+        if (confirmed.isEmpty() || confirmed.map { it.key }.toSet().size != confirmed.size) return
+        changeSessions { owner ->
+            // The drawer and the full roster can have different filters. A backend-wide
+            // close would also terminate other folders and jobs started after confirmation.
+            val now = operations.list(lang, only = emptyList()).live
+            val targets = confirmed.filter { expected ->
+                val actual = now.singleOrNull { it.key == expected.key }
+                actual != null && matches(expected, actual) && actual.cwd == expected.cwd &&
+                    actual.instanceId == expected.instanceId && actual.startedAt == expected.startedAt &&
+                    actual.turn == expected.turn && !(expected.status == "idle" && actual.status != "idle")
+            }
+            if (owner != generation) return@changeSessions
+            if (targets.size != confirmed.size) {
+                mutable.update { it.copy(notice = AgentNotice.SessionChanged, sessionChangeNotice = AgentNotice.SessionChanged) }
+                return@changeSessions
+            }
+            for (session in targets) {
+                operations.close(session.key, session.instanceId)
             }
         }
     }
 
-    internal fun closeAllLive(backendId: String?) {
-        scope.launch {
-            try {
-                operations.closeAll(backendId)
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                notice(AgentNotice.Failed(error.message.orEmpty()))
-            }
-        }
-    }
-
-    internal fun deleteSession(backendId: String, sessionId: String, cwd: String?) {
-        val owner = generation
-        scope.launch {
-            try {
-                operations.deleteSession(backendId, sessionId, cwd)
-                historyFreshAt = 0L
-                if (owner == generation && mutable.value.chat?.let { it.backendId == backendId && it.sessionId == sessionId } == true) {
-                    leaveChat()
-                } else {
-                    refresh()
+    internal fun deleteSession(
+        backendId: String, sessionId: String, cwd: String?, confirmed: AgentLiveSession?, inactiveOnly: Boolean,
+    ) {
+        changeSessions { owner ->
+            val instanceId = confirmed?.instanceId
+            if (confirmed != null) {
+                val actual = operations.list(lang, only = emptyList()).live.singleOrNull { it.key == confirmed.key }
+                if (owner != generation) return@changeSessions
+                if (instanceId.isNullOrBlank() || actual == null || !matches(confirmed, actual) ||
+                    actual.sessionId != sessionId || actual.backendId != backendId || actual.cwd != confirmed.cwd ||
+                    (confirmed.status == "idle" && actual.status != "idle") || actual.turn != confirmed.turn) {
+                    mutable.update { it.copy(notice = AgentNotice.SessionChanged, sessionChangeNotice = AgentNotice.SessionChanged) }
+                    return@changeSessions
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (owner == generation) notice(AgentNotice.Failed(error.message.orEmpty()))
             }
+            operations.deleteSession(backendId, sessionId, cwd, instanceId, inactiveOnly)
+            if (owner == generation && mutable.value.chat?.let {
+                    it.backendId == backendId && it.sessionId == sessionId && it.instanceId == instanceId
+                } == true) leaveChat()
+            sessionSnapshots?.change(backendId, sessionId, null)
         }
     }
 

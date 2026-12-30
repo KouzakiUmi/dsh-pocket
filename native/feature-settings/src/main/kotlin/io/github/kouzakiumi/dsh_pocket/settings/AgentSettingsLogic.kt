@@ -431,10 +431,12 @@ internal class AgentSettingsController(
     }
 
     /**
-     * Ends the sessions [keys] the person saw. Their status is read again first, and one still
+     * Ends the sessions [shown] the person saw. Their status is read again first, and one still
      * mid-turn needs [confirmEnd]. Sessions started meanwhile are left alone.
      */
-    fun requestEnd(keys: Set<String>) {
+    fun requestEnd(shown: List<AgentLiveSession>) {
+        val keys = shown.mapTo(mutableSetOf()) { it.key }
+        if (keys.size != shown.size) return
         val current = mutableState.value
         if (keys.isEmpty() || current.ending.isNotEmpty() || current.confirmEnd != null) return
         mutableState.update { it.copy(ending = keys, notice = null) }
@@ -448,29 +450,37 @@ internal class AgentSettingsController(
                 return@launch
             }
             val targets = live.filter { it.key in keys }
+            if (targets.any { row -> shown.singleOrNull { it.key == row.key }?.let { prior ->
+                    row.instanceId != prior.instanceId || row.startedAt != prior.startedAt || row.cwd != prior.cwd
+                } != false }) {
+                mutableState.update { it.copy(ending = emptySet(), notice = AgentNotice.Unconfirmed) }
+                return@launch
+            }
             if (targets.any { it.working }) {
                 mutableState.update { it.copy(ending = emptySet(), confirmEnd = targets) }
             } else {
-                end(targets.mapTo(mutableSetOf()) { it.key })
+                end(targets)
             }
         }
     }
 
     fun confirmEnd() {
-        val keys = mutableState.value.confirmEnd?.mapTo(mutableSetOf()) { it.key } ?: return
+        val targets = mutableState.value.confirmEnd ?: return
+        val keys = targets.mapTo(mutableSetOf()) { it.key }
         mutableState.update { it.copy(confirmEnd = null, ending = keys) }
-        scope.launch { end(keys) }
+        scope.launch { end(targets) }
     }
 
     fun cancelEnd() {
         mutableState.update { it.copy(confirmEnd = null) }
     }
 
-    private suspend fun end(keys: Set<String>) {
+    private suspend fun end(targets: List<AgentLiveSession>) {
+        val keys = targets.mapTo(mutableSetOf()) { it.key }
         var failure = ""
-        for (key in keys) {
+        for (target in targets) {
             try {
-                operations.close(key)
+                operations.close(target.key, target.instanceId)
             } catch (error: DshException) {
                 // A session already gone is what was asked for.
                 val gone = error is DshRemoteException && error.code == "agent-backends/not-live"

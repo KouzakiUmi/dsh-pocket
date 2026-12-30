@@ -561,8 +561,8 @@ internal fun AgentController.actions(
     onRetrySend = this::retryFailedSend,
     onRenameChat = this::renameLive,
     onCloseChat = this::closeChat,
-    onCloseLive = this::closeLive,
-    onCloseAllLive = this::closeAllLive,
+    onCloseLive = { if (current()) closeLive(it) },
+    onCloseAllLive = { if (current()) closeAllLive(it) },
     onDelivery = { shown, id, withdraw ->
         if (current() && enabled(shown.backendId)) deliveryAction(shown, id, withdraw)
     },

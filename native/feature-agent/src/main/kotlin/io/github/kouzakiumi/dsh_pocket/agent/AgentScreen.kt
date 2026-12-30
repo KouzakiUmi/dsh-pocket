@@ -227,7 +227,7 @@ data class AgentScreenActions(
     val onRenameChat: ((AgentChat, String) -> Unit)? = null,
     val onCloseChat: ((AgentChat) -> Unit)? = null,
     val onCloseLive: ((AgentLiveSession) -> Unit)? = null,
-    val onCloseAllLive: ((String?) -> Unit)? = null,
+    val onCloseAllLive: ((List<AgentLiveSession>) -> Unit)? = null,
 )
 
 object AgentTags {

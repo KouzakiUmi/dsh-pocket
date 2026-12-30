@@ -71,7 +71,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEnd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndAll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndAllTitle
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndBody
+import io.github.kouzakiumi.dsh_pocket.chat.agentEndMessage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveIdle
@@ -305,7 +305,7 @@ internal class AgentSettingsActions(
     val onReload: () -> Unit,
     val onRefresh: () -> Unit,
     val onEnabled: (String, Boolean) -> Unit,
-    val onRequestEnd: (Set<String>) -> Unit,
+    val onRequestEnd: (List<AgentLiveSession>) -> Unit,
     val onConfirmEnd: () -> Unit,
     val onCancelEnd: () -> Unit,
     val onIdleMinutes: (Int) -> Unit,
@@ -411,7 +411,7 @@ internal fun AgentSettingsScreen(
                                 DshSettingsRow(
                                     title = strings.agentLiveEndAll,
                                     enabled = state.ending.isEmpty(),
-                                    onClick = { actions.onRequestEnd(state.live.mapTo(mutableSetOf()) { it.key }) },
+                                    onClick = { actions.onRequestEnd(state.live.toList()) },
                                     showChevron = false,
                                     modifier = Modifier.testTag(AgentSettingsTags.EndAll),
                                 )
@@ -520,7 +520,7 @@ internal fun AgentSettingsScreen(
         DshConfirmDialog(
             title = if (targets.size == 1) strings.agentLiveEndTitle
             else strings.agentLiveEndAllTitle(targets.size.toLong()),
-            message = strings.agentLiveEndBody,
+            message = agentEndMessage(strings, targets),
             confirmLabel = strings.agentLiveEnd,
             dismissLabel = strings.commonCancel,
             onConfirm = actions.onConfirmEnd,
@@ -591,7 +591,7 @@ private fun LiveRow(
             null else ({ actions.onLive.invoke(session) }),
         trailing = {
             TextButton(
-                onClick = { actions.onRequestEnd(setOf(session.key)) },
+                onClick = { actions.onRequestEnd(listOf(session)) },
                 enabled = state.ending.isEmpty(),
                 modifier = Modifier.testTag(AgentSettingsTags.end(session.key)),
             ) { Text(strings.agentLiveEnd) }

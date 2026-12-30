@@ -70,11 +70,30 @@ data class ChatAgentDrawerSource(
     val canArchive: Boolean = false,
     val canDelete: Boolean = false,
     val loadAll: (suspend () -> List<AgentSessionSummary>)? = null,
-    val onRename: ((AgentSessionSummary, String) -> Unit)? = null,
+    val onRename: ((AgentSessionSummary, AgentLiveSession?, String) -> Unit)? = null,
     val onCloseLive: ((AgentLiveSession) -> Unit)? = null,
-    val onCloseAllLive: (() -> Unit)? = null,
-    val onRemove: ((AgentSessionSummary) -> Unit)? = null,
+    val onCloseAllLive: ((List<AgentLiveSession>) -> Unit)? = null,
+    val onRemove: ((AgentSessionSummary, AgentLiveSession?) -> Unit)? = null,
+    val canChangeLive: Boolean = false,
+    val catalogRevision: Int = 0,
+    val changingSessions: Boolean = false,
+    val changeError: String? = null,
+    val readAllSnapshot: (suspend () -> List<AgentSessionSummary>?)? = null,
+    val saveAllSnapshot: (suspend (List<AgentSessionSummary>) -> Unit)? = null,
 )
+
+private data class AgentActionTarget(val row: AgentSessionSummary, val live: AgentLiveSession?)
+
+fun agentEndMessage(strings: L10n, targets: List<AgentLiveSession>): String {
+    val rows = targets.joinToString("\n\n") {
+        val title = it.title?.takeIf(String::isNotBlank) ?: it.sessionId
+        val detail = listOf(it.backendId, it.cwd).filter(String::isNotBlank).joinToString(" · ")
+        "$title\n$detail"
+    }
+    return if (targets.any { it.status == "running" || it.status == "requires-action" }) {
+        rows + "\n\n" + strings.shellArchiveStopsTurn
+    } else rows
+}
 
 internal data class AgentDrawerRow(
     val session: AgentSessionSummary,
@@ -150,6 +169,7 @@ internal class AgentDrawerCache {
     var active = true
     var running = false
     var lastSuccess: Long? = null
+    var revision = 0
     var turns = 0
     var allFolders by mutableStateOf(false)
         private set
@@ -157,6 +177,8 @@ internal class AgentDrawerCache {
     fun selectFolderScope(all: Boolean) {
         if (allFolders == all) return
         allFolders = all
+        page = null
+        error = null
         lastSuccess = null
         request++
     }
@@ -170,6 +192,10 @@ internal class AgentDrawerCache {
 
     suspend fun read(source: ChatAgentDrawerSource) {
         if (!active || !source.active() || source.detecting || source.retryDetection != null) return
+        if (revision != source.catalogRevision) {
+            revision = source.catalogRevision
+            lastSuccess = null
+        }
         if (lastSuccess?.let { System.nanoTime() - it < 10_000_000_000L } == true) return
         val started = turns
         val fetchAll = allFolders && source.loadAll != null
@@ -181,7 +207,7 @@ internal class AgentDrawerCache {
             if (!active || !source.active()) return
             page = AgentDrawerPage(rows)
             if (started == turns) lastSuccess = System.nanoTime()
-            if (!fetchAll) source.saveSnapshot?.invoke(rows)
+            if (fetchAll) source.saveAllSnapshot?.invoke(rows) else source.saveSnapshot?.invoke(rows)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -246,20 +272,23 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
     }
     val shown by rememberUpdatedState(visible)
     DisposableEffect(cache) { onDispose { cache.active = false } }
-    LaunchedEffect(source.owner, source.backendId, source.workspace) {
-        if (cache.page == null && source.readSnapshot != null) {
-            val stored = source.readSnapshot.invoke()
-            if (stored != null && cache.active && source.active() && cache.page == null) {
+    val allFolders = cache.allFolders && source.loadAll != null
+    LaunchedEffect(source.owner, source.backendId, source.workspace, allFolders, source.catalogRevision) {
+        val page = cache.page
+        if (page == null || cache.revision != source.catalogRevision) {
+            val stored = if (allFolders) source.readAllSnapshot?.invoke() else source.readSnapshot?.invoke()
+            if (stored != null && cache.active && source.active() && cache.page === page) {
                 cache.page = AgentDrawerPage(stored)
             }
         }
     }
-    LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null) {
-        if (visible) cache.read(source)
+    LaunchedEffect(visible, cache.request, source.detecting, source.retryDetection == null, source.catalogRevision,
+        source.changingSessions) {
+        if (visible && !source.changingSessions) cache.read(source)
     }
     val activeTurn = source.running || source.live.any { it.backendId == source.backendId &&
         it.sessionId != source.current?.id && (it.status == "running" || it.status == "requires-action") &&
-        it.cwd.inFolder(source.workspace) }
+        (allFolders || it.cwd.inFolder(source.workspace)) }
     LaunchedEffect(activeTurn) {
         val ended = cache.running && !activeTurn
         cache.running = activeTurn
@@ -273,7 +302,6 @@ internal fun rememberAgentDrawer(source: ChatAgentDrawerSource, visible: Boolean
         }
     }
     val page = cache.page
-    val allFolders = cache.allFolders && source.loadAll != null
     return remember(source, page, allFolders) { AgentDrawerList(source, cache, agentDrawerRows(source, page?.history.orEmpty(), allFolders)) }
 }
 
@@ -284,11 +312,13 @@ internal fun AgentSessionList(
     header: (@Composable () -> Unit)?, closeDrawer: () -> Unit, query: String = "",
 ) {
     val cache = list?.cache
-    var confirmEndAll by remember(list?.source?.owner) { mutableStateOf(false) }
-    var renaming by remember(list?.source?.owner) { mutableStateOf<AgentSessionSummary?>(null) }
-    var renameText by remember(list?.source?.owner) { mutableStateOf("") }
-    var endingLive by remember(list?.source?.owner) { mutableStateOf<AgentLiveSession?>(null) }
-    var removing by remember(list?.source?.owner) { mutableStateOf<AgentSessionSummary?>(null) }
+    val source = list?.source
+    val visit = source?.current?.id
+    var confirmEndAll by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<List<AgentLiveSession>?>(null) }
+    var renaming by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
+    var renameText by remember(source?.owner) { mutableStateOf("") }
+    var endingLive by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentLiveSession?>(null) }
+    var removing by remember(source?.owner, visit, cache?.allFolders) { mutableStateOf<AgentActionTarget?>(null) }
     // Keep original positions for duplicate titles and original row identities for resume.
     val matches = remember(list, query) {
         list?.rows?.indices?.filter { index ->
@@ -298,36 +328,44 @@ internal fun AgentSessionList(
                 row.id.contains(query, ignoreCase = true)
         }.orEmpty()
     }
-    val source = list?.source
-    val backendLive = remember(source?.live, source?.backendId) {
-        source?.live?.filter { it.backendId == source.backendId }.orEmpty()
+    // The engine, folder and search all constrain the batch. Pin instances when the
+    // dialog opens so roster updates cannot silently add another session.
+    val visibleLive = remember(list, matches) {
+        if (list == null) emptyMap() else {
+            val byId = list.source.live.filter { it.backendId == list.source.backendId && it.status != "disposed" }
+                .groupBy { it.sessionId }
+            matches.mapNotNull { index ->
+                val row = list.rows[index].session
+                byId[row.id]?.singleOrNull()?.takeIf { it.cwd.inFolder(row.cwd.ifBlank { null }) }
+                    ?.let { row.id to it }
+            }.toMap()
+        }
     }
-    if (confirmEndAll && source != null && backendLive.size > 1 && source.onCloseAllLive != null) {
-        DshConfirmDialog(
-            title = source.strings.agentLiveEndAllTitle(backendLive.size.toLong()),
-            message = source.strings.agentLiveEndBody,
+    confirmEndAll?.let { targets ->
+        if (source != null && source.onCloseAllLive != null) DshConfirmDialog(
+            title = source.strings.agentLiveEndAllTitle(targets.size.toLong()),
+            message = agentEndMessage(source.strings, targets),
             confirmLabel = source.strings.agentLiveEndAll,
             dismissLabel = source.strings.commonCancel,
             destructive = true,
+            confirmModifier = Modifier.testTag("home-agent-end-all-confirm"),
             onConfirm = {
-                confirmEndAll = false
-                source.onCloseAllLive.invoke()
-                cache?.refresh()
+                confirmEndAll = null
+                source.onCloseAllLive.invoke(targets)
             },
-            onDismiss = { confirmEndAll = false },
+            onDismiss = { confirmEndAll = null },
         )
     }
     endingLive?.let { live ->
         if (source != null && source.onCloseLive != null) DshConfirmDialog(
             title = source.strings.agentLiveEndTitle,
-            message = source.strings.agentLiveEndBody,
+            message = agentEndMessage(source.strings, listOf(live)),
             confirmLabel = source.strings.agentLiveEnd,
             dismissLabel = source.strings.commonCancel,
             destructive = true,
             onConfirm = {
                 endingLive = null
                 source.onCloseLive.invoke(live)
-                cache?.refresh()
             },
             onDismiss = { endingLive = null },
         )
@@ -335,16 +373,25 @@ internal fun AgentSessionList(
     removing?.let { target ->
         if (source != null && source.onRemove != null) {
             val archive = source.canArchive && !source.canDelete
+            val message = buildList {
+                add(target.row.title.ifBlank { target.row.id })
+                if (target.row.cwd.isNotBlank()) add(target.row.cwd)
+                if (target.live != null) {
+                    add(source.strings.agentLiveEndSession)
+                    if (target.live.status != "idle") add(source.strings.shellArchiveStopsTurn)
+                }
+                if (!archive) add(source.strings.shellDeleteNoUndo)
+            }.joinToString("\n")
             DshConfirmDialog(
                 title = if (archive) source.strings.shellArchive else source.strings.commonDelete,
-                message = if (archive) source.strings.agentLiveEndBody else source.strings.shellDeleteNoUndo,
+                message = message,
                 confirmLabel = if (archive) source.strings.shellArchive else source.strings.commonDelete,
                 dismissLabel = source.strings.commonCancel,
-                destructive = !archive,
+                destructive = !archive || target.live != null,
+                confirmModifier = Modifier.testTag("home-agent-remove-confirm"),
                 onConfirm = {
                     removing = null
-                    source.onRemove.invoke(target)
-                    cache?.refresh()
+                    source.onRemove.invoke(target.row, target.live)
                 },
                 onDismiss = { removing = null },
             )
@@ -372,8 +419,7 @@ internal fun AgentSessionList(
                             val next = renameText.trim()
                             renaming = null
                             if (next.isNotEmpty() && next.length <= 200) {
-                                source.onRename.invoke(target, next)
-                                cache?.refresh()
+                                source.onRename.invoke(target.row, target.live, next)
                             }
                         },
                     ) { Text(source.strings.commonRename) }
@@ -421,12 +467,22 @@ internal fun AgentSessionList(
             if (source != null) item(key = "agent-heading") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { SectionTitle(source.strings.agentBackendHistoryTitle(label)) }
-                    if (backendLive.size > 1 && source.onCloseAllLive != null) {
+                    if (visibleLive.size > 1 && source.onCloseAllLive != null) {
                         TextButton(
-                            onClick = { confirmEndAll = true },
+                            enabled = !source.changingSessions && list.canOpen,
+                            onClick = { confirmEndAll = visibleLive.values.toList() },
                             modifier = Modifier.padding(end = 10.dp).testTag("home-agent-end-all"),
                         ) { Text(source.strings.agentLiveEndAll, style = MaterialTheme.typography.labelMedium) }
                     }
+                }
+            }
+            if (source?.changingSessions == true) item(key = "agent-changing") {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            }
+            source?.changeError?.let { message ->
+                item(key = "agent-change-error") {
+                    Text(message, Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
             if (failure != null) item(key = "agent-failure") {
@@ -443,7 +499,10 @@ internal fun AgentSessionList(
             }
             if (list != null) itemsIndexed(matches, key = { _, index -> "agent-session-" + list.rows[index].session.id }) { _, index ->
                 val row = list.rows[index]
-                val liveRow = backendLive.firstOrNull { it.sessionId == row.session.id }
+                val liveRow = visibleLive[row.session.id]
+                val available = list.canOpen && !list.source.changingSessions
+                val editable = available && if (liveRow == null) !row.current || list.source.onRetryCurrent != null
+                    else list.source.canChangeLive && !liveRow.instanceId.isNullOrBlank()
                 key(cache?.page) {
                     AgentSessionTile(
                         row = row,
@@ -452,15 +511,15 @@ internal fun AgentSessionList(
                         allProjects = cache?.allFolders == true,
                         liveRow = liveRow,
                         onClick = { if (list.open(row)) closeDrawer() },
-                        onRename = if (list.source.canRename && list.source.onRename != null) ({
+                        onRename = if (editable && list.source.canRename && list.source.onRename != null) ({
                             renameText = row.session.title.ifBlank { list.titles[index] }
-                            renaming = row.session
+                            renaming = AgentActionTarget(row.session, liveRow)
                         }) else null,
-                        onEndLive = if (liveRow != null && list.source.onCloseLive != null) ({
+                        onEndLive = if (available && liveRow != null && list.source.onCloseLive != null) ({
                             endingLive = liveRow
                         }) else null,
-                        onRemove = if ((list.source.canArchive || list.source.canDelete) && list.source.onRemove != null) ({
-                            removing = row.session
+                        onRemove = if (editable && (list.source.canArchive || list.source.canDelete) && list.source.onRemove != null) ({
+                            removing = AgentActionTarget(row.session, liveRow)
                         }) else null,
                     )
                 }

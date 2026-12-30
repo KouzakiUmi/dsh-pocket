@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.chat.ChatStatusDot
 import io.github.kouzakiumi.dsh_pocket.chat.agentSessionTitles
+import io.github.kouzakiumi.dsh_pocket.chat.agentEndMessage
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -78,12 +79,12 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
     var allReady by remember { mutableStateOf(false) }
     var showMissing by remember { mutableStateOf(false) }
     var endingLive by remember { mutableStateOf<AgentLiveSession?>(null) }
-    var confirmEndAll by remember { mutableStateOf(false) }
+    var confirmEndAll by remember { mutableStateOf<List<AgentLiveSession>?>(null) }
 
     endingLive?.let { target ->
         if (actions.onCloseLive != null) DshConfirmDialog(
             title = strings.agentLiveEndTitle,
-            message = strings.agentLiveEndBody,
+            message = agentEndMessage(strings, listOf(target)),
             confirmLabel = strings.agentLiveEnd,
             dismissLabel = strings.commonCancel,
             destructive = true,
@@ -94,18 +95,18 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
             onDismiss = { endingLive = null },
         )
     }
-    if (confirmEndAll && live.size > 1 && actions.onCloseAllLive != null) {
-        DshConfirmDialog(
-            title = strings.agentLiveEndAllTitle(live.size.toLong()),
-            message = strings.agentLiveEndBody,
+    confirmEndAll?.let { targets ->
+        if (actions.onCloseAllLive != null) DshConfirmDialog(
+            title = strings.agentLiveEndAllTitle(targets.size.toLong()),
+            message = agentEndMessage(strings, targets),
             confirmLabel = strings.agentLiveEndAll,
             dismissLabel = strings.commonCancel,
             destructive = true,
             onConfirm = {
-                confirmEndAll = false
-                actions.onCloseAllLive.invoke(null)
+                confirmEndAll = null
+                actions.onCloseAllLive.invoke(targets)
             },
-            onDismiss = { confirmEndAll = false },
+            onDismiss = { confirmEndAll = null },
         )
     }
 
@@ -125,7 +126,8 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                     }
                     if (live.size > 1 && actions.onCloseAllLive != null) {
                         TextButton(
-                            onClick = { confirmEndAll = true },
+                            onClick = { confirmEndAll = live.toList() },
+                            enabled = !state.changingSessions,
                             modifier = Modifier.padding(end = 12.dp).testTag("agent-list-end-all"),
                         ) { Text(strings.agentLiveEndAll, style = MaterialTheme.typography.labelMedium) }
                     }
@@ -153,6 +155,7 @@ internal fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAc
                             if (actions.onCloseLive != null) {
                                 IconButton(
                                     onClick = { if (visit.isActive) endingLive = row },
+                                    enabled = !state.changingSessions,
                                     modifier = Modifier.size(32.dp).testTag("agent-live-end-${row.key}"),
                                 ) {
                                     ChatGlyph(0xe002, strings.agentLiveEnd, 16, colors.textTertiary)

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
@@ -83,14 +84,49 @@ internal fun AgentDetails(
 }
 
 @Composable
-private fun AgentPanelShortcut(icon: Int, label: String, tag: String, enabled: Boolean = true, click: () -> Unit) {
-    TextButton(
-        onClick = click, enabled = enabled, modifier = Modifier.testTag(tag),
-        contentPadding = PaddingValues(horizontal = 10.dp),
-    ) {
-        ChatGlyph(icon, size = 17, color = LocalContentColor.current)
-        Spacer(Modifier.width(6.dp))
-        Text(label, maxLines = 1)
+private fun PanelActions(items: List<AgentQuickLink>, prefix: String, newEnabled: Boolean = true) {
+    if (items.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    val label = MaterialTheme.typography.labelLarge
+    val pill = DshThemeTokens.surfaces.pill
+    val footer = prefix == "agent-link-"
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
+        val needed = remember(items.map { it.label }, measurer, label, footer) {
+            items.sumOf { measurer.measure(it.label, label, maxLines = 1).size.width }
+        }
+        val allowance = with(androidx.compose.ui.platform.LocalDensity.current) { (if (footer) 52.dp else 44.dp).roundToPx() }
+        val stacked = items.size <= 3 && needed + allowance * items.size > constraints.maxWidth
+        Row(if (stacked) Modifier.fillMaxWidth() else Modifier.align(Alignment.Center)
+            .horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (footer) 6.dp else 0.dp)) {
+            for (item in items) {
+                val enabled = item.id != "new-chat" || newEnabled
+                val tag = Modifier.testTag(prefix + item.id)
+                if (footer && !stacked) {
+                    AssistChip(onClick = item.open, label = { Text(item.label) },
+                        shape = DshThemeTokens.style.pillShape(32f),
+                        colors = AssistChipDefaults.assistChipColors(containerColor = pill.fallbackFill,
+                            labelColor = MaterialTheme.colorScheme.onSurface),
+                        border = BorderStroke(DshThemeTokens.style.borderWidth, pill.hairline),
+                        leadingIcon = { ChatGlyph(item.icon, size = 16, color = MaterialTheme.colorScheme.primary) },
+                        modifier = tag)
+                } else TextButton(
+                    onClick = item.open, enabled = enabled,
+                    modifier = if (stacked) tag.weight(1f) else tag,
+                    contentPadding = PaddingValues(horizontal = if (stacked) 2.dp else 10.dp, vertical = 4.dp),
+                ) {
+                    if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ChatGlyph(item.icon, size = 18, color = LocalContentColor.current)
+                        Spacer(Modifier.height(3.dp))
+                        Text(item.label, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        ChatGlyph(item.icon, size = 17, color = LocalContentColor.current)
+                        Spacer(Modifier.width(6.dp))
+                        Text(item.label, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -225,23 +261,18 @@ private fun AgentPanelContent(
             IconButton(close, Modifier.testTag("agent-pane-close")) { ChatGlyph(0xe002, strings.commonClose) }
         }
         if (actions.sessionNavigation) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (actions.onTerminal != null) AgentPanelShortcut(0xe04d, strings.hubTerminal, "agent-pane-terminal") {
+            PanelActions(buildList {
+                if (actions.onTerminal != null) add(AgentQuickLink("terminal", strings.hubTerminal, 0xe04d) {
                     leavePanel { actions.onTerminal.invoke(chat) { actions.ownsComposer(chat) } }
-                }
-                AgentPanelShortcut(0xe0ae, strings.agentBackendHistory, "agent-pane-history") {
+                })
+                add(AgentQuickLink("history", strings.agentBackendHistory, 0xe0ae) {
                     leavePanel { actions.onHistory(chat.backendId) }
-                }
-                if (started) AgentPanelShortcut(
-                    0xe03f, strings.commonNewChat, "agent-pane-new-chat",
-                    enabled = !chat.configuring && !chat.stopping && !chat.sending && chat.connection == AgentConnection.Connected,
-                ) { command { actions.onNew(chat.backendId) } }
-            }
+                })
+                if (started) add(AgentQuickLink("new-chat", strings.commonNewChat, 0xe03f) {
+                    command { actions.onNew(chat.backendId) }
+                })
+            }, "agent-pane-", newEnabled = !chat.configuring && !chat.stopping && !chat.sending &&
+                chat.connection == AgentConnection.Connected)
         }
         if (panes.size > 1) ChatDetailTabs(
             panes.map { (pane, title) ->
@@ -306,19 +337,8 @@ private fun AgentPanelContent(
             }
         }
         if (started && links.isNotEmpty()) {
-            val pill = DshThemeTokens.surfaces.pill
             HorizontalDivider(color = DshThemeTokens.surfaces.sheet.hairline, thickness = style.borderWidth)
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = DshSheetGutter, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                links.forEach { link ->
-                    AssistChip(onClick = { leavePanel(link.open) }, label = { Text(link.label) },
-                        shape = style.pillShape(32f),
-                        colors = AssistChipDefaults.assistChipColors(containerColor = pill.fallbackFill, labelColor = colors.onSurface),
-                        border = BorderStroke(style.borderWidth, pill.hairline),
-                        leadingIcon = { ChatGlyph(link.icon, size = 16, color = colors.primary) },
-                        modifier = Modifier.testTag("agent-link-" + link.id))
-                }
-            }
+            PanelActions(links.map { link -> link.copy(open = { leavePanel(link.open) }) }, "agent-link-")
         }
     }
 }
