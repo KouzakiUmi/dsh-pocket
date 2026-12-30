@@ -31,7 +31,9 @@ fun commandText(value: JsonElement?): String? = when (value) {
     else -> null
 }
 
-internal class ToolCommand(val text: String?, val parameters: String?, val original: String?)
+internal class ToolCommand(
+    val text: String?, val parameters: String?, val original: String?, val description: String? = null,
+)
 
 /** Only explicit, typed inputs to terminal tools qualify. A title, a result, an
  * unfinished JSON fragment or an editor's "command":"create" never does. */
@@ -52,7 +54,9 @@ internal fun ToolChatItem.toolCommand(): ToolCommand? {
     val value = key?.let { args[it] }
     val text = commandText(value)
     if (text == null) return ToolCommand(null, raw.takeIf { args.isNotEmpty() }, null)
-    val extra = args.filterKeys { it != key }
+    val description = (args["description"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ?.takeIf(String::isNotBlank)
+    val extra = args.filterKeys { it != key && !(it == "description" && description != null) }
     return ToolCommand(text, extra.takeIf { it.isNotEmpty() }?.let { JsonObject(it).toString() },
-        raw.takeIf { value is JsonArray })
+        raw.takeIf { value is JsonArray }, description?.takeUnless { it == text })
 }

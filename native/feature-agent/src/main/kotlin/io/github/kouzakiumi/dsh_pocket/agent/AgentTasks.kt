@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatToolInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
@@ -82,13 +83,15 @@ internal fun AgentTasks(chat: AgentChat, strings: L10n, actions: AgentActivityCo
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(task.name, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                if (task.name != task.command?.trim()) {
+                                    Text(task.name, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
                                 Text(taskState(task, strings, now), style = MaterialTheme.typography.labelSmall)
                             }
                             StopTask(chat, task, strings, actions)
                         }
-                        task.command?.takeIf { it.isNotBlank() && it != task.name }?.let {
-                            Text(it, style = code)
+                        task.command?.takeIf(String::isNotBlank)?.let {
+                            ChatToolInput(it, strings, command = true)
                         }
                         task.error?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         task.progress?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -96,7 +99,9 @@ internal fun AgentTasks(chat: AgentChat, strings: L10n, actions: AgentActivityCo
                             val preview = remember(task.output) {
                                 agentOutputLines(task.output.outputTail(2_048).trimEnd()).takeLast(4).joinToString("\n")
                             }
-                            Text(preview, style = code, maxLines = 4)
+                            Text(strings.activityOutput, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(preview, style = code, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         }
                         if (task.output.isNotEmpty() || chat.capabilities.tasks) {
                             TextButton(

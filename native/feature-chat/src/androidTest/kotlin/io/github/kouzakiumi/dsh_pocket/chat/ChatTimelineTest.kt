@@ -57,6 +57,11 @@ import kotlinx.coroutines.launch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityOutput
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepError
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomCopyCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackgroundTaskMessage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackgroundTaskNotice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
@@ -497,6 +502,36 @@ class ChatTimelineTest {
         rule.onNodeWithText(text).assertDoesNotExist()
         rule.onNodeWithTag("chat_item-tsrc-code-wire").performScrollTo().performClick()
         rule.onNodeWithText(text).assertExists()
+    }
+
+    @Test fun commandRowsSeparateTheFullMultilineInputFromItsOutputAndErrors() {
+        val s = L10n.forTag("zh")
+        val args = """{"command":"cd /root/alpha\nprintf 'ok'\nls -1 src","description":"检查项目结构"}"""
+        val items = listOf(
+            ToolChatItem("a", "bash", args, ToolStatus.SUCCEEDED,
+                resultParts = listOf(TextPart("\u001b[32mapp\u001b[0m\ncore\nsettings"))),
+            ToolChatItem("b", "exec_command", """{"cmd":"git status --short --branch"}""", ToolStatus.FAILED,
+                resultParts = listOf(TextPart("fatal: no repository"))),
+        )
+        rule.setContent { DshTheme(darkTheme = true) { ChatTimeline(items, buildChatTimelineLabels(s)) } }
+        val first = rule.onNodeWithTag("chat_item-ta-tool")
+        rule.onNodeWithText("ls -1 src").assertDoesNotExist()
+        first.performClick()
+        rule.onNodeWithText("检查项目结构").assertExists()
+        rule.onNodeWithText(args).assertDoesNotExist()
+        rule.onNodeWithText(s.chatCommand).assertExists()
+        rule.onNodeWithText("cd /root/alpha").assertExists()
+        rule.onNodeWithText("printf 'ok'").assertExists()
+        rule.onNodeWithText("ls -1 src").assertExists()
+        rule.onNodeWithContentDescription(s.agentCustomCopyCommand).assertExists()
+        rule.onNodeWithText(s.activityOutput).assertExists()
+        rule.onNodeWithText("app").assertExists()
+        rule.onNodeWithContentDescription(s.commonCopy + " · " + s.activityOutput).assertExists()
+        first.performScrollTo().performClick()
+        rule.onNodeWithTag("chat_item-tb-tool").performScrollTo().performClick()
+        rule.onNodeWithText("git status --short --branch").assertExists()
+        rule.onNodeWithText(s.activityStepError).assertExists()
+        rule.onNodeWithText("fatal: no repository").assertExists()
     }
 
     @Test fun commandOutputShowsDiffRowsAndLiteralAnsiTextInsteadOfMarkdown() {

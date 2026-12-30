@@ -85,6 +85,23 @@ class SessionDetailScreenTest {
         rule.onNodeWithText("skip this message", substring = true).assertDoesNotExist()
     }
 
+    @Test fun argvAndItsOutputRemainSeparateInStepDetails() {
+        val turn = sessionTurnsOf(events + end).single()
+        val span = SessionSpan(SpanKind.Tool, 5, 1, start, start + 100, name = "shell", callId = "run", callSeq = 5)
+        val raw = """{"command":["bash","-lc","echo a b"]}"""
+        val tool = ToolChatItem("run", "shell", raw, ToolStatus.SUCCEEDED, seq = span.seq, callSeq = span.callSeq,
+            resultParts = listOf(TextPart("a b")))
+        rule.setContent { DshTheme(darkTheme = false) {
+            SessionStepDetail(turn, span, SessionRows(listOf(tool)), s) {}
+        } }
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("bash -lc 'echo a b'"))
+        rule.onNodeWithContentDescription(s.agentCustomCopyCommand).assertExists()
+        list.performScrollToNode(hasText("a b"))
+        list.performScrollToNode(hasText(raw))
+        rule.onNodeWithText(raw).assertIsDisplayed()
+    }
+
     @Test fun longOutputOpensAndJumpsWithoutShowingColourCodes() {
         val output = "\u001B[31mfirst\n" + "filler\n".repeat(150) + "last\u001B[0m"
         rule.setContent { DshTheme(darkTheme = false) { SessionOutputBlock(s.activityOutput, output, s) } }

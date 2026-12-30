@@ -511,6 +511,10 @@ private fun ToolMessage(
         else -> DshThemeTokens.colors.info
     }
     val language = labels.visualStrings
+    val command = if (expanded && language != null && plan == null && (inlineCard == null || showDetails)) {
+        remember(item.name, item.arguments, item.meta) { item.toolCommand() }
+    } else null
+    val terminal = command != null || item.name == "job_output"
     val images = remember(item) { item.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
     val inlineImages = item.status == ToolStatus.SUCCEEDED && pluginCard == null && media == null &&
         item.name in setOf("read", "read_image", "document_render")
@@ -535,6 +539,7 @@ private fun ToolMessage(
         replies.isNotEmpty() -> null
         media != null && language != null -> media.description(language)
         pluginCard?.title != null && (!expanded || cardOutside) -> pluginCard.title
+        command?.text != null && chatToolName(item.name) in setOf("bash", "pwsh") -> null
         else -> summary.detail
     }
     Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
@@ -615,7 +620,16 @@ private fun ToolMessage(
                 }
                 val path = preview?.path?.takeIf { labels.visualStrings != null && item.name != "apply_patch" }
                 val arguments = plan?.arguments?.takeIf { it.isNotBlank() || plan.omitEmptyArguments } ?: path ?: item.arguments
-                if (arguments.isNotBlank() && arguments != "{}") {
+                if (command != null && language != null) {
+                    command.description?.let { description ->
+                        val label = remember(description) { chatMaskedText(description) }
+                        BoundedMessage(label, labels) {
+                            Text(label, style = MaterialTheme.typography.bodySmall, color = muted)
+                        }
+                    }
+                    command.text?.let { ChatToolInput(it, language, command = true) }
+                    command.parameters?.let { ChatToolInput(it, language, command = false) }
+                } else if (arguments.isNotBlank() && arguments != "{}") {
                     BoundedMessage(arguments, labels) {
                         Text(
                             text = arguments,
@@ -635,6 +649,21 @@ private fun ToolMessage(
                 if (plan != null && plan.result.isNotBlank()) {
                     BoundedMessage(plan.result, labels) {
                         SelectionContainer { Text(plan.result, style = MaterialTheme.typography.bodySmall) }
+                    }
+                } else if (terminal && language != null) {
+                    val failed = item.status == ToolStatus.FAILED
+                    when {
+                        preview?.replacesResult == true ->
+                            Text(language.activityOutput, style = MaterialTheme.typography.labelLarge, color = muted)
+                        output.text.isNotBlank() -> TerminalSection(
+                            if (failed) language.activityStepError else language.activityOutput,
+                            output.text, language, ansi = true, error = failed,
+                        )
+                        item.status == ToolStatus.DENIED && item.failure == null ->
+                            Text(language.activityStepDeclined, style = MaterialTheme.typography.bodySmall, color = muted)
+                        item.failure == null && item.resultParts.none { it is ImagePart || it is FilePart } &&
+                            item.status in setOf(ToolStatus.SUCCEEDED, ToolStatus.FAILED, ToolStatus.CANCELLED) ->
+                            Text(language.activityStepNoOutput, style = MaterialTheme.typography.bodySmall, color = muted)
                     }
                 } else if (output.text.isNotBlank() && preview?.replacesResult != true) {
                     BoundedMessage(output.text, labels) {
@@ -662,7 +691,7 @@ private fun ToolMessage(
                         SelectionContainer { MarkdownCodeBlock(preview.block, labels.markdown, preview.firstLine) }
                     }
                 }
-                val originalArgs = path != null || plan?.arguments?.isNotBlank() == true
+                val originalArgs = command?.original != null || path != null || plan?.arguments?.isNotBlank() == true
                 val originalResult = plan?.result?.isNotBlank() == true ||
                     (preview?.replacesResult == true && output.text.isNotBlank() && preview.block.code != output.text)
                 if (labels.visualStrings != null && (originalArgs || originalResult || plan?.receipt != null)) {
@@ -673,11 +702,16 @@ private fun ToolMessage(
                         Text(if (original) labels.collapse else strings.chatViewOriginal)
                     }
                     if (original) for ((name, raw) in listOf(
-                        strings.chatParameters to item.arguments.takeIf { originalArgs },
+                        strings.chatParameters to (command?.original ?: item.agentShellInput?.arguments ?: item.arguments)
+                            .takeIf { originalArgs },
                         strings.chatResult to item.resultText.takeIf { originalResult },
                         strings.timelineTaskReceipt to plan?.receipt,
                     )) {
                         if (raw.isNullOrBlank()) continue
+                        if (terminal) {
+                            TerminalSection(name, raw, strings)
+                            continue
+                        }
                         Text(name, style = MaterialTheme.typography.labelMedium)
                         BoundedMessage(raw, labels) {
                             SelectionContainer {

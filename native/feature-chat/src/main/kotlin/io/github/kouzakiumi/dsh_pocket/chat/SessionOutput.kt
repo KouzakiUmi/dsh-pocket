@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.text.NumberFormat
@@ -45,16 +47,57 @@ internal class SessionOutput private constructor(
     override fun toString() = "SessionOutput(${document.rowCount} rows)"
 }
 
+/** Callers decide whether this is a real command or a permission's generic detail. */
+@Composable
+fun ChatToolInput(text: String, s: L10n, command: Boolean) {
+    // A changed request must never briefly show the previous command while preparing the new one.
+    key(text) {
+        TerminalSection(if (command) s.chatCommand else s.chatParameters, text, s, command = command)
+    }
+}
+
+@Composable
+internal fun TerminalSection(
+    title: String, text: String, s: L10n,
+    command: Boolean = false, ansi: Boolean = false, error: Boolean = false,
+) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val colors = DshThemeTokens.colors
+    val scheme = MaterialTheme.colorScheme
+    val accent = when {
+        error -> colors.danger
+        command -> scheme.primary
+        else -> scheme.onSurfaceVariant
+    }
+    val background = when {
+        surfaces.wallpaperGuarded -> accent.copy(alpha = if (command) 0.09f else 0.045f)
+        surfaces.hasWallpaper -> colors.codeWellBg.copy(alpha = 0.72f)
+        else -> colors.codeWellBg
+    }
+    val border = when {
+        command || error -> accent.copy(alpha = 0.4f)
+        surfaces.wallpaperGuarded -> scheme.onSurface.copy(alpha = 0.12f)
+        surfaces.hasWallpaper -> colors.codeWellBorder.copy(alpha = 0.55f)
+        else -> colors.codeWellBorder
+    }
+    Surface(Modifier.fillMaxWidth(),
+        shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
+        color = background, border = BorderStroke(style.borderWidth, border)) {
+        SessionOutputBlock(title, text, s, ansi = ansi, error = error, compact = true, command = command)
+    }
+}
+
 @Composable
 internal fun SessionOutputBlock(
     title: String, text: String, s: L10n, ansi: Boolean = true, error: Boolean = false,
-    firstLine: Int? = null, prose: Boolean = false,
+    firstLine: Int? = null, prose: Boolean = false, compact: Boolean = false, command: Boolean = false,
 ) {
-    val prepared by produceState<SessionOutput?>(null, text, ansi) {
-        value = null
+    val output = if (text.length <= 4096) {
+        remember(text, ansi) { SessionOutput.prepare(text, ansi) }
+    } else produceState<SessionOutput?>(null, text, ansi) {
         value = withContext(Dispatchers.Default) { SessionOutput.prepare(text, ansi) }
-    }
-    val output = prepared
+    }.value
     if (output == null) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         return
@@ -71,47 +114,56 @@ internal fun SessionOutputBlock(
     val palette = remember(colors.ansi) { colors.ansi.map { it.toArgb() }.toIntArray() }
     val numbers = remember(s) { NumberFormat.getIntegerInstance(Locale.forLanguageTag(s.locale.tag)) }
     val summary = s.chatOutputSummary(doc.lines.toLong(), numbers.format(doc.lines), numbers.format(doc.chars))
-    var full by remember(output) { mutableStateOf(false) }
+    var full by remember(title) { mutableStateOf(false) }
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     fun copy() {
         val label = try {
             clipboard.setText(AnnotatedString(output.plain))
-            s.chatOutputCopied
+            s.commonCopied
         } catch (_: RuntimeException) { s.commonFailedTryAgain }
         Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
     }
 
-    val row: @Composable (Int) -> Unit = { index ->
+    val clipped = if (compact) doc.rowCount > 8 || doc.chars > 440 else doc.rowCount > 18 || doc.chars > 8000
+    val row: @Composable (Int, Boolean) -> Unit = { index, preview ->
         val line = remember(doc, index, color, palette) { doc.renderRow(index, color.toArgb(), palette) }
         Row(Modifier.fillMaxWidth()) {
             // A wrapped physical line must not be assigned another source number.
             if (firstLine != null && doc.rowCount == doc.lines) Text((firstLine + index).toString(),
                 Modifier.padding(end = 10.dp), color = colors.textTertiary, style = style)
-            Text(line, style = style, color = color)
+            Text(line, style = style, color = color,
+                maxLines = if (preview && clipped && compact) 3 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         }
     }
-    val clipped = doc.rowCount > 18 || doc.chars > 8000
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+    val copyLabel = if (command) s.agentCustomCopyCommand else s.commonCopy + " · " + title
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 0.dp else 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                color = when {
+                    error -> colors.danger
+                    command -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (clipped) TextButton({ full = true }, Modifier.testTag("step-output-full")) { Text(s.chatOutputViewAll) }
-            IconButton(::copy) { Icon(MarkdownIcons.Copy, s.commonCopy) }
+            if (clipped) TextButton({ full = true }, Modifier.widthIn(max = 112.dp).testTag("step-output-full")) {
+                Text(s.chatOutputViewAll, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(::copy) { Icon(MarkdownIcons.Copy, copyLabel) }
         }
         SelectionContainer {
-            Column {
+            Column(Modifier.padding(bottom = if (compact) 10.dp else 0.dp)) {
                 if (!clipped) {
-                    for (index in 0 until doc.rowCount) row(index)
+                    for (index in 0 until doc.rowCount) row(index, true)
                 } else {
-                    val edge = if (doc.chars > 8000) 1 else 6
-                    for (index in 0 until minOf(edge, doc.rowCount)) row(index)
+                    val edge = if (compact) 2 else if (doc.chars > 8000) 1 else 6
+                    for (index in 0 until minOf(edge, doc.rowCount)) row(index, true)
                     val omitted = doc.rowCount - 2 * edge
                     if (omitted > 0) Text(if (doc.rowCount == doc.lines)
                         s.chatOutputHiddenLines(omitted.toLong(), numbers.format(omitted)) else summary,
                         Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
-                    for (index in maxOf(edge, doc.rowCount - edge) until doc.rowCount) row(index)
+                    for (index in maxOf(edge, doc.rowCount - edge) until doc.rowCount) row(index, true)
                 }
             }
         }
@@ -140,12 +192,12 @@ internal fun SessionOutputBlock(
                     } }, Modifier.testTag("step-output-jump")) {
                         ChatGlyph(if (toEnd) 0xe00e else 0xe014, if (toEnd) s.chatOutputToEnd else s.chatOutputToStart)
                     }
-                    IconButton(::copy) { Icon(MarkdownIcons.Copy, s.chatOutputCopyAll) }
+                    IconButton(::copy) { Icon(MarkdownIcons.Copy, if (compact) copyLabel else s.chatOutputCopyAll) }
                 }
                 SelectionContainer {
                     LazyColumn(Modifier.fillMaxSize().testTag("step-output-list"), state = list,
                         contentPadding = PaddingValues(16.dp)) {
-                        items(doc.rowCount) { index -> row(index) }
+                        items(doc.rowCount) { index -> row(index, false) }
                     }
                 }
             }

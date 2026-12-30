@@ -16,7 +16,7 @@ import org.json.JSONObject
 
 private class StepSection(
     val title: String, val body: String, val ansi: Boolean = false, val error: Boolean = false,
-    val firstLine: Int? = null, val prose: Boolean = false,
+    val firstLine: Int? = null, val prose: Boolean = false, val command: Boolean = false,
 )
 
 @Composable
@@ -34,7 +34,12 @@ internal fun SessionStepDetail(
             if (tool != null) {
                 val args = tool.arguments.trim()
                 val json = if (args.length <= 65536) runCatching { JSONObject(args) }.getOrNull() else null
-                if (args.isNotBlank() && args != "{}") {
+                val input = tool.toolCommand()
+                if (input != null) {
+                    input.text?.let { add(StepSection(s.chatCommand, it, command = true)) }
+                    input.description?.let { add(StepSection(s.commonDetails, it, prose = true)) }
+                    input.parameters?.let { add(StepSection(s.activityStepArguments, it)) }
+                } else if (args.isNotBlank() && args != "{}") {
                     add(StepSection(s.activityStepArguments, runCatching { json?.toString(2) }.getOrNull() ?: args))
                 }
                 val window = tool.sessionReadWindow()
@@ -49,10 +54,10 @@ internal fun SessionStepDetail(
                     if (content is String && content.isNotEmpty()) add(StepSection(s.activityStepWrittenContent,
                         content, firstLine = 1))
                 }
-                val result = tool.resultText.trimEnd()
+                val terminal = input != null || tool.name == "job_output"
+                val result = if (terminal) tool.resultText.takeUnless { it.isBlank() }.orEmpty() else tool.resultText.trimEnd()
                 val failure = tool.failure
                 val failed = tool.status == ToolStatus.FAILED
-                val terminal = tool.name in setOf("bash", "pwsh", "job_output")
                 when {
                     result.isNotEmpty() -> add(StepSection(
                         if (failed) s.activityStepError else if (terminal) s.activityOutput else s.activityStepResult,
@@ -63,6 +68,7 @@ internal fun SessionStepDetail(
                     tool.status in setOf(ToolStatus.SUCCEEDED, ToolStatus.FAILED, ToolStatus.CANCELLED) ->
                         add(StepSection(s.activityStepResult, s.activityStepNoOutput))
                 }
+                input?.original?.let { add(StepSection(s.chatViewOriginal, it)) }
             }
         }
     }
@@ -137,7 +143,7 @@ internal fun SessionStepDetail(
             for (section in sections) item {
                 DshSettingsSection {
                     SessionOutputBlock(section.title, section.body, s, ansi = section.ansi, error = section.error,
-                        firstLine = section.firstLine, prose = section.prose)
+                        firstLine = section.firstLine, prose = section.prose, command = section.command)
                 }
             }
         }

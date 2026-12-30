@@ -30,7 +30,8 @@ class ChatTimelineModelTest {
         val multi = tool("bash", """{"command":"cd /root/alpha\nprintf 'ok'\nls -1 src\n","description":"检查项目结构"}""")
         assertEquals("cd /root/alpha", chatToolSummary(multi).detail)
         assertEquals("cd /root/alpha\nprintf 'ok'\nls -1 src\n", multi.toolCommand()?.text)
-        assertEquals("""{"description":"检查项目结构"}""", multi.toolCommand()?.parameters)
+        assertEquals("检查项目结构", multi.toolCommand()?.description)
+        assertNull(multi.toolCommand()?.parameters)
         val raw = """{"command":["bash","-lc","echo 'a b'","","*"],"cwd":"/root"}"""
         val shell = tool("exec_command", raw)
         assertEquals("""bash -lc 'echo '\''a b'\''' '' '*'""", shell.toolCommand()?.text)
