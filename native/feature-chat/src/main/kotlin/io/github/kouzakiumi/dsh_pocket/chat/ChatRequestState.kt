@@ -182,7 +182,7 @@ object ChatRequestLogic {
             if (tool != null && tool.pendingApproval === request && tool.status == ToolStatus.AWAITING_APPROVAL &&
                 tool.callId.isNotBlank() && tool.callId == request.callId && chatToolName(tool.name) == name
             ) {
-                tool.toolCommand()?.text?.let { return ApprovalInput(it, true) }
+                tool.toolCommand()?.submittedText?.let { return ApprovalInput(it, true) }
             }
         }
         val path = sources.firstNotNullOfOrNull { source ->

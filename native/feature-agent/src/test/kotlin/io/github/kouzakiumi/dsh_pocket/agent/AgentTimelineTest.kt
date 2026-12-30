@@ -13,7 +13,10 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -595,6 +598,92 @@ class AgentTimelineTest {
         assertEquals(before.map { it.key }, after.map { it.key })
         assertEquals(listOf("/tmp\n[exit 2]", "first\nnext", "a.txt\n  4: needle\n… 8", "failed", "keep raw"), after.map { it.resultText })
         assertEquals(ToolStatus.FAILED, after[3].status)
+    }
+
+    @Test fun piTerminalDisplayNeverBecomesApprovalInputOrReplacesAReplayCommand() {
+        val call = """{"type":"tool.call","callId":"a","name":"Bash","argsJson":"{}",
+            "presentation":{"card":"terminal","title":"bash","command":"cd /work\nprintf 完整"}}"""
+        val request = """{"type":"permission.request","request":{"requestId":"p","callId":"a","toolName":"Bash"}}"""
+        for (first in listOf(true, false)) {
+            timeline.reset()
+            if (first) apply(request, call) else apply(call, request)
+            val state = timeline.snapshot()
+            val row = state.items.single() as ToolChatItem
+            assertEquals("{}", row.arguments)
+            assertEquals("cd /work", chatToolSummary(row).detail)
+            assertEquals(null, state.permissions.single().detail)
+            assertFalse(state.permissions.single().command)
+        }
+        timeline.reset()
+        apply(
+            """{"type":"tool.call","callId":"old","name":"Bash","argsJson":"{\"command\":\"ls -l\",\"timeout\":5}",
+                "presentation":{"card":"terminal","title":"not the command","command":"wrong"}}""",
+            """{"type":"tool.result","callId":"old","presentation":{"card":"terminal","output":"历史\n","exitCode":0}}""",
+            """{"type":"tool.call","callId":"fake","name":"Bash","presentation":{"card":"generic","command":"wrong"}}""",
+        )
+        val rows = timeline.snapshot().items.filterIsInstance<ToolChatItem>()
+        assertEquals("ls -l", chatToolSummary(rows[0]).detail)
+        assertEquals("历史\n", rows[0].resultText)
+        assertEquals(null, chatToolSummary(rows[1]).detail)
+    }
+
+    @Test fun aChildTerminalKeepsItsOwnCommandAndReplacesTheStreamingTailWithItsFullResult() {
+        val output = "开始" + "中".repeat(5100) + "结束"
+        apply(
+            """{"type":"tool.call","name":"Bash","callId":"run","argsJson":"{\"command\":\"pwd\"}"}""",
+            """{"type":"subagent.start","agentId":"worker","parentCallId":"child"}""",
+            """{"type":"tool.call","name":"Bash","callId":"run","parentCallId":"child","argsJson":"{}",
+                "presentation":{"card":"terminal","command":"cat file"}}""",
+            """{"type":"tool.output","callId":"run","parentCallId":"child","text":"$output"}""",
+        )
+        fun child() = timeline.snapshot().lanes.single().items.single() as ToolChatItem
+        assertEquals("cat file", chatToolSummary(child()).detail)
+        assertEquals(output.takeLast(4096), child().resultText)
+        apply(
+            """{"type":"tool.result","callId":"run","parentCallId":"child",
+                "presentation":{"card":"terminal","output":"$output","exitCode":0}}""",
+        )
+        assertEquals(output, child().resultText)
+        val parent = timeline.snapshot().items.single() as ToolChatItem
+        assertEquals("pwd", chatToolSummary(parent).detail)
+        assertEquals(ToolStatus.RUNNING, parent.status)
+        assertEquals("", parent.resultText)
+    }
+
+    @Test fun terminalResultsKeepTheRealFailureAndOnlyAddMissingStatusLines() {
+        fun result(
+            error: String? = null, text: String = "", output: String = "", exit: Int? = null, signal: String? = null,
+        ): String {
+            timeline.reset()
+            apply(
+                """{"type":"tool.call","callId":"a","name":"Bash"}""",
+                buildJsonObject {
+                    put("type", "tool.result")
+                    put("callId", "a")
+                    put("isError", true)
+                    if (error != null) put("errorText", error)
+                    put("text", text)
+                    putJsonObject("presentation") {
+                        put("card", "terminal")
+                        put("output", output)
+                        if (exit != null) put("exitCode", exit)
+                        if (signal != null) put("signal", signal)
+                    }
+                }.toString(),
+            )
+            val row = timeline.snapshot().items.single() as ToolChatItem
+            assertEquals(ToolStatus.FAILED, row.status)
+            return row.resultText
+        }
+        val original = "错误\n\nCommand exited with code 7"
+        assertEquals(original, result(error = original, text = "ignored", output = "ignored"))
+        assertEquals(original, result(error = original, exit = 1))
+        assertEquals("failed\n[exit 2]", result(error = "", text = "failed\n", output = "ignored", exit = 2))
+        assertEquals("stopped\n[SIGTERM]", result(output = "stopped", signal = "SIGTERM"))
+        assertEquals("failed\n[exit 2]\n", result(text = "failed\n[exit 2]\n", exit = 2))
+        assertEquals("[SIGTERM]", result(text = "[SIGTERM]", signal = "SIGTERM"))
+        val both = "ended\n[exit 143]\n[SIGTERM]"
+        assertEquals(both, result(text = both, exit = 143, signal = "SIGTERM"))
     }
 
     @Test fun terminalTitlesNeverReplaceTheSubmittedCommandOrBecomeAnApproval() {

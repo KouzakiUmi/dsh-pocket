@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Retain the submitted object even when the Agent presents a command as a read or a search. */
-data class AgentShellInput(val arguments: String, val title: String?) {
+data class AgentShellInput(val arguments: String, val title: String?, val displayCommand: String? = null) {
     override fun toString() = "AgentShellInput"
 
     companion object { const val KEY = "agentShellInput" }
@@ -37,8 +37,11 @@ fun commandSummary(args: JsonObject): String? =
         ?.let(::toolSummaryLine)
 
 internal class ToolCommand(
-    val text: String?, val parameters: String?, val original: String?, val description: String? = null,
-)
+    val submittedText: String?, val parameters: String?, val original: String?, val description: String? = null,
+    displayCommand: String? = null,
+) {
+    val text = submittedText ?: displayCommand
+}
 
 /** Only explicit, typed inputs to terminal tools qualify. A title, a result, an
  * unfinished JSON fragment or an editor's "command":"create" never does. */
@@ -57,11 +60,14 @@ internal fun ToolChatItem.toolCommand(): ToolCommand? {
         else -> null
     }
     val value = key?.let { args[it] }
-    val text = commandText(value)
-    if (text == null) return ToolCommand(null, raw.takeIf { args.isNotEmpty() }, null)
+    val submitted = commandText(value)
+    // Pi can supply a complete display command separately from the submitted input.
+    // When an input field is malformed, keep the original parameters visible.
+    val display = source?.displayCommand?.takeIf { key == null && "argv" !in args && it.isNotBlank() }
+    if (submitted == null && display == null) return ToolCommand(null, raw.takeIf { args.isNotEmpty() }, null)
     val description = (args["description"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         ?.takeIf(String::isNotBlank)
     val extra = args.filterKeys { it != key && !(it == "description" && description != null) }
-    return ToolCommand(text, extra.takeIf { it.isNotEmpty() }?.let { JsonObject(it).toString() },
-        raw.takeIf { value is JsonArray }, description?.takeUnless { it == text })
+    return ToolCommand(submitted, extra.takeIf { it.isNotEmpty() }?.let { JsonObject(it).toString() },
+        raw.takeIf { value is JsonArray }, description?.takeUnless { it == (submitted ?: display) }, display)
 }
