@@ -551,7 +551,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private fun toolResult(event: JsonObject) {
         val failed = event.flag("isError") == true
         val view = event["presentation"] as? JsonObject
-        val raw = (if (failed) event.text("errorText") else null) ?: event.text("text").orEmpty()
+        val raw = event.text("errorText")?.takeIf { failed && it.isNotBlank() } ?: event.text("text").orEmpty()
         updateTool(event.text("callId")) { tool ->
             val status = when {
                 !failed -> ToolStatus.SUCCEEDED
@@ -559,7 +559,11 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                 else -> ToolStatus.FAILED
             }
             val images = event.images().ifEmpty { tool.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
-            val text = if (failed) raw else view?.resultText(raw) ?: raw
+            val text = when {
+                view?.text("card") == "terminal" -> view.terminalResult(raw, failed)
+                failed -> raw
+                else -> view?.resultText(raw) ?: raw
+            }
             val source = if (view?.text("card") == "diff") view else event["structured"] as? JsonObject
             val additions = buildMap<String, Any> {
                 if (source != null && "diffs" in source) {
@@ -731,23 +735,41 @@ private fun ToolChatItem.presented(view: JsonObject?): ToolChatItem {
             if (view?.text("card") == "terminal" ||
                 (chatToolName(name) in setOf("bash", "pwsh") && (fields != args || title != null))
             ) {
-                additions + (AgentShellInput.KEY to AgentShellInput(arguments, title))
+                // Keep the display-only command out of arguments and permission requests.
+                val display = if (view?.text("card") == "terminal" && (canonical == "bash" || canonical == "pwsh")) {
+                    view.text("command")?.takeIf(String::isNotBlank)
+                } else null
+                additions + (AgentShellInput.KEY to AgentShellInput(arguments, title, display))
             } else additions.ifEmpty { null } ?: meta
         }
     }
     return with(name = canonical, arguments = if (fields == args) arguments else JsonObject(fields).toString(), meta = meta)
 }
 
-private fun JsonObject.resultText(raw: String): String = when (text("card")) {
-    "terminal" -> {
-        val exit = long("exitCode")
-        val signal = text("signal")
-        (text("output") ?: raw) + when {
-            exit != null && exit != 0L -> "\n[exit $exit]"
-            signal != null -> "\n[$signal]"
-            else -> ""
+private fun JsonObject.terminalResult(raw: String, failed: Boolean): String {
+    val output = if (failed && raw.isNotBlank()) raw else text("output")?.takeIf(String::isNotEmpty) ?: raw
+    val exit = long("exitCode")?.takeUnless { it == 0L }
+    val signal = text("signal")?.takeIf(String::isNotBlank)
+    if (exit == null && signal == null) return output
+    val tail = output.trimEnd()
+    val lastLine = tail.substringAfterLast('\n')
+    val signalled = signal != null && lastLine == "[$signal]"
+    val statusLine = if (signalled) tail.substringBeforeLast('\n', "").substringAfterLast('\n').trimEnd() else lastLine
+    // Pi can report the real status in its own text while ACP reports a generic 1.
+    val reported = if (statusLine.startsWith("Command exited with code ")) statusLine.substringAfterLast(' ').toLongOrNull() else null
+    val reportsExit = statusLine == "[exit $exit]" || reported == exit || (exit == 1L && reported != null && reported > 0)
+    return buildString {
+        append(output)
+        fun status(line: String) {
+            if (isNotEmpty() && last() != '\n') append('\n')
+            append(line)
         }
+        if (exit != null && !reportsExit) status("[exit $exit]")
+        if (signal != null && !signalled) status("[$signal]")
     }
+}
+
+private fun JsonObject.resultText(raw: String): String = when (text("card")) {
     "read" -> (this["content"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.text("text") }
         ?.takeIf { it.isNotEmpty() }?.joinToString("") ?: raw
     "search" -> {

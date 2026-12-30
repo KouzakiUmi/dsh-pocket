@@ -5,8 +5,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,6 +31,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.AnnotatedString
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
@@ -384,6 +389,60 @@ class AgentActivityScreenTest {
         node(AgentControlTags.Open).assertDoesNotExist()
         assertEquals(listOf("manage"), opened)
         assertEquals(1, calls("open").size)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun piBashKeepsTheExpandedCommandAndCopiesTheFinalOutputSeparately() {
+        val copied = mutableListOf<String>()
+        val controller = host.controller
+        host.replies["open"] = {
+            """{"key":"acp:pi/s","backendId":"acp:pi","sessionId":"s","status":"running","events":[
+                {"type":"turn.start","turn":1},
+                {"type":"tool.call","callId":"pi","name":"Bash","argsJson":"{}",
+                 "presentation":{"card":"terminal","title":"bash","command":"cd /work\nprintf 完整"}}
+            ]}"""
+        }
+        compose.setContent {
+            val original = LocalClipboardManager.current
+            val capture = remember(original) {
+                object : ClipboardManager by original {
+                    override fun setText(annotatedString: AnnotatedString) { copied.add(annotatedString.text) }
+                }
+            }
+            CompositionLocalProvider(LocalClipboardManager provides capture) {
+                DshTheme(darkTheme = false) {
+                    val state by controller.state.collectAsState()
+                    AgentScreen(state, strings, controller.actions {})
+                }
+            }
+        }
+        compose.runOnIdle { controller.startNew("acp:pi") }
+        node("chat_item-tpi-tool").performScrollTo().performClick()
+        compose.onNodeWithText("printf 完整").assertExists()
+        compose.onNodeWithContentDescription(strings.agentCustomCopyCommand).performScrollTo().performClick()
+        compose.runOnIdle {
+            host.emit("""{"type":"tool.output","callId":"pi","text":"第一行\n"}""", "acp:pi/s")
+        }
+        compose.onNodeWithText("第一行").assertExists()
+        val output = "第一行\n" + "内容\n".repeat(100) + "最后一行"
+        compose.runOnIdle {
+            host.emit(buildJsonObject {
+                put("type", "tool.result")
+                put("callId", "pi")
+                put("presentation", buildJsonObject {
+                    put("card", "terminal")
+                    put("output", output)
+                    put("exitCode", 0)
+                })
+            }.toString(), "acp:pi/s")
+        }
+        compose.onNodeWithContentDescription(strings.commonCopy + " · " + strings.activityOutput)
+            .performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("cd /work\nprintf 完整", output), copied) }
+        node("step-output-full").performScrollTo().performClick()
+        node("step-output-reader").assertIsDisplayed()
+        node("step-output-jump").performClick()
+        compose.onNode(hasText("最后一行") and hasAnyAncestor(hasTestTag("step-output-list"))).assertIsDisplayed()
     }
 
     @Test fun piShowsOnlyTheProviderOfTheRunningModelAmongAllEnabledChannels() {

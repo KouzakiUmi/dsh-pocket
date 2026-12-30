@@ -140,6 +140,10 @@ class ChatRequestStateTest {
         assertTrue(preview.command)
         assertEquals("  cat <<EOF\ntext\nEOF\n", preview.text)
         assertNull(ChatRequestLogic.approvalInput(ApprovalRequest("e", "s", "exec_command", "c"), tool))
+        val displayOnly = ToolChatItem("c", "bash", "{}", ToolStatus.AWAITING_APPROVAL,
+            pendingApproval = request, meta = mapOf(AgentShellInput.KEY to AgentShellInput("{}", "bash", "pwd")))
+        assertEquals("pwd", displayOnly.toolCommand()?.text)
+        assertNull(ChatRequestLogic.approvalInput(request, displayOnly))
         val argv = ApprovalRequest("a", "s", "pwsh", raw = JSONObject(
             """{"path":"cwd","arguments":{"argv":["cat","a b",""]}}"""))
         assertEquals("cat 'a b' ''", ChatRequestLogic.approvalPreview(argv))

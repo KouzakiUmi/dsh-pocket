@@ -47,6 +47,22 @@ class ChatTimelineModelTest {
         }
     }
 
+    @Test fun liveTerminalDisplayIsOnlyAFallbackForAnAbsentCommandField() {
+        fun parse(raw: String) = checkNotNull(tool("bash", raw, mapOf(
+            AgentShellInput.KEY to AgentShellInput(raw, "bash", "cd /work\nprintf 完整"),
+        )).toolCommand())
+        val display = parse("""{"timeout":5}""")
+        assertEquals("cd /work\nprintf 完整", display.text)
+        assertNull(display.submittedText)
+        assertEquals("""{"timeout":5}""", display.parameters)
+        assertEquals("ls -l", parse("""{"command":"ls -l"}""").text)
+        assertEquals("pwd", parse("""{"cmd":"pwd"}""").text)
+        assertEquals("cat 'a b'", parse("""{"argv":["cat","a b"]}""").text)
+        for (raw in listOf("""{"command":""}""", """{"cmd":1}""", """{"argv":"ls"}""", """{"cmd":"ls""")) {
+            assertNull(parse(raw).text)
+        }
+    }
+
     @Test fun bevelPanelsMirrorOnlyTheInnerCorners() {
         val style = DshThemeStyle.build(ThemePack.TERMINAL_NOIR, darkTheme = true)
         val left = style.chatPanelShape(fromStart = true) as CutCornerShape
