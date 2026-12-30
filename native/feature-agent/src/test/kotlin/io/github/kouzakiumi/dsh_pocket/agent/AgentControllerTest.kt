@@ -1476,7 +1476,12 @@ class AgentControllerTest {
             }
             pushes.tryEmit(AgentPush.Closed("codex/s1", "ended"))
             if (!restart) controller.send("private draft")
-            assertEquals(visit.draftKey, chat.draftKey)
+            // A deliberate restart on another channel must not carry the old editor.
+            if (restart) {
+                assertTrue(visit.draftKey != chat.draftKey)
+                assertTrue(visit.storageKey != chat.storageKey)
+            } else assertEquals(visit.draftKey, chat.draftKey)
+            val recovery = chat
             assertEquals(0, chat.acceptedCount)
             assertEquals(CopyPhase.Missing, chat.codexCopy?.phase)
             assertEquals(AgentConnection.Disconnected, chat.connection)
@@ -1485,7 +1490,8 @@ class AgentControllerTest {
             replies["open"] = { codexAttachment() }
             controller.retryCurrentSession()
             assertEquals(AgentConnection.Connected, chat.connection)
-            assertEquals(visit.draftKey, chat.draftKey)
+            assertEquals(recovery.draftKey, chat.draftKey)
+            assertEquals(recovery.storageKey, chat.storageKey)
         }
         assertEquals(0, ops("codex-fork-offer"))
         assertEquals(0, ops("codex-fork"))
@@ -1692,6 +1698,83 @@ class AgentControllerTest {
         assertEquals(0, ops("submit"))
     }
 
+    @Test fun draftsAndHeldMessagesAreIsolatedBeforeTheOpenReplyAndAfterReattach() {
+        val a = AgentChat("claude", sessionId = "same", cwd = "/alpha", catalogScope = "a", instanceId = "i")
+        val b = a.copy(catalogScope = "b")
+        val folder = a.copy(cwd = "/beta")
+        val stored = mutableMapOf(a.storageKey to "only A", b.storageKey to "only B", folder.storageKey to "only beta")
+        val drafts = AgentDrafts(stored::get) { key, value -> stored[key] = value }
+        val aEditor = drafts.editor(a)
+        aEditor.quote.value = "quote A"
+        assertEquals("only A", aEditor.field.text.toString())
+        val row = DeliveryRow(a.storageKey, AgentInput("only A"), "same", "i", a.draftKey)
+        drafts.outbox.add(row)
+        drafts.outbox.rememberQueued(row)
+        assertEquals("only B", drafts.editor(b).field.text.toString())
+        assertNull(drafts.editor(b).quote.value)
+        assertTrue(drafts.outbox.shown(b).isEmpty() && drafts.outbox.pending(b).isEmpty())
+        assertNull(drafts.outbox.duplicate(b, "only A", null))
+        assertTrue(!drafts.outbox.tracked(b, "same") && !drafts.outbox.tracked(a.copy(instanceId = "next"), "same"))
+        assertEquals("only beta", drafts.editor(folder.copy(draftKey = "other")).field.text.toString())
+        assertTrue(drafts.outbox.shown(folder).isEmpty())
+        val back = a.copy(cwd = "/alpha/", draftKey = "back", key = "claude/same")
+        assertEquals(a.storageKey, back.storageKey)
+        assertEquals("only A", drafts.editor(back).field.text.toString())
+        assertEquals("quote A", drafts.editor(back).quote.value)
+        assertTrue(drafts.outbox.tracked(back, "same"))
+        drafts.close()
+    }
+
+    @Test fun longPathsAndLegacyAgentLoginsNeverShareDraftSlots() {
+        val a = AgentChat("claude", sessionId = "same", cwd = "/a".repeat(400), catalogScope = "a")
+        assertTrue(a.storageKey.length <= 512)
+        assertTrue(a.storageKey != a.copy(cwd = a.cwd + "b").storageKey)
+        val memory = a.copy(catalogScope = null, legacyDraftScope = "old")
+        val drafts = AgentDrafts({ error("read outside login") }, { _, _ -> error("wrote unverified draft") })
+        drafts.editor(memory).quote.value = "old"
+        assertNull(drafts.editor(memory.copy(legacyDraftScope = "another")).quote.value)
+        assertEquals("old", drafts.editor(memory).quote.value)
+        drafts.close()
+    }
+
+    @Test fun aCreateThatResolvesBeforeFirstFrameUsesTheOriginalBlankDraftAndDefaultDirectory() {
+        val unbound = AgentChat("claude", catalogScope = "a")
+        val bound = unbound.copy(cwd = "/default", key = "claude/one", sessionId = "one")
+        val stored = mutableMapOf(unbound.storageKey to "unsent")
+        val drafts = AgentDrafts(stored::get) { id, text -> stored[id] = text }
+        val editor = drafts.editor(bound)
+        assertEquals("unsent", editor.field.text.toString())
+        drafts.move(editor, bound.storageKey)
+        assertEquals("unsent", stored[bound.storageKey])
+        assertEquals("", stored[unbound.storageKey])
+        drafts.close()
+    }
+
+    @Test fun aDifferentDirectoryCannotClaimTheBlankEditorDuringCreate() {
+        controller.newChatCwd = { "/alpha" }
+        replies["open"] = { inWork() }
+        controller.startNew("claude")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertEquals("/alpha", chat.cwd)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun createUsesTheAccountSelectedBeforeOpeningAndRejectsAnotherAccountsAttachment() {
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"a"}]}""" }
+        controller.refresh()
+        val other = CompletableDeferred<String>()
+        replies["open"] = { other.await() }
+        controller.startNew("claude")
+        assertEquals("a", sent.single { it.first == "open" }.second.text("catalogScope"))
+        assertEquals("a", chat.catalogScope)
+        assertTrue(chat.storageKey != chat.copy(catalogScope = "b").storageKey)
+        other.complete(scopedWork("b"))
+        assertTrue(controller.state.value.chat?.connection != AgentConnection.Connected)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun anExplicitChannelRestartUsesTheConfirmedNewCatalog() {
         replies["open"] = { scopedWork("old") }
         controller.startNew("claude")
@@ -1700,12 +1783,14 @@ class AgentControllerTest {
             val live = if (ops("close") == 0) scopedWork("old") else ""
             """{"backends":[{"id":"claude","installed":true,"catalogScope":"new"}],"live":[$live]}"""
         }
+        val original = chat
         replies["open"] = { scopedWork("new", "next") }
         controller.restartForChannel(chat, listOf(confirmed), "Work") { true }
         pushes.tryEmit(AgentPush.Closed(confirmed.key, "ended"))
         assertEquals(2, ops("open"))
         assertEquals("new", sent.last { it.first == "open" }.second.text("catalogScope"))
         assertEquals("new", chat.catalogScope)
+        assertTrue(original.draftKey != chat.draftKey && original.storageKey != chat.storageKey)
         assertEquals(AgentConnection.Connected, chat.connection)
         assertEquals(0, ops("submit"))
     }

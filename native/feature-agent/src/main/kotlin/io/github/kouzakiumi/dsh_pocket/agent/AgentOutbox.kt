@@ -78,11 +78,11 @@ internal class DeliveryRow(
 /** Keep the original text, quote and local bytes together. Never store uploaded paths as drafts. */
 internal class AgentOutbox {
     private val rows = mutableStateListOf<DeliveryRow>()
-    private val localQueue = linkedSetOf<Pair<String, String>>()
-    fun tracked(chat: AgentChat, id: String) = chat.storageKey to id in localQueue
+    private val localQueue = linkedSetOf<Triple<String, String?, String>>()
+    fun tracked(chat: AgentChat, id: String) = Triple(chat.storageKey, chat.instanceId, id) in localQueue
     fun rememberQueued(row: DeliveryRow) {
         val id = row.id ?: return
-        localQueue += row.storage to id
+        localQueue += Triple(row.storage, row.instance, id)
         while (localQueue.size > 256) localQueue.remove(localQueue.first())
     }
     // UI capture precedes uploads. Never consume a newer editor or snapshot for another visit.
@@ -121,6 +121,12 @@ internal class AgentOutbox {
         if (closed || index < 0 || row.input !== next.input) return false
         rows[index] = next
         return true
+    }
+
+    /** Moving an existing draft transfers ownership, without accepting another
+     * upload or copying its bytes. It still counts against normal hold/send limits. */
+    fun recover(storage: String, input: AgentInput) {
+        if (!closed) rows.add(DeliveryRow(storage, input))
     }
 
     fun add(row: DeliveryRow): Boolean {

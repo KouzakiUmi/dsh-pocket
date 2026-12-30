@@ -179,7 +179,7 @@ class AgentSessionSnapshotStore internal constructor(
     private val writePref: (String, String) -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val nowMs: () -> Long = System::currentTimeMillis,
-    private val lifetime: String? = null,
+    val lifetime: String? = null,
     val catalogScope: String? = null,
     internal val legacyRoute: AgentModelRoute? = null,
     @Volatile private var allowDiskRead: Boolean = true,

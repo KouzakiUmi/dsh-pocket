@@ -260,7 +260,7 @@ fun AgentScreen(
     val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
     if (chat != null) {
         BoxWithConstraints(modifier.fillMaxSize()) {
-            key(drafts, chat.draftKey) {
+            key(drafts, chat.draftKey, chat.draftAccount) {
                 ChatPage(chat, backendName(chat.backendId), state, strings, actions, drafts ?: remember { AgentDrafts() })
                 if (history != null) DshBottomSheet(
                     title = strings.agentBackendHistoryTitle(backendName(history.backendId)),
@@ -524,9 +524,9 @@ private fun BoxWithConstraintsScope.ChatPage(
     // Keep the callback in this composition. Stored drafts and later visits never own a scroll.
     var pendingFollow by remember(timeline, editor) { mutableStateOf<AgentSendFollow?>(null) }
     var attachFailed by remember { mutableStateOf(false) }
-    val images = rememberChatImageInput("agent:${chat.draftKey}", drafts.media, destination) { attachFailed = true }
+    val images = rememberChatImageInput("agent:${chat.draftKey}/${chat.draftAccount.orEmpty()}", drafts.media, destination) { attachFailed = true }
     val bound = drafts.outbox.linked(chat)
-    LaunchedEffect(editor, bound, bound?.phase) {
+    LaunchedEffect(editor, bound, bound?.phase, chat.instanceId, chat.activity.attachment, images.busy) {
         val row = bound ?: return@LaunchedEffect
         val pending = pendingFollow?.takeIf { it.submission === row.input.snapshot() }
         if (pending != null && row.phase == DeliveryPhase.Unknown) pendingFollow = null
@@ -535,7 +535,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         // A reply may have arrived off-screen. Only consume the exact draft that
         // was left behind. A subsequent edit permanently detaches this receipt.
         if (row.linked && row.phase in listOf(DeliveryPhase.Queued, DeliveryPhase.Confirmed)) {
-            if (unchanged() && !images.busy && actions.ownsComposer(chat)) {
+            if (row.matches(chat) && unchanged() && !images.busy && actions.ownsComposer(chat)) {
                 draft.clearText()
                 quote = null
                 images.attachments.forEach { images.remove(it.id) }

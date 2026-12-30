@@ -435,6 +435,10 @@ class ChatDraftMedia : AutoCloseable {
 
     internal fun take(key: String) = saved.remove(key)
 
+    /** Preserve a pre-existing tray when an editor acquires its final session address. */
+    fun hasDraft(key: String) = saved.containsKey(key)
+    fun takeForHolding(key: String): QueuedChatAttachments? = take(key)
+
     internal fun saveQueue(key: String, rows: Map<String, Pair<QueuedChatAttachments, Boolean>>) {
         queues.remove(key)
         if (closed || rows.isEmpty() || key in forgotten) return

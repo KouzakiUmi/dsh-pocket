@@ -97,8 +97,9 @@ class AgentOperations(private val channel: AgentChannel) {
     }
 
     /** A null [cwd] starts in the Host's home folder. */
-    suspend fun create(backend: String, cwd: String? = null, lang: String = "zh", mode: String? = null): AgentAttachment =
-        open(backend, null, cwd, lang, mode)
+    suspend fun create(
+        backend: String, cwd: String? = null, lang: String = "zh", mode: String? = null, catalogScope: String? = null,
+    ): AgentAttachment = open(backend, null, cwd, lang, mode, catalogScope = catalogScope)
 
     suspend fun resume(
         backend: String,

@@ -156,6 +156,10 @@ data class AgentChat(
     val catalogScope: String? = null,
     /** A running entry without a verified saved address may be watched but never reopened. */
     val liveOnly: Boolean = false,
+    /** No remote owner is known. Shared editors may only reuse this login's temporary directory. */
+    val legacyDraftScope: String? = null,
+    /** Unlike cwd, this does not change when the Host resolves its default folder. */
+    val originDirectory: String = cwd,
 ) {
     // Only a newly created and still unused conversation can move. Never replace
     // a sleeping, attached, or resumed session merely because its history is empty.
@@ -392,7 +396,15 @@ class AgentController(
                     operations.close(now.key, now.instanceId)
                 }
                 if (!active()) return@launch
-                val after = operations.list(lang, only = emptyList())
+                val directory = sessionSnapshots
+                // A legacy server does not identify the account at all. Do not
+                // let a deliberate restart rediscover the old login's draft slots.
+                if (shown.catalogScope == null && directory != null) {
+                    directory.reject(shown.backendId, directory[shown.backendId])
+                }
+                val after = directory.readRoster({ active() && directory === sessionSnapshots }) {
+                    operations.list(lang, only = emptyList())
+                }
                 check(after.live.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
                 if (confirmed.any { it.key == shown.key }) {
                     val asleep = withTimeoutOrNull(10_000) {
@@ -516,7 +528,7 @@ class AgentController(
     private suspend fun previewMember(entry: AgentEntryTarget, saved: AgentSessionSummary, key: String) {
         val owner = ++generation
         val chat = AgentChat(entry.backend, id = owner, sessionId = saved.id, key = key,
-            title = saved.title, cwd = saved.cwd)
+            title = saved.title, cwd = saved.cwd, catalogScope = catalogScope(entry.backend)).bindDraft()
         mutable.update { it.copy(chat = chat, history = null, notice = null) }
         val preview = try {
             operations.preview(entry.backend, saved.id, cwd = saved.cwd.ifBlank { null })
@@ -672,8 +684,9 @@ class AgentController(
     /** Capture the destination once per create, including retries after a failed open. */
     private fun createChat(chat: AgentChat, entry: AgentEntryTarget? = null, directory: String? = newChatCwd()) {
         val cwd = directory?.takeUnless { it.isBlank() }
-        openChat(chat.copy(cwd = cwd.orEmpty(), catalogScope = catalogScope(chat.backendId)), entry = entry) { mode ->
-            operations.create(chat.backendId, cwd = cwd, lang = lang, mode = mode)
+        val selected = catalogScope(chat.backendId)
+        openChat(chat.copy(cwd = cwd.orEmpty(), originDirectory = cwd.orEmpty(), catalogScope = selected), entry = entry) { mode ->
+            operations.create(chat.backendId, cwd = cwd, lang = lang, mode = mode, catalogScope = selected)
         }
     }
 
@@ -686,6 +699,10 @@ class AgentController(
         val chat = mutable.value.chat ?: return
         if (!activity.ownsComposer(shown) || !chat.canChooseWorkspace || !activity.canRunCommand(shown) ||
             chat.cwd == path.orEmpty()) return
+        if (chat.catalogScope != catalogScope(chat.backendId)) {
+            notice(AgentNotice.SessionChanged)
+            return
+        }
         // The host binds cwd at create time. Keep the editor (including media and quotes)
         // but use a fresh attachment; detach never kills a live host process.
         createChat(AgentChat(chat.backendId, draftKey = chat.draftKey), directory = path)
@@ -1012,9 +1029,11 @@ class AgentController(
                     // While the fork has no title of its own, its row must be distinguishable
                     // from the original. A real title from the watch still takes precedence.
                     val sourceTitle = shown.title?.takeIf { it.isNotBlank() } ?: "Codex"
-                    openChat(AgentChat("codex", sessionId = copy.sessionId, title = strings.featuresPresetCopyName(sourceTitle), cwd = copy.cwd),
+                    val target = catalogScope("codex")
+                    openChat(AgentChat("codex", sessionId = copy.sessionId, title = strings.featuresPresetCopyName(sourceTitle),
+                        cwd = copy.cwd, catalogScope = target),
                         entry = AgentEntryTarget("codex", current = current), copied = true) {
-                        operations.resume("codex", copy.sessionId, copy.cwd, lang)
+                        operations.resume("codex", copy.sessionId, copy.cwd, lang, catalogScope = target)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -1098,8 +1117,10 @@ class AgentController(
         fun currentSubmission(): Boolean {
             if (owner != generation) return false
             if (interrupt != null && (!interrupt() || mutable.value.history != null)) return false
-            if (retry == null && selectedTurn == null) return true
             val current = mutable.value.chat ?: return false
+            if (current.draftKey != chat.draftKey || current.draftAccount != chat.draftAccount ||
+                !sameDirectory(chat.cwd, current.cwd)) return false
+            if (retry == null && selectedTurn == null) return true
             return current.activity.attachment === chat.activity.attachment &&
                 (retry == null || current.timeline.queue.any { it === retry })
         }
@@ -1855,7 +1876,7 @@ class AgentController(
             val pending = AgentChat(
                 chat.backendId, sessionId = sessionId, key = chat.key, title = chat.title, cwd = chat.cwd,
                 draftKey = shown.draftKey, acceptedCount = shown.acceptedCount, initialDraft = shown.initialDraft,
-                timeline = shown.timeline.readOnly(), catalogScope = chat.catalogScope,
+                timeline = shown.timeline.readOnly(), catalogScope = chat.catalogScope, legacyDraftScope = shown.legacyDraftScope,
             )
             openChat(pending, entry = entry, retiredInstance = instance) {
                 operations.resumeRetired(chat.backendId, sessionId, chat.cwd, instance, lang, chat.catalogScope)
@@ -1863,11 +1884,20 @@ class AgentController(
         }
     }
 
+    /** Bind before publishing Opening. A rejected open must not briefly borrow a different editor. */
+    private fun AgentChat.bindDraft(expected: AgentLiveSession? = null): AgentChat {
+        if (catalogScope != null || legacyDraftScope != null) return this
+        val store = sessionSnapshots?.get(backendId)?.takeIf { expected == null || it.accepts(expected) }
+        if (sessionSnapshots == null && composerDrafts === localDrafts) return this
+        return copy(legacyDraftScope = store?.lifetime ?: draftKey)
+    }
+
     private fun openChat(
-        chat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
+        pendingChat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
         retiredInstance: String? = null, copied: Boolean = false, attachOnly: Boolean = false,
         request: suspend (String?) -> AgentAttachment,
     ) {
+        val chat = pendingChat.bindDraft(expected)
         // Resume and attach keep the session's own permissions. Only open a new one with the saved choice.
         val defaults = modeDefaults?.takeIf { chat.key == null && chat.sessionId == null && it.supports(chat.backendId) }
         val previous = mutable.value.chat?.key
@@ -1886,8 +1916,8 @@ class AgentController(
         if (previous != null && previous != chat.key) detach(previous)
         val grant = commandGrant
         fun invalidRecovery(session: AgentLiveSession): Boolean {
-            if (chat.sessionId != null && (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed")) return true
-            if (chat.sessionId != null && chat.catalogScope != null && chat.catalogScope != session.catalogScope) return true
+            if (!sameDirectory(chat.cwd, session.cwd) || session.status == "disposed" || session.backendId != chat.backendId) return true
+            if (chat.catalogScope != null && chat.catalogScope != session.catalogScope) return true
             if (!copied && retiredInstance == null) return false
             if (grant != commandGrant || entry?.current?.invoke() == false || session.cwd != chat.cwd ||
                 session.status == "disposed" || session.backendId != chat.backendId || session.sessionId != chat.sessionId) return true
@@ -1954,7 +1984,7 @@ class AgentController(
                 if (owner != generation) return@launch
                 buffered = null
                 val reason = (error as? DshRemoteException)?.code
-                if (retiredInstance == null && expected == null && !copied && chat.sessionId != null &&
+                if (retiredInstance == null && expected == null && !copied &&
                     reason in setOf("agent-backends/catalog-stale", "agent-backends/session-changed")) {
                     val history = originalHistory?.takeIf {
                         reason == "agent-backends/session-changed" && it.catalog === sessionSnapshots?.get(chat.backendId)
@@ -2226,21 +2256,32 @@ class AgentController(
         early.forEach(::receive)
     }
 
-    private suspend fun resumeEnded(owner: Int, chat: AgentChat, restart: AgentBackendsSnapshot? = null): String? {
-        val sessionId = chat.sessionId ?: return null
+    private suspend fun resumeEnded(owner: Int, original: AgentChat, restart: AgentBackendsSnapshot? = null): String? {
+        val sessionId = original.sessionId ?: return null
         // Restart is the one deliberate transfer to a new default. Sending or retrying
         // an ended chat must keep its original history even if the default has changed.
-        val expected = if (restart == null) chat.catalogScope else
-            restart.backends.singleOrNull { it.id == chat.backendId }?.catalogScope
+        val expected = if (restart == null) original.catalogScope else
+            restart.backends.singleOrNull { it.id == original.backendId }?.catalogScope
+        // Explicitly restarting on a new channel is a new editor, even for the same host session id.
+        val chat = if (restart == null || (expected != null && expected == original.catalogScope)) original else
+            original.copy(catalogScope = expected,
+                legacyDraftScope = if (expected == null) sessionSnapshots?.get(original.backendId)?.lifetime
+                    ?: UUID.randomUUID().toString() else null,
+                draftKey = UUID.randomUUID().toString(),
+                draftOrigin = agentDraftKey(original.backendId, original.key, original.sessionId),
+                initialDraft = "", acceptedCount = 0, acceptedDraft = null, lastSubmissionId = null, liveOnly = false)
+                .bindDraft()
         fun changed(): String? {
             buffered = null
             updateChat(owner) { it.copy(connection = AgentConnection.Disconnected, timeline = it.timeline.readOnly()) }
             notice(AgentNotice.SessionChanged)
             return null
         }
-        if (restart == null && chat.liveOnly || expected == null && chat.catalogScope != null) return changed()
+        if (restart == null && chat.liveOnly || expected == null && original.catalogScope != null) return changed()
         buffered = mutableListOf()
-        updateChat(owner) { it.copy(connection = AgentConnection.Opening) }
+        updateChat(owner) {
+            (if (chat === original) it else chat.copy(configuring = it.configuring)).copy(connection = AgentConnection.Opening)
+        }
         val grant = commandGrant
         try {
             val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang,
@@ -2269,7 +2310,7 @@ class AgentController(
                     // The pending send or channel restart ends here. A retry only reopens the original.
                     val pending = AgentChat(chat.backendId, sessionId = sessionId, title = chat.title, cwd = chat.cwd,
                         draftKey = chat.draftKey, acceptedCount = chat.acceptedCount, initialDraft = chat.initialDraft,
-                        timeline = chat.timeline.readOnly(), catalogScope = expected)
+                        timeline = chat.timeline.readOnly(), catalogScope = expected, legacyDraftScope = chat.legacyDraftScope)
                     retryOpen = {
                         openChat(pending) {
                             operations.resume(chat.backendId, sessionId, chat.cwd.ifBlank { null }, lang, catalogScope = expected)

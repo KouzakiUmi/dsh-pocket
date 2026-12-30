@@ -170,7 +170,7 @@ class AgentActivityController internal constructor(
     internal fun ownsComposer(shown: AgentChat): Boolean {
         val page = state.value
         val chat = page.chat ?: return false
-        return active && scope.isActive && page.history == null && chat.draftKey == shown.draftKey &&
+        return active && scope.isActive && page.history == null && chat.draftKey == shown.draftKey && chat.draftAccount == shown.draftAccount &&
             chat.activity.attachment === shown.activity.attachment && chat.activity.inputTurn === shown.activity.inputTurn &&
             chat.timeline.composerQuestion?.ticket === shown.timeline.composerQuestion?.ticket
     }

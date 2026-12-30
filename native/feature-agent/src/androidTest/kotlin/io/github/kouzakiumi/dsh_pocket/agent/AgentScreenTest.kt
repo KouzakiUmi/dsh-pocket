@@ -1326,6 +1326,65 @@ class AgentScreenTest {
         compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
     }
 
+    @Test fun aConfirmedOffscreenDraftWaitsForTheMatchingLiveInstance() {
+        val original = AgentChat("claude", key = "claude/s1", sessionId = "s1", cwd = "/work", catalogScope = "a")
+        val drafts = AgentDrafts(read = { "same message" })
+        val sent = DeliveryRow(original.storageKey, AgentInput("same message"), "id", "i", "previous")
+        sent.phase = DeliveryPhase.Confirmed
+        drafts.outbox.add(sent)
+        show(AgentUiState(chat = original), drafts)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.assertTextContains("same message")
+        compose.runOnIdle { state = state.copy(chat = original.copy(instanceId = "different", connection = AgentConnection.Connected)) }
+        field.assertTextContains("same message")
+        compose.runOnIdle { state = state.copy(chat = original.copy(instanceId = "i", connection = AgentConnection.Connected)) }
+        field.assertTextContains("")
+        assertTrue(recorded().isEmpty())
+    }
+
+    @Test fun openingTheSameIdOnAnotherAccountNeverShowsThePreviousEditorOrItsTray() {
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "quote", "", seq = 1)))
+        val original = AgentChat("claude", key = "claude/s1", sessionId = "s1", cwd = "/alpha",
+            catalogScope = "one", connection = AgentConnection.Connected, timeline = log)
+        val remote = original.copy(catalogScope = "two", connection = AgentConnection.Opening)
+        val store = mutableMapOf<String, String>()
+        val drafts = AgentDrafts(store::get) { id, value -> store[id] = value }
+        show(AgentUiState(chat = original), drafts)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("held for one")
+        compose.onNodeWithTag("agent-hold").performClick()
+        field.performTextInput("text for one")
+        compose.onNodeWithTag("chat_item-a1-more").performClick()
+        compose.onNodeWithTag("chat_item-a1-quote").performClick()
+        compose.onNodeWithTag("agent-held").assertExists()
+        compose.runOnIdle { state = state.copy(chat = remote) }
+        field.assertTextContains("")
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+        compose.onNodeWithTag("agent-held").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(chat = remote.copy(connection = AgentConnection.Disconnected)) }
+        field.assertTextContains("")
+        compose.runOnIdle { state = state.copy(chat = original.copy(draftKey = "return")) }
+        field.assertTextContains("text for one")
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.onNodeWithTag("agent-held").assertExists()
+        assertTrue(recorded().isEmpty())
+    }
+
+    @Test fun aBusyNewEditorRetainsThePriorDestinationDraftWithoutSubmittingEither() {
+        val first = AgentChat("claude", cwd = "/alpha", catalogScope = "one", connection = AgentConnection.Connected)
+        val target = first.copy(key = "claude/s1", sessionId = "s1")
+        val store = mutableMapOf(target.storageKey to "older unsent text")
+        val drafts = AgentDrafts(store::get) { id, value -> store[id] = value }
+        show(AgentUiState(chat = first), drafts)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("typing while opening")
+        compose.runOnIdle { state = state.copy(chat = target) }
+        field.assertTextContains("typing while opening")
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithText("older unsent text", substring = true).assertExists()
+        assertTrue(recorded().isEmpty())
+    }
+
     @Test fun aHostKeepsAgentTextAndQuotesSeparateAndMovesTheEditorWhenTheLiveKeyArrives() {
         val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "quote", "", seq = 1)))
         val first = AgentChat("claude", initialDraft = "handoff", connection = AgentConnection.Connected, timeline = log)
