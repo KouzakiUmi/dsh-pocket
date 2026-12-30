@@ -17,7 +17,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -509,6 +512,11 @@ class HiveRouteTest {
         rule.waitForIdle()
         rule.onNodeWithTag(HiveRoomTags.ComposerSend).assertIsEnabled().performClick()
         assertEquals(listOf("room-1" to "Check CI"), sent)
+        // Keep the button enabled between edits. A real pointer-up must deliver the
+        // replacement, not the first text for which the action became enabled.
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performTextReplacement("Next draft")
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).performTouchInput { click() }
+        rule.runOnIdle { assertEquals(listOf("room-1" to "Check CI", "room-1" to "Next draft"), sent) }
 
         state = state.copy(sending = true)
         rule.waitForIdle()

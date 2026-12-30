@@ -398,7 +398,9 @@ private fun HiveRoomComposer(
 ) {
     val files = LocalHiveFiles.current
     val ready = !state.sending && (state.messageDraft.isNotBlank() || !files?.files.isNullOrEmpty())
-    fun send() { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
+    // A local function reference compares equal across edits. The shared key remembers
+    // its callback, so give both IME and touch a lambda bound to the current draft.
+    val send: () -> Unit = { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
     val draftFocus = remember { FocusRequester() }
     var priorRecipient by remember { mutableStateOf(state.recipient) }
     val name = state.recipient?.let { view?.seats?.get(it)?.displayName ?: it }
@@ -456,7 +458,7 @@ private fun HiveRoomComposer(
                     },
                 )
                 ChatComposerActionKey(s.hiveSend, HiveRoomTags.ComposerSend, ComposerKeyMode.Send,
-                    enabled = ready, busy = state.sending, onTap = ::send)
+                    enabled = ready, busy = state.sending, onTap = send)
             }
         }
     }
