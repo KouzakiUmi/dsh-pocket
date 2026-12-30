@@ -64,26 +64,62 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 /** Only the route bound to this process can describe a running conversation. The next-chat
  * default may be a different account, while a live gateway can have changed since attach. */
 internal fun AgentChat.modelChannel(live: List<AgentLiveSession>): String? {
+    // Pi enables several providers at once. Its active model, never the list of enabled
+    // providers (or the absence of a single activeChannel), identifies the current one.
+    if (backendId == "acp:pi") {
+        val id = capabilities.model ?: return null
+        return capabilities.modelProvider ?: qualifiedProvider(backendId, id)
+            ?: capabilities.models.singleOrNull { it.id == id }?.provider
+    }
+    val bound = channelName?.takeIf(String::isNotBlank) ?: capabilities.modelProvider
+    // Legacy Hosts can reuse a session key on another account without a process ID.
+    if (instanceId.isNullOrBlank()) return bound
     val row = live.singleOrNull {
         it.key == key && it.backendId == backendId && it.sessionId == sessionId &&
-            it.instanceId == instanceId && it.catalogScope == catalogScope
-    } ?: return channelName
-    return row.activeChannel?.text("name")
+            it.instanceId == instanceId && it.catalogScope == catalogScope && it.quotaScope == quotaScope
+    } ?: return bound
+    return row.activeChannel?.text("name")?.takeIf(String::isNotBlank) ?: capabilities.modelProvider
 }
 
 internal val LocalAgentModelChannel = compositionLocalOf<String?> { null }
 
-internal fun AgentChat.modelRoute(id: String?, channel: String?, provider: String? = null): String? {
+// Only these backends declare provider/model. Everything after the first slash is the model ID.
+private fun qualifiedProvider(backend: String, id: String): String? =
+    if (backend == "acp:pi" || backend == "acp:dsh") id.substringBefore('/', "").takeIf(String::isNotBlank)
+    else null
+
+private fun modelName(backend: String, id: String, route: String?, label: String = id): String {
+    val raw = if (route != null && route == qualifiedProvider(backend, id)) id.substringAfter('/').ifBlank { id } else id
+    // A Pi label may already be "model (provider)". Do not strip a normal qualifier such as
+    // "(Preview)" or a second provider-like prefix from a nested vendor/model ID.
+    val name = if (backend == "acp:pi" && route != null) label.removeSuffix(" ($route)") else label
+    return if (name.isBlank() || name == id) raw else name
+}
+
+internal fun AgentChat.modelRoute(
+    id: String?, channel: String?, provider: String? = capabilities.modelProvider.takeIf { id == capabilities.model },
+): String? {
     if (id.isNullOrBlank()) return null
-    val option = capabilities.models.singleOrNull { it.id == id && (provider == null || it.provider == provider) }
-    // Pi and the DSH peer use provider/model. A slash in an arbitrary ACP ID may just be part of its name.
-    val qualified = if (backendId == "acp:pi" || backendId == "acp:dsh")
-        id.substringBefore('/', "").takeIf(String::isNotBlank) else null
-    val route = provider ?: option?.provider ?: qualified ?: channel
-    val label = option?.label?.takeIf(String::isNotBlank) ?: id
-    if (route.isNullOrBlank()) return label
-    val model = label.removePrefix("$route/").ifBlank { id }
-    return "$route · $model"
+    val source = provider ?: qualifiedProvider(backendId, id)
+    val option = capabilities.models.singleOrNull {
+        it.id == id && (source == null || it.provider == null || it.provider == source)
+    }
+    val route = source ?: option?.provider ?: channel
+    val name = modelName(backendId, id, route, option?.label ?: id)
+    val raw = modelName(backendId, id, route)
+    val duplicate = name != raw && capabilities.models.any {
+        it.id != id && (qualifiedProvider(backendId, it.id) ?: it.provider ?: route) == route &&
+            modelName(backendId, it.id, route, it.label) == name
+    }
+    val model = if (duplicate) "$name ($raw)" else name
+    return if (route.isNullOrBlank()) model else "$route · $model"
+}
+
+/** A child can run on another provider even with exactly the same model ID as the parent. */
+internal fun AgentLane.modelRoute(backend: String): String? {
+    val id = model?.takeIf(String::isNotBlank) ?: return null
+    val route = provider ?: qualifiedProvider(backend, id) ?: return id
+    return "$route · ${modelName(backend, id, route)}"
 }
 
 internal val AgentChat.folder: String?
@@ -145,6 +181,7 @@ internal fun AgentOverviewRows(
     DshSheetGroup {
         if (chat.hasModelPicker || model.isNotBlank()) {
             DshSettingsRow(strings.agentControlModel, Modifier.testTag("agent-overview-model"),
+                subtitleMaxLines = 6,
                 subtitle = model.ifBlank { null }, leading = { ChatGlyph(0xe077, size = 20, color = MaterialTheme.colorScheme.primary) },
                 onClick = if (connected && chat.hasModelPicker) ({ onControls(false) }) else null)
         }

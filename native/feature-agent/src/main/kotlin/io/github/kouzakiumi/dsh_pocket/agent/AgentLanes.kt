@@ -126,7 +126,7 @@ private fun LaneDetails(chat: AgentChat, lane: AgentLane, strings: L10n, preview
         else -> strings.agentLaneUnknown
     }
     val facts = listOfNotNull(
-        status, chat.modelRoute(lane.model, LocalAgentModelChannel.current, lane.provider),
+        status, lane.modelRoute(chat.backendId),
         lane.lastTool, lane.toolUses?.let { strings.agentLaneTools(it) },
         lane.tokens?.let { strings.agentLaneTokens(it) }, lane.durationMs?.let(::agentDuration),
     )

@@ -279,6 +279,7 @@ fun DshSettingsRow(
     onClick: (() -> Unit)? = null,
     showChevron: Boolean = (onClick != null && trailing == null),
     role: Role? = if (onClick != null) Role.Button else null,
+    subtitleMaxLines: Int = 3,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
@@ -335,7 +336,7 @@ fun DshSettingsRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

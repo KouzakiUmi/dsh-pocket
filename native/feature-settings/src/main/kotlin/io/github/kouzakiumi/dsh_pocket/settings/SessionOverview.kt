@@ -27,11 +27,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun SessionOverviewSetting(
     title: String, value: String?, under: Boolean, icon: Int, tag: String,
-    enabled: Boolean = true, open: (() -> Unit)? = null,
+    enabled: Boolean = true, subtitleMaxLines: Int = 3, open: (() -> Unit)? = null,
 ) {
     if (value.isNullOrBlank()) return
     DshSettingsRow(title, Modifier.testTag(tag), subtitle = value.takeIf { under }, value = value.takeUnless { under },
-        leading = { ChatGlyph(icon, size = 20) }, enabled = enabled, onClick = open)
+        leading = { ChatGlyph(icon, size = 20) }, enabled = enabled, onClick = open, subtitleMaxLines = subtitleMaxLines)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

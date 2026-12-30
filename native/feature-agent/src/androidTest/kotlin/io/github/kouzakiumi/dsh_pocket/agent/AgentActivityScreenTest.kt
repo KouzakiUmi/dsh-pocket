@@ -320,7 +320,8 @@ class AgentActivityScreenTest {
         }
         compose.runOnIdle { host.open("", ""); controller.refresh() }
         click(AgentControlTags.Open)
-        node("agent-route-claude").assertTextContains("Work").performScrollTo().performClick()
+        // This legacy attachment has no bound channel. "Work" is only the next chat's default.
+        node("agent-route-claude").assertTextContains(strings.modelChannelsTitle).performScrollTo().performClick()
         compose.runOnIdle {
             val picker = checkNotNull(activePicker)
             assertEquals("claude", picker.backend)
@@ -330,6 +331,28 @@ class AgentActivityScreenTest {
         }
         node(AgentControlTags.Open).assertDoesNotExist()
         assertEquals(listOf("manage"), opened)
+        assertEquals(1, calls("open").size)
+    }
+
+    @Test fun piShowsOnlyTheProviderOfTheRunningModelAmongAllEnabledChannels() {
+        val controller = host.controller
+        host.replies["open"] = {
+            """{"key":"acp:pi/s","backendId":"acp:pi","sessionId":"s","capabilities":{
+                "models":{"current":"lab/model-a","options":[{"id":"lab/model-a","label":"model-a (lab)"}]}}}"""
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {}.copy(
+                    inventoryActions = AgentInventoryActions(channelLabel = { "Work, lab" }, channels = {}),
+                    channelPicker = {},
+                ))
+            }
+        }
+        compose.runOnIdle { controller.startNew("acp:pi") }
+        click(AgentControlTags.Open)
+        node("agent-route-acp:pi").assertTextContains("lab")
+        compose.onNodeWithText(strings.channelOfficial).assertDoesNotExist()
         assertEquals(1, calls("open").size)
     }
 

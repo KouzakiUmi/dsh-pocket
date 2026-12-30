@@ -1796,7 +1796,7 @@ class AgentController(
             if (current.backendId == "codex" || current.backendId.startsWith("acp:")) {
                 readBack(key, current, AgentSetting.MODEL)
             } else {
-                ({ old: AgentSessionCapabilities -> old.copy(model = model) }) to null
+                ({ old: AgentSessionCapabilities -> old.copy(model = model, modelProvider = null) }) to null
             }
         }
     }
@@ -1903,7 +1903,11 @@ class AgentController(
     ) {
         updateChat(owner) {
             val previous = it.capabilities
-            val next = pushedConfig(change(previous))
+            // A capabilities refresh normally only reports the model ID. Keep a matching live
+            // provider on this attachment, then let newer account/model events take precedence.
+            val read = change(previous)
+            val next = pushedConfig(if (read.model == previous.model && read.modelProvider == null &&
+                previous.modelProvider != null) read.copy(modelProvider = previous.modelProvider) else read)
             it.copy(capabilities = if (grant == commandGrant && next.commandsDeclared) next else
                 next.copy(commands = previous.commands, commandsDeclared = previous.commandsDeclared,
                     commandsPending = previous.commandsPending ||
@@ -2262,7 +2266,7 @@ class AgentController(
                 // may have a different catalog, or decline a previously valid pair.
                 // A concurrent model.changed wins even if the delayed catalog
                 // would now authorize the original choice.
-                if (caps.models.none { it.id == model } || pushedConfig(caps.copy(model = model)).model != model) {
+                if (caps.models.none { it.id == model } || pushedConfig(caps.copy(model = model, modelProvider = null)).model != model) {
                     notice(AgentNotice.ConfigUnconfirmed(created.backendId, AgentSetting.MODEL))
                     return
                 }
@@ -2279,7 +2283,7 @@ class AgentController(
                             return
                         }
                     } else {
-                        applyConfiguration(owner, grant, caps) { it.copy(model = model) }
+                        applyConfiguration(owner, grant, caps) { it.copy(model = model, modelProvider = null) }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -2583,6 +2587,7 @@ class AgentController(
                 }
                 // A full log replays old switches; only live ones describe the present.
                 if (!push.reset) push.events.forEach { configEvent(owner, it) }
+                else changeCapabilities(owner) { it.copy(modelProvider = null) }
                 val snapshot = timeline.snapshot()
                 val becameIdle = chat.timeline.running && !snapshot.running && push.events.none { event ->
                     event.text("parentCallId") == null && event.text("type") == "turn.start"
@@ -2684,9 +2689,11 @@ class AgentController(
         if (event.text("parentCallId") != null) return
         val change: (AgentSessionCapabilities) -> AgentSessionCapabilities = when (event.text("type")) {
             "model.changed" -> {
-                val model = event.text("model") ?: return
-                ({ it.copy(model = model) })
+                val model = event.text("model")?.takeUnless { it.isBlank() || it == "<synthetic>" } ?: return
+                val provider = event.text("provider")?.takeIf { it.isNotBlank() }
+                ({ it.copy(model = model, modelProvider = provider) })
             }
+            "account.changed", "session.reset" -> ({ it.copy(modelProvider = null) })
             "effort.changed" -> {
                 val effort = event.text("effort")
                 ({ it.copy(effort = effort) })

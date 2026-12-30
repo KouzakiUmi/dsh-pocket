@@ -376,10 +376,10 @@ private fun TeamRoster(board: TeamBoard, strings: L10n, canOpen: Boolean, onMemb
                 else -> strings.stateNotRunning
             }
             val model = member.selectedModel?.let { modelRouteLabel(it, LocalHeaderCatalog.current) } ?: member.model
-            val detail = listOfNotNull(strings.botsCurrent.takeIf { member.lead }, status, member.error, model,
+            val detail = listOfNotNull(strings.botsCurrent.takeIf { member.lead }, status, model, member.error,
                 if (member.lead) strings.botsOwner else member.duty?.takeUnless { it == member.name })
             DshSettingsRow(member.name, Modifier.testTag("agent-team-member-" + member.id),
-                subtitle = detail.joinToString(" · "),
+                subtitle = detail.joinToString(" · "), subtitleMaxLines = 5,
                 onClick = if (member.lead || canOpen && board.address(member) != null) ({ onMember(member) }) else null)
         }
         if (board.members.none { !it.lead }) item { Text(strings.botsTeamCreateHint, Modifier.padding(16.dp)) }

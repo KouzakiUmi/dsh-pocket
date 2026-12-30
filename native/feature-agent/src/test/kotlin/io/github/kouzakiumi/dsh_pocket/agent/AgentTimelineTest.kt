@@ -167,8 +167,36 @@ class AgentTimelineTest {
         assertTrue(chat.items.isEmpty())
         assertFalse(chat.running)
         assertEquals("Pi startup", chat.startupInfo)
+        apply("""{"type":"session.ready","startupInfo":"pi v1.10.0\r\n---\n\n"}""")
+        assertEquals("pi v1.10.0", timeline.snapshot().startupInfo)
+        apply("""{"type":"session.ready","startupInfo":"Pi\n---\nDetails---"}""")
+        assertEquals("Pi\n---\nDetails---", timeline.snapshot().startupInfo)
         apply("""{"type":"session.reset"}""")
         assertEquals(null, timeline.snapshot().startupInfo)
+    }
+
+    @Test fun onlyTheImmediateUnkeyedEchoOfATurnErrorIsHiddenAcrossBatches() {
+        val start = """{"type":"turn.start"}"""
+        val end = """{"type":"turn.end","reason":{"kind":"error","message":"401"}}"""
+        val echo = """{"type":"notice","level":"error","text":"401"}"""
+        fun errors() = timeline.snapshot().items.filterIsInstance<NoticeChatItem>().map { it.text }
+        apply(start, end)
+        assertEquals(listOf("401"), errors())
+        apply(echo, start, end, echo)
+        assertEquals(listOf("401", "401"), errors())
+        apply(echo, echo)
+        assertEquals(4, errors().size)
+        apply(start, end, echo.replace("401", "403"))
+        assertEquals(listOf("401", "403"), errors().takeLast(2))
+        apply(start, end, start, echo)
+        assertEquals(8, errors().size)
+        apply(end, """{"type":"notice","level":"error","text":"401","turn":99}""")
+        apply(end, """{"type":"notice","level":"error","text":"401","key":"account"}""")
+        assertEquals(12, errors().size)
+        apply(end)
+        timeline.reset()
+        apply(echo)
+        assertEquals(listOf("401"), errors())
     }
 
     @Test fun modelLabelsUseConfirmedProvidersAndKeepArbitraryAcpIdentifiersIntact() {
@@ -196,6 +224,32 @@ class AgentTimelineTest {
         assertEquals("new", lane().model)
         apply("""{"type":"assistant.message","attemptId":"m3","parentCallId":"child","model":"other"}""")
         assertEquals(null, lane().provider)
+        assertEquals("other", lane().modelRoute("codex"))
+        apply("""{"type":"model.changed","parentCallId":"child","model":"other","provider":"child-only"}""")
+        assertEquals("child-only · other", lane().modelRoute("codex"))
+        apply("""{"type":"model.changed","parentCallId":"child","model":"other"}""")
+        assertEquals("other", lane().modelRoute("codex"))
+        assertEquals("org · org/model", lane().copy(model = "org/org/model").modelRoute("acp:pi"))
+    }
+
+    @Test fun piRoutePreservesNestedNamesAndOnlyRemovesAnExactRepeatedProvider() {
+        val caps = io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities.fromJson(
+            Json.parseToJsonElement("""{"models":{"current":"lab/model-a","options":[
+                {"id":"lab/model-a","label":"model-a (lab)"},
+                {"id":"lab/lab/model-b","label":"lab/model-b (lab)"},
+                {"id":"lab/preview","label":"Model C (Preview)"},
+                {"id":"lab/org/m","label":"Twin (lab)"},
+                {"id":"lab/alt/m","label":"Twin (lab)"}
+            ]}}"""))
+        val chat = AgentChat("acp:pi", capabilities = caps, channelName = "Other")
+        assertEquals("lab", chat.modelChannel(emptyList()))
+        assertEquals("lab · model-a", chat.modelRoute(caps.model, "Other"))
+        assertEquals("lab · lab/model-b", chat.modelRoute("lab/lab/model-b", null))
+        assertEquals("lab · Model C (Preview)", chat.modelRoute("lab/preview", null))
+        assertEquals("lab · Twin (org/m)", chat.modelRoute("lab/org/m", null))
+        assertEquals("lab · Twin (alt/m)", chat.modelRoute("lab/alt/m", null))
+        assertEquals("dsh-go-relay · org/model-v1", chat.modelRoute("dsh-go-relay/org/model-v1", null))
+        assertEquals(null, chat.copy(capabilities = caps.copy(model = null)).modelChannel(emptyList()))
     }
 
     @Test fun codexValidationWarningsAreSuppressedOnlyForNewerStableReleasesOnReplayAndLive() {

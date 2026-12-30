@@ -162,8 +162,13 @@ private fun ModelInfo.pickerLabel() = shortModelName(name).trim().ifBlank { id }
 fun modelRouteLabel(selection: ModelSelection, catalog: ModelCatalog?): String {
     val groups = catalog?.groups.orEmpty()
     val group = groups.singleOrNull { it.id == selection.provider }
-    val provider = group?.name?.trim()?.takeIf(String::isNotBlank)?.let { name ->
-        if (groups.any { it.id != selection.provider && it.name.trim() == name })
+    // A partially unavailable SSH catalog can still name the provider of a saved session.
+    val failures = catalog?.failures.orEmpty()
+    val title = group?.name?.takeIf(String::isNotBlank)
+        ?: failures.singleOrNull { it.provider == selection.provider }?.name
+    val provider = title?.trim()?.takeIf(String::isNotBlank)?.let { name ->
+        if (groups.any { it.id != selection.provider && it.name.trim() == name } ||
+            failures.any { it.provider != selection.provider && it.name.trim() == name })
             "$name (${selection.provider})" else name
     } ?: selection.provider
     val model = if (group?.models?.any { isSameModel(selection, it) } == true)

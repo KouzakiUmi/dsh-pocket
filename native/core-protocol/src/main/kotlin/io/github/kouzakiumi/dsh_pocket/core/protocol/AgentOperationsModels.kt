@@ -309,6 +309,8 @@ data class AgentSessionCapabilities(
     /** A declared model control may temporarily have zero options. Null or absent means unsupported. */
     val modelsDeclared: Boolean = models.isNotEmpty() || !model.isNullOrBlank(),
     val withdrawQueued: Boolean = false,
+    /** Provider reported with this model by the live process. Never a default for another attachment. */
+    val modelProvider: String? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentSessionCapabilities {

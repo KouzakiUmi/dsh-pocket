@@ -293,7 +293,7 @@ internal fun ConversationQuickPanel(
                                 SessionOverviewSetting(s.shellPanelModel,
                                     if (observed.pending == null) label else "$label · ${s.shellPending}",
                                     under || displayModel != null, 0xe077, "overview-model",
-                                    enabled = !chat.busy, open = choose)
+                                    enabled = !chat.busy, subtitleMaxLines = 6, open = choose)
                                 modelControlEffort(displayModel, s)?.let {
                                     SessionOverviewSetting(s.engineFieldReasoningEffort,
                                         it, under,
@@ -457,7 +457,8 @@ internal fun SubagentQuickPanel(
                     val model = LocalChildPanelModel.current?.let { modelRouteLabel(it, catalog) }
                         ?: selected.modelLabel(catalog)
                     model?.takeIf(String::isNotBlank)?.let { modelName ->
-                        SessionOverviewSetting(s.shellPanelModel, modelName, true, 0xe077, "subagent-panel-model")
+                        SessionOverviewSetting(s.shellPanelModel, modelName, true, 0xe077, "subagent-panel-model",
+                            subtitleMaxLines = 6)
                     }
                     workspace?.takeIf(String::isNotBlank)?.let { path ->
                         val folder = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')

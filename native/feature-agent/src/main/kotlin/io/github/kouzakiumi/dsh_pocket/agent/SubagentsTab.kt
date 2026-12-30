@@ -91,6 +91,7 @@ fun SubagentRow(
     }, node.title).joinToString(" · ")
     DshSettingsRow(node.label ?: strings.stateSubagent, modifier,
         subtitle = subtitle.takeIf { it.isNotBlank() }, enabled = enabled && node.mode != "external",
+        subtitleMaxLines = 5,
         onClick = if (node.mode == "external") null else open)
 }
 

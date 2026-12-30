@@ -187,6 +187,9 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     private val stoppedTurns = mutableSetOf<Int>()
     private var title: String? = null
     private var startupInfo: String? = null
+    // ACP can echo an error as the very next, unkeyed notice, even in another feed batch.
+    private data class TurnError(val turn: Int?, val message: String)
+    private var pendingErrorEcho: TurnError? = null
     private var status = "idle"
     private var cursor = 0
     /** Count only accepted root boundaries. A late end for another turn is ignored above the fold. */
@@ -207,6 +210,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         stoppedTurns.clear()
         title = null
         startupInfo = null
+        pendingErrorEcho = null
         status = "idle"
         cursor = 0
     }
@@ -217,6 +221,7 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             val event = events[index]
             val log = activity
             if (log != null && event.text("type") == "task.output" && event.text("parentCallId") == null) {
+                pendingErrorEcho = null
                 index = log.output(events, index)
             } else {
                 applyOne(event)
@@ -255,6 +260,8 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
     )
 
     internal fun applyOne(event: JsonObject) {
+        val echo = pendingErrorEcho
+        pendingErrorEcho = null
         val type = event.text("type") ?: return
         val parent = event.text("parentCallId")
         if (!lane && !type.startsWith("subagent.") && parent != null) {
@@ -278,7 +285,10 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
         }
         when (type) {
             "session.ready" -> {
-                startupInfo = event.text("startupInfo")?.take(8192)?.trim()?.takeIf { it.isNotEmpty() }
+                startupInfo = event.text("startupInfo")?.take(8192)?.trim()?.let { text ->
+                    if (text.substringAfterLast('\n').trim() == "---") text.substringBeforeLast('\n', "").trimEnd()
+                    else text
+                }?.takeIf { it.isNotEmpty() }
                 event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
                 event.text("backendVersion")?.let { version ->
                     newerCodexRelease = (stableCodex.matchEntire(version)?.groupValues?.get(1)?.toIntOrNull() ?: 0) > 177
@@ -314,6 +324,11 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                     else -> rawKind
                 }
                 turnEnd(reasonObj, rawKind, stopped, otherLabel, finalKind)
+                if (rawKind == "error") {
+                    reasonObj?.text("message")?.takeIf { it.isNotBlank() }?.let {
+                        pendingErrorEcho = TurnError(endingTurn, it)
+                    }
+                }
                 if (turn != null) {
                     turns[turns.lastIndex] = turn.copy(
                         endSeq = ++cursor, end = event.long("time") ?: System.currentTimeMillis(),
@@ -371,6 +386,8 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
                     val key = event.text("key")
                     val text = event.text("text").orEmpty()
                     when {
+                        level == "error" && key == null && echo != null && echo.message == text &&
+                            ("turn" !in event || event.turnNumber() == echo.turn) -> return
                         level == "warning" && key == "codex-drift" && newerCodexRelease -> return
                         level == "warning" && key == STALL -> notice(STALL, agentStallPrompt(text, strings), STALL_ROW)
                         else -> notice(level, agentHostPrompt(text, strings), key?.let { "notice:$it" })

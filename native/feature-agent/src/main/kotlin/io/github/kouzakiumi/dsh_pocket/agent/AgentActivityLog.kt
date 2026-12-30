@@ -182,13 +182,18 @@ internal class AgentActivityLog {
     fun child(callId: String, event: JsonObject) {
         if (callId.isBlank()) return
         val child = children.getOrPut(callId) { Child(callId) }
-        if (event.text("type") == "assistant.message") {
+        val type = event.text("type")
+        if (type == "assistant.message" || type == "model.changed") {
             val model = event.id("model")?.takeUnless { it == "<synthetic>" }
             if (model != null) {
                 val before = child.lane
                 child.lane = before.copy(model = model,
-                    provider = event.id("provider") ?: before.provider.takeIf { before.model == model })
+                    provider = event.id("provider") ?: before.provider.takeIf {
+                        type == "assistant.message" && before.model == model
+                    })
             }
+        } else if (type == "account.changed" || type == "session.reset") {
+            child.lane = child.lane.copy(provider = null)
         }
         child.timeline.applyOne(event)
         child.dirty = true
@@ -374,7 +379,7 @@ internal class AgentActivityLog {
             val child = children.getOrPut(call) { Child(call) }
             val before = child.lane
             val description = event.id("description") ?: before.description
-            val model = event.id("model") ?: before.model
+            val model = event.id("model")?.takeUnless { it == "<synthetic>" } ?: before.model
             child.lane = before.copy(
                 agentId = id,
                 parentAgentId = event.id("parentAgentId") ?: before.parentAgentId,

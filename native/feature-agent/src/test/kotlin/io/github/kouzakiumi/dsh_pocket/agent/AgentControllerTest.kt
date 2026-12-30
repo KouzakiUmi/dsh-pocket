@@ -98,6 +98,25 @@ class AgentControllerTest {
         controller.startNew(backend)
     }
 
+    @Test fun modelProviderBelongsOnlyToItsLiveTurnSourceAndSurvivesMatchingReads() {
+        open("codex")
+        fun push(event: String) = pushes.tryEmit(events(event, key = "codex/s1"))
+        push("""{"type":"model.changed","model":"m","provider":"Work"}""")
+        push("""{"type":"model.changed","model":"m","provider":"Child","parentCallId":"c"}""")
+        assertEquals("Work · m", chat.modelRoute(chat.capabilities.model, null))
+        assertEquals("Child · m", chat.timeline.lanes.single().modelRoute(chat.backendId))
+        replies["capabilities"] = { """{"models":{"current":"m","options":[]}}""" }
+        controller.refreshCapabilities()
+        assertEquals("Work", chat.capabilities.modelProvider)
+        push("""{"type":"model.changed","model":"<synthetic>"}""")
+        assertEquals("Work · m", chat.modelRoute(chat.capabilities.model, null))
+        push("""{"type":"model.changed","model":"new"}""")
+        assertEquals("new", chat.modelRoute(chat.capabilities.model, null))
+        push("""{"type":"model.changed","model":"new","provider":"Work"}""")
+        push("""{"type":"account.changed"}""")
+        assertNull(chat.capabilities.modelProvider)
+    }
+
     @Test fun liveGoalsRespectCapabilitiesAndIgnoreOldControlsAndNestedEvents() {
         val goal = """{"type":"goal.change","goal":{"objective":"port","phase":"active","budget":{"tokensUsed":4,"tokenBudget":80}}}"""
         open()

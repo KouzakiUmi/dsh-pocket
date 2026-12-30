@@ -809,7 +809,8 @@ private fun BoxWithConstraintsScope.ChatPage(
     }
     val modelChannel = chat.modelChannel(page.live)
     if (controls) {
-        val name = modelChannel ?: if (chat.key == null) info?.activeChannel?.text("name") ?: routeLabel else null
+        val name = modelChannel ?: if (chat.key == null && chat.sessionId == null && chat.backendId != "acp:pi")
+            info?.activeChannel?.text("name") ?: routeLabel else null
         ControlsDialog(chat, strings, actions.controls, channel = name, backend = backend,
             permissionsFirst = permissionsFirst,
             busySendChoice = actions.busySendChoice, onBusySend = actions.onBusySend,

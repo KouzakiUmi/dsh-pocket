@@ -1100,6 +1100,9 @@ class AgentScreenTest {
         compose.onNodeWithTag("agent-overview-model").assertTextContains("Pinned · Medium")
         compose.runOnIdle { state = state.copy(live = listOf(live.copy(instanceId = "attached"))) }
         compose.onNodeWithTag("agent-overview-model").assertTextContains("New route · Medium")
+        val legacy = session.copy(instanceId = null)
+        assertEquals("Pinned", legacy.modelChannel(listOf(live.copy(instanceId = null))))
+        assertEquals("Pinned", session.modelChannel(listOf(live.copy(instanceId = "attached", catalogScope = "other"))))
         compose.onNodeWithTag("agent-overview-directory").assertDoesNotExist()
         compose.onNodeWithTag("agent-overview-location").performScrollTo().performClick()
         compose.onNodeWithTag("agent-overview-directory").assertTextContains(directory)

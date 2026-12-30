@@ -254,9 +254,10 @@ internal fun ControlsDialog(
                     if (onChannel != null) item {
                         TextButton(onChannel, Modifier.testTag("agent-route-${chat.backendId}"), enabled = enabled,
                             shape = DshThemeTokens.style.pillShape(36f)) {
-                            Text(strings.channelCurrent, style = MaterialTheme.typography.bodySmall,
+                            if (!channel.isNullOrBlank()) Text(strings.channelCurrent, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(channel ?: strings.channelOfficial, modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp),
+                            Text(channel?.takeIf(String::isNotBlank) ?: strings.modelChannelsTitle,
+                                modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp),
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             ChatGlyph(0xe007, size = 14)
                         }
