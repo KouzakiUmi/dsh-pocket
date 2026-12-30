@@ -23,6 +23,33 @@ internal class AgentInput(
 
 internal enum class DeliveryPhase { Sending, Unknown, Queued, Saved, Withdrawn, Refused, Confirmed }
 
+/** A retry is a second attempt of exactly the same prompt, on exactly the
+ * same turn. Keep only small identity fields, never a second copy of the input. */
+internal class AgentRejection(
+    chat: AgentChat,
+    val notice: AgentNotice.Failed,
+    val selectedTurn: AgentWorkId?,
+    val steer: Boolean,
+) {
+    private val attachment = chat.activity.attachment
+    private val turn = chat.activity.inputTurn
+    private val running = chat.timeline.running
+    private val model = chat.capabilities.model
+    private val effort = chat.capabilities.effort
+    private val mode = chat.currentMode
+    private val account = chat.timeline.usage.accountRevision
+    private val revision = chat.timeline.usage.revision
+    private val scope = chat.quotaScope
+
+    fun owns(chat: AgentChat): Boolean =
+        chat.connection == AgentConnection.Connected && chat.activity.attachment === attachment &&
+            chat.activity.inputTurn === turn && chat.timeline.running == running &&
+            chat.capabilities.model == model && chat.capabilities.effort == effort && chat.currentMode == mode &&
+            chat.timeline.usage.accountRevision == account && chat.timeline.usage.revision == revision &&
+            chat.quotaScope == scope && chat.takesInputNow && !chat.stopping && !chat.configuring &&
+            chat.timeline.questions.isEmpty() && chat.timeline.permissions.isEmpty()
+}
+
 internal class DeliveryRow(
     var storage: String, val input: AgentInput,
     val id: String? = null, var instance: String? = null, val visit: String? = null,
@@ -37,7 +64,14 @@ internal class DeliveryRow(
     var nativeQueue = false
     var claimed = false
     // Only this editor is still allowed to consume a late acknowledgement.
-    var linked = true
+    var linked by mutableStateOf(true)
+    var rejection by mutableStateOf<AgentRejection?>(null)
+
+    fun ownsRetry(chat: AgentChat): Boolean =
+        id != null && id == chat.lastSubmissionId && visit == chat.draftKey && matches(chat) &&
+            phase == DeliveryPhase.Refused && !checking && !claimed && linked &&
+            (proof == null || proof == AgentDelivery.Refused) && rejection?.owns(chat) == true
+
     fun matches(chat: AgentChat) = storage == chat.storageKey && instance == chat.instanceId
 }
 
@@ -80,6 +114,15 @@ internal class AgentOutbox {
     fun forget(row: DeliveryRow) { rows.remove(row) }
     fun clear() { rows.clear(); localQueue.clear(); capture = null; closed = true }
 
+    // Reuse this slot only once the replacement is ready to go on the wire. A
+    // failed upload or cancellation leaves the original receipt and local bytes intact.
+    fun replace(row: DeliveryRow, next: DeliveryRow): Boolean {
+        val index = rows.indexOf(row)
+        if (closed || index < 0 || row.input !== next.input) return false
+        rows[index] = next
+        return true
+    }
+
     fun add(row: DeliveryRow): Boolean {
         if (closed || rows.size >= 30 ||
             rows.sumOf { it.input.media?.byteCount?.toLong() ?: 0L } + (row.input.media?.byteCount ?: 0) > 32L * 1024 * 1024
@@ -90,7 +133,7 @@ internal class AgentOutbox {
 
     fun observe(chat: AgentChat, events: List<JsonObject>) {
         val tracked = rows.filter { it.id != null && it.matches(chat) && it.phase in
-            setOf(DeliveryPhase.Unknown, DeliveryPhase.Sending, DeliveryPhase.Queued) }
+            setOf(DeliveryPhase.Unknown, DeliveryPhase.Sending, DeliveryPhase.Queued, DeliveryPhase.Refused) }
         if (tracked.isEmpty()) return
         for (event in events) {
             if (event.text("parentCallId") != null) continue
@@ -101,6 +144,7 @@ internal class AgentOutbox {
                         AgentDelivery.Queued else read
                     // Old Hosts also append the original queued receipt after replaying the
                     // terminal pending.changed. Never resurrect a rejected or claimed item.
+                    if (row.claimed && delivery != AgentDelivery.Accepted) return@let
                     if (delivery == AgentDelivery.Queued &&
                         (row.claimed || row.proof != null && row.proof != AgentDelivery.Queued)) return@let
                     if (delivery == AgentDelivery.Unknown && row.proof in
@@ -132,7 +176,7 @@ internal class AgentOutbox {
                                 row.claimed = true
                                 row.proof = AgentDelivery.Accepted
                             }
-                            removed("dropped") -> {
+                            removed("dropped") && !row.claimed -> {
                                 rememberQueued(row)
                                 row.proof = AgentDelivery.Refused
                             }

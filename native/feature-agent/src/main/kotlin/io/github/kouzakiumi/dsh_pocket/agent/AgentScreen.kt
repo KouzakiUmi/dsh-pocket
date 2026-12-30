@@ -172,7 +172,7 @@ data class AgentScreenActions(
     val onLeaveChat: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onSend: (String, List<PromptImage>) -> Unit = { _, _ -> },
-    val onRetrySend: (() -> Unit)? = null,
+    val onRetrySend: ((String) -> Unit)? = null,
     val onManageLiveSessions: (() -> Unit)? = null,
     val busySendChoice: String? = null,
     val onBusySend: ((String?) -> Unit)? = null,
@@ -1096,8 +1096,12 @@ private fun BoxWithConstraintsScope.ChatPage(
                 if (!controls) NoticeBar(
                     notice, strings, actions.onDismissNotice,
                     onRetry = when {
-                        !disconnected && chat.canRetrySend && actions.onRetrySend != null &&
-                            (notice is AgentNotice.Failed || notice == AgentNotice.Busy) -> actions.onRetrySend
+                        notice != null && bound?.id != null && actions.onRetrySend != null &&
+                            bound.rejection?.notice === notice && bound.ownsRetry(chat) && !chat.sending &&
+                            bound.matchesEditor(editor, images) -> ({
+                            if (actions.ownsComposer(chat) && drafts.outbox.has(bound) &&
+                                bound.ownsRetry(chat) && bound.matchesEditor(editor, images)) actions.onRetrySend.invoke(bound.id)
+                        })
                         notice == AgentNotice.SubmitUnsure && unknownRow?.id != null &&
                             actions.onDelivery != null && !disconnected -> ({
                             actions.onDelivery.invoke(chat, unknownRow.id, false)
@@ -1144,7 +1148,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             onReset = ::resetMode, onOpen = { openControls(permissions = true) })
                     }
                 }) {
-                    if (showShelf) AgentSavedInputs(chat, strings, actions, drafts, editor, images)
+                    if (showShelf) AgentSavedInputs(chat, strings, actions, drafts, editor, images, notice)
                     if (!details && !typingLandscape) {
                         val covered = showShelf && log.queue.isNotEmpty() && log.queue.all { item ->
                             drafts.outbox.shown(chat).any { row -> row.id == item.id && row.matches(chat) }

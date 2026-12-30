@@ -130,7 +130,6 @@ data class AgentChat(
     val acceptedCount: Int = 0,
     val lastSubmissionId: String? = null,
     val acceptedDraft: ChatDraftSubmission? = null,
-    val canRetrySend: Boolean = false,
     val createTooManySessions: Boolean = false,
     /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
     val configuring: Boolean = false,
@@ -321,17 +320,6 @@ class AgentController(
     private var reattach: Job? = null
     /** Only a failed opening can be explicitly retried. A dropped submit must never be replayed. */
     private var retryOpen: (() -> Unit)? = null
-    private data class FailedAgentSubmit(
-        val key: String?,
-        val instanceId: String?,
-        val text: String,
-        val images: List<PromptImage>,
-        val files: List<ChatFileDraft>,
-        val selectedTurn: AgentWorkId?,
-        val steer: Boolean,
-        val row: DeliveryRow?,
-    )
-    private var lastFailedSubmit: FailedAgentSubmit? = null
     private var listRead = 0
     private var historyRead = 0
     private var historyFreshAt = 0L
@@ -655,7 +643,6 @@ class AgentController(
         generation++
         configRequest = null
         retryOpen = null
-        lastFailedSubmit = null
         buffered = null
         reattach?.cancel()
         timeline.reset()
@@ -898,22 +885,16 @@ class AgentController(
 
     fun send(text: String, images: List<PromptImage> = emptyList()) = submit(text, images, retry = null)
 
-    internal fun retryFailedSend() {
-        val failed = lastFailedSubmit ?: return
-        val chat = mutable.value.chat ?: return
-        if (chat.key != failed.key || chat.instanceId != failed.instanceId ||
-            chat.connection != AgentConnection.Connected || chat.sending || chat.configuring) return
-        lastFailedSubmit = null
-        failed.row?.let(outbox::forget)
-        updateChat(generation) { it.copy(canRetrySend = false) }
-        val turn = failed.selectedTurn?.takeIf { it === chat.sendModeOwner }
+    internal fun retryFailedSend(id: String) {
+        val state = mutable.value
+        val chat = state.chat ?: return
+        if (chat.sending || state.history != null || state.changingSessions || !activity.ownsComposer(chat)) return
+        val row = outbox.linked(chat)?.takeIf { it.id == id && it.ownsRetry(chat) } ?: return
+        val refusal = row.rejection ?: return
         submit(
-            failed.text,
-            failed.images,
-            retry = null,
-            selectedTurn = turn,
-            steer = turn != null && failed.steer,
-            files = failed.files,
+            row.message, row.input.media?.images.orEmpty(), retry = null,
+            selectedTurn = refusal.selectedTurn, steer = refusal.steer,
+            files = row.input.media?.files.orEmpty(), replacing = row,
         )
     }
 
@@ -936,6 +917,7 @@ class AgentController(
         steer: Boolean = false,
         files: List<ChatFileDraft> = emptyList(),
         interrupt: (() -> Boolean)? = null,
+        replacing: DeliveryRow? = null,
     ) {
         val chat = mutable.value.chat ?: return
         if (interrupt != null) {
@@ -947,7 +929,7 @@ class AgentController(
         if (!ended && chat.connection != AgentConnection.Connected) return
         val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
             text.trim() == "/login" && chat.capabilities.login
-        val captured = outbox.capture?.takeIf { it.first == chat.draftKey && retry == null }?.second
+        val captured = replacing?.input ?: outbox.capture?.takeIf { it.first == chat.draftKey && retry == null }?.second
         outbox.capture = null
         if (!login && retry == null) {
             val duplicate = outbox.duplicate(chat, text, captured)
@@ -981,13 +963,14 @@ class AgentController(
         // Reserve memory before opening a process, uploading files or interrupting a running turn.
         val reserved = if (login || retry != null) null else DeliveryRow(chat.storageKey,
             captured ?: AgentInput(text), newId(), chat.instanceId, chat.draftKey, text)
-        if (reserved != null && !outbox.add(reserved)) {
-            notice(AgentNotice.HoldFull)
-            return
+        if (reserved != null && replacing == null) {
+            if (!outbox.add(reserved)) {
+                notice(AgentNotice.HoldFull)
+                return
+            }
+            outbox.unlinkPrevious(chat, reserved)
         }
-        if (reserved != null) outbox.unlinkPrevious(chat, reserved)
-        lastFailedSubmit = null
-        updateChat(owner) { it.copy(sending = true, lastSubmissionId = reserved?.id, canRetrySend = false) }
+        updateChat(owner) { it.copy(sending = true, lastSubmissionId = replacing?.id ?: reserved?.id) }
         mutable.update { it.copy(notice = null) }
         scope.launch {
             var dispatched: DeliveryRow? = null
@@ -1001,6 +984,8 @@ class AgentController(
                 if (!ended && source.activity.attachment !== chat.activity.attachment) return@launch
                 fun attached(): Boolean {
                     val live = mutable.value.chat ?: return false
+                    if (replacing != null && dispatched == null && (!outbox.has(replacing) || !replacing.ownsRetry(live) ||
+                        mutable.value.history != null || mutable.value.changingSessions)) return false
                     return currentSubmission() && live.key == key && live.connection == AgentConnection.Connected &&
                         live.activity.attachment === source.activity.attachment && live.capabilities == source.capabilities &&
                         (selectedTurn == null || live.activity.inputTurn === selectedTurn)
@@ -1114,43 +1099,36 @@ class AgentController(
                     reserved.instance = current.instanceId
                     reserved.nativeQueue = current.timeline.running && placement != AgentPlacement.TURN &&
                         current.backendId in setOf("codex", "claude")
+                    if (replacing != null) {
+                        if (!attached() || !outbox.replace(replacing, reserved)) return@launch
+                        updateChat(owner) { it.copy(lastSubmissionId = reserved.id) }
+                    }
                     dispatched = reserved
                 }
                 tried = true
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
-                dispatched?.let { row ->
-                    if (row.proof == null) row.queued = row.queued || receipt.queued || row.nativeQueue
-                    if (!receipt.accepted || receipt.dropped) row.phase = DeliveryPhase.Refused
-                    else recordAccepted(row)
-                }
-                if (!currentSubmission()) return@launch
-                if (dispatched?.phase == DeliveryPhase.Unknown || dispatched?.phase == DeliveryPhase.Refused) {
-                    // A terminal queue event won the race with the earlier enqueue response.
-                    if (!receipt.accepted || receipt.dropped) {
-                        if (retry == null && !login) {
-                            lastFailedSubmit = FailedAgentSubmit(key, current.instanceId, text, pictures, files, selectedTurn, steer, dispatched)
-                            updateChat(owner) { it.copy(canRetrySend = true) }
-                        }
-                        notice(AgentNotice.Failed(receipt.reason.orEmpty()))
-                    }
+                if (!receipt.accepted || receipt.dropped) {
+                    val failure = AgentNotice.Failed(receipt.reason.orEmpty())
+                    val guard = if (interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
+                        AgentRejection(current, failure, selectedTurn, steer) else null
+                    submissionRefused(dispatched, owner, currentSubmission(), failure, guard)
                     return@launch
                 }
-                if (receipt.accepted && !receipt.dropped) {
-                    // A retry came from the queue. It must never clear a new composer draft.
-                    if (retry != null) rememberRetry(retry)
-                    else {
-                        updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
-                            acceptedDraft = reserved?.input?.snapshot(), canRetrySend = false) }
-                        if (text.isNotBlank() && listener != null && listener === onAcceptedText && attached()) {
-                            listener(key, requestId, text)
-                        }
+                dispatched?.let { row ->
+                    if (row.proof == null) row.queued = row.queued || receipt.queued || row.nativeQueue
+                    recordAccepted(row)
+                }
+                if (!currentSubmission()) return@launch
+                // A terminal queue event can win the race with the enqueue response.
+                if (dispatched?.phase in setOf(DeliveryPhase.Unknown, DeliveryPhase.Refused, DeliveryPhase.Withdrawn)) return@launch
+                // A retry from the remote queue must never clear a new composer draft.
+                if (retry != null) rememberRetry(retry)
+                else {
+                    updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "",
+                        acceptedDraft = reserved?.input?.snapshot()) }
+                    if (text.isNotBlank() && listener != null && listener === onAcceptedText && attached()) {
+                        listener(key, requestId, text)
                     }
-                } else {
-                    if (retry == null && !login) {
-                        lastFailedSubmit = FailedAgentSubmit(key, current.instanceId, text, pictures, files, selectedTurn, steer, dispatched)
-                        updateChat(owner) { it.copy(canRetrySend = true) }
-                    }
-                    notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }
             } catch (error: CancellationException) {
                 if (tried && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
@@ -1165,15 +1143,12 @@ class AgentController(
                         notice(AgentNotice.SubmitUnsure)
                     }
                 } else {
-                    val notLive = error.code.substringAfterLast('/') == "not-live"
-                    if (notLive) dispatched?.let(outbox::forget)
-                    else dispatched?.phase = DeliveryPhase.Refused
-                    if (currentSubmission()) {
-                        if (!notLive && retry == null && !login) {
-                            lastFailedSubmit = FailedAgentSubmit(chat.key, chat.instanceId, text, images, files, selectedTurn, steer, dispatched)
-                            updateChat(owner) { it.copy(canRetrySend = true) }
-                        }
-                        notice(if (notLive) AgentNotice.SessionChanged else AgentNotice.Failed(error.message))
+                    if (error.code.substringAfterLast('/') == "not-live") {
+                        dispatched?.let(outbox::forget)
+                        if (currentSubmission()) notice(AgentNotice.SessionChanged)
+                    } else {
+                        // Only a submit receipt with an explicit verdict can offer a shortcut.
+                        submissionRefused(dispatched, owner, currentSubmission(), AgentNotice.Failed(error.message))
                     }
                 }
             } catch (_: Exception) {
@@ -1187,6 +1162,24 @@ class AgentController(
                 updateChat(owner) { it.copy(sending = false) }
             }
         }
+    }
+
+    private fun submissionRefused(
+        row: DeliveryRow?, owner: Int, current: Boolean, failure: AgentNotice.Failed, guard: AgentRejection? = null,
+    ) {
+        if (row != null) {
+            if (row.proof != null && row.proof != AgentDelivery.Refused) {
+                // A matching user.message or pending item is stronger than a late error.
+                if (row.proof == AgentDelivery.Unknown) {
+                    row.phase = DeliveryPhase.Unknown
+                    if (current) notice(AgentNotice.SubmitUnsure)
+                } else if (current) settle(row, owner) else recordAccepted(row)
+                return
+            }
+            row.phase = DeliveryPhase.Refused
+            if (current) row.rejection = guard
+        }
+        if (current) notice(failure)
     }
 
     private fun recordAccepted(row: DeliveryRow) {
@@ -1302,7 +1295,10 @@ class AgentController(
             AgentDelivery.Refused -> row.phase = DeliveryPhase.Refused
             null -> return
         }
-        if (mutable.value.notice == AgentNotice.SubmitUnsure) mutable.update { it.copy(notice = null) }
+        mutable.update { state ->
+            if (state.notice == AgentNotice.SubmitUnsure || state.notice === row.rejection?.notice) state.copy(notice = null)
+            else state
+        }
     }
 
     private fun observeDelivery(owner: Int, events: List<JsonObject>) {
@@ -1310,7 +1306,8 @@ class AgentController(
         outbox.reattached(chat)
         outbox.observe(chat, events)
         for (row in outbox.shown(chat)) if (row.matches(chat) &&
-            (row.phase == DeliveryPhase.Queued || row.phase == DeliveryPhase.Unknown && row.proof != null)) settle(row, owner)
+            (row.phase == DeliveryPhase.Queued || row.phase == DeliveryPhase.Unknown && row.proof != null ||
+                row.phase == DeliveryPhase.Refused && row.proof != null && row.proof != AgentDelivery.Refused)) settle(row, owner)
     }
 
     fun stop() {
@@ -1727,7 +1724,6 @@ class AgentController(
         commandHints?.cancel()
         val owner = ++generation
         retryOpen = null
-        lastFailedSubmit = null
         configRequest = null
         reattach?.cancel()
         timeline.reset()

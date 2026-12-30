@@ -16,11 +16,15 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
+internal fun DeliveryRow.matchesEditor(editor: AgentEditor, images: ChatImageInput) =
+    editor.key == storage && !images.busy && editor.field.text.toString() == input.text &&
+        editor.quote.value == input.quote && images.attachments.map { it.id } == input.media?.attachments.orEmpty().map { it.id }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentSavedInputs(
     chat: AgentChat, s: L10n, actions: AgentScreenActions,
-    drafts: AgentDrafts, editor: AgentEditor, images: ChatImageInput,
+    drafts: AgentDrafts, editor: AgentEditor, images: ChatImageInput, notice: AgentNotice?,
 ) {
     val box = drafts.outbox
     val rows = box.shown(chat)
@@ -75,7 +79,9 @@ internal fun AgentSavedInputs(
                     box.forget(deleting)
                     removing = null
                     full = false
-                    if (deleting.phase == DeliveryPhase.Unknown) actions.onDismissNotice()
+                    if (notice != null && (deleting.rejection?.notice === notice ||
+                            deleting.phase == DeliveryPhase.Unknown && notice == AgentNotice.SubmitUnsure &&
+                            box.pending(chat).isEmpty())) actions.onDismissNotice()
                 }
             }) { Text(s.commonDelete) } },
             dismissButton = { TextButton({ removing = null }) { Text(s.commonCancel) } })
@@ -114,28 +120,16 @@ internal fun AgentSavedInputs(
                             }) { Text(if (queued) s.chatWithdraw else s.chatCheckDelivery) }
                     }
                     if (!canWithdraw) {
-                        if (row.phase == DeliveryPhase.Refused && chat.connection == AgentConnection.Connected) {
+                        if (actions.onRetrySend != null && row.ownsRetry(chat) && row.matchesEditor(editor, images)) {
                             TextButton(
-                                enabled = ready && (row.input.media == null || !hasDraft),
+                                enabled = ready,
                                 modifier = Modifier.testTag("agent-retry-$index"),
                                 onClick = {
-                                    if (!current() || !box.has(row) || row.checking) return@TextButton
-                                    val input = row.input
-                                    if (input.media == null) {
-                                        box.forget(row)
-                                        open = false
-                                        actions.onSend(
-                                            io.github.kouzakiumi.dsh_pocket.chat.withChatQuote(input.quote, input.text),
-                                            emptyList(),
-                                        )
-                                    } else if (!hasDraft && images.restoreQueued(input.media)) {
-                                        editor.field.setTextAndPlaceCursorAtEnd(input.text)
-                                        editor.quote.value = input.quote
-                                        drafts.save(editor)
-                                        box.forget(row)
-                                        full = false
-                                        open = false
-                                    }
+                                    val id = row.id ?: return@TextButton
+                                    if (!current() || !box.has(row) || !row.ownsRetry(chat) ||
+                                        !row.matchesEditor(editor, images)) return@TextButton
+                                    open = false
+                                    actions.onRetrySend.invoke(id)
                                 },
                             ) { Text(s.commonRetry) }
                         }

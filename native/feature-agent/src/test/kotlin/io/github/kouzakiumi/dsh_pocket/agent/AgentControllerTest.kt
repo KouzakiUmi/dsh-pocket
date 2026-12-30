@@ -2088,14 +2088,93 @@ class AgentControllerTest {
         }
         controller.send("hello")
         val failed = checkNotNull(controller.state.value.chat)
-        assertTrue(failed.canRetrySend)
+        val rejected = controller.outbox.shown(failed).single()
+        assertTrue(rejected.ownsRetry(failed))
         assertEquals(1, submits)
         assertEquals(DeliveryPhase.Refused, controller.localDrafts.outbox.shown(failed).single().phase)
-        controller.retryFailedSend()
+        val id = requireNotNull(failed.lastSubmissionId)
+        repeat(2) { controller.retryFailedSend(id) }
         assertEquals(2, submits)
-        assertFalse(checkNotNull(controller.state.value.chat).canRetrySend)
+        assertFalse(rejected.ownsRetry(chat))
         assertEquals(1, checkNotNull(controller.state.value.chat).acceptedCount)
         assertTrue(controller.outbox.shown(checkNotNull(controller.state.value.chat)).isEmpty())
+    }
+
+    @Test fun retryRemembersQuoteAndPlacementAndReusesAFullDraftSlot() {
+        open()
+        pushes.tryEmit(events("""{"type":"turn.start"}"""))
+        replies["submit"] = { """{"accepted":false}""" }
+        val original = AgentInput("check", "quoted")
+        controller.outbox.capture = chat.draftKey to original
+        val message = io.github.kouzakiumi.dsh_pocket.chat.withChatQuote(original.quote, original.text)
+        controller.sendWithMode(requireNotNull(chat.sendModeOwner), true, message, emptyList())
+        val id = requireNotNull(chat.lastSubmissionId)
+        repeat(29) { assertTrue(controller.outbox.add(DeliveryRow(chat.storageKey, AgentInput("saved $it")))) }
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.retryFailedSend(id)
+        val inputs = sent.filter { it.first == "submit" }.map { it.second }
+        assertEquals(2, inputs.size)
+        assertTrue(inputs.all { it["input"]!!.jsonObject["text"]!!.jsonPrimitive.content == message &&
+            it["placement"]!!.jsonPrimitive.content == "steer" })
+        assertTrue(original.snapshot() === chat.acceptedDraft)
+        assertEquals(29, controller.outbox.shown(chat).count { it.phase == DeliveryPhase.Saved })
+    }
+
+    @Test fun deletedEditedStaleAndReplacedRejectionsCannotResend() {
+        open()
+        replies["submit"] = { """{"accepted":false}""" }
+        controller.send("removed")
+        val removed = controller.outbox.shown(chat).single()
+        controller.outbox.forget(removed)
+        controller.retryFailedSend(removed.id!!)
+        controller.send("edited")
+        val edited = controller.outbox.shown(chat).single()
+        edited.linked = false
+        controller.retryFailedSend(edited.id!!)
+        controller.send("same")
+        val first = requireNotNull(chat.lastSubmissionId)
+        controller.send("same")
+        val next = requireNotNull(chat.lastSubmissionId)
+        assertTrue(first != next)
+        controller.retryFailedSend(first)
+        pushes.tryEmit(events("""{"type":"account.changed"}"""))
+        controller.retryFailedSend(next)
+        assertEquals(4, ops("submit"))
+        controller.send("model")
+        val beforeModel = requireNotNull(chat.lastSubmissionId)
+        pushes.tryEmit(events("""{"type":"model.changed","model":"next"}"""))
+        controller.retryFailedSend(beforeModel)
+        pushes.tryEmit(events("""{"type":"turn.start"}"""))
+        controller.sendWithMode(requireNotNull(chat.sendModeOwner), true, "once", emptyList())
+        val beforeTurn = requireNotNull(chat.lastSubmissionId)
+        pushes.tryEmit(events("""{"type":"turn.end"}""", """{"type":"turn.start"}"""))
+        controller.retryFailedSend(beforeTurn)
+        controller.send("reopened")
+        val beforeReopen = requireNotNull(chat.lastSubmissionId)
+        open()
+        controller.retryFailedSend(beforeReopen)
+        assertEquals(7, ops("submit"))
+        assertEquals(6, controller.outbox.shown(chat).size)
+    }
+
+    @Test fun authoritativeClaimBeatsBothAnEarlierAndALaterRefusal() {
+        open()
+        val pending = CompletableDeferred<String>()
+        replies["submit"] = { pending.await() }
+        controller.send("first")
+        val first = requireNotNull(chat.lastSubmissionId)
+        pushes.tryEmit(events(message(first)))
+        pending.complete("""{"accepted":false}""")
+        controller.retryFailedSend(first)
+        assertEquals(1, chat.acceptedCount)
+        controller.send("second")
+        val second = requireNotNull(chat.lastSubmissionId)
+        pushes.tryEmit(events(message(second)))
+        controller.retryFailedSend(second)
+        assertEquals(2, ops("submit"))
+        assertEquals(2, chat.acceptedCount)
+        assertNull(controller.state.value.notice)
+        assertTrue(controller.outbox.shown(chat).isEmpty())
     }
 
     @Test fun tooManySessionsOnCreateFlagsRecoveryShortcut() {
@@ -2155,7 +2234,8 @@ class AgentControllerTest {
         assertEquals(AgentConnection.Ended, chat.connection)
         assertFalse(chat.timeline.running)
         assertTrue(controller.state.value.live.isEmpty())
-        replies["session-rename"] = { """{"title":"Saved"}""" }
+        replies["session-rename"] = { """{"id":"s1","title":"Saved"}""" }
+        replies["session-delete"] = { """{"action":"deleted"}""" }
         controller.renameSession("claude", "s1", "Saved", "/work", null)
         assertEquals("Saved", chat.title)
         controller.deleteSession("claude", "s1", "/work", null, inactiveOnly = false)
@@ -2173,6 +2253,8 @@ class AgentControllerTest {
         assertEquals("new", chat.instanceId)
         assertEquals(AgentConnection.Connected, chat.connection)
         val title = chat.title
+        replies["session-rename"] = { """{"id":"s1","title":"Other"}""" }
+        replies["session-delete"] = { """{"action":"deleted"}""" }
         controller.renameSession("claude", "s1", "Other", "/work", null)
         assertEquals(title, chat.title)
         controller.deleteSession("claude", "s1", "/work", null, inactiveOnly = false)

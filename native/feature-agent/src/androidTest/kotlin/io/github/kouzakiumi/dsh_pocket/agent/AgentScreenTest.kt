@@ -1445,6 +1445,42 @@ class AgentScreenTest {
         awaitLatestAgentLine()
     }
 
+    @Test fun retryingARefusalFromTheTrayClearsOnlyTheOriginalDraft() {
+        val receipt = delayAgentReceipt()
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("review once")
+        tapSettledAgentControl(ChatComposerTags.Primary)
+        compose.runOnIdle {
+            host.replies["submit"] = { """{"accepted":true}""" }
+            receipt.complete("""{"accepted":false,"reason":"not ready"}""")
+        }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertExists()
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-retry-0").performClick()
+        compose.waitUntil(5_000) { host.controller.state.value.chat?.acceptedCount == 1 }
+        compose.runOnIdle { assertEquals(2, host.requests.count { it.first == "submit" }) }
+        field.assertTextContains("")
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithTag("agent-held").assertDoesNotExist()
+    }
+
+    @Test fun editingARefusedDraftRetiresBothRetryButtons() {
+        val receipt = delayAgentReceipt()
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.performTextInput("original")
+        tapSettledAgentControl(ChatComposerTags.Primary)
+        compose.runOnIdle { receipt.complete("""{"accepted":false,"reason":"not ready"}""") }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertExists()
+        field.performTextReplacement("new text")
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        field.performTextReplacement("original")
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithTag("agent-held").performClick()
+        compose.onNodeWithTag("agent-retry-0").assertDoesNotExist()
+        compose.onNodeWithTag("agent-restore-0").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(1, host.requests.count { it.first == "submit" }) }
+    }
+
     @Test fun checkingALostReceiptDoesNotCountAsANewSendWhileReading() {
         val receipt = delayAgentReceipt()
         compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
