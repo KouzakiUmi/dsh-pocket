@@ -414,7 +414,7 @@ class AgentController(
                 if (shown.catalogScope == null && directory != null) {
                     directory.reject(shown.backendId, directory[shown.backendId])
                 }
-                val after = directory.readRoster({ active() && directory === sessionSnapshots }, liveOnly = true) {
+                val after = directory.readRoster({ active() && directory === sessionSnapshots }) {
                     operations.list(lang, only = emptyList())
                 }
                 check(after.live.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
@@ -461,8 +461,7 @@ class AgentController(
                     else -> null
                 }
                 var requested: AgentBackendInfo? = null
-                val snapshot = catalog.readRoster({ read == listRead && catalog === sessionSnapshots },
-                    liveOnly = selectiveOnly?.isEmpty() == true) {
+                val snapshot = catalog.readRoster({ read == listRead && catalog === sessionSnapshots }) {
                     val reply = if (initialSessionKey != null || target?.room != null) {
                         operations.list(lang, refresh = refresh, only = selectiveOnly)
                     } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
@@ -582,7 +581,7 @@ class AgentController(
         val catalog = sessionSnapshots ?: return
         scope.launch {
             try {
-                catalog.readRoster({ catalog === sessionSnapshots }, liveOnly = true) { operations.list(lang, only = emptyList()) }
+                catalog.readRoster({ catalog === sessionSnapshots }) { operations.list(lang, only = emptyList()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

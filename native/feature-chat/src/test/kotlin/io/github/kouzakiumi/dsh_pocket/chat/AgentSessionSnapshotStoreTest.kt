@@ -13,28 +13,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentSessionSnapshotStoreTest {
-    @Test fun legacyLivePollKeepsOnlyTheCurrentGrantAndCannotSuppressAFullAccountChange() {
+    @Test fun livePollWithoutScopesKeepsOnlyListedBackendsAndRetiresAMissingGrant() {
         val catalog = AgentSessionCatalog("host", { null }, { _, _ -> true }, Dispatchers.Unconfined)
         val row = AgentBackendInfo("acp:agy", "Antigravity", false, true)
         val active = AgentLiveSession("acp:agy/past", "acp:agy", "past", "/work", "running", viaGateway = false)
-        val first = catalog.beginProbe()
-        catalog.confirm(emptyList(), catalog.beginProbe(), liveOnly = true)
-        catalog.confirm(listOf(row), first)
-        val store = checkNotNull(catalog[row.id])
-        val full = catalog.beginProbe()
-        val slow = catalog.beginProbe()
-        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
-        catalog.confirm(emptyList(), slow, liveOnly = true)
-        assertTrue(catalog[row.id] === store)
-        assertEquals(listOf(active), store.live)
-        catalog.confirm(listOf(row.copy(catalogScope = "b")), full)
-        assertTrue(!store.active)
-        assertTrue(checkNotNull(catalog[row.id]).live.isEmpty())
-        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
-        assertNull(catalog[row.id])
         catalog.confirm(listOf(row), catalog.beginProbe())
-        catalog.confirm(emptyList(), catalog.beginProbe())
-        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active), liveOnly = true)
+        val store = checkNotNull(catalog[row.id])
+        // only:[] skips detection but still lists registered backends, including unchecked ones.
+        val unchecked = row.copy(installed = false, unchecked = true)
+        val slow = catalog.beginProbe()
+        catalog.confirm(listOf(unchecked), catalog.beginProbe(), listOf(active))
+        catalog.confirm(listOf(row), slow)
+        assertTrue(catalog[row.id] === store)
+        assertEquals(row, store.backend)
+        assertEquals(listOf(active), store.live)
+        val pending = catalog.beginProbe()
+        catalog.confirm(emptyList(), catalog.beginProbe(), listOf(active))
+        assertTrue(!store.active)
+        assertTrue(store.live.isEmpty())
+        catalog.confirm(listOf(row), pending, listOf(active))
         assertNull(catalog[row.id])
     }
 
