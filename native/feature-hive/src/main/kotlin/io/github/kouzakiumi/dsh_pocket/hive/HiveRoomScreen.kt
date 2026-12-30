@@ -1,14 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,14 +33,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,20 +49,29 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.chatBackdrop
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMotionLabel
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerActionKey
+import io.github.kouzakiumi.dsh_pocket.chat.ComposerKeyMode
+import io.github.kouzakiumi.dsh_pocket.chat.chatComposerGlass
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTextScale
+import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshBackdropOverlay
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -237,6 +239,7 @@ fun HiveRoomScreen(
 ) {
     val currentCallbacks by rememberUpdatedState(callbacks)
     val effectiveRoomId = state.selectedRoomId
+    var live by remember(state.host.id, effectiveRoomId) { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
     // Live tool ticks change the Host but the room log only changes when room records arrive.
     val log = effectiveRoomId?.let { state.host.rooms[it] }
@@ -255,7 +258,17 @@ fun HiveRoomScreen(
     Box(modifier.fillMaxSize().chatBackdrop()) {
         if (!surfaces.hasWallpaper) LocalDshBackdropOverlay.current?.invoke()
         HiveRoomFrame(state, roomView, strings, callbacks,
-            Modifier.fillMaxSize().imePadding().testTag(HiveRoomTags.Root)) { showDetails ->
+            Modifier.fillMaxSize().imePadding().testTag(HiveRoomTags.Root)) { wide, showDetails ->
+        val board = !wide && state.activeTab == HiveRoomTab.Board && !roomView?.tasks.isNullOrEmpty()
+        val expanded = roomView != null && (live || board)
+        fun leave() {
+            when {
+                live -> live = false
+                board -> currentCallbacks.onSelectTab(HiveRoomTab.Timeline)
+                else -> currentCallbacks.onBack?.invoke()
+            }
+        }
+        BackHandler(enabled = expanded) { leave() }
         HiveRoomTopBar(
             title = roomView?.title?.takeIf { it.isNotBlank() } ?: strings.hiveTitle,
             home = effectiveRoomId == null,
@@ -271,7 +284,7 @@ fun HiveRoomScreen(
                 }
             },
             strings = strings,
-            onBack = callbacks.onBack,
+            onBack = if (expanded || callbacks.onBack != null) ::leave else null,
             onCreateRoom = callbacks.onCreateRoom,
         )
 
@@ -338,7 +351,6 @@ fun HiveRoomScreen(
         } else androidx.compose.runtime.key(effectiveRoomId) {
             val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val height = LocalConfiguration.current.screenHeightDp
-            val wide = roomView != null && showDetails == null
             Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (wide) 16.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -347,13 +359,15 @@ fun HiveRoomScreen(
                         val roomForDetails = (maxHeight - 96.dp).coerceIn(0.dp, maxDetail)
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                HiveRoomTimelineContent(
-                                    roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
-                                    callbacks = callbacks,
-                                )
+                                ChatTextScale {
+                                    HiveRoomTimelineContent(
+                                        roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
+                                        callbacks = callbacks,
+                                    )
+                                }
                             }
-                            if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
-                                maxDetail = roomForDetails, wide = wide)
+                        if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
+                            maxDetail = roomForDetails, wide = wide, live = live, showLive = { live = it })
                         }
                     }
 
@@ -366,7 +380,7 @@ fun HiveRoomScreen(
 
                     if (callbacks.onSendMessage != null) HiveRoomComposer(effectiveRoomId, roomView, state, callbacks, strings)
                 }
-                if (wide && roomView.tasks.isNotEmpty()) {
+                if (wide && roomView != null && roomView.tasks.isNotEmpty()) {
                     Box(Modifier.width(360.dp).fillMaxHeight().navigationBarsPadding()) {
                         HiveTaskBoardContent(effectiveRoomId, roomView, strings, callbacks.onAnswerTask, callbacks.onAssign,
                             state.inactiveTasks, onAddTask = callbacks.onAddTask, state = state, onAction = callbacks.onTaskAction)
@@ -382,86 +396,67 @@ fun HiveRoomScreen(
 private fun HiveRoomComposer(
     room: String, view: HiveRoomView?, state: HiveRoomScreenState, callbacks: HiveRoomCallbacks, s: L10n,
 ) {
-    val ready = !state.sending && (state.messageDraft.isNotBlank() || !LocalHiveFiles.current?.files.isNullOrEmpty())
+    val files = LocalHiveFiles.current
+    val ready = !state.sending && (state.messageDraft.isNotBlank() || !files?.files.isNullOrEmpty())
     fun send() { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
     val draftFocus = remember { FocusRequester() }
     var priorRecipient by remember { mutableStateOf(state.recipient) }
-    LaunchedEffect(state.recipient) {
-        if (priorRecipient != state.recipient) {
-            priorRecipient = state.recipient
-            draftFocus.requestFocus()
-        }
-    }
     val name = state.recipient?.let { view?.seats?.get(it)?.displayName ?: it }
     val label = name ?: s.hiveEverybody
     val spaced = if (s.locale == L10nLocale.Zh && label.all { it in ' '..'~' }) " $label " else label
     val colors = MaterialTheme.colorScheme
-    val style = DshThemeTokens.style
-    val surfaces = DshThemeTokens.surfaces
-    val composerGlass = style.composerGlass(colors, surfaces)
-    val composerShape = if (style.pack != null) {
-        DshShapeTokens.cornerShape(style.composerRadius, style = style.shapes.cornerStyle)
-    } else {
-        MaterialTheme.shapes.extraLarge
+    val attach = files?.limits != null
+    val typed = MaterialTheme.typography.bodyLarge
+    @Composable fun recipient() {
+        if (name == null) return
+        TextButton({ callbacks.onClearRecipient?.invoke(room) },
+            Modifier.widthIn(max = 112.dp).testTag("hive-recipient-clear")
+                .semantics { contentDescription = s.hiveRecipientKey(name) },
+            contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
-    val composerBorder = if (composerGlass.hairline.alpha > 0f) {
-        BorderStroke(composerGlass.hairlineWidthDp.dp, composerGlass.hairline)
-    } else null
-    val sendShape = when (style.components.sendButtonShape) {
-        ThemeSendButtonShape.circle -> CircleShape
-        ThemeSendButtonShape.squircle -> RoundedCornerShape(12.dp)
-        ThemeSendButtonShape.square -> RoundedCornerShape(4.dp)
-    }
-    Surface(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
-            .testTag(HiveRoomTags.Composer),
-        shape = composerShape,
-        color = composerGlass.effectiveFill(surfaces.blurEnabled),
-        border = composerBorder,
-    ) {
+    BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()
+        .padding(start = DshSpace.floatInset, end = DshSpace.floatInset, top = 6.dp, bottom = 10.dp)
+        .testTag(HiveRoomTags.Composer)
+        .chatComposerGlass(if (name != null || !files?.files.isNullOrEmpty()) 1f else 0f)) {
+        val separate = name != null && maxWidth < (if (attach) 344.dp else 296.dp)
+        LaunchedEffect(state.recipient) {
+            if (priorRecipient != state.recipient) {
+                priorRecipient = state.recipient
+                draftFocus.requestFocus()
+            }
+        }
         Column {
             HiveFileTray(s, enabled = !state.sending)
-            Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (separate) recipient()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 HiveAttachKey(s, enabled = !state.sending)
-                if (name != null) TextButton({ callbacks.onClearRecipient?.invoke(room) },
-                    Modifier.widthIn(max = 92.dp).heightIn(min = 40.dp).testTag("hive-recipient-clear")
-                        .semantics { contentDescription = s.hiveRecipientKey(name) },
-                    contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (!separate) recipient()
                 BasicTextField(
                     value = state.messageDraft,
                     onValueChange = { text -> callbacks.onMessageDraftChange(room, text) },
                     minLines = 1, maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                    textStyle = typed.copy(color = colors.onSurface),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                     cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f).focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
+                    modifier = Modifier.weight(1f).preferHorizontalChild()
+                        .focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
                     decorationBox = { content ->
-                        Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 9.dp),
+                        val inset = if (attach || name != null && !separate) 4.dp else 16.dp
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .padding(start = inset, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             contentAlignment = Alignment.CenterStart) {
                             if (state.messageDraft.isEmpty()) Text(s.hiveSayTo(spaced),
-                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                style = typed, color = colors.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             content()
                         }
                     },
                 )
-                FilledIconButton(
-                    ::send,
-                    enabled = ready,
-                    shape = sendShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = style.sendButton ?: colors.primary,
-                        contentColor = style.onSendButton ?: colors.onPrimary,
-                    ),
-                    modifier = Modifier.size(40.dp).testTag(HiveRoomTags.ComposerSend)
-                        .semantics { contentDescription = s.hiveSend },
-                ) {
-                    Text("↑", style = MaterialTheme.typography.titleLarge)
-                }
+                ChatComposerActionKey(s.hiveSend, HiveRoomTags.ComposerSend, ComposerKeyMode.Send,
+                    enabled = ready, busy = state.sending, onTap = ::send)
             }
         }
     }
@@ -481,61 +476,40 @@ private fun HiveRoomTopBar(
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val surfaces = DshThemeTokens.surfaces
-    val headerGlass = style.headerGlass(colors, surfaces) ?: surfaces.chrome
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(headerGlass.effectiveFill(surfaces.blurEnabled))
-            .statusBarsPadding()
-            .testTag(HiveRoomTags.TopBar),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DshSpace.xs, vertical = DshSpace.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val chrome = style.headerGlass(colors, surfaces) ?: surfaces.chrome
+    val pill = style.pillShape(44f)
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = DshSpace.floatInset, vertical = 6.dp)
+        .testTag(HiveRoomTags.TopBar), contentAlignment = Alignment.Center) {
+        Row(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag(HiveRoomTags.Back),
-                ) {
-                    Icon(
-                        imageVector = DshIcons.ArrowBack,
-                        contentDescription = strings.commonBack,
-                        tint = colors.onSurface,
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.width(DshSpace.md))
-            }
-
-            val panel = if (showDetails != null) Modifier.testTag("hive-side-show")
-                .clip(DshShapeTokens.radiusMd).clickable(onClick = showDetails)
-                .semantics { contentDescription = strings.roomSideOpen }
-                .padding(horizontal = DshSpace.xs) else Modifier
-            Column(modifier = Modifier.weight(1f).then(panel)) {
-                Text(
-                    text = title,
-                    style = style.headerTitleTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)),
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                IconButton(onClick = onBack, modifier = Modifier.testTag(HiveRoomTags.Back)) {
+                    Icon(DshIcons.ArrowBack, strings.commonBack)
                 }
             }
-
+            Box(Modifier.weight(1f)) {
+                val panel = if (showDetails == null) Modifier else Modifier.testTag("hive-side-show")
+                    .clickable(role = Role.Button, onClickLabel = strings.roomSideOpen, onClick = showDetails)
+                Surface(modifier = Modifier.dshGlassSurface(pill, chrome, surfaces.blurEnabled),
+                    color = Color.Transparent, shape = pill) {
+                    Column(Modifier.heightIn(min = 44.dp).then(panel).padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.Center) {
+                        ChatMotionLabel(AnnotatedString(title), fluidSwap = false,
+                            style = style.headerTitleTextStyle(MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)))
+                        if (subtitle != null) {
+                            ChatMotionLabel(AnnotatedString(subtitle), color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
             if (home && onCreateRoom != null) {
-                IconButton(onClick = onCreateRoom, modifier = Modifier.testTag("hive-create-room")) {
-                    Text("+", style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.semantics { contentDescription = strings.hiveNewRoom })
+                Surface(onClick = onCreateRoom, shape = pill, color = Color.Transparent,
+                    modifier = Modifier.size(44.dp).dshGlassSurface(pill, chrome, surfaces.blurEnabled).testTag("hive-create-room")) {
+                    Box(contentAlignment = Alignment.Center) { ChatGlyph(0xe03f, strings.hiveNewRoom) }
                 }
             }
             members()
         }
-        HorizontalDivider(thickness = 1.dp, color = headerGlass.hairline)
     }
 }

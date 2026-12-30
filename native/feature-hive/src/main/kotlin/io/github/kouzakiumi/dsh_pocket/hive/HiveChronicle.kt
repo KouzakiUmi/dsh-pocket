@@ -31,8 +31,10 @@ internal fun HiveHostView.observedSession(room: String, seat: HiveRoomSeat): Hiv
     }
 }
 
+internal const val HIVE_STALL_MS = 90_000L
+
 internal fun HiveRoomView.stalledTask(host: HiveHostView, room: String, now: Long): HiveRoomTask? {
-    if (paused || now - (records.lastOrNull()?.time ?: now) < 90_000 ||
+    if (paused || now - (records.lastOrNull()?.time ?: now) < HIVE_STALL_MS ||
         tasks.values.any { it.state == HiveRoomTaskState.Need }) return null
     for (seat in seats.values) {
         val session = host.observedSession(room, seat)
@@ -40,6 +42,41 @@ internal fun HiveRoomView.stalledTask(host: HiveHostView, room: String, now: Lon
     }
     if (away(host).any { held(it.id)?.state == HiveRoomTaskState.Doing }) return null
     return tasks.values.firstOrNull { it.state != HiveRoomTaskState.Done }
+}
+
+internal fun HiveRoomView.workers(host: HiveHostView, room: String) = seats.values.mapNotNull { seat ->
+    val session = host.observedSession(room, seat)?.takeIf { it.busy } ?: return@mapNotNull null
+    seat to session
+}
+
+/** Room pause is broader than a member cancellation. Never carry a confirmation into new work. */
+internal data class HiveRoomStopScope(
+    val opening: HiveRoomRecord,
+    val request: String?,
+    val workers: Map<String, Pair<String, String>>,
+    val claims: Set<String>,
+)
+
+internal fun HiveRoomView.stopScope(
+    host: HiveHostView, room: String, now: Long,
+    workers: List<Pair<HiveRoomSeat, HiveHostSession>> = this.workers(host, room),
+): HiveRoomStopScope? {
+    if (paused || host.id.isBlank() || room.isBlank()) return null
+    // The board and the live feed arrive separately. A fresh claim can precede the first
+    // busy frame. An old assignment (including one on an offline host) proves nothing.
+    val claims: Set<String> = if (workers.isNotEmpty()) emptySet() else tasks.values.mapNotNullTo(mutableSetOf()) { task ->
+        if (task.state != HiveRoomTaskState.Doing || task.time <= 0 || now - task.time !in 0L until HIVE_STALL_MS) {
+            return@mapNotNullTo null
+        }
+        val seat = seats[task.who] ?: return@mapNotNullTo null
+        task.rev.takeIf { host.place(seat.node) != null }
+    }
+    if (workers.isEmpty() && (claims.isEmpty() || stalledTask(host, room, now) != null)) return null
+    val opening = records.firstOrNull { "open" in it.json } ?: return null
+    val request = records.lastOrNull { it.by == HIVE_ROOM_YOU || it.finished != null || it.afresh }?.id
+    return HiveRoomStopScope(opening, request, workers.associate { (seat, session) ->
+        seat.id to (seat.node to session.key)
+    }, claims)
 }
 
 @Composable

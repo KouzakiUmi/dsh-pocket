@@ -76,7 +76,7 @@ private class PanelTouch {
 
 private val LocalPanelTouch = modifierLocalOf<PanelTouch?> { null }
 
-internal fun Modifier.preferHorizontalChild(): Modifier = composed {
+fun Modifier.preferHorizontalChild(): Modifier = composed {
     val touch = remember { PanelTouch() }
     Modifier.modifierLocalConsumer { touch.parent = LocalPanelTouch.current }
         .pointerInput(touch) {

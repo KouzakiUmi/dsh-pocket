@@ -38,7 +38,7 @@ private fun HiveRoomView.status(
     }
     if (paused) return s.hiveStopped to false
     val doing = jobs.filter { it.state == HiveRoomTaskState.Doing }.sortedByDescending { it.progress }
-    if (now - records.last().time >= 90_000 && agents.values.none { it?.session?.busy == true || it?.status == HiveCellStatus.Busy }
+    if (now - records.last().time >= HIVE_STALL_MS && agents.values.none { it?.session?.busy == true || it?.status == HiveCellStatus.Busy }
         && doing.none { agents[it.who] == null }) {
         jobs.firstOrNull { it.state != HiveRoomTaskState.Done }?.let { return s.hiveStuck(taskLabel(it, s)) to true }
     }
@@ -50,7 +50,11 @@ private fun HiveRoomView.status(
     }
     if (each && doing.isNotEmpty()) return s.hiveThinking(doing.joinToString("、", transform = ::name)) to false
     doing.firstOrNull()?.let { return s.hiveDoing(name(it), it.title) to false }
-    if (jobs.isNotEmpty()) return (if (jobs.all { it.state == HiveRoomTaskState.Done }) s.hiveAllDone else s.hiveNobodyYet) to false
+    if (jobs.isNotEmpty()) {
+        val active = seats.values.filter { agents[it.id]?.session?.busy == true }
+        if (active.isNotEmpty()) return s.hiveThinking(active.joinToString("、") { it.displayName }) to false
+        return (if (over) s.hiveAllDone else s.hiveNobodyYet) to false
+    }
     val first = seats.values.firstOrNull()
     if (first != null && agents[first.id]?.session?.busy == true) return s.hiveNoTasks(first.displayName) to false
     return hiveHeadline(records.lastOrNull { it.say != null }?.say.orEmpty()) to false

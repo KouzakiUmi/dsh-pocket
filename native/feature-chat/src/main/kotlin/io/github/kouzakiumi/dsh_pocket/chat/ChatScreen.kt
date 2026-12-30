@@ -986,6 +986,16 @@ private fun ChatHistoryHeader(
 @Composable
 fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
+    ChatJumpToBottomButton(strings, modifier, pendingCount, state.hasNewContent, state.unreadRows) {
+        scope.launch { state.scrollToBottom() }
+    }
+}
+
+@Composable
+fun ChatJumpToBottomButton(
+    strings: L10n, modifier: Modifier = Modifier, pendingCount: Int = 0,
+    hasNewContent: Boolean = false, unreadRows: Int = 0, jump: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val chrome = DshThemeTokens.surfaces.chrome
     val jumpLabel = if (pendingCount > 0) {
@@ -993,7 +1003,6 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
     } else {
         strings.chatBackToBottom
     }
-    val jump: () -> Unit = { scope.launch { state.scrollToBottom() } }
     val surfaces = DshThemeTokens.surfaces
     Box(modifier.padding(end = DshSpace.gutter, bottom = DshSpace.md).fluidJumpEntrance()) {
         Surface(
@@ -1020,8 +1029,8 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
                 ChatGlyph(0xe00e, size = 22, color = colors.onSurface)
             }
         }
-        if (pendingCount == 0 && state.hasNewContent) {
-            val count = state.unreadRows
+        if (pendingCount == 0 && hasNewContent) {
+            val count = unreadRows
             val border = BorderStroke(1.5.dp, colors.surface)
             if (count > 0) {
                 Surface(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp)

@@ -38,6 +38,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAddKey
+import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
 import kotlinx.coroutines.withContext
 
 /** Never rebind a platform picker result or a pending download to another room or login. */
@@ -58,7 +60,7 @@ private fun hiveSize(bytes: Long): String = if (bytes >= 1_048_576) "%.1f MB".fo
 internal fun HiveFileTray(s: L10n, enabled: Boolean) {
     val binding = LocalHiveFiles.current ?: return
     if (binding.files.isEmpty()) return
-    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).testTag("hive-tray"),
+    LazyRow(Modifier.preferHorizontalChild().fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).testTag("hive-tray"),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(binding.files) { index, file ->
             Box(Modifier.height(64.dp)) {
@@ -144,13 +146,10 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
             error = s.hiveFilesFailed
         }
     }
-    IconButton({
+    ChatComposerAddKey(s.hiveFilesAdd, "hive-attach", onPlus = if (enabled && picking == null) ({
         if (binding.files.size >= limits.maxFiles) error = s.hiveFilesTooMany(limits.maxFiles.toLong())
         else panel = true
-    }, enabled = enabled && picking == null, modifier = Modifier.testTag("hive-attach")
-        .semantics { contentDescription = s.hiveFilesAdd }) {
-        Text("+", style = MaterialTheme.typography.headlineSmall)
-    }
+    }) else null)
     if (panel) DshBottomSheet(onDismissRequest = { panel = false }, title = s.hiveFilesAdd) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             TextButton({ pick(true) }, Modifier.fillMaxWidth().testTag("hive-pictures")) { Text(s.hiveFilesPictures) }

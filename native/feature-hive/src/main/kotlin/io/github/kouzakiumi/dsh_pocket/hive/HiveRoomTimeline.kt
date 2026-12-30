@@ -3,9 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.hive
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -21,11 +19,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottomButton
+import io.github.kouzakiumi.dsh_pocket.chat.AssistantSurface
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.ThemeRoleTag
+import io.github.kouzakiumi.dsh_pocket.chat.UserBubbleSurface
+import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
 import java.time.Instant
 import java.time.ZoneId
@@ -33,10 +38,10 @@ import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.intOrNull
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemeUserBubbleStyle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.coroutines.launch
 
 private val heading = Regex("""^(?:#{1,6}|[-*>]|\d+[.)])\s+""")
 private val marks = Regex("""\*\*|__|\x60""")
@@ -183,7 +188,7 @@ private val HiveLine.identity get() = when {
 }
 
 @Composable
-internal fun HiveRoomTimelineContent(
+internal fun BoxScope.HiveRoomTimelineContent(
     roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks,
 ) {
     val profiles = LocalHiveProfiles.current
@@ -200,6 +205,14 @@ internal fun HiveRoomTimelineContent(
         merged.asReversed()
     }
     val scroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val motion = LocalChatPreferences.current.animations && systemMotionAllowed()
+    val threshold = with(LocalDensity.current) { 160.dp.roundToPx() }
+    val away by remember(scroll, threshold) {
+        derivedStateOf { scroll.firstVisibleItemIndex > 0 || scroll.firstVisibleItemScrollOffset > threshold }
+    }
+    val latest = rows.firstOrNull()?.identity
+    var lastRead by remember(roomId) { mutableStateOf(latest) }
     val arrived = remember(roomId) { rows.mapTo(hashSetOf()) { it.identity } }
     val now = LocalHiveRoomTime.current
     var follow by rememberSaveable(roomId) {
@@ -209,14 +222,17 @@ internal fun HiveRoomTimelineContent(
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0) }
             .collect { (scrolling, bottom) -> if (scrolling || bottom) follow = bottom }
     }
-    LaunchedEffect(rows.firstOrNull()?.identity) {
-        if (follow && rows.isNotEmpty() && !scroll.isScrollInProgress) scroll.scrollToItem(0)
+    LaunchedEffect(latest, follow) {
+        if (follow) {
+            lastRead = latest
+            if (rows.isNotEmpty() && !scroll.isScrollInProgress) scroll.scrollToItem(0)
+        }
     }
     LazyColumn(Modifier.fillMaxSize().testTag(HiveRoomTags.Timeline),
         state = scroll, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         if (rows.isEmpty()) item { Text(strings.chatTimelineEmpty) }
         itemsIndexed(rows, key = { _, line -> line.identity }) { index, line ->
-            val arrival = remember { Animatable(if (arrived.add(line.identity)) 0f else 1f) }
+            val arrival = remember(motion) { Animatable(if (arrived.add(line.identity) && motion) 0f else 1f) }
             LaunchedEffect(arrival) { if (arrival.value < 1f) arrival.animateTo(1f, tween(320)) }
             val before = rows.getOrNull(index + 1)
             val continues = before != null && before.sender == line.sender && before.event == null &&
@@ -257,7 +273,10 @@ internal fun HiveRoomTimelineContent(
                                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    Column(Modifier.padding(start = if (own) 40.dp else 0.dp, end = if (own) 0.dp else 16.dp),
+                    // An agent has its own actionable identity above. Preserve the theme identity for the user.
+                    if (own && !continues && !special) ThemeRoleTag(true, strings.locale.tag)
+                    val width = if (own) DshThemeTokens.style.shapes.bubbleMaxWidth.toFloat() else 1f
+                    Column(Modifier.fillMaxWidth(width),
                         horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
                         val to = if (special) null else seats[line.to.firstOrNull()]
                         if (line.text.isNotEmpty()) HiveWords(line, to, line.quoteSender?.let(::name), strings)
@@ -282,6 +301,16 @@ internal fun HiveRoomTimelineContent(
             }
         }
     }
+    if (away && !follow) {
+        val unread = remember(rows, lastRead) { rows.indexOfFirst { it.identity == lastRead }.coerceAtLeast(0) }
+        ChatJumpToBottomButton(strings, Modifier.align(Alignment.BottomEnd),
+            hasNewContent = unread > 0, unreadRows = unread) {
+            scope.launch {
+                if (motion && scroll.firstVisibleItemIndex < 16) scroll.animateScrollToItem(0)
+                else scroll.scrollToItem(0)
+            }
+        }
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -295,54 +324,25 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
     val own = line.sender == HIVE_ROOM_YOU
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
-    val surfaces = DshThemeTokens.surfaces
-    val themed = style.pack != null
     val useReadingFont = !own && style.components.useReadingFontForReply
-    val bubbleColor = when {
-        !themed && !surfaces.hasWallpaper -> if (own) colors.primaryContainer else colors.surfaceContainer
-        own -> surfaces.userBubble
-        else -> style.assistantBubble ?: surfaces.card.effectiveFill(surfaces.blurEnabled)
-    }
-    val bubbleContentColor = when {
-        !themed && !surfaces.hasWallpaper -> contentColorFor(bubbleColor)
-        own -> surfaces.onUserBubble
-        else -> style.onAssistantBubble ?: colors.onSurface
-    }
-    val bubbleShape = when {
-        !themed -> RoundedCornerShape(topStart = if (own) 16.dp else 4.dp, topEnd = if (own) 4.dp else 16.dp,
-            bottomStart = 16.dp, bottomEnd = 16.dp)
-        own -> style.bubbleShape()
-        else -> style.cardShape()
-    }
-    val bubbleBorder = when {
-        !themed && !surfaces.hasWallpaper -> null
-        !themed -> if (own) null else BorderStroke(style.borderWidth, surfaces.card.hairline)
-        own && style.components.userBubbleStyle == ThemeUserBubbleStyle.outlined ->
-            BorderStroke(style.borderWidth.coerceIn(0.8.dp, 2.dp), style.userBubbleBorder ?: colors.outlineVariant)
-        own -> null
-        else -> BorderStroke(style.borderWidth, style.assistantBorder ?: surfaces.card.hairline)
-    }
-    val textStyle = if (useReadingFont) style.readingTextStyle(MaterialTheme.typography.bodyMedium)
-        else MaterialTheme.typography.bodyMedium
-    Surface(
-        Modifier.animateContentSize().combinedClickable(
-            onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
-            onClick = { if (long) expanded = !expanded },
-        ),
-        color = bubbleColor,
-        contentColor = bubbleContentColor,
-        shape = bubbleShape,
-        border = bubbleBorder,
-    ) {
-        Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val textStyle = if (useReadingFont) style.readingTextStyle(MaterialTheme.typography.bodyLarge)
+        else MaterialTheme.typography.bodyLarge
+    val size = if (LocalChatPreferences.current.animations && systemMotionAllowed()) Modifier.animateContentSize() else Modifier
+    val action = size.combinedClickable(
+        onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
+        onClick = { if (long) expanded = !expanded },
+    )
+    val words: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             line.quote?.let { Text(listOfNotNull(quoted, hiveHeadline(it)).joinToString("："),
                 style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val inline = to != null && !long && line.text.trim().none { it in "\n`*_#[|>" }
             if (to != null && !inline) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("@", color = colors.primary)
+                    val tint = if (own) LocalContentColor.current else colors.primary
+                    Text("@", color = tint)
                     ChatAgentMark(to.agent, to.label, 17)
-                    Text(to.displayName, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                    Text(to.displayName, color = tint, style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (long && !expanded) Text(headline, style = textStyle, maxLines = 4, overflow = TextOverflow.Ellipsis)
@@ -350,7 +350,7 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
             else ChatMarkdown(
                 line.text,
                 labels = ChatMarkdownLabels.fromL10n(strings),
-                selectable = false,
+                selectable = true,
                 useReadingFont = useReadingFont,
             )
             if (long) TextButton({ expanded = !expanded }, Modifier.testTag("hive-expand-" + line.id)) {
@@ -358,4 +358,6 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
             }
         }
     }
+    if (own) UserBubbleSurface(action) { words() }
+    else AssistantSurface(action, words)
 }

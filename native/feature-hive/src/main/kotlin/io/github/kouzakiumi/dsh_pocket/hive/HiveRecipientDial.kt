@@ -37,6 +37,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.preferHorizontalChild
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshGlassSurface
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlin.math.*
 
@@ -138,8 +141,13 @@ internal fun HiveRecipientKey(view: HiveRoomView, enabled: Boolean, s: L10n) {
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
         dial.open = true
     }
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val pill = style.pillShape(44f)
+    val chrome = style.headerGlass(MaterialTheme.colorScheme, surfaces) ?: surfaces.chrome
+    Surface(shape = pill, color = androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier.preferHorizontalChild().heightIn(min = 44.dp)
+            .dshGlassSurface(pill, chrome, surfaces.blurEnabled)
             .onGloballyPositioned { dial.key = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) }
             .clearAndSetSemantics {
                 testTag = "hive-members-key"
@@ -193,7 +201,8 @@ internal fun HiveRecipientKey(view: HiveRoomView, enabled: Boolean, s: L10n) {
                     }
                 }
             }) {
-        Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
             if (chosen != null) {
                 Box(Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape).padding(3.dp)) {
                     ChatAgentMark(chosen.agent, chosen.label, 23)

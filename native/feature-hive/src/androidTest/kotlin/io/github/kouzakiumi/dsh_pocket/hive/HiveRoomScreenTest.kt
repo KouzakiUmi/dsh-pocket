@@ -1,11 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -23,12 +28,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.chat.ChatScreenTags
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAllDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveViewOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -117,6 +125,79 @@ class HiveRoomScreenTest {
         rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeLeft() }
         rule.onNodeWithTag("hive-side").assertIsDisplayed().performTouchInput { swipeRight() }
         rule.onNodeWithTag("hive-side").assertDoesNotExist()
+    }
+
+    @Test
+    fun narrowRoomKeepsMessageWidthAndDraftAcrossRepeatedSwipes() {
+        val host = buildHost()
+        val log = HiveRoomLog().apply {
+            host.rooms.getValue("room-1").all.take(2).forEach { know(it) }
+            know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                """{"id":"answer","at":[3],"time":130,"by":"s1","say":"This member response spans multiple lines on a narrow screen. Ensure line breaks do not shift."}"""
+            ))))
+        }
+        val state = HiveRoomScreenState(host = host.copy(rooms = mapOf("room-1" to log), sessions = emptyList()),
+            selectedRoomId = "room-1", recipient = "s1", messageDraft = "Still here")
+        val binding = HiveFiles(HiveAttachmentLimits(2, 1024, 2048), emptyList(), { true }, {}, { error("Unexpected download") })
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveFiles provides binding) {
+                    HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }), Modifier.width(320.dp))
+                }
+            }
+        }
+        val recipient = rule.onNodeWithTag("hive-recipient-clear").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val input = rule.onNodeWithTag(HiveRoomTags.ComposerInput).fetchSemanticsNode().boundsInRoot
+        assertTrue(recipient.bottom <= input.top + 1f)
+        rule.onNodeWithTag("hive-attach").assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).assertIsDisplayed()
+        fun messageSize() = rule.onNodeWithTag(HiveRoomTags.record("answer"), useUnmergedTree = true)
+            .fetchSemanticsNode().size
+        val size = messageSize()
+        repeat(3) {
+            rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeLeft() }
+            rule.onNodeWithTag("hive-side").assertIsDisplayed()
+            assertEquals(size, messageSize())
+            rule.onNodeWithTag("hive-side").performTouchInput { swipeRight() }
+            rule.onNodeWithTag("hive-side").assertDoesNotExist()
+            assertEquals(size, messageSize())
+            rule.onNodeWithTag(HiveRoomTags.ComposerInput).assertTextContains("Still here")
+        }
+    }
+
+    @Test
+    fun olderMessagesStayInPlaceAndNewContentCanBeReachedWithoutLosingTheDraft() {
+        val seed = buildHost()
+        fun history(count: Int): HiveHostView {
+            val log = HiveRoomLog().apply {
+                seed.rooms.getValue("room-1").all.take(2).forEach { know(it) }
+                repeat(count) { index ->
+                    know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                        """{"id":"line$index","at":[${index + 3}],"time":${120 + index},"by":"s1","say":"A message from the room, number $index"}"""
+                    ))))
+                }
+            }
+            return seed.copy(rooms = mapOf("room-1" to log), sessions = emptyList())
+        }
+        var state by mutableStateOf(HiveRoomScreenState(host = history(50),
+            selectedRoomId = "room-1", messageDraft = "My next reply"))
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }))
+            }
+        }
+        val jump = rule.onNodeWithTag(ChatScreenTags.JumpToBottom)
+        rule.onNodeWithTag(HiveRoomTags.record("line49")).assertIsDisplayed()
+        jump.assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeDown() }
+        jump.assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(host = history(52)) }
+        rule.onNodeWithTag("chat-unread-count").assertIsDisplayed()
+        rule.onNodeWithText("2").assertIsDisplayed()
+        jump.performClick()
+        rule.onNodeWithTag(HiveRoomTags.record("line51")).assertIsDisplayed()
+        jump.assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).assertTextContains("My next reply")
     }
 
     @Test
@@ -430,6 +511,53 @@ class HiveRoomScreenTest {
             assertEquals(listOf("check again"), answers)
             assertEquals(listOf("room-1" to "Next"), sent)
         }
+    }
+
+    @Test
+    fun fiveCompletedTasksKeepStopOnlyDuringRealWorkAndNeverUnmountTheDraft() {
+        val seed = buildHost()
+        val worker = seed.sessions.single().copy(waiting = false, asks = emptyList())
+        fun snapshot(done: Boolean, busy: Boolean, finished: Boolean = false): HiveHostView {
+            val log = HiveRoomLog()
+            seed.rooms.getValue("room-1").all.take(2).forEach { log.know(it) }
+            fun add(id: String, at: Int, fields: String) {
+                log.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                    """{"id":"$id","at":[$at],"time":$at,"by":"s1",$fields}"""
+                ))))
+            }
+            for (i in 1..5) {
+                add("a$i", i * 3, """"add":{"id":"t$i","title":"Work $i"}""")
+                if (done) {
+                    add("c$i", i * 3 + 1, """"on":"a$i","change":{"state":"doing","who":"s1"}""")
+                    add("d$i", i * 3 + 2, """"on":"c$i","change":{"state":"done"}""")
+                }
+            }
+            if (finished) add("summary", 18, """"finished":5""")
+            return seed.copy(rooms = mapOf("room-1" to log), sessions = listOf(worker.copy(busy = busy)))
+        }
+        var state by mutableStateOf(HiveRoomScreenState(host = snapshot(false, false),
+            selectedRoomId = "room-1", messageDraft = "Keep"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }, onStopRoom = {}))
+            }
+        }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertDoesNotExist()
+        rule.runOnIdle { state = state.copy(host = snapshot(true, true)) }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertIsDisplayed()
+        rule.onNodeWithText(en.hiveAllDone).assertDoesNotExist()
+        rule.onNodeWithTag("hive-side-show").performClick()
+        rule.onNodeWithTag("hive-side-list").performScrollToNode(hasTestTag("hive-side-stop"))
+        rule.onNodeWithTag("hive-side-stop").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(host = snapshot(true, false, finished = true)) }
+        rule.onNodeWithTag("hive-side-stop").assertDoesNotExist()
+        rule.onNodeWithTag("hive-side").performTouchInput { swipeRight() }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertDoesNotExist()
+        rule.onNodeWithText("5/5").assertIsDisplayed()
+        rule.onNodeWithText(en.hiveAllDone).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).assertTextContains("Keep")
+        rule.runOnIdle { state = state.copy(host = snapshot(true, true, finished = true)) }
+        rule.onNodeWithTag(HiveRoomTags.StopRoom).assertIsDisplayed()
     }
 
     @Test

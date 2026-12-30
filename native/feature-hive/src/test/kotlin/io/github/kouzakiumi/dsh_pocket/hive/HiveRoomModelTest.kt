@@ -38,6 +38,40 @@ class HiveRoomModelTest {
     private fun record(json: String, host: String? = "host-a"): HiveRoomRecord =
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
 
+    @Test fun roomStopRequiresLiveWorkOrAFreshClaimAndNeverBorrowsAnotherSession() {
+        val log = HiveRoomLog().apply {
+            know(record("""{"id":"o","at":[1],"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"host-a"}}"""))
+            know(record("""{"id":"a","at":[3],"time":50,"add":{"id":"t","title":"Inspect"}}"""))
+        }
+        val busy = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"host-a","sessions":[{"key":"codex/one","agent":"codex","seat":"s","room":"r","busy":true}]}
+        """).jsonObject, rooms = mapOf("r" to log))
+        val session = busy.sessions.single()
+        val idle = busy.copy(sessions = listOf(session.copy(busy = false)))
+        fun scope(host: HiveHostView, now: Long = 100) = log.view().stopScope(host, "r", now)
+        assertNull(scope(idle))
+        assertNull(scope(busy.copy(sessions = listOf(session.copy(room = "foreign")))))
+        assertNull(scope(busy.copy(sessions = listOf(session.copy(agent = "dsh")))))
+        assertNull(scope(busy.copy(sessions = listOf(session, session.copy(seat = "duplicate")))))
+        val before = checkNotNull(scope(busy))
+        assertTrue(before != scope(busy.copy(sessions = listOf(session.copy(key = "codex/replacement")))))
+        log.know(record("""{"id":"claim","at":[4],"time":100,"on":"a","change":{"state":"doing","who":"s"}}"""))
+        assertNotNull(scope(idle))
+        assertNull(scope(idle.copy(id = "other-host")))
+        assertNull(scope(idle, 100 + HIVE_STALL_MS))
+        assertNotNull(scope(busy, 100 + HIVE_STALL_MS))
+        log.know(record("""{"id":"done","at":[5],"time":120,"on":"claim","change":{"state":"done"}}"""))
+        assertNull(scope(idle))
+        assertNotNull(scope(busy))
+        log.know(record("""{"id":"finished","at":[6],"time":150,"finished":1}"""))
+        assertNull(scope(idle))
+        log.know(record("""{"id":"more","at":[7],"by":"you","say":"One more question"}"""))
+        assertTrue(before != checkNotNull(scope(busy)))
+        log.know(record("""{"id":"pause","at":[8],"by":"you","paused":true}"""))
+        assertNull(scope(busy))
+    }
+
     private class Saved(
         val strings: Map<String, String> = emptyMap(),
         val lists: Map<String, List<String>> = emptyMap(),

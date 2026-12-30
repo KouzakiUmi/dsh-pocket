@@ -34,6 +34,7 @@ class HiveSeatScreenTest {
 
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
+        lateinit var finishWork: () -> Unit
         var boardScenario = false
         var idleNode = "phone"
         var noRoomMode = false
@@ -48,6 +49,15 @@ class HiveSeatScreenTest {
                 val frame = raw.jsonArray
                 if (frame.first().jsonPrimitive.content == "open") {
                     val channel = frame[1]
+                    if (frame[2].jsonPrimitive.content == "node/hive") {
+                        finishWork = {
+                            onFrame(Json.parseToJsonElement("""["data",$channel,[
+                                [2,{"here":{"id":"phone","name":"Device","sessions":[
+                                    {"key":"codex/one","agent":"codex","room":"r","seat":"s","busy":false}
+                                ]}}]
+                            ]]"""))
+                        }
+                    }
                     val entries = when (frame[2].jsonPrimitive.content) {
                         "node/hive" -> """
                             [1,{"room":"r","here":{"id":"phone","name":"Device",
@@ -219,6 +229,32 @@ class HiveSeatScreenTest {
         node("hive-side-seat-s").performClick()
         node("hive-side").assertDoesNotExist()
         rule.runOnIdle { assertEquals(listOf("codex/one"), opened) }
+    }
+
+    @Test
+    fun backUnwindsDetailsThenBoardAndLiveCardBeforeLeavingTheRoom() {
+        show()
+        fun back() {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            rule.waitForIdle()
+        }
+        node(HiveRoomTags.TabBoard).performClick()
+        node(HiveRoomTags.Board).assertExists()
+        node("hive-side-show").performClick()
+        node("hive-side").assertIsDisplayed()
+        back()
+        node("hive-side").assertDoesNotExist()
+        node(HiveRoomTags.Board).assertExists()
+        back()
+        node(HiveRoomTags.Board).assertDoesNotExist()
+        node("hive-live-toggle").performClick()
+        node(HiveRoomTags.MemberStrip).assertExists()
+        node(HiveRoomTags.Back).performClick()
+        node(HiveRoomTags.MemberStrip).assertDoesNotExist()
+        node(HiveRoomTags.Timeline).assertExists()
+        back()
+        node(HiveRoomTags.RoomList).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -492,6 +528,18 @@ class HiveSeatScreenTest {
                 host.calls.single { it.first == "cancel" }.second)
             assertEquals(Json.parseToJsonElement("""{"room":"r"}"""), host.calls.last().second)
         }
+    }
+
+    @Test
+    fun completedWorkRetiresThePendingRoomStopWithoutPausingTheNextTurn() {
+        show()
+        node(HiveRoomTags.StopRoom).performClick()
+        node("hive-stop-confirm").assertIsDisplayed()
+        rule.runOnIdle { host.finishWork() }
+        node("hive-stop-confirm").assertDoesNotExist()
+        node(HiveRoomTags.StopRoom).assertDoesNotExist()
+        node(HiveRoomTags.Timeline).assertExists()
+        rule.runOnIdle { assertTrue(host.calls.none { it.first == "room-stop" }) }
     }
 
     @Test
