@@ -134,9 +134,21 @@ internal class WorkspaceActions(
         }
     }
 
-    suspend fun archive(id: String, strings: L10n): String? = write(strings, strings.shellArchiveFailed) { current ->
+    /** Serialize title changes with pin and archive. Only session/list reports the title. */
+    suspend fun rename(
+        id: String, title: String, strings: L10n, onReadNeeded: () -> Unit, onConfirmed: (String) -> Unit,
+    ): String? = write(strings, strings.shellRenameFailed, onReadNeeded) { current ->
+        if (id.isBlank() || title.isBlank() || id in current.archivedIds) return@write strings.shellRenameFailed
+        val confirmed = directory.renameSession(id, title.trim())
+        currentCoroutineContext().ensureActive()
+        if (live.value?.archivedIds?.contains(id) != false) return@write strings.shellChatGone
+        onConfirmed(confirmed)
+        null
+    }
+
+    suspend fun archive(id: String, strings: L10n, stopActivity: Boolean = true): String? = write(strings, strings.shellArchiveFailed) { current ->
         if (id.isBlank() || id in current.archivedIds) return@write strings.shellArchiveFailed
-        val reply = directory.archiveSession(id, stopActivity = true)
+        val reply = directory.archiveSession(id, stopActivity = stopActivity)
         if (id in reply && confirmed { id in it.archivedIds }) null else unconfirmed(strings)
     }
 
@@ -153,8 +165,8 @@ internal class WorkspaceActions(
 
     // A lost reply, or a re-registration using a previously removed ID, may require
     // a new authoritative baseline. Offer a read-only refresh, never replay the write.
-    private fun unconfirmed(strings: L10n): String {
-        if (live.value != null) onRefreshNeeded()
+    private fun unconfirmed(strings: L10n, refresh: () -> Unit = onRefreshNeeded): String {
+        if (live.value != null) refresh()
         return strings.hostCardUnconfirmed
     }
 
@@ -168,6 +180,7 @@ internal class WorkspaceActions(
     private suspend fun write(
         strings: L10n,
         fallback: String,
+        onUnknown: () -> Unit = onRefreshNeeded,
         operation: suspend (WorkspaceSnapshot) -> String?,
     ): String? = coroutineScope {
         ensureActive()
@@ -195,7 +208,7 @@ internal class WorkspaceActions(
             }
         } catch (_: Exception) {
             ensureActive()
-            unconfirmed(strings)
+            unconfirmed(strings, onUnknown)
         } finally {
             writer = null
         }

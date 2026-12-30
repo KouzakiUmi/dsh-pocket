@@ -80,6 +80,60 @@ class WorkspaceActionsTest {
         assertEquals(1, calls.size)
     }
 
+    @Test(timeout = 10_000) fun editorWritesUseOneGrantAndArchiveNeverStopsAWorkingSession(): Unit = runBlocking {
+        val response = CompletableDeferred<String>()
+        val owner = actions {
+            when (calls.size) {
+                1 -> response.await()
+                2 -> """{"archivedSessionIds":["s"]}"""
+                else -> error("unexpected replay")
+            }
+        }
+        val titles = mutableListOf<String>()
+        suspend fun rename() = owner.rename("s", "  New name  ", strings, { fail("unexpected refresh") }) { titles += it }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { rename() }
+        assertEquals(strings.shellRenameFailed, rename())
+        assertEquals(strings.shellArchiveFailed, owner.archive("s", strings, stopActivity = false))
+        assertEquals("session/rename", calls.single().first)
+        assertEquals("New name", calls.single().second.getValue("title").jsonPrimitive.content)
+        response.complete("""{"title":"Confirmed name"}""")
+        assertNull(first.await())
+        assertEquals(listOf("Confirmed name"), titles)
+        val archive = async(start = CoroutineStart.UNDISPATCHED) { owner.archive("s", strings, stopActivity = false) }
+        assertFalse(archive.isCompleted)
+        assertEquals("false", calls.last().second.getValue("stopActivity").jsonPrimitive.content)
+        owner.update(initial.copy(archivedIds = setOf("s")))
+        assertNull(archive.await())
+        assertEquals(strings.shellRenameFailed, rename())
+        assertEquals(2, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun lostRenameAcknowledgementRequestsOnlyTheSessionListAndNeverReplays(): Unit = runBlocking {
+        val owner = actions { throw DshTransportException("lost") }
+        var reads = 0
+        val failure = owner.rename("s", "Draft", strings, { reads++ }) { fail("unconfirmed name") }
+        assertEquals(strings.hostCardUnconfirmed, failure)
+        assertEquals(1, reads)
+        assertEquals(0, refreshNeeded)
+        owner.retire()
+        assertNotNull(owner.rename("s", "Draft", strings, { reads++ }) { fail("retired name") })
+        assertEquals(1, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun retiredRenameCannotUpdateAnotherAccountWithTheSameId(): Unit = runBlocking {
+        val response = CompletableDeferred<String>()
+        val owner = actions { response.await() }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            owner.rename("s", "Old title", strings, { fail("retired refresh") }) { fail("retired title") }
+        }
+        owner.retire()
+        owner.update(initial)
+        response.complete("""{"title":"Old title"}""")
+        pending.join()
+        assertTrue(pending.isCancelled)
+        assertEquals(1, calls.size)
+    }
+
     @Test(timeout = 10_000) fun movesUseTheDisplayedOrderAndOmitTheLastAnchor(): Unit = runBlocking {
         suspend fun checkMove(row: Workspace, up: Boolean, order: List<Workspace>, before: String?) {
             val actions = actions {

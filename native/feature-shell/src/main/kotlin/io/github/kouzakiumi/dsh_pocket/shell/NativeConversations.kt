@@ -2530,70 +2530,92 @@ private fun SessionEditor(
     val owner = model.carrier ?: return
     var title by remember { mutableStateOf(row.title.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val id = row.sessionId
-    fun editable(): SessionSummary? {
-        if (!scope.isActive || saving || model.carrier !== owner || model.workspaceActions !== actions ||
+    fun ownsEditor() = scope.isActive && !finished && model.owns(owner) && actions != null && model.workspaceActions === actions
+    fun latest(): SessionSummary? {
+        if (!ownsEditor() || model.workspaceFailed ||
             model.status != ChatHomeStatus.Ready || id in model.workspace?.archivedIds.orEmpty()
         ) return null
         return model.sessions.singleOrNull { it.sessionId == id && !it.isSubagent && !it.blank }
     }
+    fun editable() = latest()?.takeUnless { saving }
+    fun close() {
+        if (!finished) {
+            finished = true
+            dismiss()
+        }
+    }
+    fun save(write: suspend (WorkspaceActions, SessionSummary) -> String?) {
+        if (actions == null || editable() == null) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                val target = latest()
+                val failure = if (target == null) strings.shellChatGone else write(actions, target)
+                if (ownsEditor()) {
+                    if (failure == null) close() else error = failure
+                }
+            } finally {
+                saving = false
+            }
+        }
+    }
     val current = editable()
     val pinned = id in model.workspace?.pinnedIds.orEmpty()
     AlertDialog(
-        onDismissRequest = { if (!saving) dismiss() },
+        onDismissRequest = { if (!saving) close() },
         title = { Text(strings.shellChatTitle) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(title, { title = it }, singleLine = true, enabled = !saving)
+                OutlinedTextField(title, { title = it; error = null }, Modifier.testTag("session-title"),
+                    singleLine = true, enabled = !saving)
                 if (actions != null) key(pinned) {
                     TextButton(
                         modifier = Modifier.testTag(if (pinned) "session-unpin" else "session-pin"),
                         enabled = current != null,
-                        onClick = {
-                            if (editable() == null) return@TextButton
-                            saving = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    error = actions.pin(id, !pinned, strings)
-                                    if (error == null) dismiss()
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
+                        onClick = { save { live, _ -> live.pin(id, !pinned, strings) } },
                     ) { Text(if (pinned) strings.shellUnpin else strings.commonPin) }
                 }
                 TextButton(
                     modifier = Modifier.testTag("session-archive"),
-                    onClick = {
-                        if (editable()?.running == false) {
-                            model.archive(id, false)
-                            dismiss()
-                        }
-                    },
+                    onClick = { save { live, target ->
+                        if (target.running) strings.shellArchiveFailed else live.archive(id, strings, stopActivity = false)
+                    } },
                     enabled = current?.running == false,
                 ) { Text(strings.shellArchive) }
-                SessionExtensionRows(model, id, strings, { editable() != null }, openPage, dismiss, parent)
+                SessionExtensionRows(model, id, strings, { editable() != null }, openPage, ::close, parent)
                 if (saving) LinearProgressIndicator()
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                error?.let { Text(it, Modifier.testTag("session-edit-error"), color = MaterialTheme.colorScheme.error) }
+                if (!saving && (model.workspaceFailed || model.status == ChatHomeStatus.Failed)) {
+                    TextButton(onClick = { if (ownsEditor()) model.retryDirectory() },
+                        modifier = Modifier.testTag("session-edit-refresh")) {
+                        Text((if (model.workspaceFailed) strings.remoteWorkspaceErrLoad else strings.shellChatsLoadFailed) +
+                            " · " + strings.commonRetry)
+                    }
+                } else if (!saving && current == null && model.status == ChatHomeStatus.Ready && error == null) {
+                    Text(strings.shellChatGone, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(
                 modifier = Modifier.testTag("session-rename"),
                 onClick = {
-                    if (editable() != null && title.isNotBlank()) {
-                        model.rename(id, title.trim())
-                        dismiss()
+                    val name = title.trim()
+                    if (name.isNotEmpty()) save { live, target ->
+                        live.rename(id, name, strings, onReadNeeded = { if (ownsEditor()) model.refresh() }) {
+                            model.sessionRenamed(live, target, it)
+                        }
                     }
                 },
                 enabled = title.isNotBlank() && current != null,
             ) { Text(strings.commonRename) }
         },
         dismissButton = {
-            TextButton(onClick = dismiss, enabled = !saving, modifier = Modifier.testTag("session-cancel")) {
+            TextButton(onClick = { if (!saving) close() }, enabled = !saving, modifier = Modifier.testTag("session-cancel")) {
                 Text(strings.commonCancel)
             }
         },
