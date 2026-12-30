@@ -77,6 +77,13 @@ internal class PluginRuntime(
     private val grants = mutableSetOf<String>()
     private val listeners = mutableMapOf<ConversationPanelEntry, MutableSet<(PluginEffect) -> Unit>>()
 
+    fun declares(panel: ConversationPanelEntry) = panes.value?.let { catalog ->
+        catalog.panels.any { it.key == panel.key } || catalog.pluginPanels.any { it.key == panel.key }
+    } == true
+
+    fun permits(panel: ConversationPanelEntry) =
+        host.live() && panes.value?.revision == pluginSurfaceRevision.longValue && declares(panel)
+
     fun observe(panel: ConversationPanelEntry, listen: (PluginEffect) -> Unit): () -> Unit {
         val set = listeners.getOrPut(panel) { mutableSetOf() }
         set.add(listen)

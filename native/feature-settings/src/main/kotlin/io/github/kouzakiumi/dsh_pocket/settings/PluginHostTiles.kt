@@ -137,11 +137,13 @@ internal data class PluginHostCatalog(
 class PluginHostDirectory {
     private data class Entry(
         val scope: PaneScope, val web: PluginWebHost?, val revision: Long, val catalog: PluginHostCatalog,
+        val access: PluginWebHost.PanelAccess? = web?.panelAccess,
     )
     private val entries = mutableMapOf<Boolean, Entry>()
 
     internal fun read(scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long): PluginHostCatalog? =
-        entries[features]?.takeIf { it.scope == scope && it.web === web && it.revision == revision }?.catalog
+        entries[features]?.takeIf { it.scope == scope && it.web === web && it.revision == revision &&
+            it.access === web?.panelAccess }?.catalog
 
     internal fun forget(scope: PaneScope, web: PluginWebHost?, features: Boolean, revision: Long) {
         if (read(scope, web, features, revision) != null) entries.remove(features)
@@ -154,7 +156,7 @@ class PluginHostDirectory {
         if (revision != pluginSurfaceRevision.longValue) return
         // An unreported Web boot is provisional. Never let it outlive this entry in
         // the list, even when the user left before the offscreen probe completed.
-        if (catalog.failed || catalog.plugins.probeBoot != null) {
+        if (catalog.failed || catalog.plugins.probeBoot != null || catalog.plugins.pendingPanels.isNotEmpty()) {
             forget(scope, web, features, revision)
         } else if (detailOnly) {
             // Keep the complete directory only for unchanged registrations. A single page
@@ -200,19 +202,21 @@ internal suspend fun readLocalPluginSetting(
 @Composable
 private fun pluginHostCatalog(
     host: PresetHost, scope: PaneScope, web: PluginWebHost?, features: Boolean, retry: Int,
-    directory: PluginHostDirectory?, reuse: Boolean, probed: String? = null,
+    directory: PluginHostDirectory?, reuse: Boolean, probed: String? = null, requested: String? = null,
     target: ((PluginHostCatalog) -> PluginIsland?)? = null,
 ): PluginHostVisit? {
     val context = LocalContext.current
     val revision = pluginSurfaceRevision.longValue
-    val initial = remember(host, directory, revision) {
+    val access = remember(host, web, revision, retry) { web?.panelAccess }
+    if (access !== web?.panelAccess) return PluginHostVisit(PluginHostCatalog(failure = web?.panelAccess?.failure))
+    val initial = remember(host, directory, revision, access) {
         if (reuse) directory?.read(scope, web, features, revision)?.let { PluginHostVisit(it) } else null
     }
     val state by key(revision, directory) { produceState(initial, host, retry) {
         if (initial != null && retry == 0) return@produceState
         suspend fun publish(catalog: PluginHostCatalog, firstPage: PluginFirstPage? = null, detailOnly: Boolean = false) {
             host.verify()
-            if (revision != pluginSurfaceRevision.longValue) return
+            if (revision != pluginSurfaceRevision.longValue || access !== web?.panelAccess) return
             val result = catalog.afterProbe(probed)
             directory?.publish(scope, web, features, revision, result, detailOnly)
             value = PluginHostVisit(result, firstPage?.takeUnless { result.failed }, detailOnly)
@@ -245,19 +249,32 @@ private fun pluginHostCatalog(
                                 val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
                                 hiddenConversationPanels(raw, scope.preferenceHost)
                             }
-                            val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, current = host::live)
-                            all.copy(panels = all.panels.filterNot { it.pkg in hidden })
+                            readRegisteredPanels(initial = retry == 0, requested = requested, interim = { partial ->
+                                if (reuse) publish(PluginHostCatalog(bundles, partial, installed = installed.size))
+                            }) {
+                                host.verify()
+                                val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, current = host::live)
+                                all.copy(panels = all.panels.filterNot { it.pkg in hidden },
+                                    pendingPanels = all.pendingPanels.filter { it.features && it.pkg !in hidden })
+                            }
                         }
                     }
                 }
                 val failure = (plugins.exceptionOrNull() ?: configs.exceptionOrNull())?.pluginLoadFailure()
-                publish(PluginHostCatalog(bundles, plugins.getOrDefault(ConversationPlugins()), configs.getOrNull().orEmpty(),
+                    ?: PluginLoadFailure.Other.takeIf { reuse && features && plugins.getOrNull()?.pendingPanels?.isNotEmpty() == true }
+                val previous = value?.catalog?.takeIf { reuse && it.bundles == bundles }
+                publish(PluginHostCatalog(bundles, plugins.getOrDefault(previous?.plugins ?: ConversationPlugins()),
+                    configs.getOrDefault(previous?.configs.orEmpty()),
                     failure, installed.size, webRevision))
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (host.live()) publish(PluginHostCatalog(failure = failure.pluginLoadFailure()))
+            if (host.live() && revision == pluginSurfaceRevision.longValue && access === web?.panelAccess) {
+                if (failure.revokesPluginAccess()) web?.clearPanelAccess(failure.pluginLoadFailure())
+                val previous = value?.catalog?.takeIf { reuse && !failure.revokesPluginAccess() }
+                publish((previous ?: PluginHostCatalog()).copy(failure = failure.pluginLoadFailure()))
+            }
         }
     } }
     return state
@@ -289,6 +306,7 @@ fun PluginHostTiles(
         val views = PluginWebHost.views
         val render = web != null && views != null
         val rows = remember(catalog, seats, render) { catalog?.rows(features, seats, strings, render).orEmpty() }
+        val latestRows by rememberUpdatedState(rows)
         // Native declarations above are independent of WebView and of the browser's occupancy report.
         val boot = catalog?.takeUnless { it.failed }?.plugins?.probeBoot
         // The island sends "ready" even without a bridge. Recheck the signed directory
@@ -319,7 +337,7 @@ fun PluginHostTiles(
                     retry++
                 }
             }) { row ->
-                if (host.live() && revision == pluginSurfaceRevision.longValue)
+                if (host.live() && revision == pluginSurfaceRevision.longValue && row in latestRows)
                     onOpen(PluginHostPage(scope.owner, scope.preferenceHost, features, row.id,
                         webSelected = row.seam?.webOnly == true))
             }
@@ -337,15 +355,15 @@ internal fun PluginHostRows(
     val failed = catalog?.failed == true
     if (rows.isEmpty() && !failed) return
     val entries: @Composable () -> Unit = {
-        if (failed) {
-            if (management != null) DshSettingsDivider(indented = true)
-            PluginListRetry(strings, catalog?.failure, retry = retry)
-        }
         for (row in rows) {
             if (management != null) DshSettingsDivider(indented = true)
             DshSettingsRow(row.title, Modifier.testTag("plugin-seat:" + row.id),
                 subtitle = row.subtitle, value = if (row.seam?.webOnly == true) strings.commonWeb else null,
                 leading = { PluginAvatar(row.pkg, row.title, row.icon) }, onClick = { open(row) })
+        }
+        if (failed) {
+            if (management != null) DshSettingsDivider(indented = true)
+            PluginListRetry(strings, catalog?.failure, retry = retry)
         }
     }
     if (management != null) entries() else DshSettingsSection(title = strings.catalogPlugins) { entries() }
@@ -369,7 +387,7 @@ fun PluginHostPageContent(
         val host = rememberPaneHost(carrier, current)
         var retry by remember { mutableIntStateOf(0) }
         // A cached tile never grants access. Always recheck registration and the live host.
-        val visit = pluginHostCatalog(host, scope, web, page.features, retry, directory, reuse = false) { snapshot ->
+        val visit = pluginHostCatalog(host, scope, web, page.features, retry, directory, reuse = false, requested = page.id) { snapshot ->
             // A native preference must still look up current config forms for this package.
             if (views == null) null else snapshot.embeddedSetting(page.id, seats, strings)
         }
@@ -405,10 +423,9 @@ fun PluginHostPageContent(
             else -> DshSettingsScaffold(strings.catalogPlugins, onNavigateBack = onBack,
                 backContentDescription = strings.commonBack) {
                 item {
-                    if (catalog.failed || catalog.plugins.probeBoot != null) PluginListRetry(strings, catalog.failure) {
-                        if (host.live()) retry++
-                    }
-                    else DshSettingsRow(strings.catalogSeatGone)
+                    if (catalog.failed || catalog.plugins.probeBoot != null || catalog.plugins.pendingPanels.any { it.key == page.id }) {
+                        PluginListRetry(strings, catalog.failure) { if (host.live()) retry++ }
+                    } else DshSettingsRow(strings.catalogSeatGone)
                 }
             }
         }

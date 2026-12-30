@@ -142,6 +142,33 @@ class PluginControlsTest {
         assertEquals(s.plugslotsCodeTimeout, drafts.errors["c"])
     }
 
+    @Test fun reconnectRetainsEditsAndReadingsButDoesNotReplayQueuedActions(): Unit = runBlocking {
+        val panel = PluginPanelState()
+        val read = panel.generation
+        panel.loaded(read)
+        val posts = mutableListOf<String>()
+        val drafts = PluginDrafts(json("""{"quota":"75%"}"""), s, this, panel = panel) { action, _ ->
+            posts.add(action.id)
+        }
+        val before = PluginPanelGuard(panel)
+        drafts.tap("queued", JsonPrimitive("old"))
+        drafts.edit(form.children.first(), JsonPrimitive("draft"))
+        panel.lost(read)
+        assertFalse(drafts.enabled)
+        assertFalse(before.current())
+        drafts.tap("unavailable", JsonPrimitive("offline"))
+        drafts.edit(form.children.first(), JsonPrimitive("offline"))
+        panel.synced(read - 1)
+        assertFalse(drafts.enabled)
+        panel.synced(read)
+        assertTrue(drafts.enabled)
+        assertFalse(before.current())
+        assertEquals(json("""{"quota":"75%","name":"draft"}"""), drafts.data)
+        drafts.tap("current", JsonPrimitive("reconnected"))
+        delay(350) // The debounce of the old edit must also have expired without posting.
+        assertEquals(listOf("reconnected"), posts)
+    }
+
     private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},
         "children":[{"type":"textField","bind":"data.name","label":"Name","required":true,"onChange":"changed"},
             {"type":"number","bind":"data.count","label":"Count","min":1,"max":10},

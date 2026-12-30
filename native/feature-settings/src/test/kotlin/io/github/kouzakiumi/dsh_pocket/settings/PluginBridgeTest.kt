@@ -88,7 +88,7 @@ class PluginBridgeTest {
                 assertEquals(PanelFeed.Live, fresh.panelFeed(panel.live, requestedLive = true))
                 val changed = CompletableDeferred<JsonElement>()
                 val watch = launch {
-                    stream.watch(pkg, panel.id, pluginScope("old-session"), { true }, fresh.data, fresh.rev,
+                    stream.watch(PluginFeed(pkg, panel.id, pluginScope("old-session"), fresh.data, fresh.rev), { true },
                         onData = { changed.complete(it) }, onStale = { fail("unexpected stale quota") })
                 }
                 try {
@@ -133,6 +133,96 @@ class PluginBridgeTest {
         assertEquals(2, peers.size)
     }
 
+    @Test fun reconnectSyncAndForegroundResumeKeepTheLastServerPatchWithoutReplayingData(): Unit = runBlocking {
+        val peers = mutableListOf<Peer>()
+        val stream = PluginStream("en", this) { listener, _ ->
+            Peer().also { it.listener = listener; peers.add(it) }
+        }
+        val target = pluginScope("main-session")
+        val feed = PluginFeed("dsh-unified-router", "quota", target, json("""{"balance":10}"""), "a")
+        val received = mutableListOf<JsonElement>()
+        var synced = 0
+        var offline = false
+        fun observe() = launch {
+            stream.watch(feed, { true }, onData = { received.add(it) }, onStale = { fail("unexpected stale") },
+                onLost = { offline = true }, onSynced = { offline = false; synced++ })
+        }
+        suspend fun peer(index: Int): Peer {
+            while (peers.size <= index) delay(5)
+            return peers[index].also { it.subscribed.await() }
+        }
+        var watch = observe()
+        try {
+            withTimeout(10_000) {
+                val first = peer(0)
+                val sid = first.subscribed.await()
+                first.frame("""{"t":"patch","sub":"$sid","base":"a","rev":"b","merge":{"balance":42}}""")
+                while (received.isEmpty()) delay(5)
+                first.listener.onClosed(first, 1000, "offline")
+                val second = peer(1)
+                assertTrue(offline)
+                assertEquals(sid, second.subscribed.await())
+                assertEquals("b", second.sent.single { it.field("t") == "sub" }.field("rev"))
+                second.frame("""{"t":"sync","sub":"other","rev":"b"}""")
+                second.frame("""{"t":"sync","sub":"$sid","rev":"a"}""")
+                second.frame("""{"t":"sync","sub":"$sid"}""")
+                second.frame("""{"t":"sync","sub":"$sid","rev":"b"}""")
+                while (synced == 0) delay(5)
+                assertFalse(offline)
+                assertEquals(listOf(json("""{"balance":42}""")), received)
+                watch.cancelAndJoin()
+                watch = observe()
+                val foreground = peer(2)
+                val next = foreground.subscribed.await()
+                assertNotEquals(sid, next)
+                val request = foreground.sent.single { it.field("t") == "sub" }
+                assertEquals("b", request.field("rev"))
+                assertEquals(target, request.nested("scope"))
+                foreground.frame("""{"t":"data","sub":"$sid","rev":"old","data":null}""")
+                foreground.frame("""{"t":"patch","sub":"$next","base":"b","rev":"c","merge":{"unit":"USD"}}""")
+                while (received.size < 2) delay(5)
+                assertEquals(json("""{"balance":42,"unit":"USD"}"""), received.last())
+                assertEquals(1, synced)
+                assertEquals(1, foreground.sent.count { it.field("t") == "sub" })
+            }
+        } finally { watch.cancelAndJoin() }
+    }
+
+    @Test(timeout = 6_000)
+    fun aRefusedUpgradeRetiresTheSubscriptionAndDoesNotPostTheWaitingAction(): Unit = runBlocking {
+        val peer = Peer()
+        val feed = PluginFeed("tools", "quota", pluginScope("s"), json("""{"quota":75}"""), "v1")
+        val response = okhttp3.Response.Builder()
+            .request(Request.Builder().url("http://127.0.0.1/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("Forbidden").build()
+        var attempts = 0
+        val denials = mutableListOf<PluginLoadFailure>()
+        val stream = PluginStream("en", this, onDenied = { denials.add(it) }) { listener, _ ->
+            attempts++
+            peer.listener = listener
+            listener.onFailure(peer, java.io.IOException("upgrade denied"), response)
+            peer
+        }
+        val refused = CompletableDeferred<String>()
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+            stream.watch(feed, { true }, onData = { fail("unexpected data") }, onStale = { fail("not stale") },
+                onEnd = { refused.complete(it) })
+        }
+        var posts = 0
+        try {
+            val failure = runCatching {
+                stream.invoke({ true }, { posts++; json("{}") }, { _, _ -> }, { error("unexpected pending") })
+            }.exceptionOrNull()
+            assertTrue(failure is PluginFailure)
+            assertEquals("forbidden", refused.await())
+            assertEquals(listOf(PluginLoadFailure.Forbidden), denials)
+            assertEquals(1, attempts)
+            assertEquals(0, posts)
+            assertNull(feed.rev)
+            assertEquals(JsonNull, feed.data)
+        } finally { watch.cancelAndJoin() }
+    }
+
     @Test fun streamKeepsTheAcknowledgementWhileDoneRacesItAndCancelsOnlyOnce(): Unit = runBlocking {
         val peer = Peer()
         val stream = PluginStream("en", this) { events, _ -> peer.apply { listener = events } }
@@ -162,7 +252,7 @@ class PluginBridgeTest {
             val read = state.generation
             val notified = CompletableDeferred<Unit>()
             val observing = launch {
-                stream.watch("tools", "panel", pluginScope("s"), { state.generation == read },
+                stream.watch(PluginFeed("tools", "panel", pluginScope("s")), { state.generation == read },
                     onData = { fail("old frame") }, onStale = { state.refresh(); notified.complete(Unit) },
                     onLost = { state.fail(read, "no-stream"); notified.complete(Unit) },
                     onEnd = { state.fail(read, it); notified.complete(Unit) })
@@ -449,6 +539,10 @@ class PluginBridgeTest {
     @Test fun patchesCannotCrossSubscriptionsOrApplyOnTheWrongRevision() {
         val initial = json("""{"fields":{"title":"hi","delete":true},"list":[1,2]}""")
         val sub = PluginSubscription("s1", "meter", "usage", pluginScope("chat"), initial, "a")
+        val empty = PluginSubscription("s1", "meter", "usage", pluginScope("chat"))
+        assertEquals(PluginSubscription.Update.Ignore, empty.receive(json("""{"t":"sync","sub":"s1"}""")))
+        assertEquals(PluginSubscription.Update.Ignore, sub.receive(json("""{"t":"sync","sub":"s1","rev":"b"}""")))
+        assertEquals(PluginSubscription.Update.Sync, sub.receive(json("""{"t":"sync","sub":"s1","rev":"a"}""")))
         assertEquals("chat", sub.subscribe().nested("scope").field("sessionId"))
         assertEquals(PluginSubscription.Update.Ignore, sub.receive(json("""{"t":"end","sub":"s2"}""")))
         assertEquals(PluginSubscription.Update.Resubscribe,

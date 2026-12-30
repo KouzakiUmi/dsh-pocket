@@ -12,10 +12,13 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -245,6 +248,33 @@ class ChatConnectionTest {
         // A late completion from the old grant cannot install the old bridge in the new one.
         first.web.accept(oldWeb)
         assertNull(replacement.web.locked)
+    }
+
+    @Test fun longPressCommandsWaitForTheSameSessionAndGrantAfterTheMenuCloses(): Unit = runBlocking {
+        val session = PluginEntrySession()
+        val grant = checkNotNull(session.grant(ChatHomeStatus.Ready))
+        var selected = true
+        var commands = 0
+        var failures = 0
+        val allowed = { session.grant(ChatHomeStatus.Ready) === grant && selected }
+        suspend fun dispatch(phases: kotlinx.coroutines.flow.Flow<Phase>) =
+            dispatchSessionPluginCommand(phases, allowed, { failures++ }) { commands++ }
+        dispatch(flowOf(Phase.LOADING, Phase.READY))
+        dispatch(flowOf(Phase.LOADING, Phase.REFUSED))
+        dispatch(flow {
+            emit(Phase.LOADING)
+            selected = false
+            emit(Phase.READY)
+        })
+        selected = true
+        dispatch(flow {
+            emit(Phase.LOADING)
+            session.renew()
+            emit(Phase.READY)
+        })
+        dispatch(flow { error("An old grant cannot even start waiting for a new session") })
+        assertEquals(1, commands)
+        assertEquals(1, failures)
     }
 
     @Test fun directorySignInRefusalBlocksPluginReentryUntilANewLoginEvenOnALiveCarrier() {

@@ -110,6 +110,10 @@ class PluginSettingsTest {
         rule.onNodeWithText(en.pluginsListReadFailed).assertDoesNotExist()
         rule.onNodeWithText(en.catalogPlugins).assertDoesNotExist()
         rule.onNodeWithText("Manage 4").assertExists()
+        val top = rule.onNodeWithTag("plugin-seat:form").getUnclippedBoundsInRoot().top
+        rule.runOnIdle { catalog = catalog?.copy(failure = PluginLoadFailure.Other) }
+        rule.onNodeWithText(en.pluginsListReadFailed).assertExists()
+        assertEquals(top, rule.onNodeWithTag("plugin-seat:form").getUnclippedBoundsInRoot().top)
         rule.onNodeWithTag("plugin-seat:form").performClick()
         rule.runOnIdle {
             assertEquals(listOf("form"), opened)
@@ -329,6 +333,29 @@ class PluginSettingsTest {
         rule.onNodeWithTag(PluginSettingsTags.Empty).assertDoesNotExist()
         rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
         rule.onNodeWithTag(PluginSettingsTags.Empty).assertIsDisplayed()
+    }
+
+    @Test
+    fun aVerifiedBundleCanOpenBeforeTheLoaderReturnsAndStaysOnItsDetail() {
+        val gate = CompletableDeferred<JsonArray>()
+        var reads = 0
+        val carrier = object : DshCarrier by UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint in setOf("pluginManager/listBundles", "pluginManager/listPlugins")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "pluginManager/listPlugins") return DshRpcResult.Ok(gate.await())
+                reads++
+                return DshRpcResult.Ok(JsonArray(listOf(JsonObject(mapOf(
+                    "name" to JsonPrimitive("tools"), "installed" to JsonPrimitive(true), "version" to JsonPrimitive("3.2.1"),
+                )))))
+            }
+        }
+        rule.setContent { DshTheme(darkTheme = false) { PluginSettings(carrier, en, {}) } }
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("tools")).performScrollTo().performClick()
+        rule.onNodeWithText("3.2.1").assertIsDisplayed()
+        rule.runOnIdle { gate.complete(JsonArray(emptyList())) }
+        rule.onNodeWithText("3.2.1").assertIsDisplayed()
+        rule.onNodeWithTag(PluginSettingsTags.bundleRow("tools")).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1, reads) }
     }
 
     @Test

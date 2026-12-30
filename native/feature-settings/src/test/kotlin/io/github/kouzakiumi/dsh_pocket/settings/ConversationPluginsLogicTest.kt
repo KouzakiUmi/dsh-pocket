@@ -159,6 +159,87 @@ class ConversationPluginsLogicTest {
         }
     }
 
+    @Test fun aPendingDshQuotaCannotHideReadyPanelsOrBecomeACachedEmptyDirectory(): Unit = runBlocking {
+        val pkg = "dsh-unified-router"
+        val carrier = PresetTestCarrier { _, _ ->
+            Json.parseToJsonElement("""[{"name":"$pkg","enabled":true,"installed":true}]""")
+        }
+        val host = PresetHost(carrier) { true }
+        val scope = PaneScope(PresetOwnerKey(carrier), "private-session", "en", false, "ssh:1", null)
+        val pending = """{"v":1,"plugins":[{"pkg":"$pkg","contributes":{"panels":[
+            {"id":"tools","placement":"chat.panel"},
+            {"id":"quota","ready":false,"placement":["chat.panel","session.tab","features"]}]}}]}"""
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            fun reply(manifest: String) {
+                server.enqueue(MockResponse().setBody("""{"v":1}"""))
+                server.enqueue(MockResponse().setBody(manifest))
+            }
+            reply(pending)
+            reply(pending.replace("false", "true"))
+            val partial = mutableListOf<ConversationPlugins>()
+            val complete = readPaneCatalog(scope, host, web, panelsOnly = false, initial = true,
+                interim = { partial.add(it) }) { null }
+            val first = partial.single()
+            assertEquals("tools", first.panels.single().id)
+            assertEquals("quota", first.pendingPanels.single().id)
+            assertNull(first.openedPanel(pkg, "quota", hasSession = true))
+            assertEquals(listOf("tools", "quota"), complete.panels.map { it.id })
+            val revision = pluginSurfaceRevision.longValue
+            web.cachePanes(scope, revision, false, first)
+            assertNull(web.cachedPanes(scope, revision, false))
+            val directory = PluginHostDirectory()
+            directory.publish(scope, web, true, revision, PluginHostCatalog(plugins = first))
+            assertNull(directory.read(scope, web, true, revision))
+            assertEquals(1, carrier.calls.size)
+            assertEquals(4, server.requestCount)
+            repeat(4) {
+                val request = server.request()
+                assertEquals("GET", request.method)
+                assertNull(request.requestUrl?.queryParameter("sessionId"))
+            }
+            reply(pending)
+            assertTrue(readPaneCatalog(scope, host, web, false, false) { null }.pendingPanels.isNotEmpty())
+            reply("""{"v":1,"plugins":[]}""")
+            assertTrue(readPaneCatalog(scope, host, web, false, true) { null }.panels.isEmpty())
+            assertEquals(8, server.requestCount)
+        }
+    }
+
+    @Test fun onlyAnAmbiguousContributions404NegotiatesAndAResourceErrorNeverMeansEmpty(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            fun reply(status: Int, body: String) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            }
+            suspend fun read() = web.conversationPlugins(false, "en", bundles, backend = "codex") { true }
+            reply(404, """{"error":{"code":"route-not-found"}}""")
+            assertTrue(read().panels.isEmpty())
+            for (body in listOf("""{"code":"not-found"}""", """{"error":{"code":"not-found"}}""")) {
+                reply(404, body)
+                assertEquals("not-found", (runCatching { read() }.exceptionOrNull() as? PluginFailure)?.code)
+            }
+            assertEquals(3, server.requestCount)
+            repeat(3) { assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath) }
+            reply(404, "legacy")
+            reply(200, """{"v":1,"bridge":"1","capabilities":[]}""")
+            assertTrue(read().panels.isEmpty())
+            reply(404, "unexpected")
+            reply(200, """{"v":1,"bridge":"1","capabilities":["native-ui"]}""")
+            assertTrue(runCatching { read() }.isFailure)
+            reply(404, "unknown")
+            reply(403, "refused")
+            assertTrue(checkNotNull(runCatching { read() }.exceptionOrNull()).revokesPluginAccess())
+            assertEquals(9, server.requestCount)
+            repeat(3) {
+                assertEquals("/dsh-go/v1/contributions", server.request().requestUrl?.encodedPath)
+                assertEquals("/dsh-go/v1/capabilities", server.request().requestUrl?.encodedPath)
+            }
+        }
+    }
+
     @Test fun emptyBundleRetryStopsWhenTheAgentSidebarIsRetired(): Unit = runBlocking {
         val carrier = PresetTestCarrier { _, _ -> Json.parseToJsonElement("[]") }
         val host = PresetHost(carrier) { true }
@@ -538,6 +619,19 @@ class ConversationPluginsLogicTest {
         }
     }
 
+    @Test fun ordinaryReadErrorsRetainOnlyTheCurrentAuthorizedDirectory() {
+        val entry = ConversationPanelEntry("tools", "quota", "Quota", "Tools", true, true, false)
+        val panes = ConversationPlugins(listOf(entry), revision = 12L)
+        val loaded = PanelLoad(panes)
+        val disconnected = java.io.EOFException()
+        assertSame(panes, loaded.afterFailure(disconnected, 12L).panes)
+        assertTrue(loaded.afterFailure(disconnected, 12L).failed)
+        assertNull(loaded.afterFailure(disconnected, 13L).panes)
+        val denied = loaded.afterFailure(PluginFailure("forbidden"), 12L)
+        assertNull(denied.panes)
+        assertEquals(PluginLoadFailure.Forbidden, denied.failure)
+    }
+
     @Test fun catalogAndPanelCachesReuseEntriesAcrossSessionsAndRespectExtensionsFlag() {
         val carrier = PresetTestCarrier { _, _ -> error("unexpected call") }
         val scopeA = PaneScope(PresetOwnerKey(carrier), "session-a", "zh", false, "ssh:1", "2.3.44", "codex")
@@ -560,13 +654,68 @@ class ConversationPluginsLogicTest {
         assertNull(web.cachedPanes(scopeB, revision = 2L, panelsOnly = true))
 
         val doc = PluginDocument(json("""{"type":"text","text":"cached"}"""), json("{}"), null, live = false)
-        web.cachePanel(scopeA, entry, 1L, doc)
+        val old = web.beginPanelRead(scopeA, entry, 1L)
+        old(doc)
         assertEquals(doc, web.cachedPanel(scopeA, entry, 1L))
         assertNull(web.cachedPanel(scopeB, entry, 1L))
+        val publish = web.beginPanelRead(scopeA, entry, 1L)
+        // A slow retry starts with the last confirmed remote reading.
+        assertSame(doc, web.cachedPanel(scopeA, entry, 1L))
+        val latest = doc.copy(data = json("""{"quota":"75%"}"""), rev = "a")
+        publish(latest)
+        old(doc.copy(rev = "z"))
+        old(null)
+        assertSame(latest, web.cachedPanel(scopeA, entry, 1L))
         val global = entry.copy(sessionScoped = false)
-        web.cachePanel(scopeA, global, 1L, doc)
+        web.beginPanelRead(scopeA, global, 1L)(doc)
         assertEquals(doc, web.cachedPanel(scopeB, global, 1L))
         assertNull(web.cachedPanel(scopeB, global, 2L))
+        val directory = PluginHostDirectory()
+        val revision = pluginSurfaceRevision.longValue
+        directory.publish(scopeA, web, true, revision, PluginHostCatalog(plugins = full))
+        assertNotNull(directory.read(scopeA, web, true, revision))
+        web.clearPanelAccess()
+        assertNull(directory.read(scopeA, web, true, revision))
+        publish(latest)
+        assertNull(web.cachedPanes(scopeA, 1L, false))
+        assertNull(web.cachedPanel(scopeA, entry, 1L))
+        assertNull(web.cachedPanel(scopeB, global, 1L))
+    }
+
+    @Test(timeout = 10_000)
+    fun returningToSshPluginsRecoversFromDroppedHeadersAndInterruptedContributions(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-test=fixture"
+            val web = PluginWebHost(server.port, cookie, 4100)
+            fun reply(body: String) { server.enqueue(MockResponse().setBody(body)) }
+            reply(inventory)
+            assertNotNull(web.pluginInventory(false) { true })
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            reply(inventory)
+            reply(contributions)
+            assertEquals(4, web.conversationPlugins(false, "en", bundles) { true }.choices)
+            reply(inventory)
+            server.enqueue(MockResponse().setBody(contributions)
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            reply(inventory)
+            reply(contributions)
+            assertEquals(4, web.conversationPlugins(false, "en", bundles) { true }.choices)
+            val paths = listOf("inventory", "inventory", "inventory", "contributions",
+                "inventory", "contributions", "inventory", "contributions")
+            assertEquals(paths.size, server.requestCount)
+            for (path in paths) {
+                val request = server.request()
+                assertEquals("GET", request.method)
+                assertEquals("/dsh-go/v1/$path", request.requestUrl?.encodedPath)
+                assertEquals("127.0.0.1:4100", request.getHeader("Host"))
+                assertEquals(cookie, request.getHeader("Cookie"))
+            }
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertTrue(checkNotNull(runCatching { web.pluginInventory(false) { true } }.exceptionOrNull())
+                .revokesPluginAccess())
+            assertEquals(9, server.requestCount)
+        }
     }
 
     @Test fun pluginViewRecoversOnceFromDroppedSocketWithoutRetryingInvokePost(): Unit = runBlocking {

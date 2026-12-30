@@ -679,6 +679,10 @@ internal class HttpUnary(
         }
         val result = exchange(builder.build(), path, if (update == null) 10.seconds else 60.seconds, enqueue) { response ->
             response.use {
+                // The response status is authoritative even if the diagnostic body is truncated.
+                if (update == null && httpRequiresSignIn(it.code)) {
+                    throw DshHttpException(it.code, "Plugin configuration unavailable")
+                }
                 val body = it.body
                 val json = if (body != null && body.contentType()?.type == "application" &&
                     body.contentType()?.subtype == "json" && !body.source().request(8L * 1024 * 1024 + 1)) {
@@ -690,9 +694,9 @@ internal class HttpUnary(
                     val code = (error?.get("code") as? JsonPrimitive)?.takeIf { c -> c.isString }?.content
                     if (entryId == null && it.code == 404 && code == null) return@use DshRpcResult.Ok(null)
                     // The bridge returns a structured 503 while configEditor or pluginManager is
-                    // starting. Preserve the HTTP status for readWhenReady and for login refusals.
+                    // starting. Preserve the HTTP status for readWhenReady.
                     // Writes keep their existing business error and readback semantics.
-                    if (update == null && (httpRequiresSignIn(it.code) || it.code == 503 && code == "host-unavailable")) {
+                    if (update == null && it.code == 503 && code == "host-unavailable") {
                         throw DshHttpException(it.code, "Plugin configuration unavailable")
                     }
                     if (code != null && code.matches(Regex("[a-z][a-z0-9-]{0,79}"))) {

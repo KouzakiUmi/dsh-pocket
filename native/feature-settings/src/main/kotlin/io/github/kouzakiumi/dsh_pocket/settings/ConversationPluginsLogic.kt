@@ -63,7 +63,7 @@ internal data class ConversationPlugins(
     val issues: Map<String, List<String>> = emptyMap(),
     val probeBoot: String? = null,
     val modelOptions: List<ConversationWebPage> = emptyList(),
-    // Registration can trail the first Agent sidebar read. These rows never grant a view or an action.
+    // Registration can trail the first catalogue read. These rows never grant a view or an action.
     val pendingPanels: List<ConversationPanelEntry> = emptyList(),
     val awaitingCatalog: Boolean = false,
 ) {
@@ -174,7 +174,7 @@ internal fun conversationPluginsFrom(
                 val ready = "ready" !in panel || panel.flag("ready")
                 if (ready) {
                     if (++readyCount > 4) break
-                } else if (!agent || ++pendingCount > 4) continue
+                } else if (++pendingCount > 4) continue
                 val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
                 val placements = when (val raw = panel["placement"]) {
                     null -> listOf("session.tab")
@@ -189,7 +189,7 @@ internal fun conversationPluginsFrom(
                     icon = panel.field("icon")?.takeIf { pluginGlyph(it) != null } ?: icon,
                     chatPanel = "chat.panel" in placements)
                 if (!ready) {
-                    if (scoped) pendingPanels.add(entry)
+                    if (scoped || !agent && entry.features) pendingPanels.add(entry)
                     continue
                 }
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)

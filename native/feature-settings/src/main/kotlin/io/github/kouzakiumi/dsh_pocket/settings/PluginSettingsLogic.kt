@@ -1,9 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -699,7 +697,15 @@ data class PluginSettingsState(
     internal fun showEmptyInstalled(): Boolean =
         capabilities.canListBundles && !loading && error == null && query.isBlank() &&
             bundles.none { it.group == BundleGroup.Installed }
+
+    internal val canChangeBundle get() = !loading && error == null && busyKeys.isEmpty() && capabilities.canToggleBundles
+    internal val canChangeEntry get() = !loading && error == null && !entriesFailed &&
+        busyKeys.isEmpty() && capabilities.canTogglePlugins
 }
+
+/** A failed connection can leave a useful snapshot. A rejected or unverified login cannot. */
+internal fun Throwable.revokesPluginAccess(): Boolean =
+    this is DshClosedException || pluginLoadFailure() != PluginLoadFailure.Other
 
 /** After the bundle check, the loader and config summaries are independent reads.
  * A refusal retires both results. Ordinary loader errors still allow a partial catalogue. */
@@ -709,9 +715,7 @@ internal suspend fun <T> readPluginDeclarations(
     suspend fun <R> optional(block: suspend () -> R): Result<R> = try {
         Result.success(block())
     } catch (failure: Exception) {
-        if (failure is CancellationException || failure is DshClosedException ||
-            failure is DshCarrierRefusedException || failure is DshHttpException && failure.requiresSignIn
-        ) throw failure
+        if (failure is CancellationException || failure.revokesPluginAccess()) throw failure
         Result.failure(failure)
     }
     val declarations = async(start = CoroutineStart.UNDISPATCHED) { optional(read) }
@@ -752,20 +756,48 @@ internal class PluginSettingsController(
     private var configGeneration = 0
     private var loadJob: Job? = null
     private var configJob: Job? = null
+    private var declarationsRevision: Long? = null
+
+    // A config read/write can outlive a catalogue read and vice versa. Fence both before
+    // dropping the old values, including a reply already queued on the UI dispatcher.
+    private fun clearAccess(caps: PluginHostCapabilities, failure: PluginLoadFailure? = null) {
+        generation++
+        configGeneration++
+        loadJob?.cancel()
+        configJob?.cancel()
+        declarationsRevision = null
+        _state.update { old ->
+            val page = if (failure == null) PluginScreenPage.List else old.page
+            val config = page is PluginScreenPage.Config
+            PluginSettingsState(capabilities = caps, page = page, error = failure,
+                configReadFailure = failure.takeIf { config },
+                noticeKind = if (config) PluginNoticeKind.ConfigFailed else PluginNoticeKind.None)
+        }
+    }
+
+    private fun rejected(error: Throwable): Boolean {
+        if (!error.revokesPluginAccess()) return false
+        clearAccess(gateway.capabilities(), error.pluginLoadFailure())
+        return true
+    }
 
     fun load() {
         val caps = gateway.capabilities()
-        if (cancelled || !gateway.isCurrent()) return
-        if (!caps.canManagePlugins) {
-            _state.update {
-                it.copy(capabilities = caps, loading = false, error = null)
-            }
+        if (cancelled) return
+        if (!gateway.isCurrent() || !caps.canManagePlugins) {
+            clearAccess(caps)
             return
         }
+        if (caps != state.value.capabilities) clearAccess(caps)
+        // The switch is already doing a mandatory readback. A refresh cannot supersede it.
+        if (state.value.busyKeys.isNotEmpty()) return
         loadJob?.cancel()
         val gen = ++generation
+        val revision = pluginSurfaceRevision.longValue
         _state.update {
-            it.copy(capabilities = caps, loading = true, error = null, entriesFailed = false)
+            val previous = if (declarationsRevision == revision) it else it.copy(
+                bundles = emptyList(), plugins = emptyList(), configSummaries = emptyMap())
+            previous.copy(capabilities = caps, loading = true, error = null, entriesFailed = false)
         }
         loadJob = scope.launch {
             fun active() = !cancelled && gen == generation && gateway.isCurrent()
@@ -773,18 +805,28 @@ internal class PluginSettingsController(
                 // Login can finish before the loader and config editor register. Retry each
                 // lookup independently, never the surrounding operation or a write.
                 val bundles = if (caps.canListBundles) readWhenReady(::active, gateway::listBundles) else emptyList()
+                if (!active()) return@launch
+                // Show the verified packages now. The optional loader and editor can be
+                // slow on first login. Never carry their rows to a different installation.
+                _state.update {
+                    if (it.bundles == bundles) it else it.copy(
+                        bundles = bundles, plugins = emptyList(), configSummaries = emptyMap())
+                }
+                declarationsRevision = revision
                 val (entries, summaries) = readPluginDeclarations(gateway, ::active, caps.canConfigure) {
                     if (caps.canListPlugins) readWhenReady(::active, gateway::listPlugins) else emptyList()
                 }
-                val plugins = entries.getOrElse {
-                    if (bundles.isEmpty()) throw it
-                    emptyList()
-                }
-                val configs = summaries.getOrElse {
-                    if (bundles.isEmpty() && plugins.isEmpty()) throw it
-                    emptyList()
-                }.associateBy { it.entryId }
                 if (!active()) return@launch
+                val retained = state.value.takeIf { pluginSurfaceRevision.longValue == revision }
+                val plugins = entries.getOrElse {
+                    if (bundles.isEmpty() && retained?.plugins.isNullOrEmpty()) throw it
+                    retained?.plugins.orEmpty()
+                }
+                val configs = summaries.getOrNull()?.associateBy { it.entryId } ?: run {
+                    val error = checkNotNull(summaries.exceptionOrNull())
+                    if (bundles.isEmpty() && plugins.isEmpty()) throw error
+                    retained?.configSummaries.orEmpty()
+                }
                 _state.update {
                     it.copy(
                         bundles = bundles,
@@ -798,13 +840,13 @@ internal class PluginSettingsController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Exception) {
-                if (!active()) return@launch
-                val denied = error is DshCarrierRefusedException || error is DshHttpException && error.requiresSignIn
+                if (!active() || rejected(error)) return@launch
+                val keep = declarationsRevision == pluginSurfaceRevision.longValue
                 _state.update {
                     it.copy(
-                        bundles = if (denied) emptyList() else it.bundles,
-                        plugins = if (denied) emptyList() else it.plugins,
-                        configSummaries = if (denied) emptyMap() else it.configSummaries,
+                        bundles = if (keep) it.bundles else emptyList(),
+                        plugins = if (keep) it.plugins else emptyList(),
+                        configSummaries = if (keep) it.configSummaries else emptyMap(),
                         loading = false,
                         error = error.pluginLoadFailure(),
                     )
@@ -856,7 +898,7 @@ internal class PluginSettingsController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Exception) {
-                if (!active()) return@launch
+                if (!active() || rejected(error)) return@launch
                 _state.update {
                     it.copy(
                         configLoading = false,
@@ -920,9 +962,8 @@ internal class PluginSettingsController(
 
     /** Toggles a bundle and always re-reads the host list to confirm actual state. */
     fun toggleBundle(name: String, enabled: Boolean) {
-        if (cancelled || !_state.value.capabilities.canToggleBundles) return
+        if (cancelled || !gateway.isCurrent() || !state.value.canChangeBundle) return
         val busyKey = "bundle:$name"
-        if (busyKey in _state.value.busyKeys) return
         val gen = generation
         _state.update {
             it.copy(
@@ -934,7 +975,7 @@ internal class PluginSettingsController(
         scope.launch {
             try {
                 val result = gateway.setBundleEnabled(name, enabled)
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent()) return@launch
                 val refreshedBundles = if (_state.value.capabilities.canListBundles) {
                     gateway.listBundles()
                 } else {
@@ -945,7 +986,7 @@ internal class PluginSettingsController(
                 } else {
                     _state.value.plugins
                 }
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent()) return@launch
                 val notice = when {
                     !result.succeeded -> PluginNoticeKind.ToggleFailed
                     result.needsRestart -> PluginNoticeKind.RestartRequired
@@ -963,7 +1004,7 @@ internal class PluginSettingsController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent() || rejected(error)) return@launch
                 _state.update {
                     it.copy(
                         busyKeys = it.busyKeys - busyKey,
@@ -977,9 +1018,8 @@ internal class PluginSettingsController(
 
     /** Toggles one loader entry and always re-reads plugins to confirm actual state. */
     fun togglePlugin(entryId: String, enabled: Boolean) {
-        if (cancelled || !_state.value.capabilities.canTogglePlugins) return
+        if (cancelled || !gateway.isCurrent() || !state.value.canChangeEntry) return
         val busyKey = "plugin:$entryId"
-        if (busyKey in _state.value.busyKeys) return
         val gen = generation
         _state.update {
             it.copy(
@@ -991,13 +1031,13 @@ internal class PluginSettingsController(
         scope.launch {
             try {
                 val result = gateway.setPluginEnabled(entryId, enabled)
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent()) return@launch
                 val refreshedPlugins = if (_state.value.capabilities.canListPlugins) {
                     gateway.listPlugins()
                 } else {
                     _state.value.plugins
                 }
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent()) return@launch
                 val notice = when {
                     !result.succeeded -> PluginNoticeKind.ToggleFailed
                     result.needsRestart -> PluginNoticeKind.RestartRequired
@@ -1014,7 +1054,7 @@ internal class PluginSettingsController(
             } catch (c: CancellationException) {
                 throw c
             } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
+                if (cancelled || gen != generation || !gateway.isCurrent() || rejected(error)) return@launch
                 _state.update {
                     it.copy(
                         busyKeys = it.busyKeys - busyKey,
@@ -1030,7 +1070,8 @@ internal class PluginSettingsController(
     fun saveConfig() {
         val current = _state.value
         val detail = current.configDetail ?: return
-        if (cancelled || !detail.writable || current.configSaving || current.configDraft.isEmpty()) return
+        if (cancelled || !gateway.isCurrent() || !current.capabilities.canConfigure ||
+            !detail.writable || current.configSaving || current.configDraft.isEmpty()) return
         if (current.configDraft.any { (path, value) -> detail.fields[path]?.accepts(value) != true }) {
             _state.update { it.copy(noticeKind = PluginNoticeKind.ConfigFailed, noticeMessage = null) }
             return
@@ -1048,26 +1089,30 @@ internal class PluginSettingsController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: DshRemoteException) {
-                if (cancelled || gen != configGeneration) return@launch
+                if (cancelled || gen != configGeneration || !gateway.isCurrent() || rejected(error)) return@launch
                 _state.update {
                     it.copy(configSaving = false, noticeKind = PluginNoticeKind.ConfigFailed,
                         configDetail = detail.takeUnless { error.code == "plugin-config/conflict" },
                         noticeMessage = error.message.takeIf { text -> text.isNotBlank() })
                 }
                 return@launch
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (cancelled || gen != configGeneration || !gateway.isCurrent() || rejected(error)) return@launch
                 // Lost, malformed or unconfirmed writes are followed only by an independent read.
                 null
             }
             currentCoroutineContext().ensureActive()
-            if (cancelled || gen != configGeneration) return@launch
+            if (cancelled || gen != configGeneration || !gateway.isCurrent()) return@launch
             val fresh = try {
                 gateway.readPluginConfig(detail.entryId).takeIf { it.entryId == detail.entryId }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) { null }
+            } catch (error: Exception) {
+                if (cancelled || gen != configGeneration || !gateway.isCurrent() || rejected(error)) return@launch
+                null
+            }
             currentCoroutineContext().ensureActive()
-            if (cancelled || gen != configGeneration) return@launch
+            if (cancelled || gen != configGeneration || !gateway.isCurrent()) return@launch
             val confirmed = fresh != null && receipt != null && safeOps.all { op ->
                 val expected = if (op is PluginConfigOp.SetValue) op.value else receipt.value.atEnginePath(op.path)
                 sameEngineValue(fresh.value.atEnginePath(op.path), expected)

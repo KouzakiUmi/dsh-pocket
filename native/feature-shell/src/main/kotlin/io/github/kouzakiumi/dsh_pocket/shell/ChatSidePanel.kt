@@ -197,12 +197,17 @@ internal fun ConversationQuickPanel(
                 }
                 return@Column
             }
+            val grant = model.pluginEntryGrant
+            val showPlugins = grant != null && !model.agentOnly
+            fun pluginCurrent() = grant != null && model.pluginEntryGrant === grant && current() && model.owns(carrier)
             Row(Modifier.padding(top = 12.dp, bottom = 8.dp, start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 ChatDetailTabs(
-                    listOf(ChatDetailTab("panel-overview", s.shellPanelOverview, 0xe062),
-                        ChatDetailTab("panel-plugins", s.hubPlugins, 0xe0a0)),
-                    if (plugins) 1 else 0, Modifier.weight(1f),
+                    buildList {
+                        add(ChatDetailTab("panel-overview", s.shellPanelOverview, 0xe062))
+                        if (showPlugins) add(ChatDetailTab("panel-plugins", s.hubPlugins, 0xe0a0))
+                    },
+                    if (showPlugins && plugins) 1 else 0, Modifier.weight(1f),
                 ) { index ->
                     feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     plugins = index == 1
@@ -213,12 +218,12 @@ internal fun ConversationQuickPanel(
                     ChatGlyph(0xe00a, s.shellPanelOpenFull)
                 }
             }
-            val web = rememberStablePluginWeb(model, carrier, model.pluginEntryGrant?.web)
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (plugins) {
-                    ConversationPluginsPane(carrier, chat.id, s, current,
-                        onPlugins = { open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
-                        web = web, safeMode = model.safeMode, preferenceHost = model.pluginPreferenceHost,
+                if (showPlugins && plugins) {
+                    ConversationPluginsPane(carrier, chat.id, s, ::pluginCurrent,
+                        onPlugins = { if (pluginCurrent()) open(QuickPanelDestination.Plugins) }, local = model.managedLocal,
+                        web = rememberStablePluginWeb(model, carrier, grant), safeMode = model.safeMode,
+                        preferenceHost = model.pluginPreferenceHost,
                         extensions = LocalConversationExtensions.current,
                         deferLoad = slide.overlayDragging && slide.fraction < 0.99f)
                 } else {

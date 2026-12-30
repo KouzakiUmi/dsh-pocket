@@ -1663,7 +1663,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     // A plugin's explicit slash command must never fall back to sending an ordinary prompt,
     // or consume a matching unsent draft in the keyboard.
-    fun extensionCommand(chat: Conversation, line: String, failure: String) {
+    fun extensionCommand(chat: Conversation, line: String, failure: String, authorized: () -> Boolean) {
+        if (!authorized()) return
         val actions = chat.session.state.value.actions
         if (actions == null || chat.busy || !current(chat, actions)) {
             if (current(chat)) error = failure
@@ -1671,7 +1672,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
-            if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
+            if (!authorized() || !settlePicks(chat, actions, shortcutStrings) || !authorized()) return@runOperation
             executeHostCommand(chat, actions, line, failure)
         }
     }

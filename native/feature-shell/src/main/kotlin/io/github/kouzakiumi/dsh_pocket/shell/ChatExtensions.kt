@@ -13,10 +13,13 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 private fun TextFieldState.insertAtCursor(text: String) = edit {
     val start = selection.min
@@ -51,7 +54,7 @@ internal fun agentPluginPane(model: ChatHostModel, carrier: DshCarrier, strings:
             !model.agentOnly && !model.safeMode && (model.managedLocal || model.hostKind == "ssh")
         if (login == null || grant == null || owner == null || !live()) null else key(login, grant, owner) {
             rememberAgentPluginPane(carrier, backend, sessionId, strings, ::live, model.managedLocal,
-                rememberStablePluginWeb(model, carrier, grant.web), model.safeMode, owner)
+                rememberStablePluginWeb(model, carrier, grant), model.safeMode, owner)
         }
     }
 
@@ -61,10 +64,11 @@ internal fun WithChatExtensions(
     reveal: () -> Unit, content: @Composable (ExtensionEditor) -> Unit,
 ) {
     val host = model.carrier ?: return
+    val grant = model.pluginEntryGrant
     val draft = if (chat == null) model.newChat else null
     val editor = remember(host, chat, draft) { ExtensionEditor() }
     fun dshVisible() = model.chatView?.engine?.selected == null || model.agentCarrier == null
-    fun live() = dshVisible() && chat === model.selection && model.owns(host) &&
+    fun live() = model.pluginEntryGrant === grant && dshVisible() && chat === model.selection && model.owns(host) &&
         (chat != null || draft != null && model.newChat === draft)
     // The DSH selection survives an in-place engine switch. Its actions and streams must not.
     if (!dshVisible()) {
@@ -79,13 +83,12 @@ internal fun WithChatExtensions(
     fun command(line: String) {
         if (!live()) return
         if (chat == null) model.error = strings.plugslotsNeedsChat
-        else model.extensionCommand(chat, line, strings.chatCommandFailed)
+        else model.extensionCommand(chat, line, strings.chatCommandFailed, ::live)
     }
-    val grant = model.pluginEntryGrant
     val extensions = if (grant == null) null else key(chat, draft, grant) {
         rememberConversationExtensions(
-            host, chat?.id, strings, { model.pluginEntryGrant === grant && live() }, model.managedLocal,
-            rememberStablePluginWeb(model, host, grant.web),
+            host, chat?.id, strings, ::live, model.managedLocal,
+            rememberStablePluginWeb(model, host, grant),
             model.safeMode, model.pluginPreferenceHost, onInsert = ::insert, onCommand = ::command,
             onOpenPage = { if (live()) { reveal(); openPage(it) } },
         )
@@ -96,7 +99,7 @@ internal fun WithChatExtensions(
         }
     }
     val context = LocalContext.current
-    var pendingLink by remember(host, chat, draft) { mutableStateOf<android.net.Uri?>(null) }
+    var pendingLink by remember(host, chat, draft, grant) { mutableStateOf<android.net.Uri?>(null) }
     val invoke: (HostUiAction) -> Unit = { action ->
         if (live()) when (action.type) {
             "send" -> action.text?.let(::insert)
@@ -195,30 +198,46 @@ internal fun ComposerPhoneConfirmation(
     }
 }
 
+/** A long press can activate a different session. Do not execute after dismissal until its
+ * own registration is ready, and never redirect the command to a replacement grant. */
+internal suspend fun dispatchSessionPluginCommand(
+    phases: Flow<Phase>, current: () -> Boolean, unavailable: () -> Unit, execute: () -> Unit,
+) {
+    if (!current()) return
+    val phase = withTimeoutOrNull(15_000) { phases.first { it != Phase.LOADING } }
+    if (!current()) return
+    if (phase == Phase.READY) execute() else unavailable()
+}
+
 @Composable
 internal fun SessionExtensionRows(
     model: ChatHostModel, id: String, strings: L10n, editable: () -> Boolean,
     destination: (String) -> Unit, dismiss: () -> Unit, parent: CoroutineScope,
 ) {
     val host = model.carrier ?: return
-    fun live() = model.owns(host) && editable()
+    val grant = model.pluginEntryGrant ?: return
+    fun granted() = model.pluginEntryGrant === grant && model.owns(host) && !model.safeMode && !model.agentOnly
+    if (!granted()) return
+    fun live() = granted() && editable()
     fun activate(): Conversation? {
         if (!live()) return null
         model.open(id)
-        return model.selection?.takeIf { it.id == id && model.owns(host) }
+        return model.selection?.takeIf { it.id == id && granted() }
     }
     val extensions = rememberConversationExtensions(
-        host, id, strings, ::live, model.managedLocal, remember(host) { model.pluginWeb(host) },
+        host, id, strings, ::live, model.managedLocal, rememberStablePluginWeb(model, host, grant),
         model.safeMode, model.pluginPreferenceHost,
         onInsert = { text -> activate()?.let { ExtensionEditor().insert(it, text); dismiss() } },
         onCommand = { line ->
             activate()?.let { chat ->
                 dismiss()
                 parent.launch {
-                    withTimeoutOrNull(15_000) {
-                        chat.session.state.first { it.phase != io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase.LOADING }
+                    fun current() = granted() && model.selection === chat &&
+                        (model.chatView?.engine?.selected == null || model.agentCarrier == null)
+                    dispatchSessionPluginCommand(chat.session.state.map { it.phase }, ::current,
+                        unavailable = { model.error = strings.chatCommandFailed }) {
+                        model.extensionCommand(chat, line, strings.chatCommandFailed, ::current)
                     }
-                    if (model.selection === chat && model.owns(host)) model.extensionCommand(chat, line, strings.chatCommandFailed)
                 }
             }
         },

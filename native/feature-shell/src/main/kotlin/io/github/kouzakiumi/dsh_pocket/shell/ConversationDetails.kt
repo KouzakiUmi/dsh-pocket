@@ -88,8 +88,10 @@ internal fun ConversationDetails(
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
         ?: rememberSessionJobs(carrier, chat.id, strings, current)
-    val web = rememberStablePluginWeb(model, carrier, model.pluginEntryGrant?.web)
-    val pluginTabs = hasSessionPlugins(carrier, chat.id, current, model.managedLocal, web,
+    val grant = model.pluginEntryGrant
+    fun pluginCurrent() = grant != null && model.pluginEntryGrant === grant && current() && model.owns(carrier)
+    val web = rememberStablePluginWeb(model, carrier, grant)
+    val pluginTabs = hasSessionPlugins(carrier, chat.id, ::pluginCurrent, model.managedLocal, web,
         model.safeMode, model.pluginPreferenceHost, strings)
     val lineage = remember(chat, model.hostSessions) { subagentLineage(chat.id, model.hostSessions) }
     val calls = remember(frame.items) {
@@ -186,7 +188,8 @@ internal fun ConversationDetails(
                                     }
                                     DetailTab.Jobs -> SessionJobsTab(jobs, strings, back, embedded = true)
                                     DetailTab.Plugins -> ConversationPluginsPane(carrier, chat.id, strings,
-                                        current = { current() && pager.settledPage == index }, onPlugins = plugins,
+                                        current = { pluginCurrent() && pager.settledPage == index },
+                                        onPlugins = { if (pluginCurrent()) plugins() },
                                         local = model.managedLocal, web = web, safeMode = model.safeMode,
                                         preferenceHost = model.pluginPreferenceHost, detail = true)
                                 }

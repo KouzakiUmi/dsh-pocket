@@ -32,7 +32,7 @@ internal fun PluginInventoryPage(
 ) = key(EngineOwner(carrier), s.locale, local) {
     var revision by remember { mutableIntStateOf(0) }
     var inventory by remember { mutableStateOf<PluginInventory?>(null, referentialEqualityPolicy()) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<PluginLoadFailure?>(null) }
     var loading by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
     var showPresets by remember { mutableStateOf(false) }
@@ -50,23 +50,29 @@ internal fun PluginInventoryPage(
     DisposableEffect(Unit) { onDispose { attached = false } }
     val ticket = revision
     fun owns() = attached && ticket == revision && live()
+    fun clearAccess() {
+        inventory = null
+        details = null
+        voice = null
+        editing = null
+        selected = null
+        query = ""
+        expanded.clear()
+    }
     fun refresh() {
         if (loading || !owns()) return
         details = null
         loading = true
-        failed = false
+        failure = null
         revision++
     }
     LaunchedEffect(ticket, available) {
         if (!available) {
-            inventory = null
-            details = null
-            voice = null
-            editing = null
+            clearAccess()
             return@LaunchedEffect
         }
         loading = true
-        failed = false
+        failure = null
         try {
             val data = readInventory(carrier, s, onRoster = if (inventory != null) null else ({ early: PluginInventory ->
                 if (owns()) inventory = early
@@ -74,8 +80,11 @@ internal fun PluginInventoryPage(
             if (owns()) inventory = data
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            if (owns()) failed = true
+        } catch (error: Exception) {
+            if (owns()) {
+                if (error.revokesPluginAccess()) clearAccess()
+                failure = error.pluginLoadFailure()
+            }
         } finally {
             if (owns()) loading = false
         }
@@ -83,7 +92,7 @@ internal fun PluginInventoryPage(
     val config = editing
     val data = inventory.takeIf { available }
     val voiceEntry = voice
-    fun valid() = owns() && !loading && !failed && data != null && data === inventory
+    fun valid() = owns() && !loading && failure == null && data != null && data === inventory
     if (data != null && voiceEntry != null) {
         VoiceScribeSettings(carrier, voiceEntry, s,
             current = { valid() && voice == voiceEntry },
@@ -107,7 +116,7 @@ internal fun PluginInventoryPage(
         val issue = when {
             !available -> s.engineSettingsHostChanged
             loading -> null
-            failed -> s.pluginsInventoryReadFailed
+            failure != null -> failure.description(s, s.pluginsInventoryReadFailed)
             data?.sourcesFailed == true -> s.pluginsListReadFailed
             data?.configurationFailed == true -> s.pluginsSettingsReadFailed
             else -> null
@@ -153,7 +162,7 @@ internal fun PluginInventoryPage(
                 else -> groups.forEach { group ->
                     val open = folds[group.id] ?: (query.isNotBlank() || group.initiallyOpen)
                     inventoryGroup(s, group, open, toggle = { folds[group.id] = !open },
-                        enabled = !failed && !loading, select = { if (valid()) details = it })
+                        enabled = failure == null && !loading, select = { if (valid()) details = it })
                 }
             }
         }

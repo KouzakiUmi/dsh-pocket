@@ -194,6 +194,10 @@ fun PluginSettings(
     // Only the contextual Web destination depends on chat selection, not the host catalog.
     var webPlace by remember(sessionId) { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
+    val rejected = state.error ?: state.configReadFailure
+    if (web != null && rejected != null && rejected != PluginLoadFailure.Other) {
+        LaunchedEffect(web, rejected) { web.clearPanelAccess(rejected) }
+    }
     val pageScroll = rememberPluginScroll(state.page)
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
 
@@ -216,6 +220,15 @@ fun PluginSettings(
         rememberPluginImport(strings, localDirect, { current() && gateway.canInstall() }, { change = it })
     } else null
     val views = PluginWebHost.views
+    // The declarations belong to this detail visit, including a child form or Web page.
+    // Only the visible item below mounts controls and starts live subscriptions.
+    val detail = state.page.detailPage
+    val extensions = if (detail != null && web != null && !safeMode) {
+        state.bundles.firstOrNull { it.name == detail.bundleName && it.canOpenInPane() }?.let { bundle ->
+            val pane = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
+            rememberPluginDetailCatalog(pane, bundle, web, current)
+        }
+    } else null
     val page = island
     val selected = seam
     val place = webPlace
@@ -260,13 +273,6 @@ fun PluginSettings(
             if (change == null && current()) change = it
         }
     } else {
-        val detail = state.page as? PluginScreenPage.Detail
-        val extensions = if (detail != null && web != null && !safeMode && state.error == null && !state.loading) {
-            state.bundles.firstOrNull { it.name == detail.bundleName && it.canOpenInPane() }?.let { bundle ->
-                val pane = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
-                rememberPluginDetailCatalog(pane, bundle, web, current)
-            }
-        } else null
         val closeDetail = (initialBundle != null && state.page is PluginScreenPage.Detail) ||
             (initialConfig != null && state.page is PluginScreenPage.Config && !state.configSaving)
         BackHandler(enabled = state.page != PluginScreenPage.List) {
@@ -466,7 +472,7 @@ internal fun PluginSettingsContent(
                                 PluginListRetry(strings, state.error, Modifier.testTag(PluginSettingsTags.Retry),
                                     state.entriesFailed, onRefresh)
                             }
-                            if (state.query.isBlank() && !state.loading && state.error == null && onConnectors != null) {
+                            if (state.query.isBlank() && onConnectors != null) {
                                 item(key = "connectors") {
                                     DshSettingsRow(strings.connectorsTitle, Modifier.testTag("plugins-connectors"),
                                         subtitle = strings.connectorsEntrySubtitle, leading = { DshGlyph(0xe0a0) },
@@ -481,7 +487,7 @@ internal fun PluginSettingsContent(
                                     action = strings.pluginsBrowseMarket to onMarket, enabled = state.busyKeys.isEmpty())
                             }
                             if (bundles.isEmpty() && plugins.isEmpty()) {
-                                if (!showBrowse) item(key = "empty") {
+                                if (!showBrowse && !state.loading) item(key = "empty") {
                                     PluginStatusBox(
                                         text = if (state.query.isNotBlank()) {
                                             strings.pluginsNoMatchingPlugins
@@ -499,7 +505,7 @@ internal fun PluginSettingsContent(
                                         BundleListRow(
                                             bundle = bundle,
                                             locale = locale,
-                                            canToggle = state.capabilities.canToggleBundles &&
+                                            canToggle = state.canChangeBundle &&
                                                 bundle.readOnlyReason == null && bundle.availability != "missing",
                                             busy = "bundle:${bundle.name}" in state.busyKeys,
                                             onClick = { onOpenDetail(bundle.name) },
@@ -513,7 +519,7 @@ internal fun PluginSettingsContent(
                                         PluginEntryListRow(
                                             entry = entry,
                                             locale = locale,
-                                            canToggle = state.capabilities.canTogglePlugins && entry.readOnlyReason == null,
+                                            canToggle = state.canChangeEntry && entry.readOnlyReason == null,
                                             canConfigure = state.capabilities.canConfigure && cfg?.configurable == true,
                                             busy = "plugin:${entry.entryId}" in state.busyKeys,
                                             strings = strings,
@@ -551,7 +557,7 @@ internal fun PluginSettingsContent(
                                     leading = { PluginAvatar(bundle.name, bundle.title(locale), bundle.meta?.icon, 40) },
                                     checked = bundle.enabled,
                                     onCheckedChange = { enabled -> onToggleBundle(bundle.name, enabled) },
-                                    enabled = "bundle:${bundle.name}" !in state.busyKeys,
+                                    enabled = state.canChangeBundle,
                                     modifier = Modifier.testTag("plugin-detail-toggle:${bundle.name}"),
                                 )
                             }
@@ -579,7 +585,7 @@ internal fun PluginSettingsContent(
                             }
                         }
                     }
-                    if (pluginDetails != null && bundle.canOpenInPane() && state.error == null && !state.loading) {
+                    if (pluginDetails != null && bundle.canOpenInPane()) {
                         item(key = "native-extensions") { pluginDetails(bundle) }
                     }
                     val showOpenWeb = onWeb != null && bundle.enabled && (bundle.installed || bundle.optional) &&
@@ -779,7 +785,7 @@ internal fun PluginSettingsContent(
                 if (state.page == PluginScreenPage.List && state.capabilities.canManagePlugins) {
                     TextButton(
                         onClick = onRefresh,
-                        enabled = !state.loading,
+                        enabled = !state.loading && state.busyKeys.isEmpty(),
                         modifier = Modifier.testTag(PluginSettingsTags.Refresh),
                     ) {
                         Text(strings.pluginsRefresh)

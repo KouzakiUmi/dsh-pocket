@@ -27,13 +27,15 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
 import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.Proxy
-import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -115,7 +117,17 @@ private fun pluginHttpFailure(status: Int) = when (status) {
 
 internal fun Throwable.pluginLoadFailure() = when (this) {
     is DshHttpException -> pluginHttpFailure(statusCode)
+    is DshCarrierRefusedException -> PluginLoadFailure.Forbidden
+    is DshRemoteException -> pluginAccessFailure(code)
+    is PluginFailure -> pluginAccessFailure(code)
     is PluginGuardFailure -> PluginLoadFailure.Unverified
+    else -> PluginLoadFailure.Other
+}
+
+internal fun pluginAccessFailure(code: String) = when (code.substringAfterLast('/')) {
+    "unauthorized", "unauthenticated" -> PluginLoadFailure.SignIn
+    "forbidden", "owner-required", "access-denied", "permission-denied" -> PluginLoadFailure.Forbidden
+    "unverified" -> PluginLoadFailure.Unverified
     else -> PluginLoadFailure.Other
 }
 
@@ -259,8 +271,9 @@ class PluginWebHost(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CatalogCacheKey, CachedCatalog>?) = size > 16
     }
 
-    private val panelCache = object : LinkedHashMap<PanelCacheKey, PluginDocument>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, PluginDocument>?) = size > 16
+    private class CachedPanel(var document: PluginDocument?)
+    private val panelCache = object : LinkedHashMap<PanelCacheKey, CachedPanel>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PanelCacheKey, CachedPanel>?) = size > 16
     }
 
     internal fun cachedPanes(
@@ -296,15 +309,34 @@ class PluginWebHost(
         synchronized(cacheLock) {
             val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
             val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
-            panelCache[key]
+            panelCache[key]?.document
         }
 
-    internal fun cachePanel(scope: PaneScope, panel: ConversationPanelEntry, revision: Long, doc: PluginDocument) {
-        synchronized(cacheLock) {
+    /** Allocate before the GET. Revisions are opaque: an older GET or subscription can
+     * only write to its own displaced slot, even after a retry or access revocation. */
+    internal fun beginPanelRead(
+        scope: PaneScope, panel: ConversationPanelEntry, revision: Long,
+    ): (PluginDocument?) -> Unit {
+        val slot = synchronized(cacheLock) {
             val session = scope.session.takeIf { panel.sessionScoped }.orEmpty()
             val key = PanelCacheKey(scope.owner, session, scope.backend, scope.locale, panel.key, revision)
-            panelCache[key] = doc
+            CachedPanel(panelCache[key]?.document).also { panelCache[key] = it }
         }
+        return { document -> synchronized(cacheLock) { slot.document = document } }
+    }
+
+    internal class PanelAccess(val failure: PluginLoadFailure? = null)
+    internal var panelAccess by mutableStateOf(PanelAccess())
+        private set
+
+    internal fun clearPanelAccess(failure: PluginLoadFailure = PluginLoadFailure.Unverified) {
+        synchronized(cacheLock) {
+            catalogCache.clear()
+            panelCache.clear()
+        }
+        visiblePanes = null
+        selectedPane = null
+        panelAccess = PanelAccess(failure)
     }
 
     /** Retry a read-only GET once after evicting stale pooled connections.
@@ -314,7 +346,7 @@ class PluginWebHost(
             return block()
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (error: java.io.IOException) {
+        } catch (error: IOException) {
             if (!current()) throw CancellationException("Plugin read cancelled", error)
             http.connectionPool.evictAll()
             return block()
@@ -327,7 +359,7 @@ class PluginWebHost(
     private val channels = mutableMapOf<Pair<Boolean, String>, PluginStream>()
 
     internal fun stream(local: Boolean, locale: String) = channels.getOrPut(local to locale) {
-        PluginStream(locale) { listener, current ->
+        PluginStream(locale, onDenied = ::clearPanelAccess) { listener, current ->
             var socket: okhttp3.WebSocket? = null
             try {
                 withContext(Dispatchers.IO) { Reader(local, current).connect(listener).also { socket = it } }
@@ -345,11 +377,7 @@ class PluginWebHost(
     private suspend fun <T> startupRead(
         local: Boolean, current: () -> Boolean, browserCookie: String? = null, read: (Reader) -> T,
     ): T = readWhenReady(current) {
-        try {
-            read(Reader(local, current, browserCookie, starting = true))
-        } catch (error: SocketException) {
-            throw DshTransportException("Plugin host unavailable", error)
-        }
+        read(Reader(local, current, browserCookie, starting = true))
     }
 
     /** Bridge reads keep the native login. Browser reads share the local guard
@@ -371,18 +399,26 @@ class PluginWebHost(
                 if (signed) header("Cookie", browserCookie ?: cookie)
             }
 
-        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()): okhttp3.Response {
-            val response = http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
-            // The anonymous probe must be refused. Only classify a refusal after sending credentials.
-            if (starting && signed && (response.code == 401 || response.code == 403)) {
-                response.close()
-                throw DshHttpException(response.code, "Plugin access denied")
+        private fun <T> read(
+            path: String, signed: Boolean, query: Map<String, String> = emptyMap(),
+            consume: (okhttp3.Response) -> T,
+        ): T = try {
+            http.newCall(request(path, signed, query).build()).also { check(current()) }.execute().use { response ->
+                // The anonymous probe must be refused. Only classify a refusal after sending credentials.
+                if (signed && (response.code == 401 || response.code == 403)) {
+                    throw DshHttpException(response.code, "Plugin access denied")
+                }
+                if (starting && response.code in 502..504) {
+                    throw DshHttpException(response.code, "Plugin host unavailable")
+                }
+                consume(response)
             }
-            if (starting && response.code in 502..504) {
-                response.close()
-                throw DshHttpException(response.code, "Plugin host unavailable")
-            }
-            return response
+        } catch (error: IOException) {
+            // An idle SSH forward can disappear before headers (IOException) or in the body
+            // (ProtocolException). Retry the guarded startup sequence, never uploads or commands.
+            if (!starting || error is InterruptedIOException || !current()) throw error
+            http.connectionPool.evictAll()
+            throw DshTransportException("Plugin host unavailable", error)
         }
 
         fun connect(listener: WebSocketListener): okhttp3.WebSocket {
@@ -429,13 +465,18 @@ class PluginWebHost(
             }
         }
 
-        private fun requireSuccess(response: okhttp3.Response) {
-            if (response.code == 200) return
-            val code = runCatching {
+        private fun errorCode(response: okhttp3.Response): String? =
+            runCatching {
                 val source = checkNotNull(response.body).source()
                 check(!source.request(8193L))
-                Json.parseToJsonElement(source.readUtf8()).jsonObject.nested("error").field("code")
+                val error = Json.parseToJsonElement(source.readUtf8()).jsonObject
+                error.nested("error").field("code") ?: error.field("code")
             }.getOrNull()
+
+        private fun requireSuccess(response: okhttp3.Response) {
+            if (response.code == 200) return
+            if (response.code == 401 || response.code == 403) throw DshHttpException(response.code, "Plugin access denied")
+            val code = errorCode(response)
             if (code != null) throw PluginFailure(code)
             if (response.code == 504) throw PluginFailure("timeout")
             error("Plugin request failed")
@@ -458,17 +499,36 @@ class PluginWebHost(
             }
         }
 
+        // Legacy hosts may send a bare 404 for an absent route. A bridge advertising
+        // native-ui is reporting a resource failure, never an empty plugin directory.
+        private fun verifyMissingRoute(path: String, response: okhttp3.Response) {
+            if (path != "dsh-go/v1/contributions" && path != "dsh-go/v1/capabilities") return
+            when (val code = errorCode(response)) {
+                "route-not-found" -> return
+                null -> if (path == "dsh-go/v1/capabilities") return
+                else -> throw PluginFailure(code)
+            }
+            val bridge = document("dsh-go/v1/capabilities", optional = true) ?: return
+            val capabilities = checkNotNull(bridge["capabilities"] as? JsonArray)
+            check(bridge["v"] == JsonPrimitive(1) && bridge.field("bridge") != null &&
+                capabilities.all { it.presetString() != null })
+            if (JsonPrimitive("native-ui") in capabilities) throw PluginFailure("not-found")
+        }
+
         fun document(path: String, query: Map<String, String> = emptyMap(), optional: Boolean = false): JsonObject? =
-            read(path, true, query).use {
+            read(path, true, query) {
                 check(current())
-                if (it.code == 404 && optional) return@use null
+                if (it.code == 404 && optional) {
+                    verifyMissingRoute(path, it)
+                    return@read null
+                }
                 requireSuccess(it)
                 val source = checkNotNull(it.body).source()
                 check(!source.request(4L * 1024 * 1024 + 1))
                 Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
             }
 
-        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true).use {
+        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true) {
             check(current() && it.code == 200)
             val source = checkNotNull(it.body).source()
             check(!source.request(4L * 1024 * 1024 + 1))
@@ -510,7 +570,7 @@ class PluginWebHost(
             inventory = if (local) {
                 // A bridge self-report alone does not prove other apps on this phone are fenced out.
                 val path = "dsh-go/v1/inventory"
-                read(path, false).use {
+                read(path, false) {
                     // A missing route during startup proves nothing. Never send a cookie
                     // until this exact request has actually been denied.
                     if (starting && it.code == 404) throw DshRemoteException("gateway/not-ready", "Plugin route unavailable")
@@ -523,7 +583,7 @@ class PluginWebHost(
             } else null
         }
 
-        fun module(path: String): ByteArray = read(path, true).use {
+        fun module(path: String): ByteArray = read(path, true) {
             check(current() && it.code == 200)
             check(it.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() in
                 setOf("text/javascript", "application/javascript"))
@@ -532,7 +592,7 @@ class PluginWebHost(
             source.readByteArray().also { check(current()) }
         }
 
-        fun html() = read("", true).use {
+        fun html() = read("", true) {
             check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
             val source = checkNotNull(it.body).source()
             check(!source.request(4L * 1024 * 1024 + 1))

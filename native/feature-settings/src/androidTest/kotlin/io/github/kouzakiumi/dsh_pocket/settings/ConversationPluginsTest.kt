@@ -37,6 +37,40 @@ class ConversationPluginsTest {
     private val chat = ConversationPanelEntry("tools", "chat", "Tools", "A", true, false, false)
     private val tab = ConversationPanelEntry("tools", "tab", "Usage", "A", true, true, false)
 
+    @Test fun briefDisconnectNeverMovesTheQuotaAndPersistentLossOffersAnInPlaceRetry() {
+        val panel = PluginPanelState().apply { loaded(generation) }
+        val retry = "panel-reconnect-" + tab.key
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                Column(Modifier.size(240.dp)) {
+                    PluginPanelHeader(tab, panel, true, strings) { panel.refresh() }
+                    Text("Step Plan 75%")
+                }
+            }
+        }
+        fun top() = compose.onNodeWithText("Step Plan 75%").fetchSemanticsNode().boundsInRoot.top
+        val before = top()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { panel.lost(panel.generation) }
+            compose.mainClock.advanceTimeBy(1_150)
+            compose.onNodeWithTag(retry).assertDoesNotExist()
+            assertEquals(before, top(), 0f)
+            compose.runOnIdle { panel.synced(panel.generation) }
+            compose.mainClock.advanceTimeBy(1_050)
+            compose.onNodeWithTag(retry).assertDoesNotExist()
+            compose.runOnIdle { panel.lost(panel.generation) }
+            compose.mainClock.advanceTimeBy(2_100)
+            compose.onNodeWithTag(retry).assertIsDisplayed()
+            assertEquals(before, top(), 0f)
+            compose.onNodeWithTag(retry).performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag(retry).assertDoesNotExist()
+            assertEquals(before, top(), 0f)
+            compose.runOnIdle { assertFalse(panel.ready) }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
     @Test fun aPluginPictureNeverLingersWhenTheRowIsReusedForAGlyphOrMissingIcon() {
         val icon = mutableStateOf<String?>("data:image/png;base64," +
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")

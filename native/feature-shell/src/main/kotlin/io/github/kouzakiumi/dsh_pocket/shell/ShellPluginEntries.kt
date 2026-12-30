@@ -48,15 +48,15 @@ internal class PluginEntrySession {
     fun retire() { active = null }
 }
 
-/** Keep one PluginWebHost per login: callers that key composition on web identity must not
- * rebuild their catalog or page midway when a second wrapper is constructed. */
+/** Share the first authenticated bridge between all entry points for this workspace grant.
+ * A suspended login probe must not bind replacement credentials to an old menu. */
 @Composable
 internal fun rememberStablePluginWeb(
     model: ChatHostModel, carrier: io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier,
-    directoryWeb: StablePluginWeb? = null,
+    grant: PluginEntrySession.Grant?,
 ): PluginWebHost? {
-    val login = model.loginIdentity
-    val holder = directoryWeb ?: remember(carrier, login) { StablePluginWeb() }
+    if (grant == null || model.pluginEntryGrant !== grant || model.carrier !== carrier) return null
+    val holder = grant.web
     var web by remember(holder) { mutableStateOf(holder.locked ?: holder.accept(model.pluginWeb(carrier))) }
     // model.pluginWeb reads ChatHostModel.host snapshot state, so composition resubscribes when
     // the host connection is replaced. Stop allocating wrappers once locked.
@@ -70,7 +70,8 @@ internal fun rememberStablePluginWeb(
         // current() and HTTP login readiness are not all snapshot-backed; poll briefly until locked.
         while (isActive && web == null) {
             delay(1_000L)
-            holder.accept(model.pluginWeb(carrier))?.let {
+            if (model.pluginEntryGrant !== grant || model.carrier !== carrier) break
+            (holder.locked ?: holder.accept(model.pluginWeb(carrier)))?.let {
                 web = it
                 break
             }
@@ -107,7 +108,7 @@ internal fun rememberPluginEntries(
     if (model.agentOnly || model.safeMode) return null
     fun current() = model.pluginEntryGrant === grant && model.loginIdentity === login && model.owns(carrier) &&
         model.pluginPreferenceHost == owner && !model.safeMode && !model.agentOnly
-    val activeWeb = rememberStablePluginWeb(model, carrier, grant.web)
+    val activeWeb = rememberStablePluginWeb(model, carrier, grant)
     var page by remember(login, carrier, owner, grant) { mutableStateOf<PluginHostPage?>(null) }
     val selected = page
     val destination: (@Composable () -> Unit)? = if (selected == null) null else ({
