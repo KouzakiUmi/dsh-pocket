@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionSnapshotStore
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
 import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
+import io.github.kouzakiumi.dsh_pocket.chat.readRoster
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.chat.fitAgentImages
@@ -421,7 +422,6 @@ class AgentController(
     internal fun loadList(initialSessionKey: String?, refresh: Boolean = false, target: AgentEntryTarget? = null) {
         val read = ++listRead
         val catalog = sessionSnapshots
-        val started = catalog?.revision ?: 0L
         val owner = generation
         val history = historyRead
         mutable.update { it.copy(loading = true, listFailed = false) }
@@ -434,13 +434,18 @@ class AgentController(
                     target != null && target.room == null -> listOf(target.backend)
                     else -> null
                 }
-                val snapshot = if (initialSessionKey != null || target?.room != null) {
-                    operations.list(lang, refresh = refresh, only = selectiveOnly)
-                } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
-                    operations.list(lang, refresh = refresh, only = selectiveOnly)
+                var requested: AgentBackendInfo? = null
+                val snapshot = catalog.readRoster({ read == listRead && catalog === sessionSnapshots }) {
+                    val reply = if (initialSessionKey != null || target?.room != null) {
+                        operations.list(lang, refresh = refresh, only = selectiveOnly)
+                    } else readWhenReady({ read == listRead && (target?.current?.invoke() != false) }) {
+                        operations.list(lang, refresh = refresh, only = selectiveOnly)
+                    }
+                    if (target != null) requested = reply.backends.singleOrNull { it.id == target.backend }
+                    reply
                 }
                 if (!isActive || read != listRead) return@launch
-                catalog?.confirm(snapshot.backends, started, snapshot.live)
+                if (catalog !== sessionSnapshots) return@launch loadList(null)
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
@@ -453,7 +458,9 @@ class AgentController(
                     if (prior == null) {
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
                         // loginInSession describes /login support, not this visit's explicit consent.
+                        // A newer probe can supply display rows, never consent for a different account.
                         if (backend == null || !backend.installed || backend.unchecked ||
+                            (catalog != null && requested?.let(catalog::owns) != true) ||
                             (backend.signInMissing && !target.fromLogin)) {
                             notice(AgentNotice.SessionChanged)
                         } else createChat(AgentChat(backend.id), entry = target)
@@ -490,11 +497,14 @@ class AgentController(
                 throw error
             } catch (error: Exception) {
                 if (read == listRead) {
-                    if (error.invalidatesAgentHistory()) {
-                        catalog?.rejectAll(started)
+                    if (catalog !== sessionSnapshots) {
+                        if (sessionSnapshots != null) loadList(null) else mutable.update { it.copy(loading = false) }
+                        return@launch
+                    }
+                    if (error.invalidatesAgentHistory() || (catalog != null && catalog.latest == null)) {
                         historyRead++
                         historyFreshAt = 0L
-                        mutable.update { it.copy(live = emptyList(), history = null) }
+                        mutable.update { it.copy(backends = emptyList(), live = emptyList(), history = null) }
                     }
                     mutable.update { it.copy(loading = false, listFailed = true) }
                 }
@@ -548,15 +558,18 @@ class AgentController(
 
     internal fun refreshCatalog() {
         val catalog = sessionSnapshots ?: return
-        val started = catalog.revision
         scope.launch {
             try {
-                val result = operations.list(lang, only = emptyList())
-                if (isActive && catalog === sessionSnapshots) catalog.confirm(result.backends, started, result.live)
+                catalog.readRoster({ catalog === sessionSnapshots }) { operations.list(lang, only = emptyList()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (error.invalidatesAgentHistory()) catalog.rejectAll(started)
+                // Keep confirmed data on transport failures. A denied grant has already been retired.
+                if (catalog === sessionSnapshots && catalog.latest == null && error.invalidatesAgentHistory()) {
+                    historyRead++
+                    historyFreshAt = 0L
+                    mutable.update { it.copy(backends = emptyList(), live = emptyList(), history = null, listFailed = true) }
+                }
             }
         }
     }

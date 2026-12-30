@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.kouzakiumi.dsh_pocket.chat.ChatModelReading
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.chat.DetailPresentation
 import io.github.kouzakiumi.dsh_pocket.chat.detailPresentation
@@ -18,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStoppe
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
@@ -162,6 +165,34 @@ class ChatHostModelTest {
         directory.retire()
         assertNull(directory.snapshot("en"))
         assertTrue(runCatching { directory.list("en") }.exceptionOrNull() is DshClosedException)
+    }
+
+    @Test(timeout = 5_000) fun aLatePickerCanFillMissingDetectionButCannotPublishAnOlderLiveProcess(): Unit = runBlocking {
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
+            error("roster reads must not access disk")
+        } as PrefsStore
+        val catalog = AgentSessionCatalog(prefs, "test")
+        val row = AgentBackendInfo("claude", "Claude", false, true, catalogScope = "a")
+        val active = AgentLiveSession("claude/s1", "claude", "s1", "/w", "running", instanceId = "new", catalogScope = "a")
+        val slow = CompletableDeferred<AgentBackendsSnapshot>()
+        val started = CompletableDeferred<Unit>()
+        var denied = false
+        val directory = AgentBackendDirectory(this, { true }, readLive = {
+            if (denied) throw DshRemoteException("unauthorized", "expired")
+            AgentBackendsSnapshot(listOf(row.copy(installed = false, unchecked = true)), listOf(active))
+        }, sessionSnapshots = catalog) { _, _ -> started.complete(Unit); slow.await() }
+        val picker = async { directory.list("zh") }
+        started.await()
+        assertEquals(listOf(active), directory.live("zh"))
+        slow.complete(AgentBackendsSnapshot(listOf(row), listOf(active.copy(instanceId = "old"))))
+        val result = picker.await()
+        assertEquals(listOf(row), result.backends)
+        assertEquals(listOf(active), result.live)
+        assertSame(result, directory.snapshot("zh"))
+        denied = true
+        assertTrue(runCatching { directory.live("zh") }.exceptionOrNull() is DshRemoteException)
+        assertNull(catalog["claude"])
+        assertNull(directory.snapshot("zh"))
     }
 
     @Test(timeout = 5_000) fun lastPickerLeavingCancelsTheProbeBeforeAStartupRetry(): Unit = runBlocking {

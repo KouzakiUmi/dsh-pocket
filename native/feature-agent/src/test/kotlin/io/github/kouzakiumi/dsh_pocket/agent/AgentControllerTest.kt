@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
+import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
@@ -733,6 +735,46 @@ class AgentControllerTest {
         val retryable = checkNotNull(controller.state.value.history)
         assertTrue(retryable.failed)
         assertFalse(retryable.loading || retryable.unsupported)
+    }
+
+    @Test fun aLateDetectionAndAnOldDenialCannotOverrideTheNewerLiveRosterOrStartAProcess() {
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PrefsStore::class.java)) { _, _, _ ->
+            error("roster reads must not access disk")
+        } as PrefsStore
+        val directory = AgentSessionCatalog(prefs, "test")
+        controller.sessionSnapshots = directory
+        val quick = """{"backends":[{"id":"claude","catalogScope":"a","unknown":true}],"live":[${scopedWork("a", "new")}]}"""
+        val checked = """{"backends":[{"id":"claude","catalogScope":"a","installed":true}],"live":[${scopedWork("a", "old")}]}"""
+        for (denied in listOf(false, true)) {
+            val late = CompletableDeferred<String>()
+            replies["list"] = { late.await() }
+            controller.refresh()
+            replies["list"] = { quick }
+            controller.refreshCatalog()
+            if (denied) late.completeExceptionally(DshRemoteException("unauthorized", "old"))
+            else late.complete(checked)
+            val accepted = controller.state.value
+            assertFalse(accepted.loading || accepted.listFailed)
+            assertTrue(accepted.backends.single().installed)
+            assertEquals("new", accepted.live.single().instanceId)
+            assertEquals(accepted.live, directory["claude"]?.live)
+        }
+        val oldSelection = CompletableDeferred<String>()
+        replies["list"] = { oldSelection.await() }
+        controller.loadList(null, target = AgentEntryTarget("claude") { true })
+        replies["list"] = { """{"backends":[{"id":"claude","installed":true,"catalogScope":"b"}],"live":[]}""" }
+        controller.refreshCatalog()
+        oldSelection.complete(checked)
+        assertEquals("b", controller.state.value.backends.single().catalogScope)
+        assertEquals(AgentNotice.SessionChanged, controller.state.value.notice)
+        assertNull(controller.state.value.chat)
+        replies["list"] = { throw DshRemoteException("unauthorized", "expired") }
+        controller.refresh()
+        assertNull(directory["claude"])
+        assertTrue(controller.state.value.live.isEmpty())
+        assertTrue(controller.state.value.listFailed)
+        assertEquals(0, ops("open"))
+        assertEquals(0, ops("attach"))
     }
 
     @Test fun aVisibleRunningHistoryRowOnlyAttachesToTheSelectedInstanceEvenAfterItEnds() {

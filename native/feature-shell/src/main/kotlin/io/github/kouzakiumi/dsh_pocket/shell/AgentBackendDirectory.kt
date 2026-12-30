@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.AgentSessionCatalog
-import io.github.kouzakiumi.dsh_pocket.chat.invalidatesAgentHistory
+import io.github.kouzakiumi.dsh_pocket.chat.readRoster
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
@@ -39,8 +39,10 @@ internal class AgentBackendDirectory(
 
     fun active(): Boolean = !retired && current()
 
-    fun snapshot(lang: String): AgentBackendsSnapshot? =
-        latest?.takeIf { language == lang && active() }
+    fun snapshot(lang: String): AgentBackendsSnapshot? {
+        if (language != lang || latest == null || !active()) return null
+        return if (sessionSnapshots == null) latest else sessionSnapshots.latest
+    }
 
     suspend fun list(lang: String, refresh: Boolean = false): AgentBackendsSnapshot {
         currentCoroutineContext().ensureActive()
@@ -54,15 +56,15 @@ internal class AgentBackendDirectory(
             if (refresh) latest = null
             lateinit var task: Deferred<AgentBackendsSnapshot>
             task = scope.async(start = CoroutineStart.LAZY) {
-                val started = sessionSnapshots?.revision ?: 0L
                 try {
-                    val result = readWhenReady({ pending === task && active() }) { read(lang, refresh) }
-                    sessionSnapshots?.confirm(result.backends, started, result.live)
+                    fun valid() = pending === task && active()
+                    val result = sessionSnapshots.readRoster(::valid) {
+                        readWhenReady(::valid) { read(lang, refresh) }
+                    }
                     completed = now()
                     latest = result
                     result
                 } catch (error: Exception) {
-                    if (pending === task && error.invalidatesAgentHistory()) sessionSnapshots?.rejectAll(started)
                     if (pending === task) latest = null
                     throw error
                 } finally {
@@ -77,8 +79,8 @@ internal class AgentBackendDirectory(
         try {
             val result = request.await()
             currentCoroutineContext().ensureActive()
-            if (snapshot(lang) !== result) throw DshClosedException()
-            return result
+            if (latest !== result) throw DshClosedException()
+            return snapshot(lang) ?: throw DshClosedException()
         } finally {
             if (pending === request && --waiters == 0) {
                 pending = null
@@ -92,15 +94,9 @@ internal class AgentBackendDirectory(
         currentCoroutineContext().ensureActive()
         if (!active()) throw DshClosedException()
         val fast = readLive ?: return list(lang).live
-        val started = sessionSnapshots?.revision ?: 0L
-        return try {
-            val result = readWhenReady({ active() }) { fast(lang) }
-            sessionSnapshots?.confirm(result.backends, started, result.live)
-            result.live
-        } catch (error: Exception) {
-            if (error.invalidatesAgentHistory()) sessionSnapshots?.rejectAll(started)
-            throw error
-        }
+        return sessionSnapshots.readRoster(::active) {
+            readWhenReady(::active) { fast(lang) }
+        }.live
     }
 
     fun retire() {

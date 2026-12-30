@@ -6,9 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendsSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrierRefusedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import java.time.Instant
@@ -17,6 +19,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,6 +41,29 @@ fun Throwable.invalidatesAgentHistory(): Boolean = this is DshCarrierRefusedExce
         "catalog-stale", "forbidden", "owner-required", "unauthorized", "unauthenticated", "access-denied", "permission-denied",
     )
 
+/** All list callers consume the same accepted reply. An older read must not return its
+ * raw rows to one screen after another screen has already published a newer roster. */
+suspend fun AgentSessionCatalog?.readRoster(
+    current: () -> Boolean, read: suspend () -> AgentBackendsSnapshot,
+): AgentBackendsSnapshot {
+    if (this == null) return read()
+    val started = beginProbe()
+    val result = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw DshClosedException()
+        newerThan(started)?.let { return it }
+        if (error.invalidatesAgentHistory()) refuseProbe(started)
+        throw error
+    }
+    currentCoroutineContext().ensureActive()
+    if (!current()) throw DshClosedException()
+    return confirm(result.backends, started, result.live) ?: throw DshClosedException()
+}
+
 /** Shared by the pages of a single authenticated directory. Access changes on the main thread. */
 class AgentSessionCatalog internal constructor(
     private val hostKey: String, private val readPref: (String) -> String?,
@@ -47,19 +74,57 @@ class AgentSessionCatalog internal constructor(
     private val entries = mutableStateMapOf<String, AgentSessionSnapshotStore>()
     private val rejected = mutableSetOf<String>()
     private var retired = false
+    private var issued = 0L
+    private var accepted = 0L
+    private var invalidThrough = 0L
+    var latest by mutableStateOf<AgentBackendsSnapshot?>(null)
+        private set
     var revision: Long = 0
         private set
 
     operator fun get(backend: String) = entries[backend]
 
-    /** A late probe cannot reinstate a directory superseded by a newer list or a refusal. */
-    fun confirm(rows: List<AgentBackendInfo>, started: Long, live: List<AgentLiveSession> = emptyList()) {
-        if (retired || started != revision) return
-        val unique = rows.groupBy { it.id }.mapNotNull { (id, matches) -> matches.singleOrNull()?.let { id to it } }.toMap()
-        for (id in entries.keys.toList()) if (id !in unique) reject(id, entries[id])
+    // Read ordering is independent of which backend owners a reply adds or replaces.
+    internal fun beginProbe(): Long = ++issued
+    internal fun newerThan(started: Long) = latest?.takeIf { started > invalidThrough && started < accepted }
+    internal fun refuseProbe(started: Long) {
+        if (started > invalidThrough && started > accepted) rejectAll(revision)
+    }
+
+    private fun AgentBackendInfo.legacyRoute() =
+        if (catalogScope == null) copy(unchecked = false, stale = false).modelRoute() else null
+
+    fun owns(row: AgentBackendInfo): Boolean = entries[row.id]?.let {
+        it.active && it.catalogScope == row.catalogScope && it.legacyRoute == row.legacyRoute()
+    } == true
+
+    /** A fast only:[] can win the race with initial detection. Only fill missing binary
+     * information from the same owner. Never replace the winning live list or permissions. */
+    private fun AgentBackendInfo.withDetection(other: AgentBackendInfo?): AgentBackendInfo {
+        if (!unchecked || other == null || other.unchecked || other.stale ||
+            catalogScope != other.catalogScope || legacyRoute() != other.legacyRoute()) return this
+        return copy(installed = other.installed, unchecked = false, version = other.version, hint = other.hint,
+            auth = auth ?: other.auth, installVersion = other.installVersion, resumable = other.resumable)
+    }
+
+    internal fun confirm(
+        rows: List<AgentBackendInfo>, started: Long, live: List<AgentLiveSession> = emptyList(),
+    ): AgentBackendsSnapshot? {
+        if (retired || started <= invalidThrough) return null
+        if (started == accepted) return latest
+        val newer = newerThan(started)
+        val supplemental = if (newer == null) latest?.backends.orEmpty() else rows
+        val candidates = supplemental.groupBy { it.id }
+        val result = AgentBackendsSnapshot((newer?.backends ?: rows).map {
+            it.withDetection(candidates[it.id]?.singleOrNull())
+        }, newer?.live ?: live)
+        accepted = maxOf(started, accepted)
+        if (latest == result) return latest
+        val unique = result.backends.groupBy { it.id }.mapNotNull { (id, matches) -> matches.singleOrNull()?.let { id to it } }.toMap()
+        for (id in entries.keys.toList()) if (id !in unique) remove(id)
         for ((id, row) in unique) {
             val old = entries[id]
-            val route = if (row.catalogScope == null) row.copy(unchecked = false, stale = false).modelRoute() else null
+            val route = row.legacyRoute()
             val store = if (old != null && old.catalogScope == row.catalogScope && old.legacyRoute == route) old else {
                 old?.retire()
                 revision++
@@ -67,21 +132,34 @@ class AgentSessionCatalog internal constructor(
                     lifetime = UUID.randomUUID().toString(), catalogScope = row.catalogScope,
                     legacyRoute = route, allowDiskRead = id !in rejected).also { entries[id] = it }
             }
-            store.update(row, live)
+            store.update(row, result.live)
         }
+        latest = result
+        return result
     }
 
     fun reject(id: String, shown: AgentSessionSnapshotStore?) {
         if (entries[id] !== shown) return
+        invalidateReads()
+        remove(id)
+    }
+
+    private fun remove(id: String) {
         entries.remove(id)?.retire()
         rejected.add(id)
         revision++
     }
 
+    private fun invalidateReads() {
+        invalidThrough = issued
+        latest = null
+        revision++
+    }
+
     fun rejectAll(started: Long) {
         if (started != revision) return
-        revision++
-        for (id in entries.keys.toList()) reject(id, entries[id])
+        invalidateReads()
+        for (id in entries.keys.toList()) remove(id)
     }
 
     fun retire() {
@@ -127,8 +205,7 @@ class AgentSessionSnapshotStore internal constructor(
     }
 
     internal fun update(row: AgentBackendInfo, sessions: List<AgentLiveSession>) {
-        // A live-only read does not probe the binary. Preserve a verified result in this scope.
-        if (!row.unchecked || backend?.unchecked != false) backend = row
+        backend = row
         live = sessions.filter { it.status != "disposed" && accepts(it) }
     }
 
