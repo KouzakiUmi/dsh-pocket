@@ -1555,7 +1555,8 @@ class AgentController(
     }
 
     private fun stopFailure(error: Exception) {
-        notice(if (error is DshTransportException || (error as? DshRemoteException)?.code == "agent-backends/cancel-result-unknown")
+        notice(if (error is DshTransportException || error is java.io.IOException ||
+            (error as? DshRemoteException)?.code == "agent-backends/cancel-result-unknown")
             AgentNotice.StopUnconfirmed else AgentNotice.Failed(error.message.orEmpty()))
     }
 

@@ -25,6 +25,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -571,6 +572,14 @@ internal class HttpUnary(
     private val host: DshHost,
     private val credential: String?,
 ) {
+    // The engine can retire idle HTTP/1 sockets before OkHttp probes an idle POST.
+    // An Agent call may be a write (including cancel), so don't borrow a connection
+    // left over from a previous request. Share authentication, dispatcher and timeouts.
+    private val delivery = client.newBuilder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .retryOnConnectionFailure(false)
+        .build()
+
     suspend fun call(
         endpoint: String,
         args: JsonObject,
@@ -838,7 +847,12 @@ internal class HttpUnary(
         return withOptionalTimeout(timeout, endpoint) {
             suspendCancellableCoroutine<DshRpcResult> { continuation ->
                 val call = try {
-                    client.newCall(request)
+                    val transport = when (endpoint) {
+                        "agentBackends/call", "session/prompt", "session/cancel",
+                        "session/attachment", "session/resumeQueue" -> delivery
+                        else -> client
+                    }
+                    transport.newCall(request)
                 } catch (e: Exception) {
                     continuation.resumeWith(Result.failure(DshTransportException("$endpoint: cannot create call", e)))
                     return@suspendCancellableCoroutine
