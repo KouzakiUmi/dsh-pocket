@@ -10,6 +10,7 @@ internal data class ComposerCommand(
     val name: String, val title: String, val description: String, val hint: String? = null,
     val skill: Boolean = false, val app: Boolean = false,
     val group: String? = null, val glyph: Int? = null,
+    val optionalArgument: Boolean = false,
 )
 
 private val order = listOf("new", "model", "compact", "permission", "plan", "goal", "feedback", "export", "terminal", "features")

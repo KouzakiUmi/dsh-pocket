@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.chatPanelTarget
 import io.github.kouzakiumi.dsh_pocket.chat.chatToolSummary
 import io.github.kouzakiumi.dsh_pocket.chat.needsAgentAuthentication
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
@@ -214,6 +215,29 @@ class AgentTimelineTest {
         timeline.reset()
         apply(echo)
         assertEquals(listOf("401"), errors())
+    }
+
+    @Test fun onlyTheExactPiSmallSessionResultIsInformationalAcrossEchoes() {
+        val raw = "Internal error: pi compact failed: Nothing to compact (session too small)"
+        val s = L10n.forTag("zh")
+        fun result(backend: String, message: String): AgentTimelineSnapshot {
+            val log = AgentTimeline(strings = s)
+            fun push(event: String) = log.apply(listOf(Json.parseToJsonElement(event).jsonObject), backend)
+            push("""{"type":"turn.start"}""")
+            push("""{"type":"turn.end","reason":{"kind":"error","message":"$message"}}""")
+            push("""{"type":"notice","level":"error","text":"$message"}""")
+            return log.snapshot()
+        }
+        val pi = result("acp:pi", raw)
+        val item = pi.items.single() as NoticeChatItem
+        assertEquals("info", item.kind)
+        assertEquals(s.chatCommandNothingToCompact, item.text)
+        assertEquals("completed", pi.turns.single().reason)
+        assertFalse(pi.running)
+        for (other in listOf(result("acp:pi", "$raw. Failed to save"), result("acp:other", raw))) {
+            assertEquals("error", (other.items.single() as NoticeChatItem).kind)
+            assertEquals("error", other.turns.single().reason)
+        }
     }
 
     @Test fun onlyExactAcpAuthenticationErrorsGetLocalizedRecoveryAcrossReplayedBatches() {
@@ -777,6 +801,42 @@ class AgentTimelineTest {
         val tool = view.items.single() as ToolChatItem
         assertEquals(ToolStatus.SUCCEEDED to "a.txt", tool.status to tool.resultText)
         assertTrue(view.permissions.isEmpty())
+    }
+
+    @Test fun piDialogOptionsRequireARecognizedCallAndNeverAuthorizeTheSession() {
+        val event = """{"type":"permission.request","request":{"requestId":"pi-ui-abc:1",
+            "callId":"pi-ui-abc","callKind":"other","toolName":"Select",
+            "input":{"method":"select","title":"选择演示主题","options":["砂金","湖蓝","Cancel","No thanks"]},
+            "options":[{"kind":"allow-once","id":"choice-0","label":"砂金"},
+                {"kind":"allow-once","id":"choice-1","label":"湖蓝"},
+                {"kind":"reject","id":"choice-2","label":"Cancel"},
+                {"kind":"reject","id":"choice-3","label":"No thanks"}]}}"""
+        fun parse(raw: String, backend: String = "acp:pi"): AgentPermissionRequest {
+            timeline.reset()
+            timeline.apply(listOf(Json.parseToJsonElement(raw).jsonObject), backend)
+            return timeline.snapshot().permissions.single()
+        }
+        val question = parse(event)
+        assertTrue(question.piQuestion)
+        assertTrue(timeline.snapshot().awaitingAnswer)
+        assertFalse(timeline.snapshot().awaitingApproval)
+        assertEquals("选择演示主题", question.title)
+        assertEquals(listOf("砂金", "湖蓝", "Cancel", "No thanks"), question.choices.map { it.label })
+        assertEquals(listOf("choice-0", "choice-1", "choice-2", "choice-3"), permissionChoices(question).map { it.second })
+        val single = parse(event.replaceFirst("allow-once", "allow-always"))
+        val chat = AgentChat("acp:pi", key = "acp:pi/s", timeline = timeline.snapshot())
+        val bypass = chat.copy(capabilities = chat.capabilities.copy(modes = listOf(AgentOption("danger-full-access", "Full"))))
+        assertEquals(listOf("choice-1", "choice-2", "choice-3"), permissionChoices(single).map { it.second })
+        assertEquals(null, bypass.sessionGrant(single))
+        val ambiguous = parse(event.replace("choice-2", "choice-1").replaceFirst("allow-once", "allow-always"))
+        assertEquals(listOf("choice-3"), permissionChoices(ambiguous).map { it.second })
+        val empty = parse(event.substringBeforeLast("\"options\"") + "\"options\":[]}}")
+        assertEquals(listOf("reject"), permissionChoices(empty).map { it.first.wire })
+        assertFalse(parse(event, "acp:other").piQuestion)
+        assertFalse(parse(event.replace("pi-ui-", "generic-")).piQuestion)
+        assertFalse(parse(event.replace("\"other\"", "\"execute\"")).piQuestion)
+        assertFalse(parse(event.replace("\"select\"", "\"unknown\"")).piQuestion)
+        assertTrue(timeline.snapshot().awaitingApproval)
     }
 
     @Test fun permissionPreviewUsesOnlyTheLinkedToolAndShowsTheWholeCommandAndReason() {

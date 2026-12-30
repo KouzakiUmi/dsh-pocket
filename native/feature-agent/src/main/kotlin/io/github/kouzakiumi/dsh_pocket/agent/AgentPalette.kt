@@ -7,7 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.SlashCompletion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 
 /** Unlisted text may be a prompt or a path. A known but unavailable action must never become a prompt. */
-enum class AgentCommandKind { App, Vendor, Argument, Unsupported, Unknown }
+enum class AgentCommandKind { App, Vendor, Argument, OptionalArgument, Unsupported, Unknown }
 
 internal enum class SlashDisposition { Ignore, Prompt, Insert, Execute, Reject }
 
@@ -26,6 +26,11 @@ internal fun slashDisposition(
         AgentCommandKind.Unknown -> if (picked) SlashDisposition.Reject else SlashDisposition.Prompt
         AgentCommandKind.App -> if (suffix.isBlank()) SlashDisposition.Execute else SlashDisposition.Reject
         AgentCommandKind.Argument -> if (picked || suffix.isBlank()) SlashDisposition.Insert else SlashDisposition.Prompt
+        AgentCommandKind.OptionalArgument -> when {
+            picked -> SlashDisposition.Insert
+            suffix.isBlank() -> SlashDisposition.Execute
+            else -> SlashDisposition.Prompt
+        }
         AgentCommandKind.Vendor -> if (picked) SlashDisposition.Execute else SlashDisposition.Prompt
     }
 }

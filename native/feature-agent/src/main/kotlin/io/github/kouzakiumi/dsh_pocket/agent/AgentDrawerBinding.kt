@@ -76,8 +76,8 @@ class AgentDrawerBinding(
         val running = chat?.timeline?.running == true
         val pending = when {
             chat == null -> null
-            chat.timeline.permissions.isNotEmpty() -> strings.activityWaitingApproval
-            chat.timeline.questions.isNotEmpty() -> strings.activityWaitingAnswer
+            chat.timeline.awaitingApproval -> strings.activityWaitingApproval
+            chat.timeline.awaitingAnswer -> strings.activityWaitingAnswer
             else -> null
         }
         val turn = chat?.timeline?.turns?.lastOrNull()

@@ -922,7 +922,7 @@ private fun BoxWithConstraintsScope.ChatPage(
         }
         val token = query.takeWhile { !it.isWhitespace() }
         val knownToken = picked && source.resolve(chat, info, token) in
-            setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument)
+            setOf(AgentCommandKind.App, AgentCommandKind.Vendor, AgentCommandKind.Argument, AgentCommandKind.OptionalArgument)
         val disposition = slashDisposition(query, kind, picked, !knownToken && draft.selection.end < draft.text.length)
         if (disposition == SlashDisposition.Ignore) return
         if (disposition == SlashDisposition.Prompt && kind == AgentCommandKind.Unknown) {
@@ -1125,8 +1125,8 @@ private fun BoxWithConstraintsScope.ChatPage(
                                 owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
                                 running = log.running, agent = true,
                                 waiting = when {
-                                    log.permissions.isNotEmpty() -> strings.activityWaitingApproval
-                                    log.questions.isNotEmpty() -> strings.activityWaitingAnswer
+                                    log.awaitingApproval -> strings.activityWaitingApproval
+                                    log.awaitingAnswer -> strings.activityWaitingAnswer
                                     else -> null
                                 },
                                 current = { actions.ownsComposer(chat) },
@@ -1254,7 +1254,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("agent-command-error")) }
                 if (commandQuery != null && palette != null && draft.selection.collapsed &&
                     chat.timeline.permissions.isEmpty() && chat.timeline.questions.isEmpty()) {
-                    palette.Candidates(chat, info, draft, commandQuery, allowDefault = !commandMissing, current = {
+                    // An exact optional command already has everything it needs. Enter and Send submit
+                    // it, while tapping its row or choosing a different candidate still completes the token.
+                    val allowDefault = !commandMissing && commandKind != AgentCommandKind.OptionalArgument
+                    palette.Candidates(chat, info, draft, commandQuery, allowDefault = allowDefault, current = {
                         commandCurrent() && draft.selection.collapsed &&
                             slashQuery(draft.text) == commandQuery
                     }) { name, app -> dispatch(name, app) }
@@ -1431,6 +1434,38 @@ private fun PermissionCard(
             reason = request.reason, displayReason = request.displayReason)
     }
     val reason = ChatRequestLogic.approvalReason(approval, strings.locale.tag)
+    val choices = permissionChoices(request)
+    fun respond(choice: Pair<AgentPermissionDecision, String?>) {
+        if (enabled && actions.ownsRequest(request.ticket)) {
+            actions.onRespond(request.requestId, choice.first, choice.second)
+        }
+    }
+    fun option(choice: Pair<AgentPermissionDecision, String?>) =
+        request.choices.firstOrNull { it.id == choice.second }?.label
+    if (request.piQuestion) {
+        val surfaces = DshThemeTokens.surfaces
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = style.cardShape(),
+            color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+            border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(request.title, style = MaterialTheme.typography.titleMedium)
+                request.description?.takeIf { it != request.title }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                request.detail?.takeIf { it != request.title && it != request.description }?.let {
+                    ChatToolInput(it, strings, request.command)
+                }
+                // Even a single choice or a negative answer has its own label and exact option id.
+                for (choice in choices) {
+                    OutlinedButton({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled, shape = style.cardShape()) {
+                        Text(option(choice) ?: strings.commonCancel)
+                    }
+                }
+            }
+        }
+        return
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         shape = style.cardShape(),
@@ -1451,14 +1486,6 @@ private fun PermissionCard(
             if (reason != null && reason != request.detail) {
                 Text(reason, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
             }
-            val choices = permissionChoices(request)
-            fun respond(choice: Pair<AgentPermissionDecision, String?>) {
-                if (enabled && actions.ownsRequest(request.ticket)) {
-                    actions.onRespond(request.requestId, choice.first, choice.second)
-                }
-            }
-            fun option(choice: Pair<AgentPermissionDecision, String?>) =
-                request.choices.firstOrNull { it.id == choice.second }?.label
             val reject = choices.filter { it.first == AgentPermissionDecision.REJECT }
             val once = choices.filter { it.first == AgentPermissionDecision.ALLOW_ONCE }
             if (reject.size == 1 && once.size == 1) {

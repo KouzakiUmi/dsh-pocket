@@ -43,6 +43,27 @@ class AgentCommandsTest {
         assertEquals(1, rows.count { it.name.equals("review", true) })
     }
 
+    @Test fun piOptionalHintsPreserveTheCliActionAndRequiredArgumentsStayRequired() {
+        val caps = AgentSessionCapabilities(compact = true, commands = listOf(
+            AgentCommand("compact", argumentHint = "optional custom instructions"),
+            AgentCommand("steering", argumentHint = "(no args to show) all | one-at-a-time"),
+            AgentCommand("follow-up", argumentHint = "(no args to show) all | one-at-a-time"),
+            AgentCommand("custom", argumentHint = "optional arguments"),
+            AgentCommand("name", argumentHint = "<name>"),
+            AgentCommand("autocompact", argumentHint = "on|off|toggle"),
+        ))
+        fun commands(id: String) = agentCommands(strings, AgentChat(id, capabilities = caps), null)
+        val pi = commands("acp:pi")
+        for (name in listOf("compact", "steering", "follow-up", "custom")) {
+            assertEquals(AgentCommandKind.OptionalArgument, agentCommandKind(pi, name))
+            assertEquals(AgentCommandKind.Argument, agentCommandKind(commands("acp:other"), name))
+        }
+        for (name in listOf("name", "autocompact")) assertEquals(AgentCommandKind.Argument, agentCommandKind(pi, name))
+        val compact = pi.single { it.name == "compact" }
+        assertEquals("optional custom instructions", compact.hint)
+        assertEquals(-1, AgentPickerFocus(compact).indexIn(listOf(compact.copy(optionalArgument = false))))
+    }
+
     @Test fun livePickerFocusFollowsItsWireButNeverSelectsASubstituteAfterWithdrawal() {
         val rev = ComposerCommand("rev", "Rev", "short")
         val review = ComposerCommand("review", "Review", "full")

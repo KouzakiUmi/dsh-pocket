@@ -628,6 +628,57 @@ class AgentActivityScreenTest {
         compose.onNodeWithText("more", substring = true).assertExists()
     }
 
+    @Test fun piExtensionChoicesAndLongConfirmationsAnswerByIdWithoutGrantingAccess() {
+        val controller = host.controller
+        host.replies["open"] = {
+            """{"key":"acp:pi/s","backendId":"acp:pi","sessionId":"s","capabilities":{
+                "modes":{"current":"default","options":[{"id":"danger-full-access","label":"Full"}]}},
+                "events":[{"type":"permission.request","request":{"requestId":"pi-ui-a:1","callId":"pi-ui-a",
+                "callKind":"other","toolName":"Select","input":{"method":"select","title":"选择演示主题",
+                "options":["砂金","湖蓝","Cancel","No thanks"]},"options":[
+                {"kind":"allow-once","id":"choice-0","label":"砂金"},{"kind":"allow-once","id":"choice-1","label":"湖蓝"},
+                {"kind":"reject","id":"choice-2","label":"Cancel"},{"kind":"reject","id":"choice-3","label":"No thanks"}]}}]}"""
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {})
+            }
+        }
+        compose.runOnIdle { controller.startNew("acp:pi") }
+        compose.onNodeWithText("选择演示主题").assertExists()
+        val blue = compose.onNodeWithText("湖蓝")
+        val stale = checkNotNull(blue.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.onNodeWithText("No thanks").performScrollTo().performClick()
+        val first = calls("permission").single().getValue("decision").jsonObject
+        assertEquals("reject", first.text("kind"))
+        assertEquals("choice-3", first.text("optionId"))
+        val message = "保留上次选择，".repeat(32) + "这次继续吗？"
+        val answer = "仅应用于当前演示，不修改其余设备的默认主题"
+        compose.runOnIdle {
+            host.emit("""{"type":"permission.settled","requestId":"pi-ui-a:1","outcome":"rejected"}""", "acp:pi/s")
+            host.emit("""{"type":"permission.request","request":{"requestId":"pi-ui-b:2","callId":"pi-ui-b",
+                "callKind":"other","toolName":"Confirm","input":{"method":"confirm","title":"应用演示主题","message":"$message"},
+                "options":[{"id":"yes","kind":"allow-once","label":"$answer"},{"id":"no","kind":"reject","label":"暂不应用"}]}}""",
+                "acp:pi/s")
+        }
+        compose.onNodeWithText("应用演示主题").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(message).assertExists()
+        compose.onNodeWithText("暂不应用").assertExists()
+        compose.onNodeWithText(strings.chatAllowOnce).assertDoesNotExist()
+        node("approval-allow-session").assertDoesNotExist()
+        node("approval-allow-always").assertDoesNotExist()
+        compose.runOnIdle { stale() }
+        compose.onNodeWithText(answer).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(answer).performClick()
+        val second = calls("permission").last()
+        assertEquals("pi-ui-b:2", second.text("requestId"))
+        assertEquals("yes", second.getValue("decision").jsonObject.text("optionId"))
+        assertEquals(2, calls("permission").size)
+        assertEquals(0, calls("mode").size)
+        assertEquals(0, calls("submit").size)
+    }
+
     @Test fun aPlainAnswerStaysEditableUntilTheHostAcceptsIt() {
         val receipt = CompletableDeferred<String>()
         host.replies["question"] = { receipt.await() }
