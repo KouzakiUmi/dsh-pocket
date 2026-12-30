@@ -2746,6 +2746,20 @@ class AgentControllerTest {
         assertEquals("4", next["turnToken"].toString())
     }
 
+    @Test fun anAuthenticationRefusalKeepsTheInputWithoutAOneTapReplay() {
+        open("acp:pi")
+        val failure = "Authentication is required. Use /login, then submit your message again."
+        replies["submit"] = { """{"accepted":false,"reason":"$failure"}""" }
+        controller.send("review")
+        val row = controller.outbox.shown(chat).single()
+        assertEquals(DeliveryPhase.Refused, row.phase)
+        assertEquals("review", row.input.text)
+        assertFalse(row.ownsRetry(chat))
+        controller.retryFailedSend(requireNotNull(row.id))
+        assertEquals(1, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
+    }
+
     @Test fun rejectedSendExposesRetryAndResendsOnlyOnExplicitCall() {
         open()
         var submits = 0

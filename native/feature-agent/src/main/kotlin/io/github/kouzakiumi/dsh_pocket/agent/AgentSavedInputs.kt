@@ -102,8 +102,8 @@ internal fun AgentSavedInputs(
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 Text(s.chatHeldLocalOnly, style = MaterialTheme.typography.bodySmall)
-            if (rows.any { it.phase == DeliveryPhase.Unknown && it.matches(chat) }) Text(s.chatReceiptHint)
-            if (edit && hasDraft && rows.any {
+                if (rows.any { it.phase == DeliveryPhase.Unknown && it.matches(chat) }) Text(s.chatReceiptHint)
+                if (edit && hasDraft && rows.any {
                         it.phase in listOf(DeliveryPhase.Saved, DeliveryPhase.Refused, DeliveryPhase.Withdrawn) &&
                             !it.matchesEditor(editor, images)
                     }) Text(s.chatRestoreDraftBusy, style = MaterialTheme.typography.bodySmall)

@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDisconnected
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.isAgentAuthenticationFailure
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
@@ -1340,7 +1341,8 @@ class AgentController(
                         "Cannot verify the Pi channel model" -> AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
                         else -> null
                     } else null
-                    val guard = if (modelIssue == null && interrupt == null && (images.isEmpty() && files.isEmpty() || captured?.media != null))
+                    val guard = if (modelIssue == null && interrupt == null && !isAgentAuthenticationFailure(failure.message) &&
+                        (images.isEmpty() && files.isEmpty() || captured?.media != null))
                         AgentRejection(current, failure, selectedTurn, steer) else null
                     submissionRefused(dispatched, owner, currentSubmission(), failure, guard)
                     if (modelIssue != null && attached() && mutable.value.notice === failure) notice(modelIssue)

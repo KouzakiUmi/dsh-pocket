@@ -7,6 +7,26 @@ private val cliDriftZh = Regex("""(Claude CLI|codex) ([A-Za-z0-9.+_-]+) 未经�
 private val missingSdk = Regex("""The Claude Agent SDK is not installed: run pnpm add @anthropic-ai/claude-agent-sdk@([A-Za-z0-9.+_-]+) in the dsh-tui install directory""")
 private val missingSdkZh = Regex("""未安装 Claude Agent SDK：在 dsh-tui 安装目录运行 pnpm add @anthropic-ai/claude-agent-sdk@([A-Za-z0-9.+_-]+)""")
 
+// ACP emits these exact English or Chinese templates for both account and API
+// authentication failures. A bare 401 or CLI-specific diagnostic is not enough.
+fun isAgentAuthenticationFailure(message: String): Boolean = when (message) {
+    "需要登录。请使用 /login，之后自行重新提交消息。",
+    "Authentication is required. Use /login, then submit your message again.",
+    "agent 要求先登录。请在外部终端使用 agent 的 CLI 登录，然后重新打开会话。",
+    "The agent requires authentication. Sign in outside this session using its CLI, then open it again." -> true
+    else -> false
+}
+
+val L10n.agentAuthenticationFailure: String
+    get() = when (locale) {
+        L10nLocale.Zh -> "认证失败。请检查主机上的 CLI 登录状态或当前渠道的 API 密钥，修复后手动重发。"
+        L10nLocale.En -> "Authentication failed. Check the CLI sign-in on the host or the current channel’s API key, then resend manually."
+        L10nLocale.Ja -> "認証に失敗しました。ホストの CLI のログイン状態か現在のチャネルの API キーを確認し、手動で再送してください。"
+        L10nLocale.Ko -> "인증에 실패했습니다. 호스트의 CLI 로그인 상태나 현재 채널의 API 키를 확인한 후 직접 다시 보내세요."
+        L10nLocale.Ru -> "Ошибка авторизации. Проверьте вход в CLI на хосте или ключ API текущего канала и отправьте сообщение вручную."
+        L10nLocale.Es -> "Error de autenticación. Comprueba la sesión de la CLI en el host o la clave de API del canal actual y reenvía el mensaje manualmente."
+    }
+
 /** For Agent Host notices, errors and setup hints only. Never pass transcript or command output. */
 fun agentHostPrompt(text: String, strings: L10n? = null): String {
     if ("dsh-tui" !in text) return text

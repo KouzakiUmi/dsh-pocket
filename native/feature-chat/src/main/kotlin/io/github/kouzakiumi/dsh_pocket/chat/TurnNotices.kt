@@ -7,8 +7,13 @@ private val retryCount = Regex("""\((\d+)(?:/(\d+))?\)""")
 private val forbidden = Regex("""\b403\b|permission[_ ](denied|error)""", RegexOption.IGNORE_CASE)
 private val unavailable = Regex("""HTTP_5\d\d""")
 
+/** Keep the original message for replay and echo matching. Structured DSH failures use their own codes. */
+val NoticeChatItem.needsAgentAuthentication: Boolean
+    get() = kind == "error" && failure == null && isAgentAuthenticationFailure(text)
+
 internal fun NoticeChatItem.summary(s: L10n): String = when (kind) {
     "error" -> when (val code = failure?.code.orEmpty()) {
+        "" -> if (needsAgentAuthentication) s.agentAuthenticationFailure else s.chatErrTurn
         "MISSING_CREDENTIAL" -> if (failure?.message?.startsWith("llm-pi-ai") == true)
             s.chatProviderKeyMissing else s.chatDeepSeekKeyMissing
         "AUTH" -> if (forbidden.containsMatchIn(failure?.message.orEmpty())) s.chatErrForbidden else s.chatErrApiKey

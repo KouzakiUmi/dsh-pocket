@@ -81,6 +81,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthenticationFailure
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatErrTurn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexCopyExplain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexRouteMissing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeSemantics
@@ -375,6 +377,43 @@ class AgentScreenTest {
         assertEquals(listOf("settings"), recorded())
         compose.runOnIdle { state = state.copy(chat = chat(log)) }
         compose.onNodeWithText(strings.commonSettings).assertDoesNotExist()
+    }
+
+    @Test fun piAuthenticationIsReadableBeforeExpandingAndOpensOnlyTheActiveAgentSettings() {
+        val raw = "需要登录。请使用 /login，之后自行重新提交消息。"
+        val log = AgentTimeline()
+        fun event(text: String) = log.apply(listOf(Json.parseToJsonElement(text).jsonObject))
+        event("""{"type":"turn.start","turn":1}""")
+        event("""{"type":"turn.end","turn":1,"reason":{"kind":"error","message":"$raw"}}""")
+        event("""{"type":"notice","level":"error","text":"$raw"}""")
+        val active = chat(log.snapshot()).copy(backendId = "acp:pi", key = "acp:pi/s1", channelName = "Lab")
+        state = AgentUiState(chat = active)
+        var current = true
+        var available by mutableStateOf(true)
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                AgentScreen(state, strings, AgentScreenActions(AgentControlActions(), host.controller.activity,
+                    ownsComposer = { current },
+                    onSend = { _, _ -> error("unexpected replay") },
+                    inventoryActions = if (available) AgentInventoryActions(settings = { events += "settings" }) else null))
+            }
+        }
+        compose.onNodeWithText(strings.agentAuthenticationFailure).assertIsDisplayed()
+        compose.onNodeWithText(raw).assertDoesNotExist()
+        compose.onNodeWithText(strings.chatErrTurn).assertDoesNotExist()
+        compose.onNodeWithText(strings.commonSettings).performClick()
+        compose.runOnIdle { current = false }
+        compose.onNodeWithText(strings.commonSettings).performClick()
+        assertEquals(listOf("settings"), recorded())
+        compose.runOnIdle {
+            current = true
+            state = AgentUiState(chat = active.copy(timeline = AgentTimelineSnapshot()), notice = AgentNotice.Failed(raw))
+        }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertTextContains(strings.commonSettings).performClick()
+        assertEquals(listOf("settings", "settings"), recorded())
+        compose.runOnIdle { available = false }
+        compose.onNodeWithTag(AgentActivityTags.Retry).assertDoesNotExist()
+        compose.onNodeWithText(strings.agentAuthenticationFailure).assertIsDisplayed()
     }
 
     @Test fun emptyAgentAttemptsDoNotSplitToolGroupsAndOnlyTheMatchedEndFoldsTheProcess() {

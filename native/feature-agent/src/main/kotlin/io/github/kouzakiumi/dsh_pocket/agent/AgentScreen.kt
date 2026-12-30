@@ -108,6 +108,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatTurnLayout
 import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
 import io.github.kouzakiumi.dsh_pocket.chat.rememberAgentTurnLayout
+import io.github.kouzakiumi.dsh_pocket.chat.needsAgentAuthentication
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
@@ -355,7 +356,8 @@ internal fun agentFailureText(message: String, strings: L10n): String = when (me
         L10nLocale.Ru -> "История слишком велика. Предел — 16 МиБ на событие, всего 64 МиБ или 20 000 событий. Можно начать новый чат."
         L10nLocale.Es -> "El historial es demasiado grande. El límite es de 16 MiB por evento y de 64 MiB o 20 000 eventos en total. Puedes iniciar otro chat."
     }
-    else -> agentHostPrompt(message, strings).ifBlank { strings.chatReadFailed }
+    else -> if (isAgentAuthenticationFailure(message)) strings.agentAuthenticationFailure
+        else agentHostPrompt(message, strings).ifBlank { strings.chatReadFailed }
 }
 
 @Composable
@@ -765,6 +767,11 @@ private fun BoxWithConstraintsScope.ChatPage(
         if (permissions) actions.controls.onOpenMode() else actions.controls.onOpen()
     }
     val info = page.backends.singleOrNull { it.id == chat.backendId }
+    // Active chats use the attachment-bound menu, including when the original
+    // account differs from the current default. Roster callbacks reject chats.
+    val chatSettings: (() -> Unit)? = actions.inventoryActions?.settings?.takeIf {
+        page.history == null && chat.activity.panel == null
+    }?.let { open -> { if (actions.ownsComposer(chat)) open() } }
     var choosingChannel by remember(chat.activity.attachment) { mutableStateOf(false) }
     val picker = actions.channelPicker
     val directory = actions.inventoryActions?.channelLabel
@@ -1073,14 +1080,10 @@ private fun BoxWithConstraintsScope.ChatPage(
                                 }
                             })
                         } else labels
-                        val settings = actions.inventoryActions?.settings?.takeIf {
-                            chat.backendId == "codex" && page.history == null && chat.activity.panel == null
-                        }
-                        val liveLabels = if (settings == null) stallLabels else stallLabels.copy(turnAction = { item ->
-                            if (item.kind in setOf("info", "warning") && "project_doc_max_bytes" in item.text) {
-                                TurnAction(strings.commonSettings, true) {
-                                    if (actions.ownsComposer(chat)) settings()
-                                }
+                        val liveLabels = if (chatSettings == null) stallLabels else stallLabels.copy(turnAction = { item ->
+                            if (item.needsAgentAuthentication || chat.backendId == "codex" &&
+                                item.kind in setOf("info", "warning") && "project_doc_max_bytes" in item.text) {
+                                TurnAction(strings.commonSettings, true, chatSettings)
                             } else stallLabels.turnAction?.invoke(item)
                         })
                         ChatTimeline(
@@ -1133,9 +1136,13 @@ private fun BoxWithConstraintsScope.ChatPage(
                 val reviewSettings = notice is AgentNotice.ConfigUnconfirmed || notice == AgentNotice.ModelUnavailable ||
                     notice == AgentNotice.ModelRefused
                 val reviewMode = (notice as? AgentNotice.ConfigUnconfirmed)?.setting == AgentSetting.MODE
+                val authSettings = chatSettings?.takeIf {
+                    notice is AgentNotice.Failed && isAgentAuthenticationFailure(notice.message)
+                }
                 if (!controls) NoticeBar(
                     notice, strings, actions.onDismissNotice,
                     onRetry = when {
+                        authSettings != null -> authSettings
                         notice != null && bound?.id != null && actions.onRetrySend != null &&
                             bound.rejection?.notice === notice && bound.ownsRetry(chat) && !chat.sending &&
                             bound.matchesEditor(editor, images) -> ({
@@ -1161,6 +1168,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                         else -> null
                     },
                     retryLabel = when {
+                        authSettings != null -> strings.commonSettings
                         notice == AgentNotice.SubmitUnsure && unknownRow != null -> strings.chatCheckDelivery
                         notice == AgentNotice.StopUnconfirmed -> strings.androidShellRefresh
                         disconnected && chat.key != null -> strings.remoteReconnect
