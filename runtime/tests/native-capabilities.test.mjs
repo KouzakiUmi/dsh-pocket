@@ -154,6 +154,39 @@ test('backend filters survive discovery and missing capability declarations cann
   assert.equal((await f.invoke(w)).status, 409);
 });
 
+test('composer strip keeps its quota text while its panel starts and stops', async t => {
+  const f = await fixture(t, { v: 1, contributes: {
+    'composer.strip': [{ id: 'usage', text: '72%', panel: 'quota' }],
+    panels: [{ id: 'quota', title: 'Quota', placement: ['chat.panel'] }],
+  } });
+  const check = async (tappable, panel) => {
+    const response = await f.request('contributions?surfaces=panels,composer.strip,chat.panel');
+    const [plugin] = (await response.json()).plugins;
+    const [strip] = plugin.contributes['composer.strip'];
+    assert.equal(strip.text, '72%');
+    assert.equal(strip.ready, true);
+    assert.equal(strip.tappable, tappable);
+    assert.equal(strip.panel, panel);
+    assert.equal(plugin.contributes.panels[0].ready, panel !== undefined);
+  };
+  await check(false);
+  const off = f.service.on('usage', () => ({ toast: '72% remaining' }));
+  await check(true);
+  const fallback = await f.request('invoke', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ v: 1, pkg: 'voice-test', id: 'usage', surface: 'composer.strip', scope: { sessionId: 's1' } }),
+  });
+  assert.deepEqual((await fallback.json()).effects, [{ type: 'toast', text: '72% remaining' }]);
+  const close = f.service.panel('quota', { view: { type: 'text', text: 'Available' } });
+  await check(true, 'quota');
+  const page = await f.request('views/voice-test/quota?sessionId=s1');
+  assert.equal((await page.json()).view.text, 'Available');
+  close();
+  await check(true);
+  off();
+  await check(false);
+});
+
 test('panel view, data, action and refresh share a canonical scope across HTTP and the stream', async t => {
   const f = await fixture(t, { v: 1, contributes: {
     panels: [{ id: 'quota', title: 'Quota', placement: ['chat.panel', 'session.tab'], backends: ['*'] }],

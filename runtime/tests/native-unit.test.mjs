@@ -162,6 +162,20 @@ test("effects: overflow diagnostics survive unknown and unnegotiated entries", (
 
 // ------------------------------------------------------------------ manifest
 
+test("manifest: a strip opens a packaged view without waiting for a live panel", () => {
+  const { dir, pkg } = pkgDir("strip-static", { v: 1, contributes: {
+    "composer.strip": [{ id: "usage", panel: "meter" }],
+    panels: [{ id: "meter", title: "Usage", view: "meter.json" }],
+  } }, { "meter.json": JSON.stringify({ type: "text", text: "Usage" }) });
+  const items = renderPlugin(parseManifest(pkg, dir), CAPS, LIVE0).contributes;
+  assert.equal(items.panels[0].live, false);
+  assert.equal(items.panels[0].ready, true);
+  const [strip] = items["composer.strip"];
+  assert.equal(strip.panel, "meter");
+  assert.equal(strip.tappable, true);
+  assert.equal(strip.ready, true);
+});
+
 test("manifest: valid manifest renders with locale and ready flags", () => {
   const { dir, pkg } = pkgDir("ok-plugin", {
     v: 1,
@@ -184,11 +198,18 @@ test("manifest: valid manifest renders with locale and ready flags", () => {
   assert.equal(row.contributes["composer.actions"][1].ready, false);
   assert.ok(codes(row.issues).includes("no-handler@/dshGo/contributes/composer.actions/1"));
   assert.deepEqual(row.contributes.panels[0], { id: "p", title: "面板", placement: ["session.tab"], ready: false, live: false });
-  assert.equal(row.contributes["composer.strip"][0].tappable, true);
+  const pending = row.contributes["composer.strip"][0];
+  assert.equal(pending.tappable, false);
+  assert.equal(pending.ready, false);
+  assert.equal(pending.panel, undefined);
+  assert.ok(codes(row.issues).includes("no-handler@/dshGo/contributes/panels/0"));
+  assert.ok(!codes(row.issues).includes("no-handler@/dshGo/contributes/composer.strip/0"));
   const live = { ...LIVE0, panels: new Map([["p", { data: true }]]), handlers: new Set(["b"]) };
   const row2 = renderPlugin(parsed, { ...CAPS, locale: "en" }, live);
   assert.equal(row2.title, "Usage");
   assert.equal(row2.contributes.panels[0].live, true);
+  assert.equal(row2.contributes["composer.strip"][0].panel, "p");
+  assert.equal(row2.contributes["composer.strip"][0].tappable, true);
   assert.equal(row2.contributes["composer.actions"][1].ready, true);
   assert.equal(row2.contributes["composer.actions"][0].label, "Alpha");
 });
