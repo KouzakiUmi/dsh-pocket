@@ -290,7 +290,7 @@ class EngineSettingsTest {
         tap("inventory-system")
         rule.onNodeWithTag("inventory-row-include:private").assertIsEnabled()
         first.refuseInventory = true
-        tap("inventory-refresh")
+        rule.onNodeWithTag("inventory-refresh").performClick()
         visible("inventory-retry")
         rule.onNodeWithTag("inventory-row-include:private").assertDoesNotExist()
         rule.onNodeWithTag("inventory-search").assertDoesNotExist()
