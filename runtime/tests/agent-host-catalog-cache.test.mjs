@@ -92,6 +92,77 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
   }
   const request = (socket, fields = {}) => socket.request({ op: 'sessions', backend: 'codex', ...fields });
 
+  test(`${name}: only the current account and route may list, open or mutate the selected catalog`, async t => {
+    const f = fixture(t), socket = f.connect();
+    const read = async () => Object.fromEntries((await f.hub.list({ only: [] })).map(r => [r.id, r.catalogScope]));
+    const initial = await read();
+    assert.match(initial.codex, /^[0-9a-f-]{36}$/);
+    assert.notEqual(initial.claude, initial.codex);
+    f.backends.get('codex').detect = async () => ({ installed: true });
+    await f.hub.list({ only: ['codex'], refresh: true });
+    assert.deepEqual(await read(), initial);
+    const saved = await f.hub.saveChannel({ name: 'Fixture', endpoints: { responses: 'https://example.invalid/v1' },
+      models: ['fixture'], key: 'synthetic-key' });
+    assert.deepEqual(await read(), initial);
+    await f.hub.useChannel(saved.channel.id, 'codex', true);
+    const selected = await read();
+    assert.notEqual(selected.codex, initial.codex);
+    assert.equal(selected.claude, initial.claude);
+    for (const fields of [
+      { op: 'sessions' }, { op: 'sessions', cached: true },
+      { op: 'open', target: { kind: 'resume', sessionId: 'old', cwd: '/fixture' } },
+      { op: 'session-rename', sessionId: 'old', title: 'No' },
+      { op: 'session-archive', sessionId: 'old' }, { op: 'session-delete', sessionId: 'old' },
+    ]) {
+      const result = await socket.request({ ...fields, backend: 'codex', catalogScope: initial.codex });
+      assert.equal(result.error?.code, 'catalog-stale', JSON.stringify(result));
+    }
+    assert.equal(f.calls.length, 0);
+    assert.deepEqual(ids(await request(socket, { catalogScope: selected.codex })), ['old:codex:*']);
+    await f.hub.saveChannel({ channelId: saved.channel.id, name: 'Fixture',
+      endpoints: { responses: 'https://example.invalid/v1' }, models: ['fixture'], key: 'replacement-key' });
+    const replaced = await read();
+    assert.notEqual(replaced.codex, selected.codex);
+    assert.equal(replaced.claude, initial.claude);
+    assert.equal((await request(socket, { catalogScope: null })).error?.code, 'bad-request');
+    assert.deepEqual(f.hub.liveSessions(), []);
+  });
+
+  test(`${name}: ordinary resume checks the resolved directory, live instance and an account switch during open`, async t => {
+    const f = fixture(t), socket = f.connect();
+    const scope = async () => (await f.hub.list({ only: [] })).find(r => r.id === 'codex').catalogScope;
+    const catalogScope = await scope();
+    const entered = pending(), finish = pending();
+    let calls = 0, disposed = 0;
+    f.backends.get('codex').open = async target => {
+      calls++;
+      if (calls === 2) { entered.resolve(); await finish.promise; }
+      return {
+        ref: { backendId: 'codex', sessionId: target.sessionId }, cwd: '/right', status: 'idle',
+        capabilities: {}, history: async () => [], subscribe: () => () => {}, dispose: async () => { disposed++; },
+      };
+    };
+    const resume = (cwd, extra) => socket.request({ op: 'open', backend: 'codex', feed: true, catalogScope,
+      target: { kind: 'resume', sessionId: 'existing', cwd }, ...extra });
+    assert.equal((await resume('/wrong')).error?.code, 'session-changed');
+    assert.equal(disposed, 1);
+    const opening = resume('/right');
+    await entered.promise;
+    try {
+      await f.hub.saveApiKey('codex', { name: 'Fixture', baseUrl: 'https://example.invalid/v1', key: 'synthetic-key' });
+    } finally { finish.resolve(); }
+    assert.equal((await opening).error?.code, 'catalog-stale');
+    assert.equal(disposed, 2);
+    assert.deepEqual(f.hub.liveSessions(), []);
+    const current = { catalogScope: await scope() };
+    assert.notEqual(current.catalogScope, catalogScope);
+    assert.equal((await resume('/right', current)).ok, true);
+    assert.equal((await resume('/wrong', current)).error?.code, 'session-changed');
+    assert.equal((await resume('/right', { ...current, instanceId: 'other' })).error?.code, 'session-changed');
+    assert.equal(calls, 3);
+    assert.equal(disposed, 2);
+  });
+
   test(`${name}: a cached miss shares one read, then a hit replies before a fast refresh push`, async t => {
     const f = fixture(t), socket = f.connect(), cold = f.hold();
     const first = request(socket, { cached: true }), second = request(socket, { cached: true });

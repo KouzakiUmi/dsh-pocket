@@ -270,6 +270,9 @@ export class AgentHub {
   #detectSeq = new Map();
   #querying = new Set();
   #catalogs = new Map();
+  // A public, opaque lifetime for one backend's history. Renaming a session or
+  // re-probing a CLI may invalidate reads, but does not change whose list it is.
+  #catalogScopes = new Map();
   #codexCopies = new Map();
   #rebindCatalog = new WeakSet();
   #catalogReaders = new Map();
@@ -577,6 +580,7 @@ export class AgentHub {
           detectCliConfig(backend.id, { dataDir: this.#dataDir(backend.id) }));
       return {
         id: backend.id,
+        catalogScope: this.#catalogOwner(backend.id).scope,
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
         ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
@@ -614,7 +618,7 @@ export class AgentHub {
     }
   }
 
-  #invalidateBackend(id, { resetAcp = true } = {}) {
+  #invalidateBackend(id, { resetAcp = true, keepScope = false } = {}) {
     // ACP retains argv (including Qwen's --model/--auth-type), capability discovery and
     // borrowable connections. An OAuth account can change without any env change.
     // Retire that discovery context without closing explicitly retained live sessions.
@@ -630,6 +634,7 @@ export class AgentHub {
     }
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
+    if (!keepScope) this.#catalogScopes.delete(id);
     if (id === 'codex') this.#codexCopies.clear();
   }
 
@@ -735,7 +740,7 @@ export class AgentHub {
 
   async #writeApiKeys(backendId, change, replace) {
     const { module, backends } = await this.#backends();
-    const selected = () => QUOTA_BACKENDS.has(backendId) && activeApiKey(this.#dataDir(backendId), backendId)?.id;
+    const selected = () => activeApiKey(this.#dataDir(backendId), backendId)?.id;
     const before = selected();
     // A later write can fail after the token or active route already changed.
     try { return change(module, this.#dataDir(backendId)); }
@@ -743,8 +748,9 @@ export class AgentHub {
       // AGY is the only ACP key override. Its argv is fixed and its env proxy is
       // resolved at list time. A changed key already excludes borrowing the old
       // connection, and a missing token must fail before any version probe.
-      if (backends.has(backendId)) this.#invalidateBackend(backendId, { resetAcp: false });
-      if (before !== selected() || (replace && before)) this.#rotateQuota(backendId);
+      const changed = backendId === 'acp:pi' || before !== selected() || (replace && before);
+      if (backends.has(backendId)) this.#invalidateBackend(backendId, { resetAcp: false, keepScope: !changed });
+      if (changed) this.#rotateQuota(backendId);
     }
   }
 
@@ -1101,6 +1107,7 @@ export class AgentHub {
 
   /** Detection read the routes a change may replace. */
   async #changeChannels(run, target, edited) {
+    const changed = new Set();
     try {
       return await this.#channelOp(async (channels, backends) => {
         // Replacing the key of the same channel matters too. Do not invalidate
@@ -1108,13 +1115,21 @@ export class AgentHub {
         const selected = id => activeChannelSummary(join(this.#dataRoot, 'model-channels.json'),
           backend => this.#dataDir(backend), id)?.id;
         const before = new Map();
+        for (const id of targetIdsOf(backends)) {
+          if (!target || target === id) before.set(id, selected(id));
+        }
         for (const { backendId: id, quotaScope } of this.#live.values()) {
           if (quotaScope && (!target || target === id) && !before.has(id)) before.set(id, selected(id));
         }
         try { return await run(channels, backends); }
         finally {
           for (const [id, previous] of before) {
-            if (previous !== selected(id) || (edited && previous === edited)) this.#rotateQuota(id);
+            // Pi has multiple simultaneous endpoints; its first name alone is insufficient.
+            if (previous !== selected(id) || (edited && previous === edited) ||
+                (id === 'acp:pi' && (target || edited))) {
+              changed.add(id);
+              this.#rotateQuota(id);
+            }
           }
         }
       });
@@ -1123,7 +1138,7 @@ export class AgentHub {
       // Editing or removing a shared channel can change multiple backends.
       // Selecting it for one agent leaves other catalog reads valid.
       for (const id of targetIdsOf(this.#backendMap)) {
-        if (target === undefined || id === target) this.#invalidateBackend(id);
+        if (target === undefined || id === target) this.#invalidateBackend(id, { keepScope: !changed.has(id) });
       }
     }
   }
@@ -1274,14 +1289,19 @@ export class AgentHub {
 
   // A route or credential change replaces the entire map, including reads still
   // waiting for detection. Never expose a previous account's rows or failures.
-  #catalogOwner(id) {
+  #catalogOwner(id, expected) {
+    let scope = this.#catalogScopes.get(id);
+    if (expected !== undefined && expected !== scope) {
+      throw new AgentError('catalog-stale', 'agent configuration changed, retry the session list');
+    }
+    if (!scope) this.#catalogScopes.set(id, scope = randomUUID());
     let scopes = this.#catalogs.get(id);
     if (!scopes) this.#catalogs.set(id, scopes = new Map());
     const current = () => this.#catalogs.get(id) === scopes;
     const check = () => {
       if (!current()) throw new AgentError('catalog-stale', 'agent configuration changed, retry the session list');
     };
-    return { scopes, current, check };
+    return { scope, scopes, current, check };
   }
 
   /** A saved session's recent history read from disk: no agent starts and nothing here is kept. */
@@ -1342,12 +1362,12 @@ export class AgentHub {
   }
 
   /** The backend's own session catalog (resume picker), when it has one. */
-  async sessions(backendId, { cwd, locale, cached = false, onRefresh, signal } = {}) {
+  async sessions(backendId, { cwd, locale, cached = false, onRefresh, signal, catalogScope } = {}) {
     const backend = (await this.#backends()).backends.get(backendId);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     const scope = cwd || null;
-    const owner = this.#catalogOwner(backendId);
+    const owner = this.#catalogOwner(backendId, catalogScope);
     const { scopes } = owner;
     const snapshot = scopes.get(scope);
     if (snapshot?.rows !== undefined && this.#catalogBusy(backendId)) {
@@ -1551,9 +1571,14 @@ export class AgentHub {
     }
   }
 
-  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired }, configurePi) {
+  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, retired, catalogScope, instanceId }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
+    const expected = catalogScope === undefined ? null : this.#catalogOwner(backendId, catalogScope);
+    const wrongDirectory = session => target.cwd && session.cwd !== target.cwd;
+    if (instanceId !== undefined && (!requestedKey || this.#live.get(requestedKey)?.instanceId !== instanceId)) {
+      throw new AgentError('session-changed', 'cannot verify the selected session instance');
+    }
     if (waitForSlot && this.#removedSessions.has(requestedKey)) {
       throw new AgentError('session-changed', 'cannot resume a removed conversation for a peer');
     }
@@ -1568,6 +1593,9 @@ export class AgentHub {
       }
     }
     if (this.#live.has(requestedKey)) {
+      if (wrongDirectory(this.#live.get(requestedKey).session)) {
+        throw new AgentError('session-changed', 'the session is running in a different directory');
+      }
       if (mode) await this.#applyStartMode(requestedKey, mode, true);
       return { key: requestedKey };
     }
@@ -1577,6 +1605,7 @@ export class AgentHub {
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       retired?.owner.check();
+      expected?.check();
       if (this.#closing.size > 0) {
         await Promise.all(this.#closing);
         continue;
@@ -1618,9 +1647,11 @@ export class AgentHub {
     let session;
     try {
       retired?.owner.check();
+      expected?.check();
       session = await backend.open(target, this.#host(backendId, cwd, locale, servers));
     } catch (error) {
       lent?.end();
+      expected?.check();
       if (codexOwner && error?.code === 'codex-provider-mismatch' && typeof backend.forkForCurrentProvider === 'function') {
         this.#rememberCodexMismatch(target, error, codexOwner);
         throw new AgentError('codex-provider-mismatch', 'This session uses a different provider. Reconnect it or continue in a copy.');
@@ -1628,10 +1659,12 @@ export class AgentHub {
       throw error;
     }
     const key = `${backendId}/${session.ref.sessionId}`;
-    if (retired && (key !== requestedKey || this.#live.has(key) || session.cwd !== target.cwd ||
-        (session.ref.backendId && session.ref.backendId !== backendId) || !retired.owner.current())) {
+    if (requestedKey && (key !== requestedKey || wrongDirectory(session) ||
+        ((retired || expected) && session.ref.backendId && session.ref.backendId !== backendId) ||
+        (expected && !expected.current()) || (retired && (this.#live.has(key) || !retired.owner.current())))) {
       lent?.end();
       await session.dispose().catch(() => {});
+      expected?.check();
       throw new AgentError('session-changed', 'session changed during resume');
     }
     lent?.bind(key);
@@ -2296,7 +2329,7 @@ export class AgentHub {
     return this.#mutateSession(backendId, sessionId, options);
   }
 
-  #mutateSession(backendId, sessionId, { cwd, instanceId, expectInactive } = {}, { title, archiveOnly } = {}) {
+  #mutateSession(backendId, sessionId, { cwd, instanceId, expectInactive, catalogScope } = {}, { title, archiveOnly } = {}) {
     // Capture the confirmation before waiting for a concurrent open or account
     // change. Use the same lock order as a confirmed Codex copy.
     const key = `${backendId}/${sessionId}`;
@@ -2305,7 +2338,7 @@ export class AgentHub {
     if ((expectInactive && live) || (cwd && live && cwd !== live.session.cwd)) changed();
     const dir = cwd || live?.session.cwd || undefined;
     const deleting = title === undefined;
-    const owner = this.#catalogOwner(backendId);
+    const owner = this.#catalogOwner(backendId, catalogScope);
     const before = this.#backendMap?.get(backendId)?.catalog;
     const initialSource = catalogSourceOf(before);
     const stopped = async closing => {
@@ -2583,6 +2616,7 @@ export class AgentHub {
     this.#stopInstall.abort();
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, this.#kiroOauthInFlight?.promise.catch(() => {}), ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     this.#catalogs.clear();
+    this.#catalogScopes.clear();
     this.#codexCopies.clear();
     this.#agyModelsCache = null;
     this.#agyModelsPending = null;
@@ -2618,6 +2652,7 @@ export class AgentHub {
     batch = this.#filterModeEvents(live, batch);
     if (batch.length === 0 && live.session.status !== 'disposed') return;
     const account = event => event.type === 'account.changed' && event.parentCallId == null;
+    if (batch.some(account)) this.#invalidateBackend(live.backendId, { resetAcp: false });
     if (live.quotaScope && batch.some(account)) {
       this.#rotateQuota(live.backendId, live);
       batch = batch.map(event => account(event) ? { ...event, quotaScope: live.quotaScope } : event);

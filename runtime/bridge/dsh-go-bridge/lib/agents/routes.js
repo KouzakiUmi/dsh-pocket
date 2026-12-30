@@ -158,10 +158,10 @@ export function serve(connection, hub, ownerSignal) {
     }
   };
 
-  const catalog = async (backend, { cwd, locale, cached }) => {
-    if (!cached) return { sessions: await hub.sessions(backend, { cwd, locale }) };
+  const catalog = async (backend, { cwd, locale, cached, ...guard }) => {
+    if (!cached) return { sessions: await hub.sessions(backend, { cwd, locale, ...guard }) };
     let held = [];
-    const sessions = await hub.sessions(backend, { cwd, locale, cached: true, signal: connectionStop.signal,
+    const sessions = await hub.sessions(backend, { cwd, locale, ...guard, cached: true, signal: connectionStop.signal,
       onRefresh: sessions => {
         const frame = { op: 'sessions', backend, cwd: cwd || null, sessions };
         if (held === null) push(frame); else held.push(frame);

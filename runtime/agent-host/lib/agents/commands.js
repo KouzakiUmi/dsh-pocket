@@ -18,14 +18,20 @@ const bad = message => new AgentError('bad-request', message);
 /** Agents start as plain processes: no shell expands `~`, so the bridge does. */
 const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
 
-function sessionMutationOptions({ cwd, instanceId, expectInactive }) {
+function catalogGuard({ catalogScope }) {
+  if (catalogScope === undefined) return {};
+  if (!str(catalogScope, 128)?.trim()) throw bad('invalid catalog scope');
+  return { catalogScope };
+}
+
+function sessionMutationOptions({ cwd, instanceId, expectInactive, catalogScope }) {
   if ((cwd !== undefined && !str(cwd)?.trim()) ||
       (instanceId !== undefined && !str(instanceId, 128)?.trim()) ||
       (expectInactive !== undefined && typeof expectInactive !== 'boolean') ||
       (instanceId !== undefined && expectInactive === true)) {
     throw bad('invalid session directory or instance guard');
   }
-  return { cwd: folderOf(cwd), instanceId, expectInactive };
+  return { cwd: folderOf(cwd), instanceId, expectInactive, ...catalogGuard({ catalogScope }) };
 }
 
 function targetOf(raw) {
@@ -112,7 +118,9 @@ export function createAgentCommands(hub, {
   verificationSignals = [],
   attach = key => agentSnapshot(hub, key),
   push = () => {},
-  catalog = async (backend, { cwd, locale }) => ({ sessions: await hub.sessions(backend, { cwd, locale }) }),
+  catalog = async (backend, { cwd, locale, ...guard }) => ({
+    sessions: await hub.sessions(backend, { cwd, locale, ...catalogGuard(guard) }),
+  }),
 } = {}) {
   return {
     /** `defaults`: agent -> {model?, mode?, effort?}, for sessions agents open for each other. */
@@ -308,7 +316,9 @@ export function createAgentCommands(hub, {
       return hub.settings({ idleMinutes, maxLive, codexExtendedContext, codexLaunch });
     },
     async sessions(message) {
-      return catalog(str(message.backend, 128) ?? '', { cwd: str(message.cwd), locale: message.lang, cached: message.cached === true });
+      return catalog(str(message.backend, 128) ?? '', {
+        cwd: str(message.cwd), locale: message.lang, cached: message.cached === true, ...catalogGuard(message),
+      });
     },
     async preview(message) {
       const sessionId = str(message.sessionId, 512);
@@ -345,7 +355,12 @@ export function createAgentCommands(hub, {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const mode = str(message.mode, 128) || undefined;
-      const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang, ...(mode ? { mode } : {}) });
+      const target = targetOf(message.target);
+      if (message.instanceId !== undefined && (target.kind !== 'resume' || !str(message.instanceId, 128)?.trim())) {
+        throw bad('invalid session instance');
+      }
+      const key = await hub.start({ backendId, target, locale: message.lang, ...(mode ? { mode } : {}),
+        ...catalogGuard(message), ...(message.instanceId === undefined ? {} : { instanceId: message.instanceId }) });
       return message.feed === true ? hub.view(key) : attach(key);
     },
     // A distinct operation fails closed on Hosts that would ignore new open fields.
