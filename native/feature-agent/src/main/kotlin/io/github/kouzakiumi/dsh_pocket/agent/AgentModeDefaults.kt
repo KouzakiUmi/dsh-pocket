@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaultsStore
+import io.github.kouzakiumi.dsh_pocket.chat.AgentModelRoute
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentCommand
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
@@ -73,8 +74,11 @@ class AgentModeDefaults internal constructor(
 
     internal suspend fun loadChatDefaults(backend: String): AgentChatDefaults = store().load(backend)
 
-    internal suspend fun learn(backend: String, capabilities: AgentSessionCapabilities): Boolean =
-        store().learn(backend, capabilities)
+    internal suspend fun newChatDefaults(backend: String) = store().newChat(backend)
+
+    internal suspend fun learn(
+        backend: String, capabilities: AgentSessionCapabilities, route: AgentModelRoute, current: () -> Boolean,
+    ): Boolean = store().learn(backend, capabilities, route, current)
 
     internal suspend fun saveBusySend(backend: String, busySend: String?, current: () -> Boolean): Boolean =
         store().savePick(backend, busySend = busySend, current = current)

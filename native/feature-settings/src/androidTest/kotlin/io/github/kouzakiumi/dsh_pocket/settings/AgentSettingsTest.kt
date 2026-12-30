@@ -11,9 +11,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
@@ -188,6 +190,40 @@ class AgentSettingsTest {
         rule.onNodeWithTag("test-login-back").performClick()
         awaitRow("agent-settings-channels", "Work · " + strings.channelTransportGateway)
         assertTrue(host.ops("channel-use").isEmpty())
+    }
+
+    @Test
+    fun returningToDetailShowsTheAssignedModelsWithoutChangingEitherPreference() {
+        val prefs = FlutterSharedPrefsStore(InstrumentationRegistry.getInstrumentation().targetContext, "test_channel_routes")
+        val key = "agent_defaults.ssh.fixture.claude"
+        val saved = """{"model":"official","busySend":"queue","models":[{"id":"official","label":"Official pick"}],
+            "modelChannelDefaults":{"work":{"model":"work-model","models":[{"id":"work-model","label":"Work pick"}]}}}"""
+        val availability = AgentAvailability(prefs, "ssh", "fixture")
+        var manager by mutableStateOf(false)
+        assertTrue(prefs.putString(key, saved))
+        try {
+            rule.setContent {
+                DshTheme(darkTheme = false) {
+                    if (manager) ChannelSettings(host, strings, "claude", { manager = false })
+                    else AgentSettings(host, strings, onBack = {}, availability = availability, initialBackend = "claude",
+                        onChannels = { manager = true })
+                }
+            }
+            awaitRow("agent-default-model", "Official pick")
+            for (assigned in listOf(true, false)) {
+                await("agent-settings-channels")
+                rule.onNodeWithTag("agent-settings-channels").performClick()
+                await("channel-all")
+                host.assigned = assigned
+                rule.onNodeWithContentDescription(strings.commonBack).performClick()
+                awaitRow("agent-default-model", if (assigned) "Work pick" else "Official pick")
+                awaitRow("agent-default-busy-send", strings.engineGeneralQueueSend)
+            }
+            assertEquals(saved, prefs.string(key))
+            assertTrue(host.ops("channel-use").isEmpty() && host.ops("open").isEmpty())
+        } finally {
+            prefs.remove(key)
+        }
     }
 
     @Test

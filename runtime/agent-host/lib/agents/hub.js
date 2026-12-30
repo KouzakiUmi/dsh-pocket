@@ -1831,7 +1831,6 @@ export class AgentHub {
     return [...this.#live.values()]
       .sort((a, b) => b.lastActive - a.lastActive)
       .map(live => ({ key: live.key, ...this.#describe(live),
-        ...(live.activeChannel !== undefined ? { activeChannel: live.activeChannel, viaGateway: live.viaGateway } : {}),
         lastActive: live.lastActive, clients: live.clients.size + live.feed.readers.size, startedAt: live.startedAt }));
   }
 
@@ -2602,6 +2601,8 @@ export class AgentHub {
       sessionId: live.session.ref.sessionId,
       instanceId: live.instanceId,
       ...(live.quotaScope ? { quotaScope: live.quotaScope } : {}),
+      // Report the route pinned to this process, even after the next-chat default changed.
+      ...(live.activeChannel !== undefined ? { activeChannel: live.activeChannel, viaGateway: live.viaGateway } : {}),
       activeTurn: live.activeTurn,
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,

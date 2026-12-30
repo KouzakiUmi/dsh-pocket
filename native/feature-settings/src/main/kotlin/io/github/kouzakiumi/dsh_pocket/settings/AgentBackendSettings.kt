@@ -22,8 +22,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.AgentChatDefaults
+import io.github.kouzakiumi.dsh_pocket.chat.AgentModelRoute
 import io.github.kouzakiumi.dsh_pocket.chat.agentKnownModes
 import io.github.kouzakiumi.dsh_pocket.chat.agyOrchestratorChoices
+import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -162,14 +164,17 @@ internal fun AgentBackendSettings(
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
     val scope = rememberCoroutineScope()
-    var defaults by remember(defaultsStore, id, state.detection) { mutableStateOf(AgentChatDefaults()) }
-    var defaultsPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
-    var defaultsSaving by remember(controller, id, state.detection) { mutableStateOf(false) }
-    var defaultsFailed by remember(controller, id, state.detection) { mutableStateOf(false) }
+    val route = channel?.route ?: backend.modelRoute()
+    val latestRoute by rememberUpdatedState(route)
+    fun ownsDefaults() = scope.isActive && owns() && route == latestRoute
+    var defaults by remember(defaultsStore, id, route) { mutableStateOf(AgentChatDefaults()) }
+    var defaultsPicker by remember(controller, id, route, state.detection) { mutableStateOf<String?>(null) }
+    var defaultsSaving by remember(controller, id, route, state.detection) { mutableStateOf(false) }
+    var defaultsFailed by remember(controller, id, route, state.detection) { mutableStateOf(false) }
     var agyPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
-    LaunchedEffect(defaultsStore, id, verified, state.detection) {
+    LaunchedEffect(defaultsStore, id, verified, route, state.detection) {
         if (verified && defaultsStore != null && defaultsStore.supports(id)) {
-            defaults = defaultsStore.load(id)
+            defaults = defaultsStore.load(id, route)
         }
     }
     LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving) {
@@ -179,14 +184,16 @@ internal fun AgentBackendSettings(
             controller.loadAgyConfig(reloadCatalog = state.agyCatalogFailed, detection = state.detection)
         }
     }
-    val modelOptions = remember(defaults, backend, state.agyCatalog) { modelPreferences(backend, defaults, state.agyCatalog) }
+    val modelOptions = remember(defaults, backend, route, state.agyCatalog) {
+        modelPreferences(backend, defaults, state.agyCatalog.takeIf { route == AgentModelRoute.Official })
+    }
     val pairOptions = modelOptions.filter { it.isPair(id) }
     val modeOptions = defaults.modes.ifEmpty { agentKnownModes(id, s) }
     val agyPair = id == "acp:agy" && (defaults.model?.contains("orchestrator", true) == true ||
         pairOptions.any { it.id == defaults.model })
     val effortOptions = when {
         agyPair -> emptyList()
-        id == "acp:agy" -> state.agyCatalog?.models?.firstOrNull { it.id == defaults.model }?.efforts
+        id == "acp:agy" && route == AgentModelRoute.Official -> state.agyCatalog?.models?.firstOrNull { it.id == defaults.model }?.efforts
             ?.map { AgentOption(it, it.replaceFirstChar { ch -> ch.titlecase() }) }
             .orEmpty().ifEmpty { defaults.efforts }
         else -> defaults.efforts
@@ -243,20 +250,20 @@ internal fun AgentBackendSettings(
             onPick = { picked ->
                 defaultsPicker = null
                 val store = defaultsStore ?: return@OptionPickerSheet
-                if (defaultsSaving || !owns() || (picked != null && options.none { it.id == picked })) return@OptionPickerSheet
+                if (defaultsSaving || !ownsDefaults() || (picked != null && options.none { it.id == picked })) return@OptionPickerSheet
                 defaultsSaving = true
                 defaultsFailed = false
                 scope.launch {
                     val ok = when (kind) {
                         "model", "pair" -> if (pairOptions.any { it.id == picked }) {
-                            store.savePick(id, model = picked, effort = null, current = ::owns)
-                        } else store.savePick(id, model = picked, current = ::owns)
-                        "effort" -> store.savePick(id, effort = picked, current = ::owns)
-                        "busySend" -> store.savePick(id, busySend = picked, current = ::owns)
-                        else -> store.savePick(id, mode = picked, current = ::owns)
+                            store.savePick(id, model = picked, effort = null, route = route, current = ::ownsDefaults)
+                        } else store.savePick(id, model = picked, route = route, current = ::ownsDefaults)
+                        "effort" -> store.savePick(id, effort = picked, route = route, current = ::ownsDefaults)
+                        "busySend" -> store.savePick(id, busySend = picked, current = ::ownsDefaults)
+                        else -> store.savePick(id, mode = picked, current = ::ownsDefaults)
                     }
-                    val read = if (ok && owns()) store.load(id) else null
-                    if (read != null && owns()) defaults = read
+                    val read = if (ok && ownsDefaults()) store.load(id, route) else null
+                    if (read != null && ownsDefaults()) defaults = read
                     defaultsFailed = read == null || read.unreadable || when (kind) {
                         "model", "pair" -> read.model != picked
                         "effort" -> read.effort != picked
@@ -396,7 +403,8 @@ internal fun AgentBackendSettings(
             }
         } }
         if (verified && defaultsStore != null && defaultsStore.supports(id)) {
-            val showModel = modelOptions.isNotEmpty() || defaults.model != null
+            val canPickModel = modelOptions.isNotEmpty() || defaults.model != null
+            val showModel = canPickModel || route is AgentModelRoute.Channel
             val showEffort = !agyPair && (effortOptions.isNotEmpty() || defaults.effort != null)
             val showMode = modeOptions.isNotEmpty() || defaults.mode != null
             item {
@@ -411,7 +419,8 @@ internal fun AgentBackendSettings(
                     if (showModel) {
                         val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault
                         DshSettingsRow(s.agentControlModel, Modifier.testTag("agent-default-model"),
-                            value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "model" })
+                            subtitle = if (!canPickModel) s.agentSettingsDefaultsLater else channel?.takeIf { it.assigned }?.label,
+                            value = label, enabled = idle && !defaultsSaving && canPickModel, onClick = { defaultsPicker = "model" })
                         first = false
                     }
                     if (showEffort) {
@@ -449,7 +458,7 @@ internal fun AgentBackendSettings(
             AgentPairingSettings(
                 s, backend, state, pairOptions, defaults.model,
                 enabled = idle && !defaultsSaving,
-                canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable,
+                canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable && route != AgentModelRoute.Unknown,
                 onDefault = { if (owns()) defaultsPicker = "pair" },
                 onRole = { if (owns()) agyPicker = it },
                 onCredits = { if (owns()) controller.saveAgySettings(useG1Credits = it) },

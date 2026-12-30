@@ -682,6 +682,10 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
 
   assert.equal(f.hub.liveSessions()[0].activeChannel.id, 'gw-one');
   assert.equal(f.hub.liveSessions()[0].viaGateway, true);
+  const initial = await f.hub.view(liveKey);
+  assert.deepEqual(initial.activeChannel, f.hub.liveSessions()[0].activeChannel);
+  assert.equal(initial.viaGateway, true);
+  assert.ok(!JSON.stringify(initial.activeChannel).includes(KEY_A));
   // Switch Gateway A -> Gateway B while live: TRUE hot switch!
   const hot = await f.run({ op: 'channel-use', channelId: 'gw-two', backend: 'claude', on: true });
   assert.equal(hot.ok, true);
@@ -701,6 +705,10 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   assert.equal(f.hub.liveSessions().length, 1);
 
   assert.equal(f.hub.liveSessions()[0].activeChannel.id, 'gw-two', 'pinned route survives a new-chat-only switch');
+  const resumed = f.hub.attach(liveKey, () => {});
+  assert.equal(resumed.activeChannel.id, 'gw-two');
+  assert.equal(resumed.viaGateway, true);
+  resumed.detach();
   // Switch again with restartLive: true -> closes live session!
   const restarted = await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: true });
   assert.equal(restarted.ok, true);
@@ -708,6 +716,11 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   assert.equal(restarted.result.restartRequired, false);
   assert.equal(restarted.result.targets.find(row => row.backend === 'claude').liveCount, 0);
   assert.equal(f.hub.liveSessions().length, 0);
+  const fresh = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
+  const official = await f.hub.view(fresh);
+  assert.equal(official.activeChannel, null);
+  assert.equal(official.viaGateway, false);
+  await f.hub.close(fresh);
 
   // channel-test invokes probeChannel for both saved channelId and unsaved fields without leaking key.
   const testSaved = await f.run({ op: 'channel-test', channelId: 'gw-one', probe: 'auto' });

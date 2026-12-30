@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.chat.AgentModelRoute
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelOfficial
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirect
@@ -87,6 +88,10 @@ class ModelRoutesTest {
         assertEquals("A、B", data.agentRouteLabel("acp:pi", L10n.forTag("zh")))
         assertEquals(strings.channelOfficial, data.agentRouteLabel("acp:agy", strings))
         assertNull(data.agentRouteLabel("acp:custom-old", strings))
+        assertEquals(AgentModelRoute.channel("b"), data.modelRoute("claude"))
+        assertEquals(AgentModelRoute.Official, data.modelRoute("acp:agy"))
+        assertEquals(AgentModelRoute.Official, data.modelRoute("acp:pi"))
+        assertEquals(AgentModelRoute.Unknown, data.modelRoute("acp:custom-old"))
         assertNull(data.agentRouteLabel("acp:dsh", strings))
         assertEquals(listOf("channels"), calls.map { it.first })
     }

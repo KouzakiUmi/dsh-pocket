@@ -9,7 +9,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModePlan
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentModeReadOnly
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentCommand
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgyModelCatalog
@@ -23,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -34,6 +37,39 @@ import kotlinx.serialization.json.put
 
 /** Sentinel distinguishing "leave unchanged" from "clear back to Default (null)". */
 val KEEP_DEFAULT_VALUE: String = "\u0000__KEEP__"
+
+/** Only a Host channel id can select saved models. Display names and credentials never form keys. */
+sealed interface AgentModelRoute {
+    data object Official : AgentModelRoute
+    data object Unknown : AgentModelRoute
+    data class Channel(val id: String) : AgentModelRoute
+
+    companion object {
+        fun channel(id: String?): AgentModelRoute =
+            if (id.isNullOrBlank() || id.length > 512 || id.any(Char::isISOControl)) Unknown else Channel(id)
+    }
+}
+
+private fun JsonObject?.modelRoute(): AgentModelRoute =
+    AgentModelRoute.channel((this?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content)
+
+/** Pi has concurrent providers whose names are already part of the model id. */
+fun AgentBackendInfo.modelRoute(): AgentModelRoute = when {
+    id == "acp:pi" -> AgentModelRoute.Official
+    stale || unchecked -> AgentModelRoute.Unknown
+    activeChannel != null -> activeChannel.modelRoute()
+    apiKey != null -> (apiKey as? JsonObject).modelRoute()
+    else -> AgentModelRoute.Official
+}
+
+fun AgentLiveSession.modelRoute(backend: AgentBackendInfo?): AgentModelRoute = when {
+    backendId == "acp:pi" -> AgentModelRoute.Official
+    activeChannel != null -> activeChannel.modelRoute()
+    viaGateway == true -> AgentModelRoute.Unknown
+    viaGateway == false -> AgentModelRoute.Official
+    // Previous Hosts only described channels on the backend list.
+    else -> backend?.takeIf { it.id == backendId }?.modelRoute() ?: AgentModelRoute.Official
+}
 
 /** Full Flutter-compatible `agent_defaults.<kind>.<id>.<backend>` record. */
 data class AgentChatDefaults(
@@ -147,18 +183,33 @@ class AgentChatDefaultsStore(
         return Json.parseToJsonElement(raw).jsonObject
     }
 
-    suspend fun load(backend: String): AgentChatDefaults {
-        if (!supports(backend)) return AgentChatDefaults()
+    private suspend fun <T> read(backend: String, failed: T, select: (JsonObject) -> T): T {
+        if (!supports(backend)) return select(JsonObject(emptyMap()))
         return lock.withLock {
             try {
-                withContext(io) { decode(readRecord(backend)) }
+                withContext(io) { select(readRecord(backend)) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                AgentChatDefaults(unreadable = true)
+                failed
             }
         }
     }
+
+    suspend fun load(backend: String, route: AgentModelRoute = AgentModelRoute.Official): AgentChatDefaults =
+        read(backend, AgentChatDefaults(unreadable = true)) { decode(it, route) }
+
+    /** Capture once before opening. Only the returned attachment knows which route was actually used. */
+    class NewChat internal constructor(private val record: JsonObject) {
+        val mode = record.cleanString("mode")
+
+        fun picks(route: AgentModelRoute): AgentChatDefaults {
+            val data = runCatching { record.modelsOn(route) }.getOrNull()
+            return AgentChatDefaults(mode = mode, model = data?.cleanString("model"), effort = data?.cleanString("effort"))
+        }
+    }
+
+    suspend fun newChat(backend: String): NewChat = read(backend, NewChat(JsonObject(emptyMap())), ::NewChat)
 
     /** Updates any non-[KEEP_DEFAULT_VALUE] pick; `null` clears back to the backend's own default. */
     suspend fun savePick(
@@ -167,22 +218,23 @@ class AgentChatDefaultsStore(
         mode: String? = KEEP_DEFAULT_VALUE,
         effort: String? = KEEP_DEFAULT_VALUE,
         busySend: String? = KEEP_DEFAULT_VALUE,
+        route: AgentModelRoute = AgentModelRoute.Official,
         current: () -> Boolean = { true },
     ): Boolean {
         if (!supports(backend) || !current()) return false
+        val modelChange = model !== KEEP_DEFAULT_VALUE || effort !== KEEP_DEFAULT_VALUE
+        if (modelChange && route == AgentModelRoute.Unknown) return false
         return lock.withLock {
             try {
                 val latest = withContext(io) { readRecord(backend) }
                 if (!current()) return@withLock false
                 val next = latest.toMutableMap()
-                fun apply(field: String, value: String?) {
+                fun MutableMap<String, JsonElement>.applyPick(field: String, value: String?) {
                     if (value === KEEP_DEFAULT_VALUE) return
                     val clean = value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 512 }
-                    if (clean == null) next.remove(field) else next[field] = JsonPrimitive(clean)
+                    if (clean == null) remove(field) else this[field] = JsonPrimitive(clean)
                 }
-                apply("model", model)
-                apply("mode", mode)
-                apply("effort", effort)
+                next.applyPick("mode", mode)
                 if (busySend !== KEEP_DEFAULT_VALUE) {
                     when (busySend) {
                         null -> next.remove("busySend")
@@ -190,8 +242,12 @@ class AgentChatDefaultsStore(
                         else -> return@withLock false
                     }
                 }
+                val updated = if (modelChange) JsonObject(next).updateModels(route) {
+                    applyPick("model", model)
+                    applyPick("effort", effort)
+                } else JsonObject(next)
                 if (!current()) return@withLock false
-                val saved = withContext(io) { writePref(key(backend), JsonObject(next).toString()) }
+                val saved = withContext(io) { writePref(key(backend), updated.toString()) }
                 if (saved) revision.value++
                 saved
             } catch (cancelled: CancellationException) {
@@ -203,24 +259,28 @@ class AgentChatDefaultsStore(
     }
 
     /** Saves the capabilities learned from a live session without overwriting user picks. */
-    suspend fun learn(backend: String, capabilities: AgentSessionCapabilities): Boolean {
-        if (!supports(backend)) return false
+    suspend fun learn(
+        backend: String, capabilities: AgentSessionCapabilities, route: AgentModelRoute = AgentModelRoute.Official,
+        current: () -> Boolean = { true },
+    ): Boolean {
+        if (!supports(backend) || route == AgentModelRoute.Unknown || !current()) return false
         return lock.withLock {
             try {
                 val latest = withContext(io) { readRecord(backend) }
-                val next = latest.toMutableMap()
-                next["learned"] = JsonPrimitive(true)
-                if (capabilities.models.isNotEmpty() || latest["models"] == null) {
-                    next["models"] = encodeOptions(capabilities.models)
+                if (!current()) return@withLock false
+                val updated = latest.updateModels(route) {
+                    this["learned"] = JsonPrimitive(true)
+                    if (capabilities.models.isNotEmpty() || this["models"] == null) {
+                        this["models"] = encodeOptions(capabilities.models)
+                    }
+                    if (capabilities.modes.isNotEmpty() || this["modes"] == null) {
+                        this["modes"] = encodeOptions(capabilities.modes)
+                    }
+                    if (capabilities.efforts.isNotEmpty() || this["efforts"] == null) {
+                        this["efforts"] = encodeOptions(capabilities.efforts)
+                    }
+                    this["images"] = JsonPrimitive(capabilities.imageLimits != null)
                 }
-                if (capabilities.modes.isNotEmpty() || latest["modes"] == null) {
-                    next["modes"] = encodeOptions(capabilities.modes)
-                }
-                if (capabilities.efforts.isNotEmpty() || latest["efforts"] == null) {
-                    next["efforts"] = encodeOptions(capabilities.efforts)
-                }
-                next["images"] = JsonPrimitive(capabilities.imageLimits != null)
-                val updated = JsonObject(next)
                 if (updated == latest) return@withLock true
                 withContext(io) { writePref(key(backend), updated.toString()) }
             } catch (cancelled: CancellationException) {
@@ -234,6 +294,28 @@ class AgentChatDefaultsStore(
     companion object {
         val sharedLock = Mutex()
         val revision = MutableStateFlow(0L)
+
+        // Keep the historical root record for the official login. A channel gets its
+        // own directory and picks, without copying or deleting any other channel's choices.
+        private const val CHANNELS = "modelChannelDefaults"
+
+        private fun JsonObject.modelsOn(route: AgentModelRoute): JsonObject = when (route) {
+            AgentModelRoute.Official -> this
+            AgentModelRoute.Unknown -> JsonObject(emptyMap())
+            is AgentModelRoute.Channel -> this[CHANNELS]?.jsonObject?.get(route.id)?.jsonObject ?: JsonObject(emptyMap())
+        }
+
+        private fun JsonObject.updateModels(
+            route: AgentModelRoute, edit: MutableMap<String, JsonElement>.() -> Unit,
+        ): JsonObject {
+            val next = JsonObject(modelsOn(route).toMutableMap().apply(edit))
+            return when (route) {
+                AgentModelRoute.Official -> next
+                AgentModelRoute.Unknown -> error("Unverified model channel")
+                is AgentModelRoute.Channel -> JsonObject(this + (CHANNELS to
+                    JsonObject(this[CHANNELS]?.jsonObject.orEmpty() + (route.id to next))))
+            }
+        }
 
         private fun JsonObject.cleanString(name: String): String? =
             (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -267,17 +349,20 @@ class AgentChatDefaultsStore(
             }
         }
 
-        internal fun decode(map: JsonObject): AgentChatDefaults = AgentChatDefaults(
-            model = map.cleanString("model"),
-            mode = map.cleanString("mode"),
-            effort = map.cleanString("effort"),
-            busySend = map.cleanString("busySend")?.takeIf { it == "steer" || it == "queue" },
-            learned = (map["learned"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
-            models = decodeOptions(map["models"]),
-            modes = decodeOptions(map["modes"]),
-            efforts = decodeOptions(map["efforts"]),
-            images = (map["images"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
-            commands = decodeCommands(map["commands"]),
-        )
+        internal fun decode(root: JsonObject, route: AgentModelRoute = AgentModelRoute.Official): AgentChatDefaults {
+            val map = root.modelsOn(route)
+            return AgentChatDefaults(
+                model = map.cleanString("model"),
+                mode = root.cleanString("mode"),
+                effort = map.cleanString("effort"),
+                busySend = root.cleanString("busySend")?.takeIf { it == "steer" || it == "queue" },
+                learned = (map["learned"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
+                models = decodeOptions(map["models"]),
+                modes = decodeOptions(map["modes"]),
+                efforts = decodeOptions(map["efforts"]),
+                images = (map["images"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
+                commands = decodeCommands(map["commands"]),
+            )
+        }
     }
 }

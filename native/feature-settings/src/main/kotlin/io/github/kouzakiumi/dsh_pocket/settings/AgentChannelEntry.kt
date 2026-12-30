@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.AgentModelRoute
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -221,7 +222,9 @@ private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentC
     }
 }
 
-internal data class AgentChannelStatus(val label: String, val assigned: Boolean = false)
+internal data class AgentChannelStatus(
+    val label: String, val assigned: Boolean = false, val route: AgentModelRoute = AgentModelRoute.Unknown,
+)
 
 /** The login and backend screens use the Host's targets. Only an absent target offers legacy keys. */
 @Composable
@@ -239,9 +242,17 @@ internal fun rememberAgentChannelStatus(
         AgentChannels.Unsupported -> null
         is AgentChannels.Ready -> if (backend in snapshot.data.targets) {
             AgentChannelStatus(snapshot.data.agentRouteLabel(backend, s) ?: s.modelChannelsLoadFailed,
-                assigned = snapshot.data.hasAgentRoute(backend))
+                assigned = snapshot.data.hasAgentRoute(backend), route = snapshot.data.modelRoute(backend))
         } else null
     }
+}
+
+internal fun ChannelDirectory.modelRoute(backend: String): AgentModelRoute {
+    val target = targets[backend] ?: return AgentModelRoute.Unknown
+    if (target.many) return if (backend == "acp:pi") AgentModelRoute.Official else AgentModelRoute.Unknown
+    val used = rows.filter { target.uses(backend, it) }
+    if (target.active == null && used.isEmpty()) return AgentModelRoute.Official
+    return AgentModelRoute.channel(used.singleOrNull()?.id)
 }
 
 /** A stale active id alone cannot authorize a choice. */

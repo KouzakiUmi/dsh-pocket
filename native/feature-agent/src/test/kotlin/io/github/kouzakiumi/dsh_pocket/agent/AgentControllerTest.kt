@@ -1705,6 +1705,39 @@ class AgentControllerTest {
         assertEquals(0, ops("mode"))
     }
 
+    @Test fun onlyTheAttachedChannelGetsItsDefaultEvenWhenEveryChannelOffersTheSameId() {
+        var saved = """{"mode":"plan","busySend":"queue","model":"same","effort":"high",
+            "modelChannelDefaults":{"work":{"model":"same","effort":"medium"}}}"""
+        controller.modeDefaults = AgentModeDefaults("ssh.office", { saved }, { _, next ->
+            saved = next
+            true
+        }, Dispatchers.Unconfined)
+        val caps = """{"mode":"plan","models":{"current":"base","options":[{"id":"base"},{"id":"same"}]},
+            "effort":{"current":"low","levels":[{"id":"medium"},{"id":"high"}]}}"""
+        fun start(route: String) {
+            replies["open"] = { attachment().replace("\"capabilities\":{}", """"viaGateway":false,
+                "activeChannel":$route,"capabilities":$caps""") }
+            controller.startNew("claude")
+            assertEquals("plan", sent.last { it.first == "open" }.second["mode"]?.jsonPrimitive?.content)
+        }
+        replies["model"] = { """{"kind":"switched"}""" }
+        start("""{"id":"home","name":"Twin"}""")
+        start("""{"name":"Twin"}""")
+        assertEquals(0, ops("model"))
+        assertEquals(0, ops("effort"))
+        start("""{"id":"work","name":"Twin"}""")
+        assertEquals("same", chat.capabilities.model)
+        assertEquals("medium", chat.capabilities.effort)
+        start("null")
+        assertEquals("high", chat.capabilities.effort)
+        start("""{"id":"home","name":"Twin"}""")
+        assertEquals("base", chat.capabilities.model)
+        assertEquals("low", chat.capabilities.effort)
+        assertEquals(2, ops("model"))
+        assertEquals(2, ops("effort"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun aWithdrawnRefusedOrOverruledPairNeverAppliesItsEffortToTheWrongModel() {
         val id = "acp:devin"
         val caps = """{"models":{"current":"base","options":[{"id":"base"},{"id":"pair"}]},

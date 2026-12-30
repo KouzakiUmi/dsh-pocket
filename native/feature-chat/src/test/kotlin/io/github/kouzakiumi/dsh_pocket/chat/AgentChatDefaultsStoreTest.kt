@@ -13,6 +13,50 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentChatDefaultsStoreTest {
+    @Test fun modelPicksAndLearnedOptionsAreIsolatedWhileModeAndBusySendSurvive(): Unit = runBlocking {
+        var saved = """{"model":"official","effort":"high","mode":"plan","busySend":"queue","custom":"preserve"}"""
+        val store = AgentChatDefaultsStore("ssh.box", { saved }, { _, next -> saved = next; true }, Dispatchers.Unconfined)
+        val work = AgentModelRoute.channel("work")
+        val home = AgentModelRoute.channel("home")
+        val id = "claude"
+        val caps = AgentSessionCapabilities(
+            models = listOf(AgentOption("shared", "Work only")),
+            efforts = listOf(AgentOption("low", "Low")),
+        )
+        assertTrue(store.learn(id, caps, work))
+        assertTrue(store.savePick(id, route = work, model = "shared", effort = "low"))
+        val snapshot = store.newChat(id)
+        assertEquals("plan", snapshot.mode)
+        assertEquals("shared", snapshot.picks(work).model)
+        assertEquals("low", snapshot.picks(work).effort)
+        assertEquals("official", snapshot.picks(AgentModelRoute.Official).model)
+        assertEquals("high", snapshot.picks(AgentModelRoute.Official).effort)
+        for (route in listOf(home, AgentModelRoute.Unknown)) {
+            val empty = store.load(id, route)
+            assertEquals("plan", empty.mode)
+            assertEquals("queue", empty.busySend)
+            assertTrue(empty.models.isEmpty() && empty.efforts.isEmpty())
+            assertNull(snapshot.picks(route).model)
+            assertNull(snapshot.picks(route).effort)
+        }
+        val before = saved
+        assertFalse(store.savePick(id, route = AgentModelRoute.Unknown, model = "unverified"))
+        assertFalse(store.learn(id, caps, home) { false })
+        assertEquals(before, saved)
+        assertTrue(store.savePick(id, route = home, busySend = "steer", mode = "default", model = "home"))
+        assertTrue(store.savePick(id, route = home, model = null))
+        assertNull(store.load(id, home).model)
+        val restored = store.load(id, work)
+        assertEquals("shared", restored.model)
+        assertEquals("low", restored.effort)
+        assertEquals("Work only", restored.models.single().label)
+        assertEquals("low", restored.efforts.single().id)
+        assertEquals("steer", restored.busySend)
+        assertEquals("default", restored.mode)
+        assertTrue(saved.contains("preserve"))
+        assertEquals("official", store.load(id).model)
+    }
+
     @Test fun savePickAndLearnPreserveUnknownKeysAndAllowClearing(): Unit = runBlocking {
         val prefs = mutableMapOf("agent_defaults.ssh.box.acp:agy" to """{"customKey":"keep","mode":"plan"}""")
         val store = AgentChatDefaultsStore(

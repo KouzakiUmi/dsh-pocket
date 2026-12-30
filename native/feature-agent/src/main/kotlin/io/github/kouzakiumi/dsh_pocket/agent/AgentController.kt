@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.chat.modelRoute
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresPresetCopyName
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentAttachment
@@ -1751,7 +1752,7 @@ class AgentController(
         }
         scope.launch {
             try {
-                val savedDefaults = defaults?.loadChatDefaults(chat.backendId)
+                val savedDefaults = defaults?.newChatDefaults(chat.backendId)
                 val mode = savedDefaults?.mode
                 if (!isActive || owner != generation) return@launch
                 if ((retiredInstance != null || copied) && grant != commandGrant) {
@@ -1782,11 +1783,12 @@ class AgentController(
                     else -> {
                         adopt(owner, attachment, grant)
                         val created = attachment.session
-                        if (savedDefaults != null && defaults === modeDefaults && owner == generation &&
+                        if (savedDefaults != null && defaults === modeDefaults && owner == generation && grant == commandGrant &&
                             created.backendId == chat.backendId && created.sessionId.isNotBlank() &&
                             created.key == created.backendId + "/" + created.sessionId && created.status != "disposed" &&
                             entry?.current?.invoke() != false) {
-                            applyNewChatDefaults(savedDefaults, created, entry)
+                            val route = created.modelRoute(mutable.value.backends.singleOrNull { it.id == created.backendId })
+                            applyNewChatDefaults(savedDefaults.picks(route), created, entry)
                         }
                         if (entry?.created != null && owner == generation && entry.current() &&
                             created.backendId == entry.backend && created.sessionId.isNotBlank() &&
@@ -1877,11 +1879,13 @@ class AgentController(
         val owner = generation
         val defaults = modeDefaults
         val attachment = mutable.value.chat?.activity?.attachment ?: return
+        val account = mutable.value.chat?.timeline?.usage?.accountRevision
         fun stillOwns(): Boolean {
             val shown = mutable.value.chat ?: return false
             return owner == generation && defaults === modeDefaults && entry?.current?.invoke() != false &&
                 shown.key == created.key && shown.instanceId == created.instanceId &&
-                shown.activity.attachment === attachment && shown.connection == AgentConnection.Connected
+                shown.activity.attachment === attachment && shown.connection == AgentConnection.Connected &&
+                shown.quotaScope == created.quotaScope && shown.timeline.usage.accountRevision == account
         }
         val mode = saved.mode
         if (mode != null && stillOwns()) {
@@ -2028,11 +2032,20 @@ class AgentController(
         }
         observeDelivery(owner, attachment.events)
         syncCommands(owner)
-        modeDefaults?.takeIf { it.supports(session.backendId) }?.let { store ->
+        modeDefaults?.takeIf { !retired && it.supports(session.backendId) }?.let { store ->
             val caps = attachment.capabilities
             if (caps.models.isNotEmpty() || caps.modes.isNotEmpty() || caps.efforts.isNotEmpty()) {
                 val id = session.backendId
-                scope.launch { store.learn(id, caps) }
+                val route = session.modelRoute(mutable.value.backends.singleOrNull { it.id == id })
+                val ticket = mutable.value.chat?.activity?.attachment
+                scope.launch {
+                    store.learn(id, caps, route) {
+                        val shown = mutable.value.chat
+                        modeDefaults === store && grant == commandGrant && owner == generation && shown != null &&
+                            shown.activity.attachment === ticket && shown.quotaScope == session.quotaScope &&
+                            shown.timeline.usage.accountRevision == snapshot.usage.accountRevision
+                    }
+                }
             }
         }
         // Codex can miss both built-ins and skills if the first skills/list fails.
