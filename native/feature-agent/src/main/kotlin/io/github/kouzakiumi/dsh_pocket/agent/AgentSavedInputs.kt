@@ -3,7 +3,6 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,12 +12,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerAction
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 internal fun DeliveryRow.matchesEditor(editor: AgentEditor, images: ChatImageInput) =
     editor.key == storage && !images.busy && editor.field.text.toString() == input.text &&
         editor.quote.value == input.quote && images.attachments.map { it.id } == input.media?.attachments.orEmpty().map { it.id }
+
+/** Hold the whole current draft before changing the field. A receipt stays with its original input. */
+internal fun AgentDrafts.holdAndReplace(
+    chat: AgentChat, editor: AgentEditor, images: ChatImageInput, next: ChatDraftSubmission = ChatDraftSubmission(""),
+): Boolean {
+    if (images.busy || editor.key != chat.storageKey) return false
+    val input = AgentInput(editor.field.text.toString(), editor.quote.value, images.completedDraft())
+    val linked = outbox.linked(chat)
+    val saveDraft = (input.text.isNotEmpty() || input.quote != null || input.media != null) &&
+        input.snapshot() != next && linked?.input?.snapshot() != input.snapshot()
+    editor.holdFull.value = saveDraft && !outbox.add(DeliveryRow(chat.storageKey, input))
+    if (editor.holdFull.value) return false
+    linked?.linked = false
+    editor.submitted = null
+    editor.submittedQuote = null
+    editor.submittedImages = emptyList()
+    images.attachments.forEach { images.remove(it.id) }
+    editor.field.setTextAndPlaceCursorAtEnd(next.text)
+    editor.quote.value = next.quote
+    save(editor)
+    return true
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -31,21 +53,12 @@ internal fun AgentSavedInputs(
     val unknown = rows.any { it.phase == DeliveryPhase.Unknown }
     var open by remember(editor, rows.isEmpty()) { mutableStateOf(false) }
     var removing by remember(editor) { mutableStateOf<DeliveryRow?>(null) }
-    var full by remember(editor) { mutableStateOf(false) }
+    var full by editor.holdFull
     val typed by remember(editor) { derivedStateOf { editor.field.text.isNotEmpty() } }
     val hasDraft = typed || editor.quote.value != null || images.attachments.isNotEmpty()
     if (!hasDraft && rows.isEmpty()) return
     val enabled = !images.busy && !chat.sending && !chat.stopping && !chat.configuring
     fun current() = enabled && actions.ownsComposer(chat) && !images.busy && editor.key == chat.storageKey
-    fun clear() {
-        editor.field.clearText()
-        editor.quote.value = null
-        images.attachments.forEach { images.remove(it.id) }
-        editor.submitted = null
-        editor.submittedQuote = null
-        editor.submittedImages = emptyList()
-        drafts.save(editor)
-    }
     if (full) AlertDialog(onDismissRequest = { full = false },
         text = { Text(s.chatHoldFull) },
         confirmButton = { TextButton({ full = false }) { Text(s.commonClose) } })
@@ -62,12 +75,7 @@ internal fun AgentSavedInputs(
     }
     if (hasDraft) ChatComposerAction(s.chatHoldDraft, null, Modifier.testTag("agent-hold"), enabled = enabled) {
         if (!current()) return@ChatComposerAction
-        val input = AgentInput(editor.field.text.toString(), editor.quote.value, images.completedDraft())
-        if (input.text.isEmpty() && input.quote == null && input.media == null) return@ChatComposerAction
-        val original = box.linked(chat)?.takeIf { it.input.snapshot() == input.snapshot() }
-        full = original == null && !box.add(DeliveryRow(chat.storageKey, input))
-        if (!full) original?.linked = false
-        if (!full) clear()
+        drafts.holdAndReplace(chat, editor, images)
     }
     if (!open || rows.isEmpty()) return
     val deleting = removing?.takeIf { it in rows && (it.phase != DeliveryPhase.Queued || !chat.capabilities.withdrawQueued) }

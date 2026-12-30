@@ -37,6 +37,7 @@ internal class AgentEditor(chat: AgentChat, saved: String?, passage: String?) {
     val field = TextFieldState(listOfNotNull(saved?.takeIf { it.isNotEmpty() },
         chat.initialDraft.takeIf { it.isNotEmpty() }).joinToString("\n\n"))
     val quote = mutableStateOf(passage)
+    val holdFull = mutableStateOf(false)
     var submitted: String? = null
     var submittedQuote: String? = null
     var submittedImages: List<String> = emptyList()

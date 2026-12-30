@@ -161,6 +161,17 @@ class AgentTimelineTest {
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
 
+    @Test fun draftEditingRequiresOwnTextEvenIfTheHostLostAnImageReference() {
+        apply("""{"type":"user.message","text":"ok","blocks":[{"type":"text","text":"ok"}]}""",
+            """{"type":"user.message","text":"other","sender":"Other"}""",
+            """{"type":"user.message","text":"peer","id":"peer-1"}""",
+            """{"type":"user.message","text":"image","images":[{"id":"/unresolved"}]}""",
+            """{"type":"user.message","text":"photo","blocks":[{"type":"image"}]}""",
+            """{"type":"user.message","text":"old file","files":[{"name":"file.txt"}]}""")
+        val prompts = timeline.snapshot().items.filterIsInstance<UserChatItem>()
+        assertEquals(listOf("ok"), prompts.filter { it.canRestoreText }.map { it.text })
+    }
+
     @Test fun startupDetailsDoNotStartATurnOrTakeTheEmptyEditorsWorkspacePicker() {
         apply("""{"type":"session.ready","startupInfo":"Pi startup"}""")
         val chat = timeline.snapshot()

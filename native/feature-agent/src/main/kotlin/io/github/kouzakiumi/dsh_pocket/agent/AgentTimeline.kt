@@ -447,6 +447,13 @@ class AgentTimeline(private val lane: Boolean = false, private val strings: L10n
             files = emptyList(),
             requestId = id.ifEmpty { null },
             sourceKind = source,
+            canRestoreText = source == "user" && sender == null && !id.startsWith("peer-") &&
+                text.isNotBlank() && previous?.canRestoreText != false &&
+                (event["images"] as? JsonArray).isNullOrEmpty() && (event["files"] as? JsonArray).isNullOrEmpty() &&
+                (event["attachments"] as? JsonArray).isNullOrEmpty() &&
+                (event["blocks"] as? JsonArray).orEmpty().all { (it as? JsonObject)?.text("type") == "text" } &&
+                // AgentOperations.putFile returns paths embedded in the text, not replayable attachments.
+                text.lineSequence().none { it.startsWith("Attached file: ") },
         )
     }
 

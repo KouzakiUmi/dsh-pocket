@@ -268,7 +268,9 @@ internal fun MessageMenu(
                     if (onFork != null) DshSettingsRow(labels.fork, Modifier.testTag("$tag-menu-fork"),
                         subtitle = strings?.chatBranchHint, showChevron = false, onClick = { onClose(); onFork() })
                     if (onEdit != null) DshSettingsRow(strings?.chatEditAndResend ?: labels.edit,
-                        Modifier.testTag("$tag-edit"), subtitle = strings?.chatEditResendHint, showChevron = false,
+                        Modifier.testTag("$tag-edit"),
+                        subtitle = if (labels.editAsDraft) strings?.chatRestoreDraft else strings?.chatEditResendHint,
+                        showChevron = false,
                         onClick = { onClose(); onEdit() })
                 }
             }

@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHandoff
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSubagentPage
 import io.github.kouzakiumi.dsh_pocket.core.protocol.readWhenReady
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -129,6 +130,11 @@ internal fun AgentChat.reconcileActivity(old: AgentChat): AgentChat {
     return if (next === activity) this else copy(activity = next)
 }
 
+internal val AgentChat.canEditPrompt: Boolean
+    get() = key != null && (connection == AgentConnection.Connected || connection == AgentConnection.Ended) &&
+        !sending && !configuring && !stopping && answering.isEmpty() && activity.panel == null &&
+        timeline.permissions.isEmpty() && timeline.questions.isEmpty()
+
 /**
  * Bound to the same scope and channel as AgentController. Reads belong to the visible
  * panel's coroutine. A confirmed write lives until its own acknowledgement or terminal
@@ -175,6 +181,14 @@ class AgentActivityController internal constructor(
         return active && scope.isActive && page.history == null && chat.draftKey == shown.draftKey && chat.draftAccount == shown.draftAccount &&
             chat.activity.attachment === shown.activity.attachment && chat.activity.inputTurn === shown.activity.inputTurn &&
             chat.timeline.composerQuestion?.ticket === shown.timeline.composerQuestion?.ticket
+    }
+
+    internal fun ownsDraftEdit(shown: AgentChat, item: UserChatItem): Boolean {
+        val chat = state.value.chat ?: return false
+        return ownsComposer(shown) && chat.canEditPrompt && chat.activity.visit === shown.activity.visit &&
+            chat.key == shown.key && chat.instanceId == shown.instanceId &&
+            chat.quotaScope == shown.quotaScope && chat.timeline.usage.accountRevision == shown.timeline.usage.accountRevision &&
+            item.canRestoreText && chat.timeline.items.any { it === item }
     }
 
     internal fun ownsStall(shown: AgentChat): Boolean {

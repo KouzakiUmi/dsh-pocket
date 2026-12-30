@@ -205,8 +205,10 @@ private fun UserMessage(
     val generation = remember(visible) { GenerateHeader.parse(visible) }
     val presentation = generation?.second ?: labels.visualStrings?.let { visualReplyChip(visible, it) } ?: visible
     val body = remember(presentation) { chatBubbleText(presentation) }
-    var menu by remember(visible) { mutableStateOf(false) }
-    val edit = onEdit?.takeIf { item.sourceKind == "user" }?.let { edit -> { edit(item) } }
+    var menu by remember(visible, if (labels.editAsDraft) item else null) { mutableStateOf(false) }
+    val edit = onEdit?.takeIf {
+        item.sourceKind == "user" && (!labels.editAsDraft || item.canRestoreText && presentation == item.text)
+    }?.let { edit -> { edit(item) } }
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     if (menu) MessageMenu(
         itemKey, generation?.second ?: visible, labels, onQuote, wholeQuote = body.body,

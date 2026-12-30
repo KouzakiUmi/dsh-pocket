@@ -17,6 +17,8 @@ class UserChatItem(
     val requestId: String? = null,
     val sourceKind: String = "user",
     val messageId: String? = null,
+    /** Explicitly verified text prompt. An empty rendered image list can also mean missing bytes. */
+    val canRestoreText: Boolean = false,
 ) : ChatItem {
     override val key: String = "u$seq"
 }

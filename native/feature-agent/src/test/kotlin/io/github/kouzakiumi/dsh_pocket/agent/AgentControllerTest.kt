@@ -1002,6 +1002,22 @@ class AgentControllerTest {
         assertEquals(3, controller.state.value.history?.sessions?.size)
     }
 
+    @Test fun aDraftEditMustStillBelongToThisPromptAndCannotBecomeAnAnswer() {
+        replies["open"] = { attachment(events = "[${message("one")}]") }
+        controller.startNew("claude")
+        val shown = chat
+        val item = shown.timeline.items.single() as UserChatItem
+        assertTrue(controller.activity.ownsDraftEdit(shown, item))
+        pushes.tryEmit(events("""{"type":"permission.request","request":{"requestId":"r","kind":"tool"}}"""))
+        assertFalse(controller.activity.ownsDraftEdit(shown, item))
+        controller.startNew("claude")
+        assertFalse(controller.activity.ownsDraftEdit(shown, item))
+        assertFalse(controller.activity.ownsDraftEdit(chat, item))
+        val latest = chat.timeline.items.single() as UserChatItem
+        pushes.tryEmit(events("""{"type":"question.request","request":{"requestId":"q","questions":[{"question":"Name?"}]}}"""))
+        assertFalse(controller.activity.ownsDraftEdit(chat, latest))
+    }
+
     @Test fun replyActionsRejectAnOldInstanceEvenWhenTheBackendReusesItsKey() {
         val reply = """{"type":"assistant.message","attemptId":"same","blocks":[{"type":"text","text":"reply"}]}"""
         replies["open"] = { attachment(events = "[$reply]") }

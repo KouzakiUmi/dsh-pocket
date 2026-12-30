@@ -110,6 +110,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
 import io.github.kouzakiumi.dsh_pocket.chat.rememberAgentTurnLayout
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
+import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
@@ -133,6 +134,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 
 /** Switches of the open session's model, effort and permission mode. */
 @Immutable
@@ -1043,7 +1045,19 @@ private fun BoxWithConstraintsScope.ChatPage(
                         LocalChatSecondLook provides review,
                         LocalChatTurnLayout provides turnLayout,
                     ) {
-                        val labels = remember(strings) { buildChatTimelineLabels(strings) }
+                        val labels = remember(strings) { buildChatTimelineLabels(strings).copy(editAsDraft = true) }
+                        val edit: ((UserChatItem) -> Unit)? = if (chat.canEditPrompt && page.history == null &&
+                            !images.busy && !expanded && !details && !controls && !picking) {
+                            val visit = key(editor, chat.activity.attachment) { rememberCoroutineScope() }
+                            ({ item: UserChatItem ->
+                                if (visit.isActive && actions.ownsComposer(chat) && actions.activity.ownsDraftEdit(chat, item) &&
+                                    drafts.holdAndReplace(chat, editor, images, restoreChatDraft(item.text))) {
+                                    pendingFollow = null
+                                    focus.requestFocus()
+                                    keyboardController?.show()
+                                }
+                            })
+                        } else null
                         val stall = log.stall
                         val stallLabels = if (stall != null && log.running && !chat.stopping && chat.key != null &&
                             chat.connection == AgentConnection.Connected && page.history == null && chat.activity.panel == null) {
@@ -1074,6 +1088,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                             state = timeline,
                             contentPadding = contentPadding,
                             peerSelf = chat.backendId,
+                            onEdit = edit,
                             replyMenu = agentReplyMenu(chat, actions) { sharing = it },
                             reader = ChatReaderSource(
                                 owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),

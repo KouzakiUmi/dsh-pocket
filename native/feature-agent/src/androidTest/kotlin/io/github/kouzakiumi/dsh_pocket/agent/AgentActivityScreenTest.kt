@@ -125,6 +125,58 @@ class AgentActivityScreenTest {
     )
     private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
 
+    private fun promptMenu() = node("chat_item-u1-bubble").performScrollTo()
+        .performSemanticsAction(SemanticsActions.OnLongClick)
+
+    @Test fun editAfterAnErrorHoldsTheOtherDraftAndOnlyRestoresThePrompt() {
+        show("""{"type":"user.message","id":"m","text":"original"},
+            {"type":"turn.start"},{"type":"turn.end","reason":{"kind":"error","message":"401"}}""", "")
+        promptMenu()
+        node("chat_item-u1-quote").performScrollTo().performClick()
+        node(ChatComposerTags.Field).performTextInput("next idea")
+        promptMenu()
+        node("chat_item-u1-edit").assertTextContains(strings.chatRestoreDraft).performScrollTo().performClick()
+        node(ChatComposerTags.Field).assertTextContains("original")
+        node("agent-held").assertExists()
+        compose.runOnIdle {
+            val chat = checkNotNull(host.controller.state.value.chat)
+            val saved = host.controller.outbox.shown(chat).single()
+            assertEquals("next idea", saved.input.text)
+            assertEquals("original", saved.input.quote)
+            assertEquals(DeliveryPhase.Saved, saved.phase)
+            assertEquals(null, host.controller.composerDrafts.editor(chat).quote.value)
+        }
+        node("chat_item-u1-bubble").assertExists()
+        assertEquals(0, calls("submit").size)
+        assertEquals(0, calls("fork").size)
+    }
+
+    @Test fun fullDraftShelfLeavesTheOriginalComposerIntact() {
+        show("""{"type":"user.message","text":"old"}""", "")
+        node(ChatComposerTags.Field).performTextInput("keep")
+        compose.runOnIdle {
+            val chat = checkNotNull(host.controller.state.value.chat)
+            repeat(30) { check(host.controller.outbox.add(DeliveryRow(chat.storageKey, AgentInput("held $it")))) }
+        }
+        promptMenu()
+        node("chat_item-u1-edit").performScrollTo().performClick()
+        compose.onNodeWithText(strings.chatHoldFull).assertExists()
+        node(ChatComposerTags.Field).assertTextContains("keep")
+        assertEquals(0, calls("submit").size)
+    }
+
+    @Test fun anEditMenuCannotReuseAReplacedPromptOrDropItsFile() {
+        show("""{"type":"user.message","id":"m","text":"old"}""", "")
+        promptMenu()
+        val stale = checkNotNull(node("chat_item-u1-edit").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { host.emit("""{"type":"user.message","id":"m","text":"read\n\nAttached file: /tmp/note"}""") }
+        compose.runOnIdle { stale() }
+        node(ChatComposerTags.Field).assertTextContains("")
+        promptMenu()
+        node("chat_item-u1-edit").assertDoesNotExist()
+        assertEquals(0, calls("submit").size)
+    }
+
     @Test fun teamLeadReturnsToRootWithoutOpeningAChild() {
         val carrier = TestTeamCarrier()
         var closed = 0

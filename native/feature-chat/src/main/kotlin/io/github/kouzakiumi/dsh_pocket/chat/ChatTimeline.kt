@@ -104,6 +104,7 @@ data class ChatTimelineLabels(
     val close: String = collapse,
     val visualStrings: L10n? = null,
     val turnAction: ((NoticeChatItem) -> TurnAction?)? = null,
+    val editAsDraft: Boolean = false,
 )
 
 /** A prepend must use the same frame for row indices, turn boundaries and artifacts.
