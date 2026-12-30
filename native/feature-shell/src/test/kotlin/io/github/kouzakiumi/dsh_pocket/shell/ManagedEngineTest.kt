@@ -418,40 +418,55 @@ class ManagedEngineTest {
         }
     }
 
-    @Test fun draftTerminalSurvivesChatRoutePauseAndRechecksTheSelectedFolderBeforeOpening() {
-        val model = ChatHostModel(app)
+    private class TerminalHost : DshCarrier {
         var path = "/beta"
         var terminalRequests = 0
         var directoryReads = 0
-        val carrier = object : DshCarrier {
-            override val kind = "fake"
-            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = when (endpoint) {
-                "session/list" -> DshRpcResult.Ok(buildJsonObject { putJsonArray("items") {} })
-                "hostTerminal/capabilities" -> {
-                    terminalRequests++
-                    DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
+        var creates = 0
+        var legacy = false
+        var mayRead = true
+        var blank = true
+        override fun allowsEndpoint(endpoint: String) = mayRead || endpoint != "workspace/follow"
+        override val kind = "fake"
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?) = when (endpoint) {
+            "session/list" -> DshRpcResult.Ok(buildJsonObject {
+                putJsonArray("items") {
+                    if (creates > 0) addJsonObject { put("sessionId", "terminal-owner"); put("blank", blank) }
                 }
-                "session/create" -> error("An available host terminal must not create a chat")
-                else -> DshRpcResult.Error(DshRemoteException("remote/unknown-method", endpoint))
+            })
+            "hostTerminal/capabilities" -> {
+                terminalRequests++
+                DshRpcResult.Ok(buildJsonObject { put("hostTerminal", !legacy) })
             }
-            override suspend fun openLink(options: DshMuxOptions) = object : DshMuxLink {
-                private lateinit var receive: DshMuxFrameHandler
-                override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { receive = onFrame }
-                override fun open(streamId: String, endpoint: String, payload: JsonObject) {
-                    check(endpoint == "workspace/follow")
-                    directoryReads++
-                    receive(Json.parseToJsonElement("""{"streamId":"$streamId","type":"item","value":{
-                        "type":"baseline","value":{"items":[
-                         {"workspaceId":"a","title":"Alpha","path":"/alpha","sessionIds":[]},
-                         {"workspaceId":"b","title":"Beta","path":"$path","sessionIds":[]}
-                        ]}}}""").jsonObject)
-                }
-                override fun cancel(streamId: String) = Unit
-                override fun endUplink(streamId: String) = error("no uplink")
-                override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
-                override suspend fun close(code: Int, reason: String) = Unit
+            "session/create" -> {
+                check(legacy)
+                creates++
+                DshRpcResult.Ok(buildJsonObject { put("sessionId", "terminal-owner") })
             }
+            else -> DshRpcResult.Error(DshRemoteException("remote/unknown-method", endpoint))
         }
+        override suspend fun openLink(options: DshMuxOptions) = object : DshMuxLink {
+            private lateinit var receive: DshMuxFrameHandler
+            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { receive = onFrame }
+            override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+                check(endpoint == "workspace/follow")
+                directoryReads++
+                receive(Json.parseToJsonElement("""{"streamId":"$streamId","type":"item","value":{
+                    "type":"baseline","value":{"items":[
+                     {"workspaceId":"a","title":"Alpha","path":"/alpha","sessionIds":[]},
+                     {"workspaceId":"b","title":"Beta","path":"$path","sessionIds":[]}
+                    ]}}}""").jsonObject)
+            }
+            override fun cancel(streamId: String) = Unit
+            override fun endUplink(streamId: String) = error("no uplink")
+            override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
+            override suspend fun close(code: Int, reason: String) = Unit
+        }
+    }
+
+    private fun withTerminalHost(test: (ChatHostModel, TerminalHost) -> Unit) {
+        val model = ChatHostModel(app)
+        val carrier = TerminalHost()
         fun waitUntil(ready: () -> Boolean) {
             val main = shadowOf(Looper.getMainLooper())
             val deadline = System.nanoTime() + 5_000_000_000L
@@ -470,6 +485,14 @@ class ManagedEngineTest {
             model.foreground(false)
             model.foreground(true)
             waitUntil { model.workspaceActions != null }
+            test(model, carrier)
+        } finally {
+            if (model.connected) model.disconnect()
+        }
+    }
+
+    @Test fun draftTerminalSurvivesChatRoutePauseAndRechecksTheSelectedFolderBeforeOpening() =
+        withTerminalHost { model, carrier ->
             model.filterWorkspace(checkNotNull(model.workspaceActions), "b")
             val target = checkNotNull(model.captureDraftTerminal(carrier))
             assertEquals("/beta", target.folder.cwd)
@@ -479,18 +502,39 @@ class ManagedEngineTest {
             assertNull(model.captureDraftTerminal(carrier))
             assertTrue(target.owns(model, carrier))
             runBlocking { target.open(model, carrier) { true } }
-            assertEquals(1, terminalRequests)
-            path = "/moved"
+            assertEquals(1, carrier.terminalRequests)
+            carrier.path = "/moved"
             assertTrue(runCatching { runBlocking { target.open(model, carrier) { true } } }.isFailure)
-            assertEquals(3, directoryReads)
-            assertEquals(1, terminalRequests)
+            assertEquals(3, carrier.directoryReads)
+            assertEquals(1, carrier.terminalRequests)
+            assertEquals(0, carrier.creates)
             assertNull(model.selection)
             model.disconnect()
             assertFalse(target.owns(model, carrier))
-        } finally {
-            if (model.connected) model.disconnect()
         }
-    }
+
+    @Test fun legacyAgentTerminalUsesOnlyItsOwnBlankOwnerAfterTheDirectoryPauses() =
+        withTerminalHost { model, carrier ->
+            carrier.legacy = true
+            model.foreground(false)
+            assertNull(model.workspaceActions)
+            fun open() = runBlocking {
+                io.github.kouzakiumi.dsh_pocket.terminal.agentTerminal(carrier, "/work", current = { true }) {
+                    model.terminalSession(carrier, null) { true }
+                }
+            }
+            carrier.mayRead = false
+            assertTrue(runCatching { open() }.isFailure)
+            assertEquals(0, carrier.creates)
+            carrier.mayRead = true
+            repeat(2) { open() }
+            assertEquals(1, carrier.creates)
+            carrier.blank = false
+            assertTrue(runCatching { open() }.isFailure)
+            assertEquals(1, carrier.creates)
+            assertNull(model.selection)
+            assertNull(model.workspaceActions)
+        }
 
     @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
         val model = ChatHostModel(app)

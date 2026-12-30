@@ -33,6 +33,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.terminal.HOST_TERMINAL_OWNER
 import io.github.kouzakiumi.dsh_pocket.relay.RelayCompaction
 import io.github.kouzakiumi.dsh_pocket.relay.relayCompaction
 import io.github.kouzakiumi.dsh_pocket.relay.tracksCompaction
@@ -188,7 +189,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             private set
         var agentCommands by mutableStateOf(AgentCommandInventory())
             private set
+        val terminalLock = Mutex()
+        var legacyTerminalOwner: String? = null
         fun renewAgentDirectory() {
+            legacyTerminalOwner = null
             agentDirectory.retire()
             closeAgentChannel()
             // A workspace grant or login credential change can keep this Host and backend IDs.
@@ -1344,21 +1348,47 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     /** Older Hosts require a DSH owner for an Agent's terminal. Never change the main reader. */
     internal suspend fun terminalSession(source: DshCarrier, expected: Conversation?, current: () -> Boolean): String? {
-        val owner = directoryHost ?: return null
-        fun valid() = source === owner.carrier && owner === directoryHost && selection === expected &&
-            current() && status == ChatHomeStatus.Ready
-        currentCoroutineContext().ensureActive()
-        if (!valid()) return null
-        if (expected != null) {
-            val registry = workspace ?: return null
-            return expected.id.takeIf { canOpenSavedChat(it, sessions, registry) }
+        val owner = host?.takeIf { it.connection.hasDsh } ?: return null
+        val grant = owner.agentDirectory
+        val attached = visible
+        val actions = workspaceActions
+        fun valid() = host === owner && owns(source) && owner.agentDirectory === grant && current() &&
+            selection === expected && status != ChatHomeStatus.SignInRequired && visible == attached &&
+            source.allowsEndpoint("session/list") && source.allowsEndpoint("workspace/follow") &&
+            (!attached || actions != null && workspaceActions === actions && !workspaceFailed && status == ChatHomeStatus.Ready)
+        return owner.terminalLock.withLock {
+            currentCoroutineContext().ensureActive()
+            if (!valid()) return null
+            // Agent settings and standalone chats pause the main directory before navigation.
+            val registry = (if (attached) workspace else source.readTerminalWorkspace()) ?: return null
+            currentCoroutineContext().ensureActive()
+            if (!valid()) return null
+            val directory = SessionDirectory.from(source) { check(valid()) }
+            val existing = expected?.id ?: owner.legacyTerminalOwner
+            val id = existing ?: run {
+                if (!source.allowsEndpoint("session/create") || directoryTask?.isActive == true) return null
+                val created = directory.createSession(cwd = owner.connection.defaultCwd)
+                currentCoroutineContext().ensureActive()
+                if (!valid() || created.sessionId == HOST_TERMINAL_OWNER) return null
+                owner.legacyTerminalOwner = created.sessionId
+                created.sessionId
+            }
+            val rows = directory.listSessions()
+            currentCoroutineContext().ensureActive()
+            if (!valid() || id == HOST_TERMINAL_OWNER) return null
+            if (expected != null) return id.takeIf { canOpenSavedChat(it, rows, registry) }
+            // Reuse only the blank owner allocated for this login's terminal. Never adopt a
+            // different chat or attach to an owner that has since become a real conversation.
+            val row = rows.singleOrNull { it.sessionId == id }
+            if (row == null || row.isSubagent || row.parentSessionId != null || row.running ||
+                id in registry.archivedIds || !row.blank && (existing != null || "blank" in row.raw)) {
+                owner.legacyTerminalOwner = null
+                return null
+            }
+            if (!row.blank) owner.legacyTerminalOwner = null
+            if (attached && existing == null) refresh()
+            id
         }
-        if (!source.allowsEndpoint("session/create") || directoryTask?.isActive == true) return null
-        val created = owner.directory.createSession(cwd = owner.connection.defaultCwd)
-        currentCoroutineContext().ensureActive()
-        if (!valid()) return null
-        refresh()
-        return created.sessionId
     }
 
     fun create(workspaceId: String?, delivery: ShellDelivery? = null) = directory(delivery) {

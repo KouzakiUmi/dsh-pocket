@@ -16,12 +16,14 @@ import kotlinx.coroutines.*
 @Composable
 internal fun rememberAgentTerminal(model: ChatHostModel, carrier: DshCarrier, current: () -> Boolean): AgentTerminalVisit {
     val login = model.loginIdentity
-    return key(model, login, carrier) {
+    val revision = model.modelRevision
+    return key(model, login, carrier, revision) {
         val scope = rememberCoroutineScope()
         val active by rememberUpdatedState(current)
         remember {
             AgentTerminalVisit(model, carrier, scope) {
-                scope.isActive && model.loginIdentity == login && model.owns(carrier) && active()
+                scope.isActive && model.loginIdentity == login && model.modelRevision == revision &&
+                    model.owns(carrier) && active()
             }
         }
     }
