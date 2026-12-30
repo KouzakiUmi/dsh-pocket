@@ -1185,7 +1185,7 @@ private fun BoxWithConstraintsScope.ChatPage(
                 if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
                 if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
                 Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
-                val showShelf = answer == null && !expanded && !controls && !details && pending == 0
+                val showShelf = !expanded && !controls && !details
                 if (attachFailed) {
                     Surface(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),

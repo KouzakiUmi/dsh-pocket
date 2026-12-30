@@ -1330,6 +1330,7 @@ class AgentController(
                 }
                 submittedTo = current
                 val receipt = operations.submit(key, message, requestId, placement, pictures, current.instanceId)
+                if (dispatched?.retired == true) return@launch
                 if (!receipt.accepted || receipt.dropped) {
                     val failure = AgentNotice.Failed(receipt.reason?.takeIf { it.isNotBlank() } ?: strings.stateSendFailed)
                     // Pi may still advertise a provider that was disabled after the process
@@ -1364,9 +1365,10 @@ class AgentController(
             } catch (error: CancellationException) {
                 if (submittedTo != null && retry != null && currentSubmission()) rememberRetry(retry, uncertain = true)
                 dispatched?.phase = DeliveryPhase.Unknown
-                if (dispatched != null && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
+                if (dispatched != null && !dispatched.retired && scope.isActive && currentSubmission()) notice(AgentNotice.SubmitUnsure)
                 throw error
             } catch (error: DshRemoteException) {
+                if (dispatched?.retired == true) return@launch
                 if (submittedTo != null && error.code.substringAfterLast('/') == "submission-unknown") {
                     if (dispatched != null) lostReceipt(dispatched, owner)
                     else if (retry != null && currentSubmission()) {
@@ -1455,16 +1457,22 @@ class AgentController(
     private suspend fun checkDelivery(shown: AgentChat, row: DeliveryRow, owner: Int, withdraw: Boolean) {
         val id = row.id ?: return
         val key = shown.key ?: return
-        fun current() = generation == owner && outbox.has(row) && mutable.value.chat?.let { row.matches(it) } == true
+        val grant = commandGrant
+        fun current() = generation == owner && grant == commandGrant && outbox.has(row) && mutable.value.chat?.let {
+            it.connection == AgentConnection.Connected && it.key == key && it.activity.attachment === shown.activity.attachment &&
+                it.quotaScope == shown.quotaScope && it.timeline.usage.accountRevision == shown.timeline.usage.accountRevision &&
+                row.matches(it)
+        } == true
         if (!current() || row.checking) return
         if (withdraw) {
-            if (row.phase != DeliveryPhase.Queued || shown.instanceId == null || !shown.capabilities.withdrawQueued ||
+            if (!row.canWithdraw(shown) ||
                 (!row.queued && mutable.value.chat?.timeline?.queue?.none { it.id == id && !it.dropped } != false)) return
         } else if (row.phase != DeliveryPhase.Unknown) return
         row.checking = true
         try {
             if (withdraw) {
-                if (operations.withdrawQueued(key, shown.instanceId!!, id)) row.proof = AgentDelivery.Withdrawn
+                if (operations.withdrawQueued(key, shown.instanceId!!, id) && current() &&
+                    row.phase == DeliveryPhase.Queued && !row.claimed) row.proof = AgentDelivery.Withdrawn
             } else {
                 val proof = operations.submission(key, shown.instanceId, id)
                 if (current() && (row.proof == null || row.proof == AgentDelivery.Unknown)) {
@@ -1475,8 +1483,9 @@ class AgentController(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // A failed read is not a new send. A lost withdrawal is not permission to send again.
+            if (current() && expiredAttachment(owner, shown, grant, error)) return
         } finally {
             row.checking = false
         }
@@ -1489,7 +1498,8 @@ class AgentController(
                 operations.submission(key, shown.instanceId, id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (current() && expiredAttachment(owner, shown, grant, error)) return
                 null
             } finally {
                 row.checking = false
@@ -1973,6 +1983,7 @@ class AgentController(
             live.key != shown.key || live.instanceId != shown.instanceId || live.quotaScope != shown.quotaScope ||
             live.timeline.usage.accountRevision != shown.timeline.usage.accountRevision) return true
         retryOpen = retiredRetry(live, error)
+        outbox.retire(live)
         turn = null
         commandHints?.cancel()
         updateChat(owner) {
@@ -2511,14 +2522,18 @@ class AgentController(
                 val grant = commandGrant
                 val attachment = operations.attach(key)
                 if (owner != generation || !scope.isActive) return
-                if (id.isBlank() || key != chat.backendId + "/" + id ||
+                val mismatch = id.isBlank() || key != chat.backendId + "/" + id ||
                     attachment.session.key != key || attachment.session.backendId != chat.backendId ||
                     (attachment.session.sessionId.isNotEmpty() && attachment.session.sessionId != id) ||
-                    attachment.session.status == "disposed" ||
                     !sameDirectory(chat.cwd, attachment.session.cwd) ||
-                    (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope) ||
-                    (chat.instanceId != null && chat.instanceId != attachment.session.instanceId)
-                ) {
+                    (chat.catalogScope != null && chat.catalogScope != attachment.session.catalogScope)
+                val disposed = attachment.session.status == "disposed"
+                val replaced = chat.instanceId != null && chat.instanceId != attachment.session.instanceId
+                if (mismatch || disposed || replaced) {
+                    if (!mismatch && (disposed || !attachment.session.instanceId.isNullOrBlank())) {
+                        outbox.retire(chat)
+                        updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                    }
                     detach(key)
                     notice(AgentNotice.SessionChanged)
                     break
@@ -2531,8 +2546,11 @@ class AgentController(
                 // The Host answered: asking again will not change it.
                 if (owner != generation || !scope.isActive) return
                 retryOpen = retiredRetry(chat, error)
-                if (chat.liveOnly && error.code == "agent-backends/not-live") notice(AgentNotice.SessionChanged)
-                if (retryOpen != null) updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                if (error.code == "agent-backends/not-live") {
+                    outbox.retire(chat)
+                    if (chat.liveOnly) notice(AgentNotice.SessionChanged)
+                    updateChat(owner) { it.copy(timeline = it.timeline.readOnly()) }
+                }
                 break
             } catch (_: Exception) {
                 // Still unreachable.
@@ -2730,6 +2748,7 @@ class AgentController(
     }
 
     private fun endCurrent(owner: Int) {
+        mutable.value.chat?.let(outbox::retire)
         clearStopNotice()
         commandHints?.cancel()
         turn = null
@@ -2742,8 +2761,7 @@ class AgentController(
                 stopping = false,
                 connection = if (provisional) AgentConnection.Disconnected else AgentConnection.Ended,
                 answering = emptySet(),
-                timeline = if (provisional) it.timeline.readOnly() else
-                    it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
+                timeline = it.timeline.readOnly(),
             )
         }
         if (provisional) notice(AgentNotice.SessionChanged)
