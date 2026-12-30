@@ -123,7 +123,10 @@ class ModelRoutesTest {
         checkRead(null, AgentChannels.Failed)
         val cancelled = CancellationException("changed host")
         val beforeCancellation = reads
-        assertSame(cancelled, runCatching { result(cancelled) }.exceptionOrNull())
+        val thrown = runCatching { result(cancelled) }.exceptionOrNull()
+        // Coroutine stack-trace recovery at the read-budget boundary may copy the cancellation.
+        assertTrue(thrown is CancellationException)
+        assertTrue(thrown === cancelled || thrown?.cause === cancelled)
         assertEquals(1, reads - beforeCancellation)
     }
 

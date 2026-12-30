@@ -268,11 +268,11 @@ class EngineSettingsTest {
         tap("inventory-system")
         val row = rule.onNodeWithTag("inventory-row-include:kept")
         row.assertIsEnabled()
-        first.refuseInventory = true
+        first.offline = true
         rule.onNodeWithTag("inventory-refresh").performClick()
         visible("inventory-retry")
         row.assertIsNotEnabled()
-        first.refuseInventory = false
+        first.offline = false
         rule.onNodeWithTag("inventory-retry").performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodes(hasTestTag("inventory-row-include:kept") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
@@ -280,6 +280,20 @@ class EngineSettingsTest {
         rule.runOnIdle { host.value = EngineHost() }
         visible("inventory-tab-1")
         row.assertDoesNotExist()
+        assertTrue(first.writes.isEmpty())
+    }
+
+    @Test fun refusedInventoryWithdrawsPreviouslyVisibleRowsInsteadOfKeepingAnOfflineCopy() {
+        first.roster = """{"entries":[{"entryId":"include:private","moduleName":"private"}]}"""
+        show("plugin-inventory")
+        visible("inventory-refresh")
+        tap("inventory-system")
+        rule.onNodeWithTag("inventory-row-include:private").assertIsEnabled()
+        first.refuseInventory = true
+        tap("inventory-refresh")
+        visible("inventory-retry")
+        rule.onNodeWithTag("inventory-row-include:private").assertDoesNotExist()
+        rule.onNodeWithTag("inventory-search").assertDoesNotExist()
         assertTrue(first.writes.isEmpty())
     }
 
