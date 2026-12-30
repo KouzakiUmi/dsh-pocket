@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.nio.file.Files
@@ -118,14 +121,58 @@ class ThemeStudioSheetTest {
         }
     }
 
+    @Test fun draggingBeyondEitherEndOfTheFieldsKeepsTheSheetAndDraftInPlace() {
+        show()
+        val list = compose.onNodeWithTag("theme-studio-fields")
+        val header = compose.onNodeWithTag("theme-studio-undo")
+        val original = header.assertIsDisplayed().getUnclippedBoundsInRoot()
+        compose.runOnIdle { draft.name("In progress") }
+        fun pullPastEdge(direction: Float) {
+            list.performTouchInput {
+                val span = centerY * direction
+                val start = Offset(10.dp.toPx(), centerY - span / 2)
+                down(start)
+                for (step in 1..5) moveTo(start + Offset(0f, span * step / 5), 20L)
+            }
+            assertEquals(original, header.getUnclippedBoundsInRoot())
+            list.performTouchInput { up() }
+            compose.waitForIdle()
+            assertEquals(original, header.assertIsDisplayed().getUnclippedBoundsInRoot())
+            compose.onNodeWithText(s.botsDiscardTitle).assertDoesNotExist()
+        }
+        pullPastEdge(1f)
+        list.performScrollToIndex(StudioSection.entries.size)
+        pullPastEdge(-1f)
+        compose.onNodeWithTag("theme-studio-save").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("In progress", draft.pack.name) }
+    }
+
+    @Test fun sectionJumpReleasesTheEditorInsteadOfPullingTheOldFieldBackIntoView() {
+        show()
+        val field = compose.onNodeWithTag("theme-studio-name")
+        field.performClick().performTextReplacement("From the keyboard")
+        compose.onNodeWithTag("theme-studio-jump-colors").performScrollTo().performClick()
+        val accent = compose.onNodeWithTag("theme-color-accent")
+        accent.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(500)
+        accent.assertIsDisplayed()
+        compose.runOnIdle { assertEquals("From the keyboard", draft.pack.name) }
+    }
+
     @Test fun changingImeSpaceAcross420dpKeepsTheSameListHeightAndScrollAnchor() {
         val inset = mutableStateOf(39.dp)
         val expanded = mutableStateMapOf<StudioSection, Boolean>()
         compose.setContent {
             DshTheme(false) {
                 // Drive the exact constraints delivered by imePadding, independent of the device IME.
-                StudioEditorBody(draft, work.dir, false, expanded, true, {}, {},
-                    Modifier.fillMaxWidth().requiredHeight(460.dp).padding(bottom = inset.value))
+                val light = inset.value >= 64.dp
+                CompositionLocalProvider(LocalChatPreferences provides ChatPreferences(
+                    animations = !light, textScale = if (light) 1.5f else 1f,
+                )) {
+                    StudioEditorBody(draft, work.dir, false, expanded, true, {}, {},
+                        Modifier.fillMaxWidth().requiredHeight(460.dp).padding(bottom = inset.value),
+                        lightweight = light)
+                }
             }
         }
         val list = compose.onNodeWithTag("theme-studio-fields")
@@ -133,7 +180,8 @@ class ThemeStudioSheetTest {
         val anchor = compose.onNodeWithTag("theme-color-accent")
         val before = list.getUnclippedBoundsInRoot()
         val relative = anchor.getUnclippedBoundsInRoot().top - before.top
-        for (bottom in listOf(40, 41, 42, 41, 40, 39)) {
+        // Cross the preview-controls threshold (96dp), then completely hide and restore the art.
+        for (bottom in listOf(40, 41, 42, 63, 64, 65, 159, 160, 159, 64, 41, 40, 39)) {
             compose.runOnIdle { inset.value = bottom.dp }
             val now = list.getUnclippedBoundsInRoot()
             assertEquals((before.bottom - before.top).value, (now.bottom - now.top).value, 1f)

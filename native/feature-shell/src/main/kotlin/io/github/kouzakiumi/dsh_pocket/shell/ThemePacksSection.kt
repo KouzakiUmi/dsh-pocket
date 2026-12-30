@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.io.File
@@ -149,12 +150,15 @@ internal fun rememberThemePackRows(
     }
     edit?.let { request ->
         val draft = remember(request) { ThemeStudioDraft(request.stage.pack, request.editing, installed.map { it.publicId }.toSet(), s) }
-        val blur = model.configuration.collectAsState().value?.getOrNull()?.options?.blur != false
-        ThemeStudioSheet(draft, model.localThemes, request.stage, blur, onClose = { edit = null }) { data, replacing ->
-            model.editThemes { _, choose -> save(request.stage, data, replacing, choose) }
-            generation++
-            edit = null
-            toast(s.studio("已保存并启用 ", "Saved and applied ") + data.displayName(s.locale.tag))
+        val options = model.configuration.collectAsState().value?.getOrNull()?.options
+        CompositionLocalProvider(LocalChatPreferences provides (options?.chat ?: LocalChatPreferences.current)) {
+            ThemeStudioSheet(draft, model.localThemes, request.stage, blur = options?.blur != false,
+                lightweight = options?.lightweight == true, onClose = { edit = null }) { data, replacing ->
+                model.editThemes { _, choose -> save(request.stage, data, replacing, choose) }
+                generation++
+                edit = null
+                toast(s.studio("已保存并启用 ", "Saved and applied ") + data.displayName(s.locale.tag))
+            }
         }
     }
     return {

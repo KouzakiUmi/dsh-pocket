@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -43,7 +44,7 @@ internal enum class StudioSection(val id: String, val zh: String, val en: String
 @Composable
 internal fun ThemeStudioSheet(
     draft: ThemeStudioDraft, library: LocalThemeLibrary, work: LocalThemeLibrary.Stage, blur: Boolean,
-    onClose: () -> Unit, save: suspend (ThemePack, ThemePack?) -> Unit,
+    onClose: () -> Unit, lightweight: Boolean = false, save: suspend (ThemePack, ThemePack?) -> Unit,
 ) {
     val s = draft.s
     val scope = rememberCoroutineScope()
@@ -134,7 +135,7 @@ internal fun ThemeStudioSheet(
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             StudioEditorBody(draft, work.dir, blur, expanded, available, ::pick, ::commit,
-                Modifier.fillMaxWidth().weight(1f))
+                Modifier.fillMaxWidth().weight(1f), lightweight = lightweight)
         }
     }
     if (discard) DshConfirmDialog(s.botsDiscardTitle, s.studio("主题尚未保存。", "Your theme has unsaved changes."),
@@ -167,10 +168,13 @@ internal fun ThemeStudioSheet(
 internal fun StudioEditorBody(
     draft: ThemeStudioDraft, folder: File, blur: Boolean, expanded: MutableMap<StudioSection, Boolean>,
     available: Boolean, pick: (StudioAsset) -> Unit, commit: () -> Unit, modifier: Modifier,
+    lightweight: Boolean = false,
 ) {
     val s = draft.s
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val boundary = remember(list) { SettingsListBoundary(list) }
+    val focus = LocalFocusManager.current
     var dark by remember { mutableStateOf(false) }
     var newChat by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier) {
@@ -180,7 +184,9 @@ internal fun StudioEditorBody(
         Column(Modifier.fillMaxSize()) {
             if (room > 0.dp) Row(Modifier.fillMaxWidth().height(room).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioPreview(draft, folder, newChat, dark, blur, Modifier.weight(1f))
+                ChatTextScale {
+                    StudioPreview(draft, folder, newChat, dark, blur, lightweight, Modifier.weight(1f))
+                }
                 if (room >= 96.dp) Column(Modifier.widthIn(max = 104.dp)) {
                     FilterChip(newChat, { newChat = !newChat }, label = { Text(s.commonNewChat, maxLines = 1) },
                         modifier = Modifier.testTag("theme-studio-preview-page"))
@@ -193,6 +199,8 @@ internal fun StudioEditorBody(
                 StudioSection.entries.forEachIndexed { index, group ->
                     AssistChip(onClick = {
                         if (available) {
+                            // A focused text field must not pull the list back after a section jump.
+                            focus.clearFocus()
                             if (group == StudioSection.Empty) newChat = true
                             scope.launch { list.scrollToItem(index) }
                         }
@@ -201,7 +209,7 @@ internal fun StudioEditorBody(
                 }
             }
             Box(Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize().testTag("theme-studio-fields"), state = list,
+                LazyColumn(Modifier.fillMaxSize().testTag("theme-studio-fields").nestedScroll(boundary), state = list,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(StudioSection.entries, key = { _, it -> it.id }) { _, group ->
@@ -235,7 +243,8 @@ private fun Modifier.blockTouches() = pointerInput(Unit) {
 /** Use a fixed 390x500 logical canvas; impose no screen or engine state on the draft. */
 @Composable
 private fun StudioPreview(
-    draft: ThemeStudioDraft, folder: File, newChat: Boolean, dark: Boolean, blur: Boolean, modifier: Modifier,
+    draft: ThemeStudioDraft, folder: File, newChat: Boolean, dark: Boolean, blur: Boolean,
+    lightweight: Boolean, modifier: Modifier,
 ) {
     val s = draft.s
     var pack by remember(draft) { mutableStateOf(draft.pack) }
@@ -264,7 +273,7 @@ private fun StudioPreview(
         Box(Modifier.requiredSize(390.dp, 500.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
             DshTheme(darkTheme = dark, themePack = preview, blurEnabled = blur) {
                 Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    ThemePackBackdrop()
+                    ThemePackBackdrop(reducedMotion = !LocalChatPreferences.current.animations, lightweight = lightweight)
                     Column(Modifier.fillMaxSize()) {
                         val previewStyle = DshThemeTokens.style
                         val previewSurfaces = DshThemeTokens.surfaces

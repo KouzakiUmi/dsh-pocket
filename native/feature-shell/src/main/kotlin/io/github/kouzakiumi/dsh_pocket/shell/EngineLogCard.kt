@@ -64,8 +64,8 @@ internal class EngineLogWindow(val lines: List<String> = emptyList(), private va
         if (lines.isEmpty()) 0 else (keyAt(0) - key).coerceIn(0L, lines.lastIndex.toLong()).toInt()
 }
 
-/** Let the list handle a drag first. Its edges must not fling the enclosing settings page. */
-private class EngineLogBoundary(private val state: LazyListState) : NestedScrollConnection {
+/** Let the list handle a drag first. Its edges must not fling the enclosing page or sheet. */
+internal class SettingsListBoundary(private val state: LazyListState) : NestedScrollConnection {
     private val scrollable get() = state.canScrollBackward || state.canScrollForward
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
@@ -78,7 +78,7 @@ private class EngineLogBoundary(private val state: LazyListState) : NestedScroll
 @Composable
 private fun EngineLogLines(rows: List<String>) {
     val list = rememberLazyListState()
-    val boundary = remember(list) { EngineLogBoundary(list) }
+    val boundary = remember(list) { SettingsListBoundary(list) }
     var applied by remember { mutableStateOf(EngineLogWindow()) }
     val window = remember(rows) { applied.update(rows) }
     SideEffect {
