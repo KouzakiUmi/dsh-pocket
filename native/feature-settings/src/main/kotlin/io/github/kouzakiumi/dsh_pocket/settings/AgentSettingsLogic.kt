@@ -170,6 +170,7 @@ internal class AgentSettingsController(
     private var agyCatalogGeneration = 0
 
     internal val defaultsStore: AgentChatDefaultsStore? get() = availability?.defaultsStore
+    internal var channelVisit: ChannelGrant? = null
 
     /** Seeds known backends for instant display while the live probe runs in background. */
     fun seedBackends(rows: List<AgentBackendInfo>) {

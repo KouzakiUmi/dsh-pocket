@@ -215,11 +215,22 @@ fun AgentSettings(
     val requested by rememberUpdatedState(initialBackend?.takeIf { initialChoose && it.isNotBlank() })
     val select by rememberUpdatedState(onUse)
     val canOpenLogin by rememberUpdatedState(authentication != null)
+    fun manageChannels(open: () -> Unit) {
+        controller.channelVisit = agentChannelGrant(controller.channel)
+        open()
+    }
     LaunchedEffect(controller) {
         if (!initialBackends.isNullOrEmpty()) controller.seedBackends(initialBackends)
         val first = model.firstEntry(controller)
+        val visit = controller.channelVisit
+        controller.channelVisit = null
         if (controller.state.value.phase == AgentSettingsPhase.Loading) controller.select(initialBackend)
         if (controller.state.value.authentication != null) return@LaunchedEffect
+        // The manager has already handed its verified directory back or scheduled
+        // a single directory read. Re-probing every CLI here would disable unrelated rows.
+        if (!first && visit != null && visit === agentChannelGrant(controller.channel) &&
+            controller.state.value.let { it.phase == AgentSettingsPhase.Ready && it.loadError == null }
+        ) return@LaunchedEffect
         val id = requested
         fun ownsChoice() = model.owns(controller) && active() && carrier.allowsEndpoint("agentBackends/call") &&
             requested == id && select != null
@@ -256,7 +267,9 @@ fun AgentSettings(
             current = { active() && model.owns(controller) && !custom && controller.state.value.detail == state.detail },
             canChoose = { carrier.allowsEndpoint("agentBackends/call") &&
                 (state.authentication?.direct != true || requested == state.detail) },
-            authentication = authentication, onChannels = onChannels, onUse = onUse, onLoginChoice = onLoginChoice,
+            authentication = authentication,
+            onChannels = onChannels?.let { open -> { id -> manageChannels { open(id) } } },
+            onUse = onUse, onLoginChoice = onLoginChoice,
             onCustom = if (customPage == null) null else ({ custom = true }),
             back = { if (active() && !custom) {
                 if (initialBackend != null) leave() else controller.select(null)
@@ -272,7 +285,7 @@ fun AgentSettings(
             onBack = leave,
             hiveEntry = hiveEntry,
             channels = if (onAllChannels == null) null else ({
-                AgentChannelEntry(controller.channel, strings, { if (listCurrent()) onAllChannels() }, state.detection)
+                AgentChannelEntry(controller.channel, strings, { if (listCurrent()) manageChannels(onAllChannels) }, state.detection)
             }),
             onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
             onReload = { controller.load(refresh = false) },

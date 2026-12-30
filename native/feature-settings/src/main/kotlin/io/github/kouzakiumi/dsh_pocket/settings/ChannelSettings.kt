@@ -61,9 +61,9 @@ fun ChannelSettings(
         val context = LocalContext.current.applicationContext
         val channel = remember { AgentSocketChannel(carrier) }
         DisposableEffect(channel) {
+            val grant = agentChannelGrant(channel)
             onDispose {
-                // Another client may have changed the assignment while this manager was open.
-                invalidateAgentChannels(channel)
+                leaveChannelManager(channel, grant)
                 CoroutineScope(Dispatchers.Default).launch { channel.close() }
             }
         }

@@ -23,6 +23,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
@@ -222,6 +223,64 @@ class AgentSettingsTest {
             assertEquals(saved, prefs.string(key))
             assertTrue(host.ops("channel-use").isEmpty() && host.ops("open").isEmpty())
         } finally {
+            prefs.remove(key)
+        }
+    }
+
+    @Test
+    fun slowChannelReturnKeepsLastChoicesVisibleAndRetriesOnlyTheDirectory() {
+        val prefs = FlutterSharedPrefsStore(InstrumentationRegistry.getInstrumentation().targetContext, "test_channel_pending")
+        val key = "agent_defaults.ssh.fixture.claude"
+        val saved = """{"model":"official","busySend":"queue","models":[{"id":"official","label":"Official pick"}],
+            "modelChannelDefaults":{"work":{"model":"work-model","models":[{"id":"work-model","label":"Work pick"}]}}}"""
+        val availability = AgentAvailability(prefs, "ssh", "fixture")
+        val gate = CompletableDeferred<Unit>()
+        var manager by mutableStateOf(false)
+        host.assigned = true
+        assertTrue(prefs.putString(key, saved))
+        try {
+            rule.setContent {
+                DshTheme(darkTheme = false) {
+                    if (manager) ChannelSettings(host, strings, "claude", { manager = false })
+                    else AgentSettings(host, strings, onBack = {}, availability = availability, initialBackend = "claude",
+                        authentication = {}, onUse = {}, onChannels = { manager = true })
+                }
+            }
+            awaitRow("agent-default-model", "Work pick")
+            await("agent-settings-channels")
+            rule.onNodeWithTag("agent-settings-channels").performClick()
+            await("channel-all")
+            val reads = host.ops("channels").size
+            val probes = host.ops("list").size
+            host.assigned = false
+            host.channelGate = gate
+            host.channelsError = "failed"
+            rule.onNodeWithContentDescription(strings.commonBack).performClick()
+            rule.waitUntil(5_000) { host.ops("channels").size > reads }
+            awaitRow("agent-default-model", "Work pick")
+            rule.onNodeWithTag("agent-default-model").assertIsNotEnabled()
+            await("agent-settings-account")
+            rule.onNodeWithTag("agent-settings-account").assertIsEnabled()
+            await("agent-settings-use")
+            rule.onNodeWithTag("agent-settings-use").assertIsEnabled()
+            gate.complete(Unit)
+            await("agent-settings-channels-retry")
+            awaitRow("agent-default-model", "Work pick")
+            rule.onNodeWithTag("agent-default-model").assertIsNotEnabled()
+            awaitRow("agent-default-busy-send", strings.engineGeneralQueueSend)
+            rule.onNodeWithTag("agent-default-busy-send").assertIsEnabled()
+            assertEquals(reads + 1, host.ops("channels").size)
+            host.channelsError = null
+            await("agent-settings-channels-retry")
+            rule.onNodeWithTag("agent-settings-channels-retry").performClick()
+            awaitRow("agent-default-model", "Official pick")
+            rule.onNodeWithTag("agent-default-model").assertIsEnabled()
+            assertEquals(reads + 2, host.ops("channels").size)
+            assertEquals(probes, host.ops("list").size)
+            assertEquals(saved, prefs.string(key))
+            assertTrue(host.ops("channel-use").isEmpty() && host.ops("open").isEmpty())
+        } finally {
+            gate.complete(Unit)
             prefs.remove(key)
         }
     }
@@ -667,6 +726,7 @@ private class FakeAgentCarrier : DshCarrier {
     @Volatile private var docsBudget: Int? = null
     @Volatile var assigned = false
     @Volatile var channelsError: String? = null
+    @Volatile var channelGate: CompletableDeferred<Unit>? = null
     private val requests = CopyOnWriteArrayList<JsonObject>()
 
     fun ops(op: String) = requests.filter { it.getValue("op").jsonPrimitive.content == op }
@@ -678,6 +738,7 @@ private class FakeAgentCarrier : DshCarrier {
         requests += request
         val op = request.getValue("op").jsonPrimitive.content
         request["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
+        if (op == "channels") channelGate?.await()
         if (op == "channels") channelsError?.let { code ->
             return DshRpcResult.Ok(buildJsonObject {
                 put("ok", false)

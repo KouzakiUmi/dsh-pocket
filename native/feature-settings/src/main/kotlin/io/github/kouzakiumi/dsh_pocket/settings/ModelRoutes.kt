@@ -210,19 +210,21 @@ internal class ModelRoutes(
                 before.forBackend(backend) != latest.forBackend(backend) || row !in latest.forBackend(backend)) invalid()
         }
         check(current())
+        val publication = ChannelPublication(channel)
         val outcome = channel.request("channel-use", buildJsonObject {
             put("channelId", row.id)
             put("backend", backend)
             put("on", enabled)
             put("restartLive", false)
         }, 2.minutes) as? JsonObject
-        invalidateAgentChannels(channel)
+        publication.committed()
         check(current())
         val result = load()
         check(current())
         val updated = result.rows.singleOrNull { it.id == row.id } ?: invalid()
         val updatedTarget = result.targets[backend] ?: invalid()
         if (updatedTarget.uses(backend, updated) != enabled) invalid()
+        publication.verified(result)
         return ChannelChange(result, outcome?.get("hotSwitched") == JsonPrimitive(true),
             outcome?.get("restartRequired") == JsonPrimitive(true))
     }
@@ -232,10 +234,13 @@ internal class ModelRoutes(
         require(!row.linkedToDsh)
         currentRow(row)
         check(current())
+        val publication = ChannelPublication(channel)
         channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
-        invalidateAgentChannels(channel)
+        publication.committed()
+        check(current())
         val result = load()
         if (result.rows.any { it.id == row.id }) invalid()
+        if (current()) publication.verified(result)
         if (current() && piModelsChanged != null) result.reconcilePi(row, piModelsChanged)
         return result
     }
@@ -366,6 +371,7 @@ internal class ModelRoutes(
             issued
         }
         check(current())
+        val publication = ChannelPublication(channel)
         val data = channel.request("channel-save", buildJsonObject {
             if (old != null) put("channelId", old.id)
             if (ticket != null) put("dshImport", ticket)
@@ -390,7 +396,8 @@ internal class ModelRoutes(
                 if (value.isNotEmpty() || prior?.containsKey(field) == true) put(field, value)
             }
         }, 2.minutes) as? JsonObject ?: invalid()
-        invalidateAgentChannels(channel)
+        publication.committed()
+        check(current())
         val id = (data["channel"] as? JsonObject)?.textField("id") ?: invalid()
         if (old != null && id != old.id) invalid()
         val refreshed = snapshot()
@@ -405,6 +412,7 @@ internal class ModelRoutes(
             (stored.endpoints != endpoints && stored.endpoints != normalized) ||
             stored.note != note.trim() || stored.transport != transport || stored.authHeader != authHeader) invalid()
         check(current())
+        publication.verified(result)
         val applied = applyUsers(old, stored, key, users, result)
         if (old != null && current() && piModelsChanged != null) applied.reconcilePi(old, piModelsChanged)
         return applied
@@ -452,13 +460,16 @@ internal class ModelRoutes(
             val route = checkNotNull(providers).change(old, row, key.takeIf { give }, ::verify)
             check(if (give) !route.isNullOrBlank() else route == null)
             verify()
+            val publication = ChannelPublication(channel)
             channel.request("channel-dsh", buildJsonObject {
                 put("channelId", row.id)
                 if (route != null) put("route", route) else put("route", JsonNull)
             })
-            invalidateAgentChannels(channel)
+            publication.committed()
+            check(current())
             directory = load()
             check(current() && directory.rows.single { it.id == row.id }.dshRoute == route)
+            publication.verified(directory)
         }
         return directory.copy(failedTargets = failures, restartRequired = restart)
     }

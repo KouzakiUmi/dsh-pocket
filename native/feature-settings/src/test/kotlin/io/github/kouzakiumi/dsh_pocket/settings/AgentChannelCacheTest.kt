@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -46,6 +47,94 @@ class AgentChannelCacheTest {
     }
 
     private fun label(result: AgentChannels?) = (result as AgentChannels.Ready).data.rows.single().name
+
+    @Test fun revalidationSharesAReadOnlyPreviewUntilTheHostAnswersOrRevokesIt(): Unit = runBlocking {
+        withTimeout(5_000) {
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val host = Host {
+                when (it) {
+                    1 -> "original"
+                    2 -> {
+                        started.complete(Unit)
+                        finish.await()
+                        throw DshRemoteException("agent-backends/failed", "private")
+                    }
+                    3 -> throw DshRemoteException("agent-backends/forbidden", "private")
+                    else -> "new"
+                }
+            }
+            val detail = AgentSocketChannel(host)
+            val login = AgentSocketChannel(host)
+            try {
+                val grant = agentChannelGrant(detail)
+                val initial = loadAgentChannels(detail) as AgentChannels.Ready
+                leaveChannelManager(login)
+                val first = async(start = CoroutineStart.UNDISPATCHED) { loadAgentChannels(detail) }
+                started.await()
+                val second = async(start = CoroutineStart.UNDISPATCHED) { loadAgentChannels(login) }
+                assertEquals(initial.copy(check = ChannelCheck.Checking), displayedAgentChannels(login))
+                assertNull(peekAgentChannels(detail))
+                finish.complete(Unit)
+                assertSame(AgentChannels.Failed, first.await())
+                assertSame(AgentChannels.Failed, second.await())
+                assertEquals(initial.copy(check = ChannelCheck.Failed), displayedAgentChannels(detail))
+                assertNull(peekAgentChannels(login))
+                assertEquals(2, host.calls.get())
+                assertSame(grant, agentChannelGrant(login))
+                assertSame(AgentChannels.Failed, loadAgentChannels(login, force = true))
+                assertSame(AgentChannels.Failed, displayedAgentChannels(detail))
+                assertNotSame(grant, agentChannelGrant(detail))
+                assertEquals("new", label(loadAgentChannels(detail)))
+                retireAgentChannels(host)
+                assertSame(AgentChannels.Loading, displayedAgentChannels(login))
+            } finally {
+                finish.complete(Unit)
+                detail.close()
+                login.close()
+            }
+        }
+    }
+
+    @Test fun verifiedManagerChangesWinOverOldReadsButNeverAReplacementLogin(): Unit = runBlocking {
+        withTimeout(5_000) {
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<String>()
+            val host = Host {
+                if (it == 2) {
+                    started.complete(Unit)
+                    finish.await()
+                } else "route $it"
+            }
+            val detail = AgentSocketChannel(host)
+            val manager = AgentSocketChannel(host)
+            try {
+                val before = (loadAgentChannels(detail) as AgentChannels.Ready).data
+                val old = async(start = CoroutineStart.UNDISPATCHED) { loadAgentChannels(detail, force = true) }
+                started.await()
+                val edit = ChannelPublication(manager)
+                edit.committed()
+                assertNull(peekAgentChannels(detail))
+                val after = before.copy(rows = listOf(before.rows.single().copy(name = "chosen")))
+                edit.verified(after)
+                leaveChannelManager(manager)
+                finish.complete("late")
+                assertSame(AgentChannels.Failed, old.await())
+                assertEquals("chosen", label(loadAgentChannels(detail)))
+                assertEquals(2, host.calls.get())
+                val previousGrant = ChannelPublication(manager)
+                retireAgentChannels(host)
+                assertEquals("route 3", label(loadAgentChannels(detail)))
+                previousGrant.committed()
+                previousGrant.verified(before)
+                assertEquals("route 3", label(peekAgentChannels(detail)))
+            } finally {
+                finish.complete("late")
+                detail.close()
+                manager.close()
+            }
+        }
+    }
 
     @Test fun pagesShareOnlyOneConnectionAndHonorManagerExitAndReauthorization(): Unit = runBlocking {
         val host = Host { "A$it" }

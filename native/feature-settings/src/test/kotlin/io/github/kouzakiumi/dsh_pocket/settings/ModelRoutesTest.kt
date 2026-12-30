@@ -52,6 +52,8 @@ class ModelRoutesTest {
             changes.add(Triple(provider, keep, off))
         })
         scoped.remove(scoped.load().rows.first())
+        leaveChannelManager(source)
+        assertEquals(listOf("two"), (peekAgentChannels(source) as AgentChannels.Ready).data.rows.map { it.id })
         assertEquals(Triple("dsh-go-shared", setOf("dsh-go-shared/x", "dsh-go-shared/y"), setOf("dsh-go-shared/y")),
             changes.single())
     }

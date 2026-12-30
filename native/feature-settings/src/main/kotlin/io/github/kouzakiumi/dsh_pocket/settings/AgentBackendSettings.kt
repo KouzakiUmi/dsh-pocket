@@ -94,10 +94,12 @@ internal fun AgentBackendSettings(
     }
     val verified = backend.installed && !backend.unchecked
     val disabled = state.disabled?.contains(id) == true
-    val idle = !state.refreshing && state.loadError == null && state.maintenance == null &&
+    val grant = agentChannelGrant(controller.channel)
+    fun ownsGrant() = grant != null && grant === agentChannelGrant(controller.channel)
+    val idle = grant != null && !state.refreshing && state.loadError == null && state.maintenance == null &&
         state.saving == null && state.toggling == null
     val active by rememberUpdatedState(current)
-    fun owns() = active() && controller.state.value.let {
+    fun owns() = active() && ownsGrant() && controller.state.value.let {
         it.owns(backend, state.detection) && it.detail == id && it.maintenance == null &&
             it.saving == null && it.toggling == null && it.disabled == state.disabled
     }
@@ -160,22 +162,49 @@ internal fun AgentBackendSettings(
     } else null
     val account = authentication != null && backend.supportsAccountManagement
     val prompt = backend.offerSignIn && channel?.assigned != true
+    val assigned = channel?.assigned == true && channel.check == ChannelCheck.Verified
     var confirmation by remember(controller, id, state.detection) { mutableStateOf<AgentMaintenance?>(null) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val defaultsStore = controller.defaultsStore
     val scope = rememberCoroutineScope()
     val route = channel?.route ?: backend.modelRoute()
     val latestRoute by rememberUpdatedState(route)
-    fun ownsDefaults() = scope.isActive && owns() && route == latestRoute
-    var defaults by remember(defaultsStore, id, route) { mutableStateOf(AgentChatDefaults()) }
-    var defaultsPicker by remember(controller, id, route, state.detection) { mutableStateOf<String?>(null) }
-    var defaultsSaving by remember(controller, id, route, state.detection) { mutableStateOf(false) }
-    var defaultsFailed by remember(controller, id, route, state.detection) { mutableStateOf(false) }
-    var agyPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
-    LaunchedEffect(defaultsStore, id, verified, route, state.detection) {
-        if (verified && defaultsStore != null && defaultsStore.supports(id)) {
-            defaults = defaultsStore.load(id, route)
+    val verifiedRoute = route != AgentModelRoute.Unknown && (channel == null || channel.check == ChannelCheck.Verified)
+    fun ownsRoute(): Boolean {
+        if (!verifiedRoute || route != latestRoute || !ownsGrant()) return false
+        if (onChannels == null || id in setOf("dsh", "acp:dsh", "acp:gemini")) return true
+        return when (val currentDirectory = peekAgentChannels(controller.channel)) {
+            AgentChannels.Unsupported -> channel == null
+            is AgentChannels.Ready -> if (channel == null) id !in currentDirectory.data.targets
+                else currentDirectory.data.modelRoute(id) == route
+            else -> false
         }
+    }
+    var defaults by remember(controller, grant, id, route) {
+        val previous = grant?.preview?.takeIf { it.matches(controller, id) }
+        mutableStateOf(if (previous != null && previous.route == route) previous.value else
+            AgentChatDefaults(mode = previous?.value?.mode, modes = previous?.value?.modes.orEmpty(), busySend = previous?.value?.busySend))
+    }
+    var defaultsPicker by remember(controller, id, grant, state.detection) { mutableStateOf<String?>(null) }
+    var defaultsSaving by remember(controller, id, grant, state.detection) { mutableStateOf(false) }
+    var defaultsFailed by remember(controller, id, grant, state.detection) { mutableStateOf(false) }
+    var defaultsRevision by remember(controller, id, grant) { mutableIntStateOf(0) }
+    var agyPicker by remember(controller, id, state.detection) { mutableStateOf<String?>(null) }
+    fun displayDefaults(read: AgentChatDefaults) {
+        if (!ownsGrant() || route != latestRoute) return
+        defaults = if (read.unreadable) defaults.copy(unreadable = true) else read
+        grant?.preview = DefaultsPreview(controller, id, route, defaults)
+    }
+    LaunchedEffect(defaultsStore, id, verified, grant, route, state.detection, defaultsRevision) {
+        if (verified && ownsGrant() && defaultsStore != null && defaultsStore.supports(id)) {
+            val revision = defaultsRevision
+            val read = defaultsStore.load(id, route)
+            ensureActive()
+            if (revision == defaultsRevision && !defaultsSaving) displayDefaults(read)
+        }
+    }
+    LaunchedEffect(route, verifiedRoute) {
+        if (!verifiedRoute && defaultsPicker in setOf("model", "effort", "pair")) defaultsPicker = null
     }
     LaunchedEffect(controller, id, verified, state.detection, state.agySettingsSaving) {
         if (verified && id == "acp:agy" && !backend.signInMissing && state.detection > 0 &&
@@ -228,6 +257,8 @@ internal fun AgentBackendSettings(
     }
     if (manual && command != null && idle) ManualInstallSheet(s, command, { active() && owns() && manual }) { manual = false }
     defaultsPicker?.let { kind ->
+        val routeSpecific = kind == "model" || kind == "pair" || kind == "effort"
+        fun ownsDefaults() = scope.isActive && owns() && (!routeSpecific || ownsRoute())
         val (title, options, selected) = when (kind) {
             "model" -> Triple(s.agentControlModel, modelOptions, defaults.model)
             "pair" -> Triple(if (id == "acp:agy") s.agentAgyOrchestratorGroup else "Devin Fusion", pairOptions, defaults.model)
@@ -263,7 +294,7 @@ internal fun AgentBackendSettings(
                         else -> store.savePick(id, mode = picked, current = ::ownsDefaults)
                     }
                     val read = if (ok && ownsDefaults()) store.load(id, route) else null
-                    if (read != null && ownsDefaults()) defaults = read
+                    if (read != null && ownsDefaults()) displayDefaults(read)
                     defaultsFailed = read == null || read.unreadable || when (kind) {
                         "model", "pair" -> read.model != picked
                         "effort" -> read.effort != picked
@@ -271,6 +302,7 @@ internal fun AgentBackendSettings(
                         else -> read.mode != picked
                     }
                     defaultsSaving = false
+                    if (route != latestRoute) defaultsRevision++
                 }
             },
             onDismiss = { defaultsPicker = null },
@@ -337,10 +369,13 @@ internal fun AgentBackendSettings(
             if (verified && onUse != null) {
                 DshSettingsDivider()
                 DshSettingsRow(s.agentsUse, Modifier.testTag("agent-settings-use"),
-                    enabled = idle && !disabled && (!backend.signInMissing || authentication != null),
+                    enabled = idle && !disabled && (!backend.signInMissing || assigned || authentication != null),
                     onClick = {
                         if (owns() && canChoose() && !disabled && controller.state.value.authentication == null) {
-                            if (backend.signInMissing) controller.authentication(AgentAuthPage.Choose) else onUse(id)
+                            val activeChannel = assigned && ownsRoute() && (peekAgentChannels(controller.channel) as? AgentChannels.Ready)
+                                ?.data?.hasAgentRoute(id) == true
+                            if (!backend.signInMissing || activeChannel) onUse(id)
+                            else if (authentication != null) controller.authentication(AgentAuthPage.Choose)
                         }
                     })
             }
@@ -395,6 +430,16 @@ internal fun AgentBackendSettings(
                 if (account) DshSettingsDivider()
                 DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
                     subtitle = channel.label,
+                    trailing = if (channel.check == ChannelCheck.Failed && grant != null) ({
+                        TextButton(
+                            modifier = Modifier.testTag("agent-settings-channels-retry"),
+                            enabled = idle,
+                            onClick = {
+                                if (owns() && controller.state.value.authentication == null)
+                                    invalidateAgentChannels(controller.channel)
+                            },
+                        ) { Text(s.commonRetry) }
+                    }) else null,
                     enabled = idle, onClick = { if (owns() && controller.state.value.authentication == null) onChannels(id) })
             } else if (account && id in updateableAgents) {
                 DshSettingsDivider()
@@ -420,14 +465,16 @@ internal fun AgentBackendSettings(
                         val label = modelOptions.firstOrNull { it.id == defaults.model }?.label ?: defaults.model ?: s.commonDefault
                         DshSettingsRow(s.agentControlModel, Modifier.testTag("agent-default-model"),
                             subtitle = if (!canPickModel) s.agentSettingsDefaultsLater else channel?.takeIf { it.assigned }?.label,
-                            value = label, enabled = idle && !defaultsSaving && canPickModel, onClick = { defaultsPicker = "model" })
+                            value = label, enabled = idle && !defaultsSaving && canPickModel && verifiedRoute && !defaults.unreadable,
+                            onClick = { if (ownsRoute()) defaultsPicker = "model" })
                         first = false
                     }
                     if (showEffort) {
                         if (!first) DshSettingsDivider()
                         val label = effortOptions.firstOrNull { it.id == defaults.effort }?.label ?: defaults.effort ?: s.commonDefault
                         DshSettingsRow(s.viewModelEffort, Modifier.testTag("agent-default-effort"),
-                            value = label, enabled = idle && !defaultsSaving, onClick = { defaultsPicker = "effort" })
+                            value = label, enabled = idle && !defaultsSaving && verifiedRoute && !defaults.unreadable,
+                            onClick = { if (ownsRoute()) defaultsPicker = "effort" })
                         first = false
                     }
                     if (showMode) {
@@ -458,8 +505,8 @@ internal fun AgentBackendSettings(
             AgentPairingSettings(
                 s, backend, state, pairOptions, defaults.model,
                 enabled = idle && !defaultsSaving,
-                canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable && route != AgentModelRoute.Unknown,
-                onDefault = { if (owns()) defaultsPicker = "pair" },
+                canSaveDefault = defaultsStore?.supports(id) == true && !defaults.unreadable && verifiedRoute,
+                onDefault = { if (owns() && ownsRoute()) defaultsPicker = "pair" },
                 onRole = { if (owns()) agyPicker = it },
                 onCredits = { if (owns()) controller.saveAgySettings(useG1Credits = it) },
                 onReload = { if (owns()) controller.loadAgyConfig(reloadCatalog = true) },
