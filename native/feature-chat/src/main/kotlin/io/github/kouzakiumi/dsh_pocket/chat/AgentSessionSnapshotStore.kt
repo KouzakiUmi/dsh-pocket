@@ -44,7 +44,7 @@ fun Throwable.invalidatesAgentHistory(): Boolean = this is DshCarrierRefusedExce
 /** All list callers consume the same accepted reply. An older read must not return its
  * raw rows to one screen after another screen has already published a newer roster. */
 suspend fun AgentSessionCatalog?.readRoster(
-    current: () -> Boolean, liveOnly: Boolean = false, read: suspend () -> AgentBackendsSnapshot,
+    current: () -> Boolean, read: suspend () -> AgentBackendsSnapshot,
 ): AgentBackendsSnapshot {
     if (this == null) return read()
     val started = beginProbe()
@@ -61,7 +61,7 @@ suspend fun AgentSessionCatalog?.readRoster(
     }
     currentCoroutineContext().ensureActive()
     if (!current()) throw DshClosedException()
-    return confirm(result.backends, started, result.live, liveOnly) ?: throw DshClosedException()
+    return confirm(result.backends, started, result.live) ?: throw DshClosedException()
 }
 
 /** Shared by the pages of a single authenticated directory. Access changes on the main thread. */
@@ -76,7 +76,6 @@ class AgentSessionCatalog internal constructor(
     private var retired = false
     private var issued = 0L
     private var accepted = 0L
-    private var acceptedLive = 0L
     private var invalidThrough = 0L
     var latest by mutableStateOf<AgentBackendsSnapshot?>(null)
         private set
@@ -110,26 +109,16 @@ class AgentSessionCatalog internal constructor(
 
     internal fun confirm(
         rows: List<AgentBackendInfo>, started: Long, live: List<AgentLiveSession> = emptyList(),
-        liveOnly: Boolean = false,
     ): AgentBackendsSnapshot? {
         if (retired || started <= invalidThrough) return null
         if (started == accepted) return latest
-        // Some older Hosts implement only:[] as a process list with no backend
-        // descriptors. It can update a known legacy owner's live rows, but must
-        // neither discover a grant nor win a race with a full account check.
-        val processesOnly = liveOnly && rows.isEmpty() && live.none { it.catalogScope != null } &&
-            latest?.backends.orEmpty().none { it.catalogScope != null }
-        if (processesOnly && latest == null) return AgentBackendsSnapshot(emptyList(), live)
-        if (processesOnly && started <= acceptedLive) return latest
         val newer = newerThan(started)
         val supplemental = if (newer == null) latest?.backends.orEmpty() else rows
         val candidates = supplemental.groupBy { it.id }
-        val descriptors = if (processesOnly) latest?.backends.orEmpty() else newer?.backends ?: rows
-        val result = AgentBackendsSnapshot(descriptors.map {
+        val result = AgentBackendsSnapshot((newer?.backends ?: rows).map {
             it.withDetection(candidates[it.id]?.singleOrNull())
-        }, if (started < acceptedLive) latest?.live.orEmpty() else live)
-        if (!processesOnly) accepted = maxOf(started, accepted)
-        acceptedLive = maxOf(started, acceptedLive)
+        }, newer?.live ?: live)
+        accepted = maxOf(started, accepted)
         if (latest == result) return latest
         val unique = result.backends.groupBy { it.id }.mapNotNull { (id, matches) -> matches.singleOrNull()?.let { id to it } }.toMap()
         for (id in entries.keys.toList()) if (id !in unique) remove(id)

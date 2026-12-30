@@ -98,11 +98,11 @@ internal fun AllFeaturesPage(
                     }
                     DshSettingsSection {
                         DshSettingsRow(
-                            if (hasChat) title?.trim()?.ifEmpty { null } ?: strings.commonUntitledChat else strings.catalogNoOpenChat,
+                            if (hasChat) title?.trim()?.ifEmpty { null } ?: strings.commonUntitledChat else strings.commonNewChat,
                             Modifier.testTag("feature-conversation"),
-                            subtitle = if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat,
-                            enabled = hasChat, leading = { ChatGlyph(if (hasChat) 0xe0ca else 0xe0c5) },
-                            onClick = if (hasChat) back else null,
+                            subtitle = if (hasChat) strings.catalogOpenChat else null,
+                            leading = { ChatGlyph(if (hasChat) 0xe0ca else 0xe0c5) },
+                            onClick = back,
                         )
                     }
                 }

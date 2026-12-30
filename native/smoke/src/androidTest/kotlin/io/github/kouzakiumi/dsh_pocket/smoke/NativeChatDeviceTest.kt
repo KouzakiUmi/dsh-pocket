@@ -1286,6 +1286,33 @@ class NativeChatDeviceTest {
         assertWorkspaceChatUnchanged()
     }
 
+    @Test fun aSessionListFailureStillAllowsWorkspaceManagementAndRetriesOnlyTheList() = withChatHost(0) { port ->
+        listStatus.set(503)
+        signIn(port)
+        node("directory-retry").assertExists()
+        val publish = workspacePublisher()
+        val row = JSONObject().put("workspaceId", "alpha").put("title", "Alpha")
+            .put("path", "/alpha").put("sessionIds", JSONArray())
+        publish(JSONObject().put("type", "upsert").put("workspace", row))
+        node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-workspace").performClick()
+        node("home-workspace-options").performScrollToNode(hasTestTag("home-manage-workspaces"))
+        node("home-manage-workspaces").performScrollTo().performClick()
+        node("workspace-manager").assertIsDisplayed()
+        node("workspaces-retry").assertIsEnabled()
+        openWorkspaceActions("alpha")
+        node("workspace-rename-alpha").performScrollTo().assertIsEnabled().performClick()
+        node("workspace-name").performTextReplacement("Still editable")
+        node("workspace-cancel").performClick()
+        listStatus.set(200)
+        enabledNode("workspaces-retry").performClick()
+        compose.waitUntil(10_000) { listRequests.get() == 2 && gone("workspaces-retry") }
+        workspaceListItem("workspace-row-alpha").assert(hasText("Alpha"))
+        assertTrue(workspaceStreams.isEmpty() && workspaceCalls.isEmpty() && draftCreates.isEmpty())
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") && gone("home-sidebar") }
+    }
+
     @Test fun workspacePageRetriesOnlyTheFailedFeedAndResumesAfterActivityStop() = withMainChat(1) {
         val publish = workspacePublisher()
         val lists = listRequests.get()
@@ -1628,6 +1655,12 @@ class NativeChatDeviceTest {
                 node("home-agent-session-fixture-saved").assertExists()
                 compose.waitUntil(10_000) { prefs.getString(engine, null) == "codex" }
                 assertTrue(host.opens.isEmpty() && host.watches.isEmpty())
+                node("home-engine-dsh").performClick()
+                if (!gone("home-sidebar")) {
+                    compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    compose.waitUntil(10_000) { gone("home-sidebar") }
+                }
+                node("new-chat-engine").assertExists()
             }
         }
     }
@@ -1969,6 +2002,19 @@ class NativeChatDeviceTest {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(10_000) { gone("home-sidebar") }
         assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun catalogueReturnsToTheOriginalDraftWithoutCreatingAChat() = withChatHost(0) { port ->
+        signIn(port)
+        node("directory-ready").assertExists()
+        node("composer-field").performTextReplacement("keep my question")
+        node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-features").performClick()
+        node("feature-session-detail").assertIsNotEnabled()
+        node("feature-conversation").assertIsEnabled().performClick()
+        compose.waitUntil(10_000) { gone("all-features") }
+        node("composer-field").assert(hasText("keep my question"))
+        assertTrue(prompts.isEmpty() && draftCreates.isEmpty())
     }
 
     @Test fun androidCatalogueKeepsItsPlaceOnReturnAndExplicitEditorActionsPopIt() = withMainChat(1) {

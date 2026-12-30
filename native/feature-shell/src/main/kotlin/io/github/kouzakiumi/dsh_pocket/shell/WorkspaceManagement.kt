@@ -34,15 +34,16 @@ internal fun WorkspaceManagement(
     // confirmations, while returning from the folder picker should keep the visible section.
     val scroll = rememberLazyListState()
     val actions = model.workspaceActions
-    val registry = model.workspace.takeIf { actions != null }
     val status = model.status
+    val registry = model.workspace.takeIf {
+        actions != null && model.owns(carrier) && !model.agentOnly && status != ChatHomeStatus.SignInRequired
+    }
     val failed = model.workspaceFailed || status == ChatHomeStatus.Failed
-    val ready = actions != null && registry != null && status == ChatHomeStatus.Ready && !failed
-    val importer = WorkspaceImportHost(carrier, strings, ready, registry?.workspaces,
-        current = { current() && status != ChatHomeStatus.SignInRequired && !model.agentOnly },
+    val importer = WorkspaceImportHost(carrier, strings, registry != null && !model.workspaceFailed, registry?.workspaces,
+        current = { current() && model.status != ChatHomeStatus.SignInRequired && !model.agentOnly },
         onAuthRequired = { if (current()) model.workspaceActions?.authenticationFailed() },
         onImported = { if (current()) model.refresh() },
-        canOpen = { id -> current() && model.sessions.any { it.sessionId == id } },
+        canOpen = { id -> current() && model.status == ChatHomeStatus.Ready && model.sessions.any { it.sessionId == id } },
         onOpen = { row, id ->
             val live = model.workspaceActions
             if (current() && live != null && row in model.workspace?.workspaces.orEmpty()) {
@@ -51,7 +52,8 @@ internal fun WorkspaceManagement(
                 chat()
             }
         })
-    if (ready && actions != null && registry != null) {
+    // session/list drives counts. Its refresh must not own the lifetime of workspace/follow.
+    if (actions != null && registry != null) {
         key(actions) {
             WorkspaceDialogs(model, actions, registry, strings, false, importer, null,
                 listState = scroll, onNewConversation = { row ->
@@ -72,10 +74,7 @@ internal fun WorkspaceManagement(
                     failed -> {
                         DshSettingsRow(strings.remoteWorkspaceErrLoad, Modifier.testTag("workspaces-failed"))
                         DshSettingsRow(strings.commonRetry, Modifier.testTag("workspaces-retry"), onClick = {
-                            if (current()) {
-                                if (model.status == ChatHomeStatus.Failed) model.refresh()
-                                if (model.workspaceFailed) model.followWorkspace()
-                            }
+                            if (current()) model.retryDirectory()
                         })
                     }
                     else -> DshSettingsRow(strings.stateLoading, Modifier.testTag("workspaces-loading"))
