@@ -165,6 +165,20 @@ async function commandsOf(live) {
   throw new AgentError('commands-unavailable', 'the command list changed while loading');
 }
 
+// Both wire formats must advertise exactly the actions the installed SDK
+// supports. A delete method alone is not evidence that an archive is reversible.
+function sessionActions({ id, catalog }) {
+  const canRename = typeof catalog?.rename === 'function';
+  const canArchive = id === 'codex' && catalog?.deleteAction === 'archive' && typeof catalog.delete === 'function';
+  const canDelete = id === 'claude' && typeof catalog?.info === 'function' && typeof catalog.delete === 'function';
+  return {
+    canRename, canArchive, canDelete,
+    ...(canArchive ? { canArchiveSessions: true } : {}),
+    ...(canDelete ? { canDeleteSessions: true } : {}),
+    ...(canRename || canArchive || canDelete ? { canGuardSessionMutations: true } : {}),
+  };
+}
+
 // A broken catalog configuration must not prevent a chat from opening. If the
 // adapter normally identifies its storage, refuse edits until it can be verified.
 function catalogSourceOf(catalog) {
@@ -580,9 +594,7 @@ export class AgentHub {
         ...(cliConfigured ? { cliConfigured: true } : {}),
         // ACP detection may clear its catalog while another list uses the previous result.
         resumable: kindOf(backend.id) === 'acp' ? detection?.installed === true : backend.catalog !== undefined,
-        canRename: typeof backend.catalog?.rename === 'function',
-        canArchive: backend.id === 'codex' && typeof backend.catalog?.delete === 'function',
-        canDelete: backend.id !== 'codex' && typeof backend.catalog?.delete === 'function',
+        ...sessionActions(backend),
       };
     });
     // Whoever was just found, or signed in, can be asked from now on.
@@ -2264,23 +2276,28 @@ export class AgentHub {
   }
 
   /** The new title comes back as a session.title event. */
-  async rename(key, title) {
-    await this.#capability(key, 'rename', 'cannot be renamed').rename(title);
+  async rename(key, title, instanceId) {
+    await this.#capability(key, 'rename', 'cannot be renamed', instanceId).rename(title);
   }
 
   /** Rename a saved or live session using the backend catalog (or live rename when active). */
   async renameSession(backendId, sessionId, title, options) {
     const trimmed = typeof title === 'string' ? title.trim() : '';
     if (!trimmed || trimmed.length > 200) throw new AgentError('bad-request', 'title must be 1 to 200 characters');
-    return this.#mutateSession(backendId, sessionId, options, trimmed);
+    return this.#mutateSession(backendId, sessionId, options, { title: trimmed });
   }
 
-  /** Archive (Codex) or delete (Claude) a saved session, closing it first if live. */
+  /** Upstream's dedicated archive command never terminates a live session. */
+  async archiveSession(backendId, sessionId, options) {
+    return this.#mutateSession(backendId, sessionId, options, { archiveOnly: true });
+  }
+
+  /** Pocket can also archive Codex via session-delete, with an explicit action in the reply. */
   async deleteSession(backendId, sessionId, options) {
     return this.#mutateSession(backendId, sessionId, options);
   }
 
-  #mutateSession(backendId, sessionId, { cwd, instanceId, expectInactive } = {}, title) {
+  #mutateSession(backendId, sessionId, { cwd, instanceId, expectInactive } = {}, { title, archiveOnly } = {}) {
     // Capture the confirmation before waiting for a concurrent open or account
     // change. Use the same lock order as a confirmed Codex copy.
     const key = `${backendId}/${sessionId}`;
@@ -2308,8 +2325,15 @@ export class AgentHub {
           throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
         }
         const { catalog } = backend;
-        if (typeof catalog?.[deleting ? 'delete' : 'rename'] !== 'function') {
+        const { canArchive, canDelete, canRename } = sessionActions(backend);
+        const supported = deleting ? canArchive || (!archiveOnly && canDelete) : canRename;
+        if (!supported) {
           throw new AgentError('unsupported', `${backendId} does not support ${deleting ? 'deleting or archiving' : 'renaming'} sessions`);
+        }
+        // Older clients identify only a saved row. Even an idle live process
+        // must not be stopped or renamed on the strength of that row alone.
+        if (live && (archiveOnly || instanceId === undefined)) {
+          throw new AgentError('session-live', 'this session is still open');
         }
         const source = before ? initialSource : catalogSourceOf(catalog);
         const check = expected => {
@@ -2321,14 +2345,17 @@ export class AgentHub {
         };
         check(live);
         if (!deleting && typeof live?.session.capabilities.rename?.rename === 'function') {
-          await this.rename(key, title);
+          await this.rename(key, title, instanceId);
         } else {
           // Claude's SDK may fall back to another project and Codex looks up
           // the thread by id alone. Verify the result before stopping a process.
           if (typeof catalog.info === 'function') {
             const row = await catalog.info(sessionId, dir);
             check(live);
-            if (!row || row.id !== sessionId || (row.backendId && row.backendId !== backendId) || (dir && row.cwd !== dir)) changed();
+            if (!row || row.id !== sessionId || (row.backendId && row.backendId !== backendId) || (dir && row.cwd !== dir)) {
+              if (expectInactive || live) changed();
+              throw new AgentError('session-not-found', 'the saved session is no longer in this folder');
+            }
           }
           if (deleting) {
             if (live) {
@@ -2347,7 +2374,7 @@ export class AgentHub {
         }
         check(deleting ? undefined : live);
         this.#catalogs.delete(backendId);
-        return deleting ? { action: backendId === 'codex' ? 'archived' : 'deleted' } : { id: sessionId, title };
+        return deleting ? { action: canArchive ? 'archived' : 'deleted' } : { id: sessionId, title };
       });
     });
   }
@@ -3151,8 +3178,8 @@ export class AgentHub {
     return live;
   }
 
-  #capability(key, name, lacks) {
-    const capability = this.#require(key).session.capabilities[name];
+  #capability(key, name, lacks, instanceId) {
+    const capability = this.#require(key, instanceId).session.capabilities[name];
     if (capability === undefined) throw new AgentError('unsupported', `this session ${lacks}`);
     return capability;
   }

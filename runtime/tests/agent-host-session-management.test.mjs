@@ -1,5 +1,5 @@
 // Session catalog management: capability flags, session-rename (live & offline),
-// session-delete (Claude hard delete vs Codex archive closing live session first),
+// Pocket's guarded session-delete and the upstream offline session-archive,
 // and unsupported rejection for ACP backends without catalog mutation hooks.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -41,6 +41,7 @@ function fixture(t, Hub, commands, run, { peers } = {}) {
     'claude',
     {
       list: async () => [],
+      info: async id => ({ id, backendId: 'claude', cwd: root }),
       rename: async (sid, title, cwd) => { events.push(['claude.catalog.rename', sid, title, cwd]); },
       delete: async (sid, cwd) => { events.push(['claude.catalog.delete', sid, cwd]); },
     },
@@ -49,7 +50,9 @@ function fixture(t, Hub, commands, run, { peers } = {}) {
   const codex = makeBackend(
     'codex',
     {
+      deleteAction: 'archive',
       list: async () => [],
+      info: async id => ({ id, backendId: 'codex', cwd: root }),
       rename: async (sid, title, cwd) => { events.push(['codex.catalog.rename', sid, title, cwd]); },
       delete: async (sid, cwd) => { events.push(['codex.catalog.delete', sid, cwd]); },
     },
@@ -67,7 +70,7 @@ function fixture(t, Hub, commands, run, { peers } = {}) {
   const ops = commands(hub);
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
   return {
-    root, events, hub, sessions, codex, claude,
+    root, events, hub, sessions, codex, claude, acp,
     call: msg => run(ops, msg),
     open: (backendId, sessionId) => hub.start({ backendId, target: { kind: 'resume', sessionId, cwd: root } }),
   };
@@ -81,12 +84,19 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.equal(byId.claude.canRename, true);
     assert.equal(byId.claude.canArchive, false);
     assert.equal(byId.claude.canDelete, true);
+    assert.equal(byId.claude.canDeleteSessions, true);
+    assert.equal(byId.claude.canArchiveSessions, undefined);
+    assert.equal(byId.claude.canGuardSessionMutations, true);
     assert.equal(byId.codex.canRename, true);
     assert.equal(byId.codex.canArchive, true);
     assert.equal(byId.codex.canDelete, false);
+    assert.equal(byId.codex.canArchiveSessions, true);
+    assert.equal(byId.codex.canDeleteSessions, undefined);
+    assert.equal(byId.codex.canGuardSessionMutations, true);
     assert.equal(byId['acp:demo'].canRename, false);
     assert.equal(byId['acp:demo'].canArchive, false);
     assert.equal(byId['acp:demo'].canDelete, false);
+    assert.equal(byId['acp:demo'].canGuardSessionMutations, undefined);
   });
 
   test(`${name}: session-rename uses live rename when active, catalog rename when offline, and rejects invalid/ACP`, async t => {
@@ -99,9 +109,9 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
       ok(await f.call({ op: 'session-rename', backend: 'claude', sessionId: 'off', title: '  Offline  ', cwd: f.root })),
       { id: 'off', title: 'Offline' },
     );
-    await f.open('claude', 'live');
+    const { instanceId } = await f.hub.view(await f.open('claude', 'live'));
     assert.deepEqual(
-      ok(await f.call({ op: 'session-rename', backend: 'claude', sessionId: 'live', title: 'Live title', cwd: f.root })),
+      ok(await f.call({ op: 'session-rename', backend: 'claude', sessionId: 'live', title: 'Live title', cwd: f.root, instanceId })),
       { id: 'live', title: 'Live title' },
     );
     assert.deepEqual(f.events, [
@@ -114,9 +124,9 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     const f = fixture(t, Hub, commands, run);
     failed(await f.call({ op: 'session-delete', backend: 'acp:demo', sessionId: 's1' }), 'unsupported');
 
-    await f.open('codex', 'c1');
+    const { instanceId } = await f.hub.view(await f.open('codex', 'c1'));
     assert.deepEqual(
-      ok(await f.call({ op: 'session-delete', backend: 'codex', sessionId: 'c1', cwd: f.root })),
+      ok(await f.call({ op: 'session-delete', backend: 'codex', sessionId: 'c1', cwd: f.root, instanceId })),
       { action: 'archived' },
     );
     assert.deepEqual(f.events, [
@@ -130,6 +140,77 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
       { action: 'deleted' },
     );
     assert.deepEqual(f.events, [['claude.catalog.delete', 's2', f.root]]);
+  });
+
+  test(`${name}: upstream archive and delete stay offline, backend-specific and invalidate every folder`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    for (const [backend, op] of [['codex', 'session-archive'], ['claude', 'session-delete']]) {
+      const target = { op, backend, sessionId: 'saved', cwd: f.root };
+      const entries = new Set(['saved', 'live']);
+      const catalog = f[backend].catalog;
+      catalog.list = async () => [...entries].map(id => ({ id, cwd: f.root, title: { text: id } }));
+      const remove = catalog.delete;
+      catalog.delete = async (id, cwd) => { entries.delete(id); await remove(id, cwd); };
+      const list = async cwd => (await f.hub.sessions(backend, { cached: true, cwd })).map(row => row.id);
+      for (const cwd of [undefined, f.root]) assert.deepEqual(await list(cwd), ['saved', 'live']);
+      failed(await f.call({ ...target, cwd: '/other' }), 'session-not-found');
+      failed(await f.call({ ...target, cwd: '' }), 'bad-request');
+      failed(await f.call({ ...target, backend: 'acp:demo' }), 'unsupported');
+      failed(await f.call({ ...target, op: 'session-archive', backend: 'claude' }), 'unsupported');
+      const liveKey = await f.open(backend, 'live');
+      const { instanceId } = await f.hub.view(liveKey);
+      for (const action of [op, 'session-delete', 'session-rename']) {
+        failed(await f.call({ ...target, op: action, sessionId: 'live', title: 'New' }), 'session-live');
+      }
+      if (op === 'session-archive') {
+        failed(await f.call({ ...target, sessionId: 'live', instanceId }), 'session-live');
+      }
+      assert.equal((await f.hub.view(liveKey)).instanceId, instanceId);
+      assert.deepEqual(f.events, []);
+      assert.deepEqual(ok(await f.call(target)), backend === 'codex' ? {} : { action: 'deleted' });
+      assert.deepEqual(f.events.splice(0), [[backend + '.catalog.delete', 'saved', f.root]]);
+      for (const cwd of [undefined, f.root]) assert.deepEqual(await list(cwd), ['live']);
+    }
+  });
+
+  test(`${name}: delete hooks without an explicit archive contract or a Claude lookup stay inaccessible`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    delete f.codex.catalog.deleteAction;
+    delete f.claude.catalog.info;
+    f.acp.catalog.delete = async () => { f.events.push(['acp.delete']); };
+    f.acp.catalog.info = async id => ({ id, cwd: f.root });
+    const rows = ok(await f.call({ op: 'list' })).backends;
+    for (const row of rows) {
+      assert.equal(row.canArchive, false);
+      assert.equal(row.canDelete, false);
+      assert.equal(row.canArchiveSessions, undefined);
+      assert.equal(row.canDeleteSessions, undefined);
+      for (const op of ['session-delete', 'session-archive']) {
+        failed(await f.call({ op, backend: row.id, sessionId: 'saved', cwd: f.root }), 'unsupported');
+      }
+    }
+    assert.deepEqual(f.events, []);
+  });
+
+  test(`${name}: normal rename can pin its live process, including after another login`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const key = await f.open('claude', 'same');
+    const old = (await f.hub.view(key)).instanceId;
+    await f.hub.close(key);
+    await f.open('claude', 'same');
+    f.events.length = 0;
+    const session = f.sessions.get(key);
+    session.capabilities.auth = { login: async () => {} };
+    await f.hub.auth(key, 'login');
+    const { instanceId } = await f.hub.view(key);
+    const message = { op: 'rename', key, title: 'New' };
+    failed(await f.call({ ...message, instanceId: old }), 'not-live');
+    failed(await f.call({ ...message, instanceId: null }), 'not-live');
+    ok(await f.call({ ...message, instanceId }));
+    ok(await f.call({ ...message, title: 'Legacy' }));
+    assert.deepEqual(f.events, [['claude.live.rename', 'New'], ['claude.live.rename', 'Legacy']]);
+    ok(await f.call({ op: 'session-delete', backend: 'claude', sessionId: 'same', cwd: f.root, instanceId }));
+    assert.deepEqual(f.events.slice(-2), [['dispose', 'claude', 'same'], ['claude.catalog.delete', 'same', f.root]]);
   });
 
   test(`${name}: late close, rename and delete cannot act on a replacement at the same key`, async t => {
@@ -161,7 +242,8 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
   test(`${name}: catalog lookup must confirm the exact saved directory before any mutation`, async t => {
     const f = fixture(t, Hub, commands, run);
     const target = { backend: 'claude', sessionId: 'saved', cwd: f.root, title: 'new', expectInactive: true };
-    for (const info of [undefined, { id: 'other', cwd: f.root }, { id: 'saved', cwd: '/different' }]) {
+    for (const info of [undefined, { id: 'other', cwd: f.root }, { id: 'saved', cwd: '/different' },
+      { id: 'saved', cwd: f.root, backendId: 'codex' }]) {
       f.claude.catalog.info = async () => info;
       for (const op of ['session-rename', 'session-delete']) {
         failed(await f.call({ ...target, op }), 'session-changed');

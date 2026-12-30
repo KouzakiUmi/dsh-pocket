@@ -483,7 +483,7 @@ export function createAgentCommands(hub, {
     async rename(message) {
       const title = str(message.title, 1024);
       if (!title?.trim()) throw bad('title is required');
-      await hub.rename(str(message.key, 1024) ?? '', title);
+      await hub.rename(str(message.key, 1024) ?? '', title, message.instanceId);
       return {};
     },
     async 'session-rename'(message) {
@@ -494,6 +494,13 @@ export function createAgentCommands(hub, {
         throw bad('backend, sessionId, and title (1-200 chars) are required');
       }
       return hub.renameSession(backend, sessionId, title, sessionMutationOptions(message));
+    },
+    async 'session-archive'(message) {
+      const backend = str(message.backend, 128);
+      const sessionId = str(message.sessionId, 512);
+      if (!backend?.trim() || !sessionId?.trim()) throw bad('backend and sessionId are required');
+      await hub.archiveSession(backend, sessionId, sessionMutationOptions(message));
+      return {};
     },
     async 'session-delete'(message) {
       const backend = str(message.backend, 128);
