@@ -18,14 +18,15 @@
     "pocket-cli-quota",
     "pocket-acp-lifecycle",
     "pocket-pi-terminal",
-    "pocket-acp-permissions"
+    "pocket-acp-permissions",
+    "pocket-pi-catalog"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1220047,
-      "sha256": "0bbe7037fe95e38bf97d11893945bac3acf0521611f33e4b966a54faf5c175f6"
+      "bytes": 1220294,
+      "sha256": "d82a2c9dce6df61a6b9a39579d70e3ab66279093075e725745ef7b97da7d0f02"
     }
   }
 }

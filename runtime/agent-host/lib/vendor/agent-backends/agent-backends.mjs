@@ -26374,6 +26374,9 @@ function createAcpCatalog(backendId, getContext) {
         if (supportsAcpList(init)) borrowed = { connection, init };
       }
       if (borrowed === void 0 && (live2 || discovery.init !== void 0 && !supportsAcpList(discovery.init))) return Promise.reject(unsupportedAcpList(backendId));
+      // Only a fresh Pi reader can query all projects without inheriting a
+      // previous cwd. withAcpAgent initializes, lists and closes it without a session.
+      if (backendId === "acp:pi" && scope.allProjects === true) borrowed = void 0;
       return withAcpAgent({ ...launch, env }, host, async (connection, init, signal) => {
         discovery.init = init;
         if (!supportsAcpList(init)) throw unsupportedAcpList(backendId);
