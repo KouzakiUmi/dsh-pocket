@@ -26130,22 +26130,41 @@ var AcpConnection = class {
       if (this.processClosed || this.child?.pid === void 0) return Promise.resolve();
       if (this.closing !== void 0) return this.closing;
       const child = this.child;
-      this.closing = new Promise((resolve5, reject) => {
+      this.closing = new Promise((resolve, reject) => {
+        let terminate;
         const onClose = () => {
           clearTimeout(terminate);
           clearTimeout(deadline);
-          resolve5();
+          resolve();
         };
-        const terminate = setTimeout(() => {
-          child.kill("SIGKILL");
-        }, 2e3);
         const deadline = setTimeout(() => {
+          clearTimeout(terminate);
           child.off("close", onClose);
           reject(new AcpClosedError("agent process did not close after termination was requested"));
         }, 4e3);
         child.once("close", onClose);
-        child.stdin?.end();
-        child.kill();
+        const releasePipes = () => {
+          child.stdin?.end();
+          child.stdin?.destroy();
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) {
+          child.stdin?.end();
+          terminate = setTimeout(releasePipes, 500);
+          return;
+        }
+        const systemRoot = process.env.SystemRoot || "C:\\Windows";
+        const taskkill = require("node:path").win32.join(systemRoot, "System32", "taskkill.exe");
+        const env = process.env.SystemRoot ? process.env : { ...process.env, SystemRoot: systemRoot };
+        require("node:child_process").execFile(taskkill, ["/PID", String(child.pid), "/T", "/F"], { env, windowsHide: true, timeout: 3e3 }, (error) => {
+          if (this.processClosed) return;
+          if (error && child.exitCode === null && child.signalCode === null) {
+            this.handlers.stderr(error.message);
+            child.kill("SIGKILL");
+          }
+          releasePipes();
+        });
       });
       return this.closing;
     }
@@ -27898,6 +27917,15 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   const permissions = /* @__PURE__ */ new Map();
   let status = "starting";
   let preparing;
+  let piStartupInfo;
+  let piEcho;
+  const earlyUpdates = [];
+  let earlyBytes = 0;
+  let cancelTimer;
+  const clearCancel = () => {
+    clearTimeout(cancelTimer);
+    cancelTimer = void 0;
+  };
   let seeded = false;
   let sessionId = target.kind === "resume" ? target.sessionId : "";
   let translator = new AcpTranslator(sessionId, paths, agentKey);
@@ -27956,6 +27984,25 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     const { sessionId: target2, update } = params ?? {};
     if (target2 !== sessionId && sessionId !== "") return;
     if (typeof update?.sessionUpdate !== "string") return;
+    if (sessionId === "" && target.kind === "create") {
+      // Do not mix notifications from another session into this conversation.
+      if (typeof target2 === "string" && earlyBytes <= 1048576) {
+        earlyBytes += Buffer.byteLength(JSON.stringify(params));
+        if (earlyBytes <= 1048576) earlyUpdates.push(params);
+      }
+      return;
+    }
+    if (agentKey === "qwen" && update.sessionUpdate === "agent_message_chunk" &&
+        update._meta?.qwenDiscreteMessage === true && update._meta?.source === "background_notification" &&
+        update.content?.type === "text" && typeof update.content.text === "string") {
+      emit([{ type: "notice", level: "info", text: update.content.text }]);
+      return;
+    }
+    if (piEcho !== void 0 && update.sessionUpdate === "agent_message_chunk") {
+      const echo = piEcho;
+      piEcho = void 0;
+      if (update.content?.type === "text" && update.content.text === echo) return;
+    }
     if (piTurn?.update(update)) return;
     emit([...translator.update(update), ...config.update(update)], update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk" ? "frame" : "sync");
   };
@@ -27986,6 +28033,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       exit(info) {
         discovery.connections?.delete(agent);
         if (connection !== agent) return;
+        clearCancel();
         authentication?.dispose();
         if (status === "disposed") return;
         status = "disposed";
@@ -28033,7 +28081,16 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       await withTimeout(connection.request("session/new", { cwd: target.cwd, mcpServers }, (state) => {
         sessionId = typeof state.sessionId === "string" ? state.sessionId : "";
         translator = new AcpTranslator(sessionId, paths, agentKey);
+        const banner = agentKey === "pi" ? state._meta?.piAcp?.startupInfo : void 0;
+        if (typeof banner === "string" && banner.length > 0) {
+          piEcho = banner;
+          piStartupInfo = banner.trim().slice(0, 8192);
+        }
+        if (!sessionId.trim()) throw new Error(backendId + ": session/new returned no session id");
+        if (earlyBytes > 1048576) throw new Error(backendId + ": too many updates before session/new");
         emit(config.seed(state));
+        for (const pending of earlyUpdates) notification("session/update", pending);
+        earlyUpdates.length = 0;
       }), SETUP_TIMEOUT_MS, "session/new");
     } else {
       const params = { sessionId: target.sessionId, cwd: target.cwd ?? host.cwd, mcpServers };
@@ -28075,7 +28132,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     if (disposed()) throw new Error(`${backendId}: the agent process exited while the session opened`);
   }
   if (perch !== void 0) perch.loaded = perchModelOf(readPerchSettings(perch.dir).settings);
-  const head = [{ type: "session.ready", sessionId, cwd, model: config.model ?? perch?.loaded?.current ?? "", ...init.agentInfo?.version ? { backendVersion: init.agentInfo.version } : {} }];
+  const head = [{ type: "session.ready", sessionId, cwd, ...piStartupInfo ? { startupInfo: piStartupInfo } : {}, model: config.model ?? perch?.loaded?.current ?? "", ...init.agentInfo?.version ? { backendVersion: init.agentInfo.version } : {} }];
   history.unshift(...head);
   status = "idle";
   authentication = createAcpAuth(init.authMethods, {
@@ -28105,6 +28162,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
           previous = connection;
           candidates.add(previous);
           discovery.connections?.delete(previous);
+          clearCancel();
           connection = candidate;
           init = candidateInit;
           discovery.init = init;
@@ -28175,6 +28233,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
           if (state !== null && typeof state === "object" && typeof state.sessionId === "string" && state.sessionId !== sessionId) throw new Error("The agent returned a different session");
           previous = connection;
           discovery.connections?.delete(previous);
+          clearCancel();
           connection = candidate;
           init = candidateInit;
           discovery.init = init;
@@ -28350,6 +28409,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       let finished = false;
       const finish = (events) => {
         if (finished) return;
+        piEcho = void 0;
+        clearCancel();
         finished = true;
         piTurn = void 0;
         const settled = settleAll();
@@ -28404,11 +28465,24 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       } else if (status === "running" || status === "requires-action") {
         piTurn?.cancel();
         connection.notify("session/cancel", { sessionId });
+        const agent = connection;
+        if (cancelTimer === void 0) {
+          cancelTimer = setTimeout(() => {
+            cancelTimer = void 0;
+            if (connection !== agent || status === "disposed") return;
+            host.warn?.(backendId + ": session/cancel timed out; terminating agent");
+            void agent.close().catch((error) => agent.finish({
+              code: null, signal: null, error: error instanceof Error ? error : new Error(String(error))
+            }));
+          }, 15e3);
+          cancelTimer.unref?.();
+        }
         emit(settleAll());
       }
       return Promise.resolve({ stillQueued: [], outcome: "confirmed" });
     },
     async dispose() {
+      clearCancel();
       discovery.connections?.delete(connection);
       piTurn?.close("Pi session closed");
       piTurn = void 0;
