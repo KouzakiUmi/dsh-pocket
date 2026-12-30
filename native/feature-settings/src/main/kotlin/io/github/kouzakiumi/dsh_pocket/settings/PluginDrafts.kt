@@ -15,10 +15,27 @@ internal class PluginPanelState {
         private set
     var failure by mutableStateOf<String?>(null)
         private set
+    var offline by mutableStateOf(false)
+        private set
+    var disconnects = 0L
+        private set
+
+    // Keep the document and its subscription alive. Commands queued for an earlier
+    // connection must stay invalid even if the server syncs before they run.
+    fun lost(read: Long) {
+        if (read != generation || !ready || offline) return
+        disconnects++
+        offline = true
+    }
+
+    fun synced(read: Long) {
+        if (read == generation && ready) offline = false
+    }
 
     fun refresh() {
         generation++
         ready = false
+        offline = false
         failure = null
     }
 
@@ -32,13 +49,16 @@ internal class PluginPanelState {
         if (read != generation) return
         generation++
         ready = false
+        offline = false
         failure = code
     }
 }
 
 internal class PluginPanelGuard(private val state: PluginPanelState) {
     private var generation = state.generation
-    fun current() = state.generation == generation && state.failure == null
+    private val disconnects = state.disconnects
+    fun current() = state.generation == generation && state.failure == null &&
+        state.disconnects == disconnects && !state.offline
     // A response may refresh its own panel before its remaining effects or done arrive.
     fun acceptRefresh() {
         if (state.generation == generation + 1 && state.failure == null) generation++
@@ -54,7 +74,7 @@ internal class PluginDrafts(
     val readOnly: Boolean = false,
     private val invoke: suspend (PluginControlAction, Long?) -> Unit,
 ) {
-    val enabled get() = !readOnly && panel?.ready != false
+    val enabled get() = !readOnly && panel?.ready != false && panel?.offline != true
     private class Edit(val value: JsonElement) { var clean = false }
     private val edits = mutableStateMapOf<String, Edit>()
     private val timers = mutableMapOf<String, Job>()
@@ -104,14 +124,14 @@ internal class PluginDrafts(
         errors.keys.toList().filter { input.path.startsWith("$it.") }.forEach { errors.remove(it) }
         timers.remove(bind)?.cancel()
         if ("onChange" !in input.raw) return
-        val generation = panel?.generation
+        val guard = panel?.let(::PluginPanelGuard)
         timers[bind] = jobs.launch {
             delay(250)
             lane.withLock {
                 val wait = 250L - (System.nanoTime() - lastChange) / 1_000_000
                 if (lastChange != 0L && wait > 0) delay(wait)
                 timers.remove(bind)
-                if (!enabled || generation != panel?.generation || edits[bind] !== draft) return@withLock
+                if (!enabled || guard?.current() == false || edits[bind] !== draft) return@withLock
                 val invalid = input.validate(draft.value, data, strings)
                 if (invalid != null) {
                     errors[input.path] = invalid
@@ -181,11 +201,11 @@ internal class PluginDrafts(
         queued++
         errors.remove(path)
         busy[path] = true
-        val generation = panel?.generation
+        val guard = panel?.let(::PluginPanelGuard)
         jobs.launch {
             try {
                 lane.withLock {
-                    if (enabled && generation == panel?.generation) send(path, action, tapped, revisions)
+                    if (enabled && guard?.current() != false) send(path, action, tapped, revisions)
                 }
             }
             finally { busy.remove(path); queued-- }

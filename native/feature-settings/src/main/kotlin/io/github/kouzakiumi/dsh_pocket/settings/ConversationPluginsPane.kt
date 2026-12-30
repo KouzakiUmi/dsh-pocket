@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -563,6 +564,46 @@ private fun ObserveStaticPanel(runtime: PluginRuntime, feed: PanelFeed, recheckP
     }
 }
 
+/** Keep the title and the retry target in the same row so a reconnect never pushes
+ * a quota, input or active touch target down the screen. */
+@Composable
+internal fun PluginPanelHeader(
+    panel: ConversationPanelEntry, state: PluginPanelState, hasContent: Boolean, strings: L10n, retry: () -> Unit,
+) {
+    var sustained by remember(state, state.generation, state.offline) { mutableStateOf(false) }
+    if (state.offline) LaunchedEffect(state, state.generation) {
+        delay(2_000)
+        sustained = true
+    }
+    val disconnected = hasContent && (state.failure == "offline" || state.offline && sustained)
+    val loading = hasContent && !state.ready && state.failure == null
+    val tertiary = DshThemeTokens.colors.textTertiary
+    val reconnect = if (disconnected) Modifier.testTag("panel-reconnect-" + panel.key)
+        .clickable(role = Role.Button, onClickLabel = strings.commonRetry) {
+            if (state.offline || state.failure == "offline") retry()
+        } else Modifier
+    Row(
+        Modifier.fillMaxWidth().then(reconnect).padding(horizontal = 16.dp).heightIn(min = 48.dp).padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            val glyph = pluginGlyph(panel.icon)
+            when {
+                loading -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                glyph != null -> ChatGlyph(glyph, size = 16, color = tertiary)
+                else -> CompositionLocalProvider(LocalContentColor provides tertiary) { PluginIcon(16) }
+            }
+        }
+        Text(if (disconnected) strings.plugslotsPanelOffline else panel.source,
+            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+            color = if (disconnected) MaterialTheme.colorScheme.onSurfaceVariant else tertiary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (disconnected) Text(strings.commonRetry, style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary, maxLines = 1)
+    }
+}
+
 @Composable
 internal fun NativeConversationPanel(
     panel: ConversationPanelEntry, runtime: PluginRuntime, inline: Boolean = false, recheckPanels: (() -> Unit)? = null,
@@ -574,7 +615,6 @@ internal fun NativeConversationPanel(
         val revision = pluginSurfaceRevision.longValue
         val state = remember { PluginPanelState() }
         val read = state.generation
-        var offline by remember(read) { mutableStateOf(false) }
         val cached = remember(runtime, panel.key, scope, revision) {
             runtime.web.cachedPanel(scope, panel, revision)
         }
@@ -585,7 +625,7 @@ internal fun NativeConversationPanel(
             )
         }
         var requestedLive by remember { mutableStateOf(false) }
-        fun refresh() { if (runtime.host.live()) { offline = false; state.refresh() } }
+        fun refresh() { if (runtime.host.live()) state.refresh() }
         fun current() = runtime.host.live() && read == state.generation
         DisposableEffect(runtime, panel) {
             val remove = runtime.observe(panel) { if (it.type == "refresh") refresh() }
@@ -601,7 +641,6 @@ internal fun NativeConversationPanel(
                 runtime.host.verify()
                 if (state.loaded(read)) {
                     runtime.web.cachePanel(scope, panel, revision, doc)
-                    offline = false
                     requestedLive = declaredLive
                     model = doc to tree
                 }
@@ -620,29 +659,10 @@ internal fun NativeConversationPanel(
         Column(container.padding(top = 4.dp, bottom = 16.dp)) {
             DshSettingsSection(modifier = Modifier.testTag(panel.key)) {
                 val failure = state.failure
-                val tertiary = DshThemeTokens.colors.textTertiary
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).heightIn(min = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                        val glyph = pluginGlyph(panel.icon)
-                        if (glyph != null) ChatGlyph(glyph, size = 16, color = tertiary)
-                        else CompositionLocalProvider(LocalContentColor provides tertiary) { PluginIcon(16) }
-                    }
-                    Text(
-                        panel.source,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (failure != null) PluginReadFailure(
+                PluginPanelHeader(panel, state, content != null, s, ::refresh)
+                if (failure != null && (failure != "offline" || content == null)) PluginReadFailure(
                     if (failure == "offline") s.plugslotsPanelOffline else s.pluginIssue(failure), s, ::refresh)
-                else if (offline) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)
-                else if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
+                else if (!state.ready && content == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
                 if (content != null) key(content.first.view) {
                     val jobs = rememberCoroutineScope()
                     val target = scope.target(panel)
@@ -678,14 +698,14 @@ internal fun NativeConversationPanel(
                         if (feed == PanelFeed.Live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             if (!current()) return@repeatOnLifecycle
                             runtime.stream.watch(updates, ::current,
-                                onData = { offline = false; drafts.receive(it) },
-                                onSynced = { offline = false },
+                                onData = { state.synced(read); drafts.receive(it) },
+                                onSynced = { state.synced(read) },
                                 onStale = { refresh() }, onChanged = ::refresh,
-                                onLost = { if (current()) offline = true },
+                                onLost = { if (current()) state.lost(read) },
                                 onEnd = { reason -> state.fail(read, reason) })
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
                         for (code in content.first.issues) Text(s.pluginIssue(code), style = MaterialTheme.typography.bodySmall)
                         PluginControl(content.second, drafts)
                         val channel = panel.micro
