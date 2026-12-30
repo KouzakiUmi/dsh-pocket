@@ -654,7 +654,8 @@ internal fun McpSettingsContent(
                         FormGroupSection(title = null, tag = "mcp-group-account") {
                             if (accounts != null && existing != null && existing.editableDraft?.auth == McpAuthentication.OAuth) {
                                 ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings,
-                                    hint = true, title = strings.mcpSignIn)
+                                    hint = true, title = strings.mcpSignIn,
+                                    showRetry = accounts.retryForMcp(existing.name, oauth = true))
                             }
                         }
                         FormGroupSection(title = null, tag = "mcp-group-advanced") {

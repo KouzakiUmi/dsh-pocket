@@ -72,8 +72,21 @@ internal class ConnectorAccounts(
         private set
     var busy by mutableStateOf<Set<String>>(emptySet())
         private set
-    var failed by mutableStateOf(false)
+    // Only routing names survive a dropped watch. Never keep commands or OAuth payloads for retry.
+    private data class Issue(val targets: Map<String, String?>, val watch: Boolean)
+    private var issue by mutableStateOf<Issue?>(null)
+    val failed get() = issue != null
+    var retrying by mutableStateOf(false)
         private set
+
+    fun retryForPlugin(name: String): Boolean = issue?.let { error ->
+        name in error.targets.values || error.watch && OfficialConnector.entries.any { it.pkg == name }
+    } == true
+
+    fun retryForMcp(name: String, oauth: Boolean): Boolean = issue?.let { error ->
+        "mcp:$name" in error.targets || error.watch && oauth
+    } == true
+
     private var owned by mutableStateOf<Map<String, String>>(emptyMap())
     private val seen = mutableSetOf<String>()
     private val opened = mutableSetOf<String>()
@@ -84,12 +97,16 @@ internal class ConnectorAccounts(
     fun openAuthorization(carrier: DshCarrier, url: String): Boolean =
         mayOpenAuthorization(carrier) && connectorAuthorizationUrl(url) != null && open(url)
     fun mine(row: ConnectorAccount) = row.id != null && owned[row.key] == row.id
-    fun dispose() { host.retire(); job?.cancel() }
+    fun dispose() {
+        host.retire()
+        job?.cancel()
+        issue = null
+    }
 
     fun load() {
-        if (!scope.isActive || !host.live() || busy.isNotEmpty()) return
+        if (!scope.isActive || !host.live() || busy.isNotEmpty() || retrying) return
         job?.cancel()
-        failed = false
+        retrying = failed
         job = scope.launch {
             try {
                 host.carrier.mcpSnapshots(WATCH, host::live).collect { snapshot ->
@@ -101,12 +118,22 @@ internal class ConnectorAccounts(
                     if (items.distinctBy { it.key }.size != items.size) invalidMcp()
                     host.verify()
                     rows = items.associateBy { it.key }
+                    retrying = false
+                    issue = null
                     handoff()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 if (isActive && host.live()) {
-                    failed = true
+                    val dropped = failure is DshTransportException || failure is DshCarrierLostException ||
+                        failure is DshHttpException && failure.statusCode in 502..504
+                    val targets = when {
+                        !dropped -> emptyMap()
+                        rows.isNotEmpty() -> rows.mapValues { it.value.pkg }
+                        else -> issue?.targets.orEmpty()
+                    }
+                    retrying = false
+                    issue = Issue(targets, watch = true)
                     rows = emptyMap()
                     owned = emptyMap()
                 }
@@ -121,7 +148,9 @@ internal class ConnectorAccounts(
             if (row != null && row.id == id) {
                 seen.add(id)
                 val url = row.operation?.get("authorizationUrl").textValue() ?: continue
-                if (opened.add(id) && !openAuthorization(host.carrier, url)) failed = true
+                if (opened.add(id) && !openAuthorization(host.carrier, url)) {
+                    issue = Issue(mapOf(row.key to row.pkg), watch = false)
+                }
             } else if (row == null || row.result?.get("id").textValue() == id || id in seen) {
                 owned = owned - key
             }
@@ -129,7 +158,7 @@ internal class ConnectorAccounts(
     }
 
     fun allowed(row: ConnectorAccount, button: ConnectorButton?): Boolean {
-        if (!scope.isActive || safeMode() || !host.live() || row.key in busy || rows[row.key] !== row) return false
+        if (!scope.isActive || safeMode() || !host.live() || retrying || row.key in busy || rows[row.key] !== row) return false
         if (button == null) return mine(row) && row.phase != "connected" && host.allows(CANCEL)
         if (button !in row.buttons && button !== row.activation) return false
         return when (button.kind) {
@@ -148,7 +177,7 @@ internal class ConnectorAccounts(
             put("key", row.key)
             if (cancel) put("id", requireNotNull(row.id)) else put("operation", requireNotNull(button?.operation))
         }
-        failed = false
+        issue = null
         busy = busy + row.key
         scope.launch {
             try {
@@ -160,7 +189,9 @@ internal class ConnectorAccounts(
                     handoff()
                 } else if (mine(row)) owned = owned - row.key
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (host.live()) failed = true }
+            catch (_: Exception) {
+                if (host.live() && rows[row.key] === row) issue = Issue(mapOf(row.key to row.pkg), watch = false)
+            }
             finally { busy = busy - row.key }
         }
     }
@@ -173,10 +204,12 @@ internal fun ConnectorSection(
     accounts: ConnectorAccounts, rows: List<ConnectorAccount>, s: L10n,
     hint: Boolean = false, open: ((String) -> Unit)? = null,
     title: String = s.connectorsAccounts,
+    showRetry: Boolean = accounts.failed,
 ) {
-    if (rows.isEmpty() && !accounts.failed) return
+    if (rows.isEmpty() && !showRetry) return
     DshSettingsSection(title = title) {
-        if (accounts.failed) DshSettingsRow(s.commonRetry, subtitle = s.connectorsFailed, onClick = accounts::load)
+        if (showRetry) DshSettingsRow(s.commonRetry, subtitle = s.connectorsFailed,
+            enabled = !accounts.retrying && accounts.busy.isEmpty(), onClick = accounts::load)
         rows.forEachIndexed { index, row ->
             if (index != 0) DshSettingsDivider()
             key(row.key) { ConnectorAccountRow(accounts, row, s, hint, open) }

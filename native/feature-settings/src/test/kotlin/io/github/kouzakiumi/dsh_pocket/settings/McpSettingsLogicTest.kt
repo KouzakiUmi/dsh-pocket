@@ -5,6 +5,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import kotlin.time.Duration
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,7 @@ class McpSettingsLogicTest {
     ) : DshCarrier, DshMuxLink {
         override val kind = "remote-relay"
         private lateinit var frame: DshMuxFrameHandler
+        private lateinit var lost: DshMuxLossHandler
         private var stream = ""
         var cancelled = false
         var released = false
@@ -34,7 +37,12 @@ class McpSettingsLogicTest {
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
             op?.invoke(endpoint, args) ?: error("watch endpoints must never use unary RPC")
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = this
-        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame }
+        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame; lost = onLost }
+        fun disconnect() = lost(DshCarrierLostException("offline"), null)
+        fun deny() = frame(buildJsonObject {
+            put("type", "error"); put("streamId", stream)
+            putJsonObject("error") { put("code", "forbidden") }
+        })
         override fun open(streamId: String, endpoint: String, payload: JsonObject) {
             assertEquals(expected, endpoint)
             assertEquals(Json.parseToJsonElement("""{"args":{}}"""), payload)
@@ -261,6 +269,46 @@ class McpSettingsLogicTest {
         val valid = plan(item)
         val wrong = Json.parseToJsonElement("""[{"id":"another","status":"imported"}]""")
         assertTrue(runCatching { valid.results(valid.defaults, wrong) }.exceptionOrNull() is DshProtocolException)
+    }
+
+    @Test(timeout = 10_000) fun aDroppedAccountWatchCannotInsertARetryIntoUnrelatedSettings(): Unit = runBlocking {
+        val snapshot = Json.parseToJsonElement("""{"accounts":[
+            {"key":"mcp:mail","packageName":"example-mail","copy":{},"display":{"phase":"connected"}}
+        ]}""")
+        val owner = SupervisorJob(coroutineContext.job)
+        val watch = Watch(snapshot, expected = "connectorAccounts/watch")
+        val accounts = ConnectorAccounts(PresetHost(watch) { true }, CoroutineScope(coroutineContext + owner), { false }) {
+            error("watch must not open a browser")
+        }
+        try {
+            accounts.load()
+            withTimeout(2_000) { while (accounts.rows.isEmpty()) yield() }
+            watch.disconnect()
+            withTimeout(2_000) { while (!accounts.failed) yield() }
+            assertTrue(accounts.rows.isEmpty())
+            assertTrue(accounts.retryForPlugin("example-mail"))
+            assertTrue(accounts.retryForPlugin(OfficialConnector.Linear.pkg))
+            assertFalse(accounts.retryForPlugin("dsh-unified-router"))
+            assertFalse(accounts.retryForMcp("stdio", oauth = false))
+            assertTrue(accounts.retryForMcp("mail", oauth = false))
+            assertTrue(accounts.retryForMcp("calendar", oauth = true))
+
+            accounts.load()
+            assertTrue(accounts.retrying)
+            assertTrue(accounts.retryForPlugin("example-mail"))
+            withTimeout(2_000) { while (accounts.retrying) yield() }
+            assertFalse(accounts.failed)
+            assertTrue(accounts.rows.isNotEmpty())
+            watch.deny()
+            withTimeout(2_000) { while (!accounts.failed) yield() }
+            assertTrue(accounts.rows.isEmpty())
+            assertFalse(accounts.retryForPlugin("example-mail"))
+            assertFalse(accounts.retryForMcp("mail", oauth = false))
+            accounts.dispose()
+            assertFalse(accounts.retryForPlugin(OfficialConnector.Linear.pkg))
+        } finally {
+            owner.cancelAndJoin()
+        }
     }
 
     @Test(timeout = 10_000) fun connectorActionsMustBelongToTheCurrentDisplayAndOnlyOpenTheirOwnBrowserOnce(): Unit = runBlocking {

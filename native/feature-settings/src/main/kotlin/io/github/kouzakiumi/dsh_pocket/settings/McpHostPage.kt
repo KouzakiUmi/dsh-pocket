@@ -179,7 +179,9 @@ internal fun McpHostForm(
                 val managed = original?.name?.let { runtime.rows[it] }
                 if (original != null) {
                     ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${original.name}"]), s,
-                        hint = true, title = s.mcpSignIn)
+                        hint = true, title = s.mcpSignIn,
+                        showRetry = accounts.retryForMcp(original.name,
+                            oauth = original.enabled && original.entry["oauth"] is JsonObject))
                     if (original.enabled && managed != null && managed.authorization?.url != null) {
                         var failed by remember(editor, managed.authorization) { mutableStateOf(false) }
                         FilledTonalButton(onClick = {

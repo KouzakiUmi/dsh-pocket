@@ -294,7 +294,8 @@ fun PluginSettings(
             } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = { bundle ->
-                ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true)
+                ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true,
+                    showRetry = accounts.retryForPlugin(bundle.name))
                 if (extensions != null && extensions.bundle == bundle) PluginDetailExtensions(extensions, strings, current, { seam = it }) {
                     if (it == PluginWebPlace.Plugins) island = bundle.name else webPlace = it
                 }
