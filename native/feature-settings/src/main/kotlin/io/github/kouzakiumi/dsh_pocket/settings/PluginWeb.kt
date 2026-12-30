@@ -817,6 +817,10 @@ class PluginWebHost(
                 val url = request.url.toString()
                 if (current() && sameHost(url)) {
                     if (!request.isForMainFrame) {
+                        if (island?.spec?.blocksWorkspaceBootstrap(request.method, request.url.path) == true) {
+                            // Refuse the implicit write. A fabricated success would attach a nonexistent session.
+                            return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), null)
+                        }
                         val module = page.module
                         if (module != null && request.method == "GET" && url == root + module.path) {
                             return WebResourceResponse(

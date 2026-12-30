@@ -51,6 +51,18 @@ internal data class PluginIsland(
     val seats: PluginSeats = PluginSeats(), val packages: Set<String> = setOf(pkg),
     val probeBoot: String? = null,
 ) {
+    // The workspace client normally restores a blank session when a fresh WebView connects.
+    // A settings island and the invisible seat probe have no conversation to restore.
+    fun blocksWorkspaceBootstrap(method: String, path: String?): Boolean {
+        if (session != null || method != "POST" ||
+            path != "/api/session/create" && path != "/api/workspace/initializeDefault") return false
+        return when (slot) {
+            "probe" -> probeBoot != null
+            SETTINGS_SECTION, SETTINGS_TAB, GENERAL_ITEM, DETAIL_SECTION -> true
+            else -> slot in configSlots
+        }
+    }
+
     val chat get() = slot == CHAT
     val overlay get() = slot == OVERLAY
     val maskOfficial get() = chat || overlay || slot in isolatedPluginPages

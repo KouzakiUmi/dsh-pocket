@@ -17,6 +17,26 @@ class PluginIslandTest {
         assertTrue(fatalPluginHttpError(true, 500, "/", mountedPageIsland = true))
     }
 
+    @Test fun onlySettingsAndTheHiddenProbeRefuseAutomaticWorkspaceWrites() {
+        val settings = listOf(SETTINGS_SECTION, SETTINGS_TAB, GENERAL_ITEM, DETAIL_SECTION) + configSlots
+        val embedded = settings.map { PluginIsland(it, "example", "cell", null) } +
+            PluginIsland("probe", "", "", null, probeBoot = "v1")
+        for (page in embedded) {
+            assertTrue(page.blocksWorkspaceBootstrap("POST", "/api/workspace/initializeDefault"))
+            assertTrue(page.blocksWorkspaceBootstrap("POST", "/api/session/create"))
+            assertFalse(page.blocksWorkspaceBootstrap("GET", "/api/session/create"))
+            assertFalse(page.blocksWorkspaceBootstrap("POST", "/api/session/created"))
+            assertFalse(page.blocksWorkspaceBootstrap("POST", "/api/unified-router"))
+            assertFalse(page.blocksWorkspaceBootstrap("POST", "/api/settings/mutate"))
+            assertFalse(page.blocksWorkspaceBootstrap("POST", "/dsh-go/v1/occupancy"))
+            assertFalse(page.copy(session = "explicit").blocksWorkspaceBootstrap("POST", "/api/session/create"))
+        }
+        for (slot in listOf(OVERLAY, CORDIS, "sidebar.right.pane.tab", SIDEBAR_FOOTER, "dsh-go.chat", "unknown")) {
+            assertFalse(PluginIsland(slot, "example", "cell", null)
+                .blocksWorkspaceBootstrap("POST", "/api/session/create"))
+        }
+    }
+
     @Test fun probeRequiresTheSameColdBootAndNoSessionOrNavigationTarget() {
         val cold = json("""{"v":1,"currentRev":"new","slots":null,"occupancy":null}""")
         val probe = PluginIsland("probe", "", "", null, probeBoot = cold.seatProbeBoot())
